@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook } from '@testing-library/react';
+import { renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse, type JsonBodyType } from 'msw';
 import { createElement, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -127,9 +127,9 @@ describe('read hooks', () => {
         useArtifactText('skill', 'deploy-docker', 'scripts/run.sh', undefined, { enabled: true }),
       { wrapper },
     );
-    await vi.waitFor(() => expect(list.result.current.data?.pages[0]?.artifacts).toHaveLength(1));
-    await vi.waitFor(() => expect(one.result.current.data?.slug).toBe('deploy-docker'));
-    await vi.waitFor(() => expect(text.result.current.data).toBe('echo hi'));
+    await waitFor(() => expect(list.result.current.data?.pages[0]?.artifacts).toHaveLength(1));
+    await waitFor(() => expect(one.result.current.data?.slug).toBe('deploy-docker'));
+    await waitFor(() => expect(text.result.current.data).toBe('echo hi'));
   });
 
   it('useAllActiveArtifacts reads every page, and fails whole when one fails', async () => {
@@ -153,7 +153,7 @@ describe('read hooks', () => {
     );
     const { client, wrapper } = setup();
     const all = renderHook(() => useAllActiveArtifacts('skill'), { wrapper });
-    await vi.waitFor(() => expect(all.result.current.data).toHaveLength(total));
+    await waitFor(() => expect(all.result.current.data).toHaveLength(total));
     expect(new Set(all.result.current.data?.map((a) => a.slug)).size).toBe(total);
     expect(seen).toEqual([
       'status=active&limit=500',
@@ -163,7 +163,7 @@ describe('read hooks', () => {
     broken = true;
     client.clear();
     const failed = renderHook(() => useAllActiveArtifacts('skill'), { wrapper });
-    await vi.waitFor(() => expect(failed.result.current.isError).toBe(true));
+    await waitFor(() => expect(failed.result.current.isError).toBe(true));
     expect(failed.result.current.data).toBeUndefined();
   });
 
@@ -200,9 +200,7 @@ describe('read hooks', () => {
       renderHook(() => useChoices(), { wrapper }),
       renderHook(() => useBaselines(), { wrapper }),
     ];
-    await vi.waitFor(() =>
-      expect(hooks.map((h) => h.result.current.isSuccess)).not.toContain(false),
-    );
+    await waitFor(() => expect(hooks.map((h) => h.result.current.isSuccess)).not.toContain(false));
     expect(seen).toContain('/api/artifacts/skill/deploy-docker/diff?from=0&to=pending');
   });
 

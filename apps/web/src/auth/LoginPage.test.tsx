@@ -36,14 +36,17 @@ describe('LoginPage', () => {
     expect(screen.queryByText('mcp-registry login-link <sub>')).toBeNull();
   });
 
-  it('shows the SSO button when the methods request fails', async () => {
+  it('shows the SSO button when the methods request fails, without asking again', async () => {
+    let asked = 0;
     server.use(
-      http.get('/api/auth/methods', () => HttpResponse.json({ code: 'internal' }, { status: 500 })),
+      http.get('/api/auth/methods', () => {
+        asked++;
+        return HttpResponse.json({ code: 'internal' }, { status: 500 });
+      }),
     );
     renderWithApp(<LoginPage returnTo="/catalog" />);
-    expect(
-      await screen.findByRole('link', { name: 'Sign in with SSO' }, { timeout: 500 }),
-    ).toBeTruthy();
+    expect(await screen.findByRole('link', { name: 'Sign in with SSO' })).toBeTruthy();
+    expect(asked).toBe(1);
   });
 
   it('shows the oidc_not_configured error text', async () => {

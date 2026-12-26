@@ -111,7 +111,7 @@ describe('AuditPage', () => {
     const table = within(await screen.findByRole('table'));
     expect(screen.queryByText(/req-7f3a/)).toBeNull();
     await user.hover(table.getByText('server.create'));
-    expect(await screen.findByText('Request ID: req-7f3a', {}, { timeout: 3000 })).toBeTruthy();
+    expect(await screen.findByText('Request ID: req-7f3a')).toBeTruthy();
   });
 
   it('choosing a person sends actor and keeps it in the address', async () => {

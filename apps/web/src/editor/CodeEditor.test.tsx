@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { findEditor, typeInEditor } from '../../test/codemirror.ts';
@@ -50,7 +50,7 @@ describe('CodeEditor', () => {
     render(<Host />);
     const view = await findEditor();
     screen.getByRole('button', { name: 'replace' }).click();
-    await vi.waitFor(() => expect(view.state.doc.toString()).toBe('two'));
+    await waitFor(() => expect(view.state.doc.toString()).toBe('two'));
     onChange.mockClear();
     typeInEditor(view, '!');
     expect(onChange).toHaveBeenLastCalledWith('two!');

@@ -2,13 +2,17 @@
 // under shadcn need, runs the shared msw server, and provides `renderWithApp`.
 import { CSPProvider } from '@base-ui/react/csp-provider';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, configure, render } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { createElement, type ReactElement } from 'react';
 import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router';
 import { afterAll, afterEach, beforeAll } from 'vite-plus/test';
 import { Toaster } from '@/components/Toaster.tsx';
 import { server } from './msw/handlers.ts';
+
+// How long an element is waited for. The default, 1 s, is too short on a busy machine. The limits of a
+// test and of `expect.poll` are in vite.config.ts; use this `waitFor`, not `vi.waitFor` (always 1 s).
+configure({ asyncUtilTimeout: 5_000 });
 
 // --- jsdom polyfills -------------------------------------------------------------------------
 

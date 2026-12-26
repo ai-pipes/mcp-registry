@@ -68,6 +68,9 @@ export default defineConfig({
           exclude: ['apps/web/test/architecture.test.ts', '**/node_modules/**'],
           environment: 'jsdom',
           setupFiles: ['apps/web/test/setup.ts'],
+          // Longer than the wait for an element (asyncUtilTimeout in setup.ts), or it would end first.
+          testTimeout: 20_000,
+          expect: { poll: { timeout: 5_000 } },
         },
       },
     ],
