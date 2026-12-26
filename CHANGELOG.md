@@ -6,7 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
-- **Light, dark or system theme.** Everyone chooses it at the bottom of the side bar; the choice stays in that browser. Until now the web UI always followed the system.
+- **A new menu at the top instead of the side bar.** Everyday pages are under "My work"; administrators switch to "Manage" for servers, people, team skills and activity. Numbers show how many services wait for you to connect and how many changes wait for your review; your name opens a panel with the theme, the version and "Sign out". Every page keeps its address.
+- **Light, dark or system theme.** Everyone chooses it in the panel under their name; the choice stays in that browser. Until now the web UI always followed the system.
 - **The list of servers has a search, filters and pages.** Administrators filter by state, by who can use a server and by how people sign in, 20 servers a page; the address keeps the choice, so a link opens the same list. The list also shows who can use each server and tells a failed update of the tools from one that waits for an administrator's sign-in.
 
 ## [3.1.0] - 2026-12-24

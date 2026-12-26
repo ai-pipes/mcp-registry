@@ -17,7 +17,7 @@ React 19 SPA on Vite+, served by the Go server. UI kit: **shadcn/ui on Base UI; 
 In this order; `src/admin/servers/ServersPage.tsx` is the example.
 
 1. A behaviour test with `renderWithApp` and msw (an unhandled request fails it), red first. An element is waited for up to 5 s (`test/setup.ts`), so prove that something does not appear by what must appear first, not by a wait that runs out.
-2. The code: `src/<section>/XxxPage.tsx`, texts, data through `api` and TanStack Query, the route in `src/app/routes.tsx`, the menu item in `src/app/Layout.tsx`, the page in `e2e/csp.spec.ts`. The browser flows (`e2e/flows`) that use the page change with it.
+2. The code: `src/<section>/XxxPage.tsx`, texts, data through `api` and TanStack Query, the route in `src/app/routes.tsx`, its place in the menu in `src/app/sections.ts` (a test fails for a route without a section), the page in `e2e/csp.spec.ts`. The browser flows (`e2e/flows`) that use the page change with it.
 3. Its screenshots (below): both themes at 1280 and 390, and the loading, error and empty states once.
 4. The owner approves the pictures; only then are they written and committed.
 
@@ -26,7 +26,7 @@ A list has filters and pages: `useListState` (`src/lib/listState.ts`) keeps them
 ## Screenshots
 
 - `pnpm visual` compares `visual/` (its own Vite entry, never in a product build) with `e2e/visual/__screenshots__` in a pinned browser image; `pnpm visual:update` rewrites the pictures. A changed picture is reviewed like code: never update one to get green, never raise `threshold` or `maxDiffPixels` or add retries.
-- A page is added in `visual/main.tsx` under its real path, without `Layout`; its answers are in `visual/data.ts` with fixed dates, its spec uses `e2e/visual/page.ts`. Any request the spec does not stub fails it.
+- A page is added in `visual/main.tsx` under its real path, without `Layout`; under `/shell` the entry is the app itself, for pictures of the menu. Its answers are in `visual/data.ts` with fixed dates, its spec uses `e2e/visual/page.ts`. Any request the spec does not stub fails it.
 - The gallery shows a component in every state. `data-show-focus` draws keyboard focus (a page has one real focus); an open popup is an example in `visual/OpenPopup.tsx`, shown in a frame of its own.
 - `global.css` limits Tailwind to `src`, so classes used only in `visual/` or `test/` never reach the product; `visual/visual.css` adds its own.
 

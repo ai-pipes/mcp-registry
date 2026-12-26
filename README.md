@@ -150,7 +150,7 @@ curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.1.0/script
 
 The example uses [DeepWiki](https://deepwiki.com), a public MCP server for questions about GitHub repositories. It needs no key. It is a third-party service: the questions your agent asks through it are sent to that server and leave your machine. Any other MCP server that speaks Streamable HTTP is added the same way (see [Adding upstream servers](CONFIGURATION.md#adding-upstream-servers) for the ones that need credentials).
 
-1. In the web UI, open **Servers** under Administration and press **Add a server**.
+1. In the web UI, switch from **My work** to **Manage** at the top, open **Servers** and press **Add a server**.
 2. Fill in the form. The slug is the prefix of the tool names (`deepwiki.ask_wiki_question`) and cannot be changed later.
 
    | Field         | Value                                                  |
@@ -164,7 +164,7 @@ The example uses [DeepWiki](https://deepwiki.com), a public MCP server for quest
 
    Leave the call timeout and the daily limit as they are, and press **Save**.
 
-3. The gateway creates the server and reads its tools at once. The server page lists them, and **Catalog** shows the same three as of writing: `deepwiki.ask_wiki_question`, `deepwiki.read_wiki_contents` and `deepwiki.read_wiki_structure`. If no tools appear, the server page shows the **Last sync error**; fix the cause (for example the URL) and press **Sync now**. The gateway then re-reads this server's tool list on its sync schedule (every 6 hours by default) until the server is disabled.
+3. The gateway creates the server and reads its tools at once. The server page lists them, and **My work > Tools > Catalog** shows the same three as of writing: `deepwiki.ask_wiki_question`, `deepwiki.read_wiki_contents` and `deepwiki.read_wiki_structure`. If no tools appear, the server page shows the **Last sync error**; fix the cause (for example the URL) and press **Sync now**. The gateway then re-reads this server's tool list on its sync schedule (every 6 hours by default) until the server is disabled.
 
 ![The form for a new server filled in with the DeepWiki values](.github/assets/server-form.png)
 
@@ -172,7 +172,7 @@ The example uses [DeepWiki](https://deepwiki.com), a public MCP server for quest
 
 ## Connect an agent
 
-1. Open **Tokens**, press **Create token**, give it a name such as `laptop`, press **Create** and copy the command from the dialog. The token is shown once.
+1. Open **My work > My agents**, press **Create token**, give it a name such as `laptop`, press **Create** and copy the command from the dialog. The token is shown once.
 2. Run the command. It registers the gateway in Claude Code:
 
    ```sh
@@ -196,7 +196,7 @@ The agent typically makes three calls (it may call `list_servers` first):
 2. `describe_tool` for `deepwiki.ask_wiki_question`, which returns its description and input schema (`repoName` and `question`).
 3. `call_tool` for `deepwiki.ask_wiki_question` with `repoName` `honojs/hono` and the question. The gateway forwards the call to DeepWiki and returns its answer unchanged.
 
-The call log in **Call log** (admins) shows who called which tool, the outcome and the duration, never the arguments or the results.
+The call log in **Manage > Activity > Call log** (admins) shows who called which tool, the outcome and the duration, never the arguments or the results.
 
 ![The call log: three calls of the admin to DeepWiki and Context7 tools, each with its duration and the outcome Success](.github/assets/call-log.png)
 
