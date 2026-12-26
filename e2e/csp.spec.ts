@@ -372,8 +372,9 @@ async function stubApi(page: Page): Promise<void> {
   });
 }
 
-// Each page with the section of the menu it belongs to. The artifact pages also name a text their stubbed data renders, so a stub the page refuses
-// (a contract mismatch shows an error instead) fails here.
+// Each page with the section of the menu it belongs to. The artifact pages also name a text their
+// stubbed data renders, so a stub the page refuses (a contract mismatch shows an error instead)
+// fails here.
 const pages: [path: string, section: string, heading: string, shows?: string][] = [
   ['/catalog', 'Tools', 'Catalog'],
   ['/tokens', 'My agents', 'Tokens'],

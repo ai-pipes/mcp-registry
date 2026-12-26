@@ -178,6 +178,12 @@ async function tinyServer(): Promise<Tiny> {
     if (url.startsWith('/ok')) {
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end('<!doctype html><title>ok</title><p>ok</p>');
+    } else if (url === '/late') {
+      // Asks for its first answer a moment after it has loaded.
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(
+        "<!doctype html><title>late</title><script>setTimeout(() => fetch('/api/held').then((r) => r.text()), 200)</script>",
+      );
     } else if (url === '/first') {
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end(`<!doctype html><title>first</title><p>${SECRET}</p><script src="/sub.js"></script>`);
@@ -513,6 +519,29 @@ test('a new document waits until the answers of the old one are read, also a lat
     await answered;
     await new Promise((resolve) => setTimeout(resolve, 1000));
     expect(left).toBe(false); // the body is still open
+    finishHeldBody();
+    await opened;
+    const problems = (await guard.settle(1000)).problems.join('\n');
+    expect(problems).toContain(`the probe secret is in the response to GET ${origin}/api/held`);
+    expect(problems).not.toContain('was lost');
+    guard.reset();
+  });
+});
+
+test('a new document has its own quiet time: the one of the page before it does not count', async ({
+  page,
+  guard,
+}) => {
+  await withTiny(async ({ origin, finishHeldBody }) => {
+    await page.goto(`${origin}/ok`);
+    await answersRead(page); // at rest
+    guard.secret(SECRET, 'the probe secret');
+    const answered = page.waitForResponse((r) => r.url() === `${origin}/api/held`, {
+      timeout: 5000,
+    });
+    await page.goto(`${origin}/late`);
+    const opened = openDocument(page, `${origin}/ok?next`);
+    await answered; // asked for before the page was left
     finishHeldBody();
     await opened;
     const problems = (await guard.settle(1000)).problems.join('\n');
@@ -969,8 +998,8 @@ test('no flow makes a page or a context behind the guard', () => {
     'use guard.newPage() or guard.newTab() so the page is captured',
   ).toEqual([]);
   expect(
-    specs.filter((f) => /\.(?:goto|reload)\(/.test(read(f))),
-    'use openDocument() or reloadDocument(), which wait until the answers are read',
+    specs.filter((f) => /\.(?:goto|reload|goBack|goForward)\s*\(/.test(read(f))),
+    'use openDocument(), reloadDocument() or backDocument(), which wait until the answers are read',
   ).toEqual([]);
   expect(
     specs.filter((f) => testOnly.test(read(f))),

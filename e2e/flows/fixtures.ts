@@ -290,6 +290,9 @@ export const openDocument = (page: Page, url: string) => leave(page, () => page.
 /** `page.reload` of the flows. */
 export const reloadDocument = (page: Page) => leave(page, () => page.reload());
 
+/** `page.goBack` of the flows. */
+export const backDocument = (page: Page) => leave(page, () => page.goBack());
+
 const accountButton = (page: Page) =>
   page.getByRole('banner').getByRole('button', { name: strings.nav.account('') });
 

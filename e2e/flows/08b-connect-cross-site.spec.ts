@@ -13,6 +13,7 @@ import {
   shellReady,
   signInWith,
   leave,
+  backDocument,
   openDocument,
   openPage,
 } from './fixtures.ts';
@@ -123,7 +124,7 @@ test('a provider on another site connects, and the code stays neither in the his
 
   // Neither pass is left in the history: Back is the provider's page.
   for (const url of await historyOf(page)) expect(url).not.toContain(CALLBACK);
-  await leave(page, () => page.goBack());
+  await backDocument(page);
   expect(page.url()).toBe(providerPage);
 });
 

@@ -481,6 +481,7 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
     if (e.frame.parentId !== undefined) return; // a new document of the MAIN frame only
     st.docNavs++;
     st.committed.add(e.frame.loaderId);
+    st.apiAt = Date.now(); // the quiet time of the old page says nothing about the new one
     for (const [id, asked] of st.asked) {
       if (asked.loaderId !== e.frame.loaderId) st.asked.delete(id); // left with its document
     }
