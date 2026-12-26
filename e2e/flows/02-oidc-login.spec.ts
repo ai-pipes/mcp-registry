@@ -1,6 +1,16 @@
 // Scenario 2: sign-in through the identity provider, with the return to the page asked for, and
 // the refusal of a person outside the allowed groups.
-import { expect, strings, test, control, getStacks } from './fixtures.ts';
+import {
+  expect,
+  strings,
+  test,
+  control,
+  getStacks,
+  leave,
+  openDocument,
+  openAccount,
+  modeSwitch,
+} from './fixtures.ts';
 
 test('a signed-out visit to /admin/servers signs in through the IdP and returns there', async ({
   page,
@@ -15,19 +25,19 @@ test('a signed-out visit to /admin/servers signs in through the IdP and returns 
     groups: ['mcp-admins'],
   });
 
-  await page.goto(`${base}/admin/servers`);
+  await openDocument(page, `${base}/admin/servers`);
   await expect(page.getByRole('heading', { level: 1, name: strings.login.title })).toBeVisible();
   await expect(page).toHaveURL(`${base}/admin/servers`);
   // SSO is configured here: the button, not the link instructions.
   await expect(page.getByText(strings.login.localHint)).toHaveCount(0);
-  await page.getByRole('link', { name: strings.login.submit }).click();
+  await leave(page, () => page.getByRole('link', { name: strings.login.submit }).click());
 
   // Back from the provider on the page that was asked for, signed in as the person it named.
   await expect(page.getByRole('heading', { level: 1, name: strings.servers.title })).toBeVisible();
   await expect(page).toHaveURL(`${base}/admin/servers`);
-  const shell = page.getByRole('complementary');
-  await expect(shell.getByText('Oidc Admin', { exact: true })).toBeVisible();
-  await expect(shell.getByText(strings.nav.roleAdmin, { exact: true })).toBeVisible();
+  const account = await openAccount(page);
+  await expect(account.getByText('Oidc Admin', { exact: true })).toBeVisible();
+  await expect(account.getByText(strings.nav.roleAdmin, { exact: true })).toBeVisible();
 });
 
 test('a person outside the allowed groups is refused with the text on the sign-in page', async ({
@@ -41,14 +51,14 @@ test('a person outside the allowed groups is refused with the text on the sign-i
     email: 'stranger@example.test',
     groups: ['strangers'],
   });
-  await page.goto(`${base}/catalog`);
-  await page.getByRole('link', { name: strings.login.submit }).click();
+  await openDocument(page, `${base}/catalog`);
+  await leave(page, () => page.getByRole('link', { name: strings.login.submit }).click());
 
   await expect(page.getByText(strings.login.errors['not_allowed']!)).toBeVisible();
   await expect(page.getByText(strings.login.errorTitle)).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: strings.login.title })).toBeVisible();
   await expect(page).toHaveURL(`${base}/?loginError=not_allowed`);
-  await expect(page.getByRole('complementary')).toHaveCount(0); // no shell: nobody signed in
+  await expect(page.getByRole('banner')).toHaveCount(0); // no shell: nobody signed in
 });
 
 test('a member signs in through the IdP and the administration stays closed to them', async ({
@@ -62,12 +72,13 @@ test('a member signs in through the IdP and the administration stays closed to t
     email: 'oidc.member@example.test',
     groups: ['mcp-users'],
   });
-  await page.goto(`${base}/admin/servers`);
-  await page.getByRole('link', { name: strings.login.submit }).click();
+  await openDocument(page, `${base}/admin/servers`);
+  await leave(page, () => page.getByRole('link', { name: strings.login.submit }).click());
   // Back on the page asked for, which is denied to a member.
   await expect(page.getByText(strings.access.forbidden)).toBeVisible();
-  const shell = page.getByRole('complementary');
-  await expect(shell.getByText('Oidc Member', { exact: true })).toBeVisible();
-  await expect(shell.getByText(strings.nav.roleMember, { exact: true })).toBeVisible();
-  await expect(shell.getByRole('link', { name: strings.nav.servers })).toHaveCount(0);
+  const account = await openAccount(page);
+  await expect(account.getByText('Oidc Member', { exact: true })).toBeVisible();
+  await expect(account.getByText(strings.nav.roleMember, { exact: true })).toBeVisible();
+  await expect(modeSwitch(page)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: strings.nav.servers })).toHaveCount(0);
 });

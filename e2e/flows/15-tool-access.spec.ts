@@ -9,6 +9,8 @@ import {
   newPerson,
   signInWith,
   shellReady,
+  openDocument,
+  reloadDocument,
 } from './fixtures.ts';
 
 const t = strings.tools;
@@ -28,7 +30,7 @@ test('a tool given to one person leaves the catalog of everyone else', async ({ 
   const otherPage = await guard.newPage();
   await signInWith(otherPage, other.link);
 
-  await page.goto(`${base}/admin/servers/${server.slug}`);
+  await openDocument(page, `${base}/admin/servers/${server.slug}`);
   await shellReady(page);
   await page.getByRole('searchbox', { name: t.search }).fill('drop');
   await page.getByRole('checkbox', { name: t.selectAll }).click();
@@ -43,13 +45,13 @@ test('a tool given to one person leaves the catalog of everyone else', async ({ 
   await expect(page.getByText(t.accessSaved)).toBeVisible();
   await expect(dialog).toBeHidden();
 
-  await page.reload();
+  await reloadDocument(page);
   await shellReady(page);
   await expect(page.getByRole('row', { name: /issue_drop/ })).toContainText(t.people(1));
   await expect(page.getByRole('row', { name: /issue_list/ })).toContainText(t.accessInherit);
 
   const sees = async (person: typeof page, tool: string, times: number) => {
-    await person.goto(`${base}/catalog`);
+    await openDocument(person, `${base}/catalog`);
     await shellReady(person);
     await expect(person.getByText(server.name)).toBeVisible();
     await expect(person.getByText(`${server.slug}.${tool}`, { exact: true })).toHaveCount(times);

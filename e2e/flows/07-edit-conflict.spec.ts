@@ -17,6 +17,8 @@ import {
   newPerson,
   signInWith,
   shellReady,
+  openDocument,
+  reloadDocument,
 } from './fixtures.ts';
 
 const f = strings.form;
@@ -33,9 +35,9 @@ test('two tabs edit one server: both saves end in a consistent state, or the sec
   const second = await guard.newTab(page); // another tab of the same session
 
   const url = `${base}/admin/servers/${server.slug}`;
-  await page.goto(url);
+  await openDocument(page, url);
   await shellReady(page);
-  await second.goto(url);
+  await openDocument(second, url);
   await shellReady(second);
   const name = (p: typeof page) => p.getByLabel(f.name, { exact: true });
   const description = (p: typeof page) => p.getByLabel(f.description);
@@ -46,7 +48,7 @@ test('two tabs edit one server: both saves end in a consistent state, or the sec
   await name(page).fill('Name from tab one');
   await page.getByRole('button', { name: strings.common.save }).click();
   await expect(page.getByText(strings.servers.saved)).toBeVisible();
-  await page.reload();
+  await reloadDocument(page);
   await shellReady(page);
   await expect(name(page)).toHaveValue('Name from tab one');
 
@@ -59,7 +61,7 @@ test('two tabs edit one server: both saves end in a consistent state, or the sec
   const conflictShown = await conflict.isVisible();
 
   // The stored state is one tab's complete form.
-  await page.reload();
+  await reloadDocument(page);
   await shellReady(page);
   const stored = {
     name: await name(page).inputValue(),

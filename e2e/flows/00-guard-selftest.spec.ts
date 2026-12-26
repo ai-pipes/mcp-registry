@@ -8,7 +8,17 @@ import type { Page } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyFailure, crossCheck, type BodyRead } from './guard.ts';
-import { expect, getStacks, newPerson, signInWith, strings, test } from './fixtures.ts';
+import {
+  answersRead,
+  expect,
+  getStacks,
+  newPerson,
+  openDocument,
+  reloadDocument,
+  signInWith,
+  strings,
+  test,
+} from './fixtures.ts';
 
 test('the guard reports a secret that appears in a later response, also after a navigation', async ({
   page,
@@ -17,7 +27,7 @@ test('the guard reports a secret that appears in a later response, also after a 
   const base = (await getStacks()).plain.baseURL;
   const person = await newPerson('plain', 'Guard Probe', false);
   await signInWith(page, person.link);
-  await page.goto(`${base}/tokens`);
+  await openDocument(page, `${base}/tokens`);
   await page.getByRole('button', { name: strings.tokens.create }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', { name: strings.tokens.name }).fill('probe');
@@ -76,10 +86,11 @@ test('the guard reports a secret that appears in a later response, also after a 
   const answered = page.waitForResponse(
     (r) => new URL(r.url()).pathname === '/api/tokens' && r.request().method() === 'GET',
   );
-  await page.reload();
+  await reloadDocument(page);
   await answered;
-  // A navigation right after: Chromium drops the bodies of the document that is left.
-  await page.goto(`${base}/catalog`);
+  // A navigation right after: Chromium drops the bodies of the document that is left, so the flows
+  // wait until they are read.
+  await openDocument(page, `${base}/catalog`);
 
   const problems = await guard.problems();
   expect(problems.some((p) => p.includes('the probe token is in the response to GET'))).toBe(true);
@@ -192,6 +203,8 @@ async function tinyServer(): Promise<Tiny> {
         'Set-Cookie': [`probe=${SECRET}; Path=/`, `other=${LINK_SHAPED}; Path=/`],
       });
       res.end('a cookie was set');
+    } else if (url === '/api/first') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' }).end('first');
     } else if (url === '/api/held') {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.write('first chunk ');
@@ -469,6 +482,51 @@ test('N2 a same-document route change excuses nothing: the failed read is a fail
       .poll(async () => (await guard.problems()).join('\n'))
       .toContain(`unreadable: GET ${origin}/hold -> 200`);
     expect(await guard.notScanned()).toEqual([]);
+    guard.reset();
+  });
+});
+
+// --- before a new document -------------------------------------------------------------------------
+/** Asks for one answer after another, as the menu does: the second is `/api/held`. */
+const askInTurn = (page: Page) =>
+  page.evaluate(() => {
+    void fetch('/api/first')
+      .then((r) => r.text())
+      .then(() => new Promise((resolve) => setTimeout(resolve, 100)))
+      .then(() => fetch('/api/held'))
+      .then((r) => r.text());
+  });
+
+test('a new document waits until the answers of the old one are read, also a later one', async ({
+  page,
+  guard,
+}) => {
+  await withTiny(async ({ origin, finishHeldBody }) => {
+    await page.goto(`${origin}/ok`);
+    guard.secret(SECRET, 'the probe secret');
+    const answered = page.waitForResponse((r) => r.url() === `${origin}/api/held`);
+    await askInTurn(page);
+    let left = false;
+    const opened = openDocument(page, `${origin}/ok?next`).then(() => {
+      left = true;
+    });
+    await answered;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(left).toBe(false); // the body is still open
+    finishHeldBody();
+    await opened;
+    const problems = (await guard.settle(1000)).problems.join('\n');
+    expect(problems).toContain(`the probe secret is in the response to GET ${origin}/api/held`);
+    expect(problems).not.toContain('was lost');
+    guard.reset();
+  });
+});
+
+test('an answer that never ends stops the flow and is named', async ({ page, guard }) => {
+  await withTiny(async ({ origin }) => {
+    await page.goto(`${origin}/ok`);
+    await startSlow(page, origin, '/api/slow');
+    await expect(answersRead(page, 1000)).rejects.toThrow(`GET ${origin}/api/slow`);
     guard.reset();
   });
 });
@@ -909,6 +967,10 @@ test('no flow makes a page or a context behind the guard', () => {
   expect(
     specs.filter((f) => bypass.test(read(f))),
     'use guard.newPage() or guard.newTab() so the page is captured',
+  ).toEqual([]);
+  expect(
+    specs.filter((f) => /\.(?:goto|reload)\(/.test(read(f))),
+    'use openDocument() or reloadDocument(), which wait until the answers are read',
   ).toEqual([]);
   expect(
     specs.filter((f) => testOnly.test(read(f))),

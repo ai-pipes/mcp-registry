@@ -2,26 +2,28 @@
 // two people, is warned about a baseline that misses a group, and moves the skill to an open folder
 // only after confirming that everyone will see it. The people's own pages agree at every step.
 import type { Page } from '@playwright/test';
-import { expect, getStacks, newPerson, shellReady, signInWith, strings, test } from './fixtures.ts';
+import {
+  expect,
+  getStacks,
+  newPerson,
+  shellReady,
+  signInWith,
+  strings,
+  test,
+  openDocument,
+} from './fixtures.ts';
 
 const t = strings.artifactAccess;
 const a = strings.accessField;
 const label = strings.folders.audience;
 
-/**
- * The page has read what it asked for. The guard scans every answer, so a page must not be left for
- * another while one is still being read.
- */
-const settled = (page: Page) => page.waitForLoadState('networkidle');
-
 /** Whether `who` can open the skill's page; hidden, it answers like one that does not exist. */
 async function skillShows(who: Page, base: string, slug: string, shown: boolean) {
-  await who.goto(`${base}/skills/${slug}`);
+  await openDocument(who, `${base}/skills/${slug}`);
   await shellReady(who);
   const heading = who.getByRole('heading', { level: 1, name: slug });
   if (shown) {
     await expect(heading).toBeVisible();
-    await settled(who);
     return;
   }
   await expect(who.getByText(strings.artifacts.kinds.skill.notFound)).toBeVisible();
@@ -114,7 +116,7 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   await prepare(page, names, member.name);
 
   // The folder is narrowed: the form warns that its publishers are still everyone.
-  await page.goto(`${base}/admin/folders/${names.closed}`);
+  await openDocument(page, `${base}/admin/folders/${names.closed}`);
   await shellReady(page);
   const visibility = page.getByRole('group', { name: strings.policy.visibility });
   await visibility.getByRole('radio', { name: a.groupsOnly }).click();
@@ -132,15 +134,14 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
 
   // The member may publish there: the list and the form of a new skill say who will see it. The
   // open folder says the opposite, and the choice is what the form shows.
-  await memberPage.goto(`${base}/folders`);
+  await openDocument(memberPage, `${base}/folders`);
   await expect(
     memberPage.getByRole('row', { name: new RegExp(names.closed) }).getByText(label.restricted),
   ).toBeVisible();
   await expect(
     memberPage.getByRole('row', { name: new RegExp(names.open) }).getByText(label.everyone),
   ).toBeVisible();
-  await settled(memberPage);
-  await memberPage.goto(`${base}/skills/new`);
+  await openDocument(memberPage, `${base}/skills/new`);
   await chooseFolder(memberPage, names.closed, 'restricted');
   await chooseFolder(memberPage, names.open, 'everyone');
 
@@ -155,7 +156,7 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   await skillShows(outsiderPage, base, names.slug, false);
 
   // The skill explains the same, person by person.
-  await page.goto(`${base}/skills/${names.slug}`);
+  await openDocument(page, `${base}/skills/${names.slug}`);
   await shellReady(page);
   const panel = page.getByRole('region', { name: t.title });
   await expect(panel.getByText(t.groups(names.group))).toBeVisible();

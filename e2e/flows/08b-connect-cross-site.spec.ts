@@ -12,6 +12,9 @@ import {
   newPerson,
   shellReady,
   signInWith,
+  leave,
+  openDocument,
+  openPage,
 } from './fixtures.ts';
 
 const c = strings.connections;
@@ -28,7 +31,7 @@ test('the reference brings the person back unauthenticated', async ({ page, guar
   const server = await control.registerServer('plain', 'oauth_user');
   const person = await newPerson('plain', 'Cross Site', false);
   await signInWith(page, person.link);
-  await page.getByRole('link', { name: strings.nav.connections }).click();
+  await openPage(page, strings.nav.connections);
   await toProvider(page, server.name, stack.providerURL);
   await page.getByRole('link', { name: 'Approve' }).click();
   await expect(page.getByText(c.errors.unauthenticated)).toBeVisible();
@@ -76,9 +79,11 @@ async function plainStack() {
 
 /** Presses Connect for a server on the page shown and waits for the provider's page. */
 async function toProvider(page: Page, name: string, providerURL: string | undefined) {
-  await rowOf(page, name)
-    .getByRole('button', { name: c.connectAria(name) })
-    .click();
+  await leave(page, () =>
+    rowOf(page, name)
+      .getByRole('button', { name: c.connectAria(name) })
+      .click(),
+  );
   await page.waitForURL((u) => u.href.startsWith(`${providerURL}?`));
 }
 
@@ -96,7 +101,7 @@ test('a provider on another site connects, and the code stays neither in the his
   const server = await control.registerServer('plain', 'oauth_user');
   const person = await newPerson('plain', 'Cross Site', false);
   await signInWith(page, person.link);
-  await page.getByRole('link', { name: strings.nav.connections }).click();
+  await openPage(page, strings.nav.connections);
   const callbacks = watchCallbacks(page);
   await toProvider(page, server.name, stack.providerURL);
   const providerPage = page.url();
@@ -118,7 +123,7 @@ test('a provider on another site connects, and the code stays neither in the his
 
   // Neither pass is left in the history: Back is the provider's page.
   for (const url of await historyOf(page)) expect(url).not.toContain(CALLBACK);
-  await page.goBack();
+  await leave(page, () => page.goBack());
   expect(page.url()).toBe(providerPage);
 });
 
@@ -129,7 +134,7 @@ test('a refusal at the provider is told as one', async ({ page, guard }) => {
   const server = await control.registerServer('plain', 'oauth_user');
   const person = await newPerson('plain', 'Refuser', false);
   await signInWith(page, person.link);
-  await page.getByRole('link', { name: strings.nav.connections }).click();
+  await openPage(page, strings.nav.connections);
   await toProvider(page, server.name, stack.providerURL);
   await page.getByRole('link', { name: 'Deny' }).click();
 
@@ -149,7 +154,7 @@ test('two tabs connect two servers, finished in the other order', async ({ page,
   await Promise.all(
     [page, other].map(async (p) => {
       allowNavigations(guard, p);
-      await p.goto(`${stack.baseURL}/connections`);
+      await openDocument(p, `${stack.baseURL}/connections`);
       await shellReady(p);
     }),
   );
@@ -173,7 +178,7 @@ test('signed out in the meantime: the sign-in page, after one more try, and noth
   const server = await control.registerServer('plain', 'oauth_user');
   const person = await newPerson('plain', 'Signed Out', false);
   await signInWith(page, person.link);
-  await page.getByRole('link', { name: strings.nav.connections }).click();
+  await openPage(page, strings.nav.connections);
   await toProvider(page, server.name, stack.providerURL);
   const callbacks = watchCallbacks(page);
   await page.context().clearCookies();
@@ -187,7 +192,7 @@ test('signed out in the meantime: the sign-in page, after one more try, and noth
   expect(page.url()).not.toContain('state=');
 
   await signInWith(page, await control.loginLink('plain', person.sub));
-  await page.getByRole('link', { name: strings.nav.connections }).click();
+  await openPage(page, strings.nav.connections);
   await expect(rowOf(page, server.name).getByText(c.status.missing)).toBeVisible();
 });
 
@@ -202,7 +207,7 @@ test('an admin connects a service account through a provider on another site', a
   const admin = await newPerson('plain', 'Bot Keeper', true);
   await signInWith(page, admin.link);
   const t = strings.serviceAccounts;
-  await page.goto(`${stack.baseURL}/admin/users`);
+  await openDocument(page, `${stack.baseURL}/admin/users`);
   await shellReady(page);
   await page.getByRole('button', { name: t.create }).click();
   const dialog = page.getByRole('dialog');
@@ -217,6 +222,6 @@ test('an admin connects a service account through a provider on another site', a
   await expect(page).toHaveURL(account);
   await expect(rowOf(page, server.name).getByText(c.status.ready)).toBeVisible();
   // The account is the one connected, not the admin.
-  await page.getByRole('link', { name: strings.nav.connections }).click();
+  await openPage(page, strings.nav.connections);
   await expect(rowOf(page, server.name).getByText(c.status.missing)).toBeVisible();
 });

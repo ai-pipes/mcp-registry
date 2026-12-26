@@ -12,10 +12,17 @@
 // The guard owns page creation: the page of the test, and every other page or context, exists only
 // after its capture is attached and acknowledged (`guard.newPage`, `guard.newTab`). The checks are
 // proved to fire by 00-guard-selftest.spec.ts.
-import { test as base, expect, type BrowserContext, type Page } from '@playwright/test';
+import {
+  test as base,
+  expect,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from '@playwright/test';
 import { strings } from '../../apps/web/src/strings.ts';
 import { getStacks } from './control.ts';
 import {
+  answersRead,
   attachOrFail,
   attachPage,
   newWatched,
@@ -32,6 +39,7 @@ import {
 } from './guard.ts';
 
 export { expect, strings };
+export { answersRead } from './guard.ts';
 export { control, getStacks, newPerson } from './control.ts';
 
 /**
@@ -268,12 +276,92 @@ export const test = base.extend<{ guard: Guard }>({
 });
 
 /**
- * The shell of a signed-in page has asked for the gateway's version and shown it. Waiting for it
- * lets that answer be consumed before the flow navigates to a new document (a navigation drops a
- * body that is still being read, and the guard fails an /api/ body lost while a secret is registered).
+ * Does what makes `page` leave its document (a link to another site, "back"), once the answers it
+ * asked for are read: a new document drops a body that is still being read.
  */
+export async function leave(page: Page, act: () => Promise<unknown>): Promise<void> {
+  await answersRead(page);
+  await act();
+}
+
+/** `page.goto` of the flows. */
+export const openDocument = (page: Page, url: string) => leave(page, () => page.goto(url));
+
+/** `page.reload` of the flows. */
+export const reloadDocument = (page: Page) => leave(page, () => page.reload());
+
+const accountButton = (page: Page) =>
+  page.getByRole('banner').getByRole('button', { name: strings.nav.account('') });
+
+/** The page is a signed-in one: the bar is there, with the person's own button. */
 export async function shellReady(page: Page): Promise<void> {
-  await expect(page.getByRole('complementary').getByText(/^v\d+\.\d+\.\d+/)).toBeVisible();
+  await expect(accountButton(page)).toBeVisible();
+}
+
+/** Opens the panel under the person's name, which also shows the gateway's version. */
+export async function openAccount(page: Page): Promise<Locator> {
+  await accountButton(page).click();
+  const panel = page.getByRole('dialog');
+  await expect(panel.getByText(/^v\d+\.\d+\.\d+/)).toBeVisible();
+  return panel;
+}
+
+export async function closeAccount(page: Page): Promise<void> {
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+}
+
+const { nav } = strings;
+
+/**
+ * Where a person finds each page: the mode, the section and its pages, the first of which the section
+ * opens. Written out and not read from the app: a page that moved must be moved here too.
+ */
+const MENU: Record<keyof typeof nav.modes, Record<string, string[]>> = {
+  work: {
+    [nav.tools]: [nav.catalog, nav.connections],
+    [nav.library]: [nav.skills, nav.subagents, nav.folders, nav.mySkills],
+    [nav.reviews]: [nav.reviews],
+    [nav.agents]: [nav.tokens],
+  },
+  manage: {
+    [nav.servers]: [nav.servers],
+    [nav.people]: [nav.users, nav.groups],
+    [nav.teamSkills]: [nav.baselines],
+    [nav.activity]: [nav.calls, nav.audit],
+  },
+};
+
+/** The switch between My work and Manage: administrators only. */
+export const modeSwitch = (page: Page) =>
+  page.getByRole('banner').getByRole('group', { name: nav.mode });
+
+/** A section in the bar; its name may go on with a number ("Tools, 2 to connect"). */
+const sectionLink = (page: Page, section: string) =>
+  page.getByRole('banner').getByRole('link', { name: new RegExp(`^${section}(,|$)`) });
+
+function placeOf(label: string) {
+  for (const mode of ['work', 'manage'] as const) {
+    for (const [section, pages] of Object.entries(MENU[mode])) {
+      if (pages.includes(label)) return { mode, section, first: pages[0] === label };
+    }
+  }
+  throw new Error(`no page named "${label}" in the menu`);
+}
+
+/** Goes to a page through the menu, as a person does: the mode, the section, the page. */
+export async function openPage(page: Page, label: string): Promise<void> {
+  const { mode, section, first } = placeOf(label);
+  await shellReady(page);
+  // A member has no switch and is always in My work.
+  if (mode === 'manage' || (await modeSwitch(page).isVisible())) {
+    const choice = modeSwitch(page).getByRole('button', { name: nav.modes[mode], exact: true });
+    if ((await choice.getAttribute('aria-pressed')) !== 'true') await choice.click();
+  }
+  await sectionLink(page, section).click();
+  if (first) return;
+  const row = page.getByRole('navigation', { name: section, exact: true });
+  await row.getByRole('link', { name: label, exact: true }).click();
 }
 
 /**
@@ -284,14 +372,9 @@ export async function signInWith(page: Page, link: string): Promise<void> {
   const w = watchedOf(page);
   const code = link.split('#link=')[1];
   if (w !== undefined && code !== undefined) registerSecret(w, code, 'the sign-in link code');
-  await page.goto(link);
-  const catalogAnswered = page.waitForResponse(
-    (r) => new URL(r.url()).pathname === '/api/catalog' && r.request().method() === 'GET',
-  );
+  await openDocument(page, link);
   await page.getByRole('button', { name: strings.login.switchConfirm }).click();
   await expect(page.getByRole('heading', { level: 1, name: strings.catalog.title })).toBeVisible();
-  // The catalog the landing page asks for is received completely before the flow goes on and
-  // navigates, so that the guard can read its body (a navigation drops an unfinished one).
-  await (await catalogAnswered).finished();
-  await shellReady(page);
+  await openAccount(page); // shows the version
+  await closeAccount(page);
 }

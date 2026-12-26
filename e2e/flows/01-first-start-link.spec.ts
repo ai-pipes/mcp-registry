@@ -4,7 +4,17 @@
 // Precondition: this stack's first-start link is fresh and unused, so no earlier flow may sign the
 // first admin in (none does: the other flows make their own people), and this flow must run once
 // per stack. If the link is already spent the flow says so instead of failing somewhere obscure.
-import { expect, strings, test, control, getStacks } from './fixtures.ts';
+import {
+  expect,
+  strings,
+  test,
+  control,
+  getStacks,
+  openDocument,
+  openPage,
+  openAccount,
+  closeAccount,
+} from './fixtures.ts';
 
 test('the first-start link opens a confirmation, sends nothing until the click, and signs the first admin in', async ({
   page,
@@ -22,7 +32,7 @@ test('the first-start link opens a confirmation, sends nothing until the click, 
   });
 
   // Opening the link only asks. The code is gone from the address bar before anything is sent.
-  await page.goto(link);
+  await openDocument(page, link);
   await expect(
     page.getByRole('heading', { level: 1, name: strings.login.linkTitle }),
   ).toBeVisible();
@@ -35,12 +45,11 @@ test('the first-start link opens a confirmation, sends nothing until the click, 
   await page.getByRole('button', { name: strings.login.linkCancel }).click();
   await expect(page.getByRole('heading', { level: 1, name: strings.login.title })).toBeVisible();
   // The sign-in page asks which methods exist; without OIDC it then shows the link instructions.
-  // Waiting for them lets that answer be consumed before the flow navigates again.
   await expect(page.getByText(strings.login.localHint)).toBeVisible();
   expect(sent).toEqual([]);
 
   // The same link, opened again, still works: declining did not spend it.
-  await page.goto(link);
+  await openDocument(page, link);
   await expect(
     page.getByRole('heading', { level: 1, name: strings.login.linkTitle }),
   ).toBeVisible();
@@ -65,10 +74,12 @@ test('the first-start link opens a confirmation, sends nothing until the click, 
   await expect(catalogHeading).toBeVisible();
   await expect(page).toHaveURL(`${base}/catalog`);
   expect(sent).toEqual(['POST']);
-  const shell = page.getByRole('complementary');
-  await expect(shell.getByText('Admin', { exact: true })).toBeVisible();
-  await expect(shell.getByText(strings.nav.roleAdmin, { exact: true })).toBeVisible();
-  await expect(shell.getByRole('link', { name: strings.nav.servers })).toBeVisible();
+  const account = await openAccount(page);
+  await expect(account.getByText('Admin', { exact: true })).toBeVisible();
+  await expect(account.getByText(strings.nav.roleAdmin, { exact: true })).toBeVisible();
+  await closeAccount(page);
+  await openPage(page, strings.nav.servers);
+  await expect(page.getByRole('heading', { level: 1, name: strings.servers.title })).toBeVisible();
 
   // Negative control: a link is good once. The same link in another browser is refused, with the
   // text of the sign-in page, and signs nobody in.
@@ -79,7 +90,7 @@ test('the first-start link opens a confirmation, sends nothing until the click, 
     'the refused second use of a one-time link',
     page2,
   );
-  await page2.goto(link);
+  await openDocument(page2, link);
   await expect(
     page2.getByRole('heading', { level: 1, name: strings.login.linkTitle }),
   ).toBeVisible();

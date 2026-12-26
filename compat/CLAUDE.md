@@ -35,5 +35,5 @@ Black-box scenarios that judge an IMAGE against the **reference**: a published r
 
 - `make e2e-flows` runs the real UI against the real image. The rule about the reference does not cover them: they judge only the image of this tree and change together with the page. Specs take texts from `apps/web/src/strings.ts` and locate by role.
 - The control API knows fixed, typed operations only: no free-form SQL or CLI arguments.
-- Every spec runs under the guard (`e2e/flows/guard.ts`), which creates the pages and scans every response for secrets. Register a new secret with `guard.secret`; never create a page behind it. `00-guard-selftest` covers its transitions.
+- Every spec runs under the guard (`e2e/flows/guard.ts`), which creates the pages and scans every response for secrets. Register a new secret with `guard.secret`; never create a page behind it. The menu asks the server on every page, and a new document drops an answer that is still being read: leave a page only through `openDocument`, `reloadDocument` or `leave`. `00-guard-selftest` covers its transitions.
 - The fake providers show a consent page on purpose: an immediate redirect hides the `SameSite=Strict` difference between the same-site and cross-site connect flows.

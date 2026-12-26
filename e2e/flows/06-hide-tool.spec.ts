@@ -9,6 +9,8 @@ import {
   newPerson,
   signInWith,
   shellReady,
+  openDocument,
+  reloadDocument,
 } from './fixtures.ts';
 
 test('a hidden tool stays hidden after a reload and leaves the member catalog', async ({
@@ -25,7 +27,7 @@ test('a hidden tool stays hidden after a reload and leaves the member catalog', 
   await signInWith(memberPage, member.link);
 
   const memberSees = async (tool: string) => {
-    await memberPage.goto(`${base}/catalog`);
+    await openDocument(memberPage, `${base}/catalog`);
     await shellReady(memberPage);
     await expect(memberPage.getByText(server.name)).toBeVisible();
     return memberPage.getByText(`${server.slug}.${tool}`, { exact: true });
@@ -34,7 +36,7 @@ test('a hidden tool stays hidden after a reload and leaves the member catalog', 
   await expect(await memberSees('alpha')).toBeVisible();
   await expect(await memberSees('beta')).toBeVisible();
 
-  await page.goto(`${base}/admin/servers/${server.slug}`);
+  await openDocument(page, `${base}/admin/servers/${server.slug}`);
   await shellReady(page);
   const beta = page.getByRole('checkbox', { name: strings.tools.hiddenAria('beta') });
   const alpha = page.getByRole('checkbox', { name: strings.tools.hiddenAria('alpha') });
@@ -45,7 +47,7 @@ test('a hidden tool stays hidden after a reload and leaves the member catalog', 
   await expect(alpha).not.toBeChecked();
 
   // After a reload the switch is still on, for that tool only.
-  await page.reload();
+  await reloadDocument(page);
   await shellReady(page);
   await expect(
     page.getByRole('checkbox', { name: strings.tools.hiddenAria('beta') }),

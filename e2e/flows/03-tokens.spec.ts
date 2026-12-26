@@ -1,5 +1,15 @@
 // Scenario 3: an API token is shown once, then only its prefix; revoking ends it.
-import { expect, strings, test, getStacks, newPerson, signInWith, shellReady } from './fixtures.ts';
+import {
+  expect,
+  strings,
+  test,
+  getStacks,
+  newPerson,
+  signInWith,
+  shellReady,
+  reloadDocument,
+  openPage,
+} from './fixtures.ts';
 
 const t = strings.tokens;
 
@@ -12,7 +22,7 @@ test('a token and its connect command are shown once; afterwards only the prefix
   const base = stacks.plain.baseURL;
   const person = await newPerson('plain', 'Token Keeper', false);
   await signInWith(page, person.link);
-  await page.getByRole('link', { name: strings.nav.tokens }).click();
+  await openPage(page, strings.nav.tokens);
   await expect(page.getByRole('heading', { level: 1, name: t.title })).toBeVisible();
   await expect(page.getByText(t.empty)).toBeVisible();
 
@@ -65,7 +75,7 @@ test('a token and its connect command are shown once; afterwards only the prefix
   await expect(row.getByText(t.active)).toBeVisible();
 
   // A reload (the list comes from the server again) still has no token anywhere.
-  await page.reload();
+  await reloadDocument(page);
   await shellReady(page);
   await expect(page.getByRole('row', { name: /laptop/ })).toBeVisible();
   await guard.secretGone(page, token, 'the token after a reload');

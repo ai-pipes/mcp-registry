@@ -9,6 +9,7 @@ import {
   newPerson,
   signInWith,
   shellReady,
+  openDocument,
 } from './fixtures.ts';
 
 const f = strings.form;
@@ -35,7 +36,7 @@ test('a bad slug and a bad header name are shown under their own fields and crea
   const formName = `Never Created ${suffix}`; // unique, so the flow can be repeated on one stack
   const admin = await newPerson('plain', 'Form Breaker', true);
   await signInWith(page, admin.link);
-  await page.goto(`${base}/admin/servers/new`);
+  await openDocument(page, `${base}/admin/servers/new`);
   await shellReady(page);
 
   const slug = page.getByLabel(f.slug);
@@ -80,7 +81,7 @@ test('a bad slug and a bad header name are shown under their own fields and crea
   // navigating on, so the answer is consumed (a navigation drops an unfinished body).
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(formName) })).toBeVisible();
   // Searched for: the list has pages.
-  await page.goto(`${base}/admin/servers?q=${encodeURIComponent(formName)}`);
+  await openDocument(page, `${base}/admin/servers?q=${encodeURIComponent(formName)}`);
   await shellReady(page);
   await expect(page.getByRole('row', { name: new RegExp(formName) })).toHaveCount(1);
 });

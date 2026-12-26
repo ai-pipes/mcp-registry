@@ -9,9 +9,24 @@ import {
   newPerson,
   signInWith,
   shellReady,
+  openDocument,
+  openPage,
+  modeSwitch,
 } from './fixtures.ts';
 
-const adminLinks = [strings.nav.servers, strings.nav.users, strings.nav.calls, strings.nav.audit];
+const { nav } = strings;
+/** Everything the menu has only in Manage. */
+const adminLinks = [
+  nav.servers,
+  nav.people,
+  nav.users,
+  nav.groups,
+  nav.teamSkills,
+  nav.baselines,
+  nav.activity,
+  nav.calls,
+  nav.audit,
+];
 
 test('a member sees no administration and is denied /admin/calls and /admin/audit', async ({
   page,
@@ -21,22 +36,31 @@ test('a member sees no administration and is denied /admin/calls and /admin/audi
   const member = await newPerson('plain', 'Plain Member', false);
   await signInWith(page, member.link);
 
-  const shell = page.getByRole('complementary');
-  await Promise.all(
-    [strings.nav.catalog, strings.nav.connections, strings.nav.tokens].map((name) =>
-      expect(shell.getByRole('link', { name })).toBeVisible(),
-    ),
-  );
-  await expect(shell.getByText(strings.nav.admin, { exact: true })).toHaveCount(0);
-  await Promise.all(
-    adminLinks.map((name) => expect(shell.getByRole('link', { name })).toHaveCount(0)),
-  );
+  const noAdministration = async () => {
+    await expect(modeSwitch(page)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: nav.modes.manage })).toHaveCount(0);
+    await Promise.all(
+      adminLinks.map((name) => expect(page.getByRole('link', { name })).toHaveCount(0)),
+    );
+  };
+  await openPage(page, nav.catalog);
+  await expect(page.getByRole('heading', { level: 1, name: strings.catalog.title })).toBeVisible();
+  await noAdministration();
+  await openPage(page, nav.connections);
+  await expect(
+    page.getByRole('heading', { level: 1, name: strings.connections.title }),
+  ).toBeVisible();
+  await noAdministration();
+  await openPage(page, nav.tokens);
+  await expect(page.getByRole('heading', { level: 1, name: strings.tokens.title })).toBeVisible();
+  await noAdministration();
 
   const denied = async (path: string) => {
-    await page.goto(`${base}${path}`);
+    await openDocument(page, `${base}${path}`);
     await shellReady(page);
     await expect(page.getByText(strings.access.forbidden)).toBeVisible();
     await expect(page.getByText(strings.access.forbiddenHint)).toBeVisible();
+    await noAdministration();
   };
   await denied('/admin/calls');
   await denied('/admin/audit');
@@ -57,14 +81,20 @@ test('an admin sees the menu, the call log with a call just made, and the audit 
   const admin = await newPerson('plain', 'Log Reader', true);
   await signInWith(page, admin.link);
 
-  const shell = page.getByRole('complementary');
-  await expect(shell.getByText(strings.nav.admin, { exact: true })).toBeVisible();
-  await Promise.all(
-    adminLinks.map((name) => expect(shell.getByRole('link', { name })).toBeVisible()),
-  );
+  await expect(
+    modeSwitch(page).getByRole('button', { name: nav.modes.manage, exact: true }),
+  ).toBeVisible();
+  const opens = async (label: string, title: string) => {
+    await openPage(page, label);
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+  };
+  await opens(nav.servers, strings.servers.title);
+  await opens(nav.users, strings.users.title);
+  await opens(nav.calls, strings.calls.title);
+  await opens(nav.audit, strings.audit.title);
 
   // A call through /mcp with a token made in the UI.
-  await page.goto(`${base}/tokens`);
+  await openDocument(page, `${base}/tokens`);
   await shellReady(page);
   await page.getByRole('button', { name: strings.tokens.create }).click();
   const dialog = page.getByRole('dialog');
@@ -99,19 +129,19 @@ test('an admin sees the menu, the call log with a call just made, and the audit 
   expect(seen.map((c) => c.tool)).toEqual(['alpha']);
 
   // An admin action to find in the audit: hiding a tool.
-  await page.goto(`${base}/admin/servers/${server.slug}`);
+  await openDocument(page, `${base}/admin/servers/${server.slug}`);
   await shellReady(page);
   await page.getByRole('checkbox', { name: strings.tools.hiddenAria('beta') }).click();
   await expect(page.getByText(strings.tools.hiddenSaved)).toBeVisible();
 
-  await shell.getByRole('link', { name: strings.nav.calls }).click();
+  await openPage(page, strings.nav.calls);
   await expect(page.getByRole('heading', { level: 1, name: strings.calls.title })).toBeVisible();
   const call = page.getByRole('row', { name: new RegExp(server.slug) });
   await expect(call.getByRole('cell', { name: 'Log Reader' })).toBeVisible();
   await expect(call.getByRole('cell', { name: 'alpha', exact: true })).toBeVisible();
   await expect(call.getByText(strings.calls.outcome['ok']!)).toBeVisible();
 
-  await shell.getByRole('link', { name: strings.nav.audit }).click();
+  await openPage(page, strings.nav.audit);
   await expect(page.getByRole('heading', { level: 1, name: strings.audit.title })).toBeVisible();
   // The page shows rows. WHICH rows it shows first is not asserted here: the image's audit list
   // is ordered by the text form of the id, so past about a hundred rows the newest are not on the

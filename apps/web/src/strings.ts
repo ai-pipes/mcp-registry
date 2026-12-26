@@ -52,7 +52,6 @@ export const strings = {
     mySkills: 'My skills',
     tokens: 'Tokens',
     connections: 'Connections',
-    admin: 'Administration',
     servers: 'Servers',
     users: 'Users',
     groups: 'Groups',

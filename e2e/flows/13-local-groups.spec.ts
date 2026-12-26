@@ -10,6 +10,9 @@ import {
   newPerson,
   signInWith,
   shellReady,
+  openDocument,
+  reloadDocument,
+  openPage,
 } from './fixtures.ts';
 import type { Page } from '@playwright/test';
 
@@ -19,7 +22,7 @@ const g = strings.groups;
 
 /** Whether `who`'s catalog lists the server, read after narrowing it to the slug. */
 async function catalogShows(who: Page, base: string, slug: string, name: string, shown: boolean) {
-  await who.goto(`${base}/catalog`);
+  await openDocument(who, `${base}/catalog`);
   await shellReady(who);
   await who.getByRole('searchbox', { name: strings.catalog.search }).fill(slug);
   if (shown) {
@@ -46,8 +49,8 @@ test('a server open to a local group is in the catalog of its member, and of a p
   const admin = await newPerson('plain', 'Group Keeper', true);
   await signInWith(page, admin.link);
 
-  // The group, from the sidebar.
-  await page.getByRole('complementary').getByRole('link', { name: strings.nav.groups }).click();
+  // The group, from the menu.
+  await openPage(page, strings.nav.groups);
   await expect(page.getByRole('heading', { level: 1, name: g.title })).toBeVisible();
   await page.getByRole('button', { name: g.create }).click();
   const create = page.getByRole('dialog', { name: g.createTitle });
@@ -69,7 +72,7 @@ test('a server open to a local group is in the catalog of its member, and of a p
   await expect(row.getByText(member.name)).toBeVisible();
 
   // The server, open to the group alone.
-  await page.goto(`${base}/admin/servers/${server.slug}`);
+  await openDocument(page, `${base}/admin/servers/${server.slug}`);
   await shellReady(page);
   await page.getByRole('radio', { name: a.groupsOnly }).click();
   await page.getByRole('combobox', { name: a.groups }).fill(group);
@@ -87,7 +90,7 @@ test('a server open to a local group is in the catalog of its member, and of a p
   await catalogShows(outsiderPage, base, server.slug, server.name, false);
 
   // Named in the access, the other member sees it too; the group is kept.
-  await page.reload();
+  await reloadDocument(page);
   await shellReady(page);
   await expect(page.getByRole('button', { name: f.removeGroup(group) })).toBeVisible();
   await page.getByRole('combobox', { name: a.people }).fill(outsider.name);

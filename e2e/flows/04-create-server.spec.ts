@@ -9,6 +9,8 @@ import {
   newPerson,
   signInWith,
   shellReady,
+  openDocument,
+  openPage,
 } from './fixtures.ts';
 
 const f = strings.form;
@@ -27,11 +29,11 @@ test('a server made in the form shows its synced tools on its page and in the ca
   await signInWith(page, admin.link);
 
   // Before: the catalog has the registered server and nothing of the new one.
-  await page.getByRole('link', { name: strings.nav.catalog }).click();
+  await openPage(page, strings.nav.catalog);
   await expect(page.getByText(upstream.name)).toBeVisible();
   await expect(page.getByText(slug)).toHaveCount(0);
 
-  await page.goto(`${base}/admin/servers`);
+  await openDocument(page, `${base}/admin/servers`);
   await shellReady(page);
   await page.getByRole('link', { name: strings.servers.create }).click();
   await expect(
@@ -54,14 +56,14 @@ test('a server made in the form shows its synced tools on its page and in the ca
   await expect(page.getByText(strings.servers.syncErrorTitle)).toHaveCount(0);
 
   // The list of servers: the new one with 2 tools. Searched for: the list has pages.
-  await page.goto(`${base}/admin/servers?q=${slug}`);
+  await openDocument(page, `${base}/admin/servers?q=${slug}`);
   await shellReady(page);
   const row = page.getByRole('row', { name: new RegExp(formName) });
   await expect(row.getByText(strings.servers.list.signIn.none)).toBeVisible();
   await expect(row.getByRole('cell', { name: '2', exact: true })).toBeVisible();
 
   // The catalog: the server's card with its refs.
-  await page.goto(`${base}/catalog`);
+  await openDocument(page, `${base}/catalog`);
   await shellReady(page);
   // The search box narrows the catalog to this server, so what follows is about its card only.
   await page.getByRole('searchbox', { name: strings.catalog.search }).fill(slug);

@@ -19,6 +19,8 @@ import {
   newPerson,
   signInWith,
   shellReady,
+  leave,
+  openDocument,
 } from './fixtures.ts';
 
 const o = strings.oauth;
@@ -126,14 +128,14 @@ test('an MCP client gets a code through sign-in and consent, its token opens /mc
   const p = pkce();
 
   // The client opens the authorization URL; signed out, the person sees the sign-in page there.
-  await page.goto(authorizeURL(base, client, p));
+  await openDocument(page, authorizeURL(base, client, p));
   await expect(page).toHaveURL(/\/consent\?request=/);
   await expect(page.getByRole('heading', { name: strings.login.title })).toBeVisible();
 
   // Signing in by link in the same tab continues with the consent page of that request.
   const code = person.link.split('#link=')[1];
   if (code !== undefined) guard.secret(code, 'the sign-in link code');
-  await page.goto(person.link);
+  await openDocument(page, person.link);
   await page.getByRole('button', { name: strings.login.switchConfirm }).click();
   await expect(
     page.getByRole('heading', { level: 1, name: o.consentTitle(clientName) }),
@@ -142,7 +144,7 @@ test('an MCP client gets a code through sign-in and consent, its token opens /mc
   await expect(page.getByText(o.redirectsTo(new URL(client.redirectUri).host))).toBeVisible();
 
   // Allow: the browser goes to the client's redirect URI with the code, the state and the issuer.
-  await page.getByRole('button', { name: o.allow }).click();
+  await leave(page, () => page.getByRole('button', { name: o.allow }).click());
   await page.waitForURL((u) => u.href.startsWith(`${client.redirectUri}?`));
   await expect(page.getByRole('heading', { name: 'E2E client' })).toBeVisible();
   const cb = await control.lastCallback(client.clientId);
@@ -201,7 +203,7 @@ test('an MCP client gets a code through sign-in and consent, its token opens /mc
   expect(grants).toHaveLength(1);
 
   // The Tokens page lists the client under "Connected clients"; Revoke asks first.
-  await page.goto(`${base}/tokens`);
+  await openDocument(page, `${base}/tokens`);
   await shellReady(page);
   const section = page.getByRole('region', { name: o.clients.title });
   const row = section.getByRole('row', { name: new RegExp(clientName) });
@@ -247,11 +249,11 @@ test('Deny sends the browser back to the client with access_denied and the same 
 
   // Already signed in, the person goes straight to the consent page.
   await signInWith(page, person.link);
-  await page.goto(authorizeURL(base, client, p));
+  await openDocument(page, authorizeURL(base, client, p));
   await expect(
     page.getByRole('heading', { level: 1, name: o.consentTitle(clientName) }),
   ).toBeVisible();
-  await page.getByRole('button', { name: o.deny }).click();
+  await leave(page, () => page.getByRole('button', { name: o.deny }).click());
   await page.waitForURL((u) => u.href.startsWith(`${client.redirectUri}?`));
   await expect(page.getByRole('heading', { name: 'E2E client' })).toBeVisible();
   expect(await control.lastCallback(client.clientId)).toEqual({
@@ -267,7 +269,7 @@ test('Deny sends the browser back to the client with access_denied and the same 
   );
 
   // Nothing to revoke: the Tokens page has no connected client.
-  await page.goto(`${base}/tokens`);
+  await openDocument(page, `${base}/tokens`);
   await shellReady(page);
   await expect(
     page.getByRole('region', { name: o.clients.title }).getByText(o.clients.empty),

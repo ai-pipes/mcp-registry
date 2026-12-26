@@ -43,7 +43,8 @@
 //
 // What cannot be made reliable in Chromium, stated plainly: a body that a navigation drops while the
 // read is in flight cannot be recovered, so T5 and T6 are a blind spot by nature; they are listed,
-// and an /api/ one after a registered secret fails, so a flow has to let the page consume it first.
+// and an /api/ one after a registered secret fails, so a flow has to let the page consume it first:
+// `answersRead`, which `openDocument`, `reloadDocument` and `leave` (fixtures.ts) await for it.
 import type { BrowserContext, CDPSession, Page } from '@playwright/test';
 
 // The product's formats: a prefix plus the base64url of 32 random bytes (43 characters),
@@ -57,6 +58,14 @@ const API_TOKEN = /(?<![A-Za-z0-9_-])sk_[A-Za-z0-9_-]{41,}/;
 
 /** The bounded wait for captures, reads in flight and a page's close event. */
 const GRACE_MS = 5000;
+
+/**
+ * How long a page must ask for nothing before it may be left (`answersRead`): one answer leads to
+ * the next request (who is signed in, then the folders, then the reviews). As `networkidle` has it.
+ */
+const QUIET_MS = 500;
+/** The upper bound of that wait. */
+const ANSWERS_MS = 15_000;
 
 type NotScannedCause = 'binary' | 'cached' | 'new-document' | 'closed';
 
@@ -108,6 +117,10 @@ interface PageState {
   docNavs: number;
   committed: Set<string>;
   open: Map<string, Rec>;
+  /** The `/api/` requests of the current document that are not finished, answered or not. */
+  asked: Map<string, { loaderId: string; what: string }>;
+  /** When an `/api/` request last started or ended. */
+  apiAt: number;
   cached: Set<string>;
   methods: Map<string, string>;
   closed: boolean;
@@ -272,7 +285,7 @@ interface CdpRequestWillBeSent {
   requestId: string;
   loaderId?: string;
   type?: string;
-  request: { method: string };
+  request: { method: string; url: string };
   redirectResponse?: CdpResponse;
 }
 interface CdpResponseReceived {
@@ -409,6 +422,8 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
     docNavs: 0,
     committed: new Set(),
     open: new Map(),
+    asked: new Map(),
+    apiAt: 0,
     cached: new Set(),
     methods: new Map(),
     closed: false,
@@ -442,6 +457,14 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
       w.records.push(hop);
     }
     st.methods.set(e.requestId, e.request.method);
+    settleAsked(st, e.requestId); // a hop may lead away from /api/
+    if (isApi(e.request.url)) {
+      st.asked.set(e.requestId, {
+        loaderId: e.loaderId ?? '',
+        what: `${e.request.method} ${e.request.url}`,
+      });
+      st.apiAt = Date.now();
+    }
   });
   cdp.on('Network.requestServedFromCache', (e: { requestId: string }) => {
     st.cached.add(e.requestId);
@@ -458,6 +481,9 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
     if (e.frame.parentId !== undefined) return; // a new document of the MAIN frame only
     st.docNavs++;
     st.committed.add(e.frame.loaderId);
+    for (const [id, asked] of st.asked) {
+      if (asked.loaderId !== e.frame.loaderId) st.asked.delete(id); // left with its document
+    }
     for (const rec of st.open.values()) {
       if (rec.isDocument && rec.loaderId === e.frame.loaderId) {
         rec.navsThen = st.docNavs; // its own commit is the baseline for its own read
@@ -497,6 +523,7 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
     }
   });
   cdp.on('Network.loadingFinished', (e: { requestId: string }) => {
+    settleAsked(st, e.requestId);
     const rec = st.open.get(e.requestId);
     if (rec === undefined) return;
     st.open.delete(e.requestId);
@@ -514,6 +541,7 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
     );
   });
   cdp.on('Network.loadingFailed', (e: { requestId: string; errorText: string }) => {
+    settleAsked(st, e.requestId);
     const rec = st.open.get(e.requestId);
     if (rec === undefined) return;
     st.open.delete(e.requestId);
@@ -521,6 +549,43 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
   });
   await cdp.send('Network.enable');
   await cdp.send('Page.enable');
+}
+
+const isApi = (url: string): boolean => new URL(url).pathname.startsWith('/api/');
+
+function settleAsked(st: PageState, requestId: string): void {
+  if (st.asked.delete(requestId)) st.apiAt = Date.now();
+}
+
+/**
+ * Waits until the page has every `/api/` answer it asked for, the guard has read each of them, and
+ * no new request follows. To be awaited before anything that opens a new document in `page`: the
+ * menu asks on every page, whatever the page itself shows, and a body that is dropped by the new
+ * document cannot be scanned (T5). It excuses nothing: a body lost all the same still fails.
+ */
+export async function answersRead(page: Page, withinMs = ANSWERS_MS): Promise<void> {
+  const w = watchedOf(page);
+  const st = w?.states.get(page);
+  if (w === undefined || st === undefined) throw new Error('the guard does not capture this page');
+  const deadline = Date.now() + withinMs;
+  const look = async (): Promise<void> => {
+    // Everything the browser emitted before this round trip has reached the session.
+    await st.cdp.send('Page.getFrameTree');
+    const waiting = [
+      ...[...st.asked.values()].map((a) => `${a.what} (not finished)`),
+      ...w.records
+        .filter((r) => r.page === page && r.outcome === null && r.affected === null && isApi(r.url))
+        .map((r) => `${r.method} ${r.url} (${r.stage})`),
+    ];
+    if (waiting.length === 0 && Date.now() - st.apiAt >= QUIET_MS) return;
+    if (Date.now() > deadline) {
+      const open = waiting.join(', ') || 'nothing, but it keeps asking';
+      throw new Error(`the page did not come to rest within ${withinMs} ms; still open: ${open}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await look();
+  };
+  await look();
 }
 
 interface Seen {

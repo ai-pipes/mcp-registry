@@ -12,6 +12,9 @@ import {
   newPerson,
   signInWith,
   shellReady,
+  leave,
+  reloadDocument,
+  openPage,
 } from './fixtures.ts';
 
 const c = strings.connections;
@@ -36,14 +39,14 @@ test('Connect goes to the provider and back; the toast shows, the query string i
   const person = await newPerson('samesite', 'Connector', false);
   await signInWith(page, person.link);
 
-  await page.getByRole('link', { name: strings.nav.connections }).click();
+  await openPage(page, strings.nav.connections);
   const row = page.getByRole('row', { name: new RegExp(server.name) });
   await expect(row.getByText(c.status.missing)).toBeVisible();
   await expect(row.getByRole('button', { name: c.disconnectAria(server.name) })).toHaveCount(0);
 
   // The button leaves for the provider, whose page asks for consent; approving it sends the
   // person back to the gateway, on a navigation the provider's site started.
-  await row.getByRole('button', { name: c.connectAria(server.name) }).click();
+  await leave(page, () => row.getByRole('button', { name: c.connectAria(server.name) }).click());
   await page.waitForURL((u) => u.href.startsWith(`${stacks.samesite.providerURL}?`));
   await page.getByRole('link', { name: 'Approve' }).click();
   await expect(page.getByText(c.connected(server.name))).toBeVisible();
@@ -53,7 +56,7 @@ test('Connect goes to the provider and back; the toast shows, the query string i
   await expect(row.getByRole('button', { name: c.reconnectAria(server.name) })).toBeVisible();
 
   // A reload shows the same state from the server.
-  await page.reload();
+  await reloadDocument(page);
   await shellReady(page);
   await expect(
     page.getByRole('row', { name: new RegExp(server.name) }).getByText(c.status.ready),
