@@ -591,12 +591,12 @@ export const strings = {
       'Run this command in a terminal. Then type /mcp in Claude Code, pick mcp-registry and choose Authenticate.',
     commandToken: 'Run this command in a terminal. Claude Code then signs in with the token.',
     addressBrowser: (agent: string) =>
-      `Add an MCP server with this address in the settings of ${agent}. It then opens the sign-in page in your browser.`,
+      `Add an MCP server with this address in the settings of ${agent}. If it supports sign-in to MCP servers, it opens your browser. If not, use a token.`,
     addressToken: (agent: string) =>
       `Add an MCP server with this address and this header in the settings of ${agent}.`,
     /** How the sentences above name the agent. */
     settingsOf: { cursor: 'Cursor', other: 'your agent' },
-    tokenHint: 'The agent signs in with a token instead. Create one for it here.',
+    tokenHint: 'The agent signs in with a token. Create one for it here.',
     address: 'Address',
     header: 'Header',
   },

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import type { TokenSummary } from '@mcp/contracts';
 import { server } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
-import { expiringSoon } from './TokenTable.tsx';
+import { expiringSoon } from './lifetime.ts';
 import { TokensPage } from './TokensPage.tsx';
 
 async function openDialog() {

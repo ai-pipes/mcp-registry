@@ -20,6 +20,7 @@ const USE_BROWSER = 'Sign in through the browser instead';
 function Page({ browser, opener = 'stays' }: { browser: boolean; opener?: 'stays' | 'goes' }) {
   const [open, setOpen] = useState(false);
   const [off, setOff] = useState(false);
+  const [left, setLeft] = useState(false);
   const main = useRef<HTMLElement>(null);
   const tokens = useTokens();
   return (
@@ -38,12 +39,17 @@ function Page({ browser, opener = 'stays' }: { browser: boolean; opener?: 'stays
       <button type="button" onClick={() => setOff(true)}>
         Browser sign-in is off
       </button>
-      <ConnectAgentDialog
-        open={open}
-        onClose={() => setOpen(false)}
-        browser={browser && !off}
-        fallbackFocus={main}
-      />
+      <button type="button" onClick={() => setLeft(true)}>
+        Leave
+      </button>
+      {!left && (
+        <ConnectAgentDialog
+          open={open}
+          onClose={() => setOpen(false)}
+          browser={browser && !off}
+          fallbackFocus={main}
+        />
+      )}
     </main>
   );
 }
@@ -94,7 +100,8 @@ type User = Awaited<ReturnType<typeof openDialog>>['user'];
 const dialog = () => within(screen.getByRole('dialog'));
 const value = (label: string) => dialog().getByLabelText<HTMLInputElement>(label).value;
 const press = (user: User, name: string) => user.click(dialog().getByRole('button', { name }));
-const choose = (user: User, name: string) => user.click(dialog().getByRole('radio', { name }));
+const agents = () => within(dialog().getByRole('radiogroup', { name: 'Agent' }));
+const choose = (user: User, name: string) => user.click(agents().getByRole('radio', { name }));
 const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
 async function createToken(user: User) {
@@ -103,18 +110,25 @@ async function createToken(user: User) {
   await dialog().findByText('The token is shown only once');
 }
 
+/** JSON leaves out what an error says. */
+const withErrors = (_key: string, held: unknown) =>
+  held instanceof Error ? Object.assign({ text: String(held), cause: held.cause }, held) : held;
+
 /** Everything both caches hold. */
 const cached = (client: QueryClient) =>
-  JSON.stringify([
-    client
-      .getQueryCache()
-      .getAll()
-      .map((q) => [q.queryKey, q.state]),
-    client
-      .getMutationCache()
-      .getAll()
-      .map((m) => m.state),
-  ]);
+  JSON.stringify(
+    [
+      client
+        .getQueryCache()
+        .getAll()
+        .map((q) => [q.queryKey, q.state]),
+      client
+        .getMutationCache()
+        .getAll()
+        .map((m) => m.state),
+    ],
+    withErrors,
+  );
 
 describe('signing in through the browser', () => {
   it('Claude Code gets a command and the way to its sign-in', async () => {
@@ -130,13 +144,17 @@ describe('signing in through the browser', () => {
   });
 
   it.each([
-    ['Cursor', /settings of Cursor/],
-    ['Another agent', /settings of your agent/],
-  ])('%s gets the address and where it goes', async (agent, where) => {
+    ['Cursor', 'Cursor'],
+    ['Another agent', 'your agent'],
+  ])('%s gets the address, where it goes and what else to do', async (agent, name) => {
     const { user } = await openDialog();
     await choose(user, agent);
     expect(value('Address')).toBe(ADDRESS);
-    expect(dialog().getByText(where)).toBeTruthy();
+    expect(
+      dialog().getByText(
+        `Add an MCP server with this address in the settings of ${name}. If it supports sign-in to MCP servers, it opens your browser. If not, use a token.`,
+      ),
+    ).toBeTruthy();
     expect(dialog().queryByLabelText('Connect command')).toBeNull();
     expect(dialog().queryByLabelText('Header')).toBeNull();
     await press(user, 'Copy: Address');
@@ -172,6 +190,9 @@ describe('signing in through the browser', () => {
 describe('with a token', () => {
   it('is the only way when browser sign-in is off', async () => {
     await openDialog({ browser: false });
+    expect(
+      dialog().getByText('The agent signs in with a token. Create one for it here.'),
+    ).toBeTruthy();
     expect(dialog().getByLabelText('Name')).toBeTruthy();
     expect(dialog().queryByRole('button', { name: USE_TOKEN })).toBeNull();
     expect(dialog().queryByRole('button', { name: USE_BROWSER })).toBeNull();
@@ -275,6 +296,49 @@ describe('with a token', () => {
     const stored = [localStorage, sessionStorage].map((storage) => Object.entries(storage));
     expect(JSON.stringify(stored)).not.toContain('SECRETSECRET');
     expect(JSON.stringify(router.state.location)).not.toContain('SECRETSECRET');
+  });
+
+  it.each([
+    ['refused', () => errorResponse(500, 'internal', 'Try later'), 'Try later'],
+    // It holds the token, and the error must not quote it.
+    [
+      'answered wrongly',
+      () => HttpResponse.json({ id: 't1', token: TOKEN }, { status: 201 }),
+      'bad_response',
+    ],
+  ])('is in no cache after a request that is %s', async (_how, answer, told) => {
+    const { user, queryClient } = await openDialog({ browser: false });
+    server.use(http.post('/api/tokens', answer));
+    await user.type(dialog().getByLabelText('Name'), 'laptop');
+    await press(user, 'Create');
+    await dialog().findByRole('alert');
+    expect(cached(queryClient)).toContain(told); // not vacuous: the failure is there
+    expect(cached(queryClient)).not.toContain('SECRETSECRET');
+    expect(document.body.innerHTML).not.toContain('SECRETSECRET');
+
+    await press(user, 'Cancel');
+    await closed();
+    await waitFor(() => expect(queryClient.getMutationCache().getAll()).toEqual([]));
+    expect(cached(queryClient)).not.toContain('SECRETSECRET');
+  });
+
+  it('is in no cache when the dialog is gone before the answer', async () => {
+    const { user, queryClient, posted, hold } = await openDialog({ browser: false });
+    const release = hold();
+    await user.type(dialog().getByLabelText('Name'), 'laptop');
+    await press(user, 'Create');
+    await waitFor(() => expect(posted).toHaveLength(1));
+    // Behind the dialog, so not for a pointer.
+    screen.getByText('Leave').click();
+    await closed();
+    expect(queryClient.isMutating()).toBe(1);
+    release();
+    // The list is asked again only after a success.
+    expect(await screen.findByText('laptop')).toBeTruthy();
+    expect(cached(queryClient)).not.toContain('SECRETSECRET');
+    await waitFor(() => expect(queryClient.getMutationCache().getAll()).toEqual([]));
+    expect(cached(queryClient)).not.toContain('SECRETSECRET');
+    expect(document.body.innerHTML).not.toContain('SECRETSECRET');
   });
 
   it('closes without a question, and opens empty the next time', async () => {

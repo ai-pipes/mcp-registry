@@ -1,5 +1,5 @@
 import type { CreateTokenResponse } from '@mcp/contracts';
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { queryKeys } from '@/api/queries.ts';
 import { CopyField } from '@/components/CopyField.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
@@ -67,6 +67,7 @@ function Content({
   const [created, setCreated] = useState<CreateTokenResponse | null>(null);
   const create = useCreateToken('/api/tokens', queryKeys.tokens, setCreated);
   const agents = useRef<HTMLFieldSetElement>(null);
+  const agentsId = useId();
   const steps = useRef<HTMLDivElement>(null);
 
   const waiting = create.isPending && created === null;
@@ -123,8 +124,10 @@ function Content({
         <DialogDescription>{t.hint}</DialogDescription>
       </DialogHeader>
       <fieldset ref={agents} className="flex flex-col gap-3">
-        <legend className="mb-1 text-sm font-medium">{t.agent}</legend>
-        <RadioGroup value={agent} onValueChange={setAgent}>
+        <legend id={agentsId} className="mb-1 text-sm font-medium">
+          {t.agent}
+        </legend>
+        <RadioGroup aria-labelledby={agentsId} value={agent} onValueChange={setAgent}>
           {AGENTS.map((kind) => (
             <Label key={kind} className="font-normal">
               <RadioGroupItem value={kind} />

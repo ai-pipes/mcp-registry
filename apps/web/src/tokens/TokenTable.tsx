@@ -14,8 +14,6 @@ import {
 import { formatDateTime } from '@/lib/format.ts';
 import { strings } from '@/strings.ts';
 
-export { expiringSoon } from './lifetime.ts';
-
 const t = strings.tokens;
 
 function When({ iso }: { iso: string }) {
