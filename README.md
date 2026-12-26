@@ -150,7 +150,7 @@ curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.1.0/script
 
 The example uses [DeepWiki](https://deepwiki.com), a public MCP server for questions about GitHub repositories. It needs no key. It is a third-party service: the questions your agent asks through it are sent to that server and leave your machine. Any other MCP server that speaks Streamable HTTP is added the same way (see [Adding upstream servers](CONFIGURATION.md#adding-upstream-servers) for the ones that need credentials).
 
-1. In the web UI, open **Servers** under Administration and press **Add server**.
+1. In the web UI, open **Servers** under Administration and press **Add a server**.
 2. Fill in the form. The slug is the prefix of the tool names (`deepwiki.ask_wiki_question`) and cannot be changed later.
 
    | Field         | Value                                                  |

@@ -1,0 +1,126 @@
+import { SYNC_NEEDS_CONNECTION, type ServerView } from '@mcp/contracts';
+import { describe, expect, it } from 'vite-plus/test';
+import { serverView } from '../../../test/fixtures.ts';
+import {
+  audienceOptions,
+  filterServers,
+  serverAudience,
+  serverHost,
+  serverState,
+} from './serverList.ts';
+
+const ANNA = '00000000-0000-4000-8000-00000000000a';
+const OLEG = '00000000-0000-4000-8000-00000000000b';
+const at = '2026-12-23T21:40:00Z';
+const groups = (names: string[], users?: string[]): ServerView['access'] => ({
+  kind: 'groups',
+  groups: names,
+  ...(users && { users }),
+});
+
+describe('serverState', () => {
+  it.each([
+    ['off', { status: 'disabled', lastSyncAt: at, lastSyncError: 'boom' }],
+    ['needsSignIn', { lastSyncAt: at, lastSyncError: SYNC_NEEDS_CONNECTION }],
+    ['failed', { lastSyncAt: at, lastSyncError: 'boom' }],
+    ['notUpdated', { lastSyncAt: null }],
+    ['working', { lastSyncAt: at }],
+  ] satisfies [string, Partial<ServerView>][])('is %s', (state, overrides) => {
+    expect(serverState(serverView(overrides))).toBe(state);
+  });
+});
+
+describe('serverHost', () => {
+  it.each([
+    ['https://gitea.example.com:8443/mcp', 'gitea.example.com:8443'],
+    ['oops', 'oops'],
+    ['mailto:someone', 'mailto:someone'],
+  ])('%s is shown as %s', (url, host) => {
+    expect(serverHost(url)).toBe(host);
+  });
+});
+
+describe('serverAudience', () => {
+  it.each([
+    ['Everyone', { kind: 'all' }],
+    ['a, b', groups(['a', 'b'])],
+    ['a, 2 people', groups(['a'], [ANNA, OLEG])],
+    ['1 person', groups([], [ANNA])],
+  ] satisfies [string, ServerView['access']][])('is %s', (text, access) => {
+    expect(serverAudience(access)).toBe(text);
+  });
+});
+
+const servers = [
+  serverView({
+    slug: 'zeta',
+    name: 'Gitea',
+    description: 'Code',
+    url: 'https://code.example.com/mcp',
+    lastSyncAt: at,
+    access: groups(['ops', 'dev'], [ANNA]),
+  }),
+  serverView({
+    slug: 'alpha',
+    name: 'Alpha',
+    description: 'Our GIT hosting',
+    url: 'https://a.example.com/mcp',
+    auth: { kind: 'pat_user', header: 'Authorization', template: '{secret}' },
+  }),
+  serverView({
+    slug: 'git-mirror',
+    name: 'Mirror',
+    description: '',
+    url: 'https://m.example.com/mcp',
+    access: groups(['everyone', 'dev']),
+  }),
+  serverView({
+    slug: 'beta',
+    name: 'Beta',
+    description: '',
+    url: 'https://git.example.com/mcp',
+    lastSyncAt: at,
+  }),
+  serverView({ slug: 'jira', name: 'Jira', description: 'Issues', url: 'https://j.example.com' }),
+];
+const any = { q: '', state: '', access: '', auth: '' };
+const found = (f: Partial<typeof any>) =>
+  filterServers(servers, { ...any, ...f }).map((s) => s.slug);
+
+describe('audienceOptions', () => {
+  it('offers everyone, then each group of the list once, in alphabetical order', () => {
+    expect(audienceOptions(servers)).toEqual([
+      { value: 'everyone', label: 'Everyone' },
+      { value: 'g:dev', label: 'dev' },
+      { value: 'g:everyone', label: 'everyone' },
+      { value: 'g:ops', label: 'ops' },
+    ]);
+  });
+});
+
+describe('filterServers', () => {
+  it('keeps every server in its order without a filter', () => {
+    expect(found({})).toEqual(['zeta', 'alpha', 'git-mirror', 'beta', 'jira']);
+    expect(found({ q: '  ' })).toHaveLength(5);
+  });
+
+  it('searches the name, the description, the slug and the host', () => {
+    expect(found({ q: ' GIT ' })).toEqual(['zeta', 'alpha', 'git-mirror', 'beta']);
+  });
+
+  it('does not search the rest of the address', () => {
+    expect(found({ q: 'mcp' })).toEqual([]);
+  });
+
+  it('filters by state and by sign-in', () => {
+    expect(found({ state: 'working' })).toEqual(['zeta', 'beta']);
+    expect(found({ auth: 'pat_user' })).toEqual(['alpha']);
+    expect(found({ state: 'working', q: 'beta' })).toEqual(['beta']);
+  });
+
+  it('tells a group named "everyone" from the servers open to everyone', () => {
+    expect(found({ access: 'everyone' })).toEqual(['alpha', 'beta', 'jira']);
+    expect(found({ access: 'g:everyone' })).toEqual(['git-mirror']);
+    expect(found({ access: 'g:dev' })).toEqual(['zeta', 'git-mirror']);
+  });
+});

@@ -57,7 +57,7 @@ test('a server made in the form shows its synced tools on its page and in the ca
   await page.goto(`${base}/admin/servers`);
   await shellReady(page);
   const row = page.getByRole('row', { name: new RegExp(formName) });
-  await expect(row.getByText(strings.servers.authKind.none)).toBeVisible();
+  await expect(row.getByText(strings.servers.list.signIn.none)).toBeVisible();
   await expect(row.getByRole('cell', { name: '2', exact: true })).toBeVisible();
 
   // The catalog: the server's card with its refs.
