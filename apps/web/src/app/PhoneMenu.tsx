@@ -14,7 +14,7 @@ import { strings } from '@/strings.ts';
 const item =
   'flex items-center gap-2 rounded-4xl text-muted-foreground hover:text-foreground aria-[current]:bg-muted aria-[current]:font-medium aria-[current]:text-foreground';
 
-/** Below 900px: the modes, the sections and their pages at once, nothing to unfold. */
+/** Below 980px: the modes, the sections and their pages at once, nothing to unfold. */
 export function PhoneMenu({
   mode,
   admin,
@@ -36,7 +36,7 @@ export function PhoneMenu({
   useEffect(() => {
     if (!open) return undefined;
     outgrown.current = false;
-    const wide = window.matchMedia('(min-width: 900px)');
+    const wide = window.matchMedia('(min-width: 980px)');
     const onChange = (e: MediaQueryListEvent) => {
       if (!e.matches) return;
       outgrown.current = true;
@@ -57,7 +57,7 @@ export function PhoneMenu({
             variant="ghost"
             size="icon"
             aria-label={strings.nav.openMenu}
-            className="min-[900px]:hidden"
+            className="min-[980px]:hidden"
           />
         }
       >

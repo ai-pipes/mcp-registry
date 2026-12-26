@@ -335,7 +335,7 @@ describe('phone menu', () => {
       await openMenu(user);
       act(() => {
         const grown = Object.assign(new Event('change'), { matches: true });
-        asked.get('(min-width: 900px)')?.dispatchEvent(grown);
+        asked.get('(min-width: 980px)')?.dispatchEvent(grown);
       });
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       await waitFor(() =>

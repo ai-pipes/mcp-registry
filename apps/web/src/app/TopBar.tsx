@@ -12,7 +12,7 @@ import { strings } from '@/strings.ts';
 
 /**
  * Stays at the top while the page scrolls under it; `scroll-padding-top` in global.css keeps what
- * takes the focus out from under it. Below 900px the sections and the modes are in `PhoneMenu`.
+ * takes the focus out from under it. Below 980px the sections and the modes are in `PhoneMenu`.
  */
 export function TopBar({ mode }: { mode: Mode }) {
   const { me } = useAuth();
@@ -28,12 +28,12 @@ export function TopBar({ mode }: { mode: Mode }) {
         <Link
           ref={home}
           to={MODE_HOME[mode]}
-          className="flex min-w-0 items-center gap-2.5 rounded-sm text-[1.0625rem] leading-tight font-medium tracking-[-0.02em] max-[900px]:mr-auto"
+          className="flex min-w-0 items-center gap-2.5 rounded-sm text-[1.0625rem] leading-tight font-medium tracking-[-0.02em] max-[980px]:mr-auto"
         >
           <BrandMark className="size-6.5 shrink-0" />
           <span className="truncate">{strings.app.title}</span>
         </Link>
-        <nav aria-label={strings.nav.label} className="mx-auto hidden gap-0.5 min-[900px]:flex">
+        <nav aria-label={strings.nav.label} className="mx-auto hidden gap-0.5 min-[980px]:flex">
           {sectionsOf(mode, counts).map((section) => {
             const [first] = section.pages;
             const count = sectionCount(section, counts);
@@ -51,7 +51,7 @@ export function TopBar({ mode }: { mode: Mode }) {
             );
           })}
         </nav>
-        {admin && <ModeSwitch mode={mode} className="hidden min-[900px]:block" />}
+        {admin && <ModeSwitch mode={mode} className="hidden min-[980px]:block" />}
         {me && <AccountMenu me={me} />}
         <PhoneMenu mode={mode} admin={admin} counts={counts} home={home} />
       </div>

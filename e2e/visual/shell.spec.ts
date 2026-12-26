@@ -52,7 +52,7 @@ for (const { theme, width, look } of LOOKS) {
     await visual.open(LIBRARY_PAGE, { theme, width, api: member });
     await skillsShown(page);
     const tools = bar(page).getByRole('link', { name: 'Tools, 2 to connect' });
-    await expect(tools).toBeVisible({ visible: width >= 900 });
+    await expect(tools).toBeVisible({ visible: width >= 980 });
     await visual.expectPicture(`shell-library-${look}`);
   });
 }
@@ -79,7 +79,7 @@ for (const theme of THEMES) {
   });
 }
 
-for (const width of [768, 900, 1100]) {
+for (const width of [768, 900, 980, 1100]) {
   test(`nothing scrolls sideways at ${width}px`, async ({ page, visual }) => {
     await visual.open(SERVERS_PAGE, { theme: 'light', width, api: administrator() });
     await serversShown(page);
@@ -87,8 +87,8 @@ for (const width of [768, 900, 1100]) {
   });
 }
 
-test('the bar holds its widest content at 900px', async ({ page, visual }) => {
-  await visual.open(LIBRARY_PAGE, { theme: 'light', width: 900, api: administrator(120) });
+test('the bar holds its widest content at 980px', async ({ page, visual }) => {
+  await visual.open(LIBRARY_PAGE, { theme: 'light', width: 980, api: administrator(120) });
   await skillsShown(page);
   await expect(bar(page).getByText('99+', { exact: true })).toHaveCount(2);
   await expect(bar(page).getByRole('button', { name: 'Manage' })).toBeVisible();
@@ -104,6 +104,15 @@ test('the bar holds its widest content at 900px', async ({ page, visual }) => {
       .map(({ name }) => name);
   });
   expect(cut).toEqual([]);
+});
+
+test('one pixel narrower the sections and the modes are in the menu', async ({ page, visual }) => {
+  await visual.open(LIBRARY_PAGE, { theme: 'light', width: 979, api: administrator(120) });
+  await skillsShown(page);
+  await expect(bar(page).getByRole('button', { name: 'Open menu' })).toBeVisible();
+  await expect(bar(page).getByRole('navigation', { name: 'Navigation' })).toBeHidden();
+  await expect(bar(page).getByRole('group', { name: 'Mode' })).toBeHidden();
+  expect(await overflow(page, 'html, [data-slot="top-bar"] > div > a > span')).toEqual([0, 0]);
 });
 
 test('the focus on the bar does not scroll the page', async ({ page, visual }) => {
