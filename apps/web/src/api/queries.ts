@@ -13,7 +13,6 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from './client.ts';
-import type { ObserverOptions } from './queryClient.ts';
 
 export const queryKeys = {
   authMethods: ['auth', 'methods'] as const,
@@ -63,9 +62,8 @@ export const useTokens = () =>
     queryKey: queryKeys.tokens,
     queryFn: () => api.get('/api/tokens', z.array(TokenSummary)),
   });
-export const useConnections = (options: ObserverOptions = {}) =>
+export const useConnections = () =>
   useQuery({
-    ...options,
     queryKey: queryKeys.connections,
     queryFn: () => api.get('/api/connections', z.array(ConnectionSummary)),
   });

@@ -82,6 +82,7 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
       setF((prev) => ({ ...prev, secret: '' })); // a typed secret is never kept after saving
       await client.invalidateQueries({ queryKey: queryKeys.servers });
       await client.invalidateQueries({ queryKey: queryKeys.server(saved.slug) });
+      await client.invalidateQueries({ queryKey: queryKeys.connections });
       notify.success(editing ? strings.servers.saved : strings.servers.created);
       onSaved(saved);
     },
@@ -90,6 +91,7 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
         // The server PUT may have succeeded before /secret failed: show the real state.
         await client.invalidateQueries({ queryKey: queryKeys.server(server.slug) });
         await client.invalidateQueries({ queryKey: queryKeys.tools(server.slug) });
+        await client.invalidateQueries({ queryKey: queryKeys.connections });
       }
       if (isApiError(e)) {
         const mapped = serverErrorField(e.code, e.message);

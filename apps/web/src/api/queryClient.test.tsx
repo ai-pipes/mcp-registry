@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vite-plus/test';
 import { errorResponse, server } from '../../test/msw/handlers.ts';
 import { api } from './client.ts';
-import { createQueryClient } from './queryClient.ts';
+import { createQueryClient, showsError } from './queryClient.ts';
 import { z } from 'zod';
 
 function countingHandler(status: number, code: string) {
@@ -49,5 +49,17 @@ describe('createQueryClient', () => {
     const { result } = probe();
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(calls.n).toBe(4);
+  });
+});
+
+describe('showsError', () => {
+  it.each([
+    ['no failure', false, undefined, true, false],
+    ['a failure with nothing to show', true, undefined, false, true],
+    ['a first request asked again', true, undefined, true, true],
+    ['an old failure while the data is asked again', true, [], true, false],
+    ['a failure that stayed', true, [], false, true],
+  ])('%s', (_, isError, data, isFetching, shown) => {
+    expect(showsError({ isError, data, isFetching })).toBe(shown);
   });
 });

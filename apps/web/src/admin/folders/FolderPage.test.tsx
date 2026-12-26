@@ -1,6 +1,6 @@
 import { screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished } from 'vite-plus/test';
 import { folderView } from '../../../test/fixtures.ts';
 import { errorResponse, foldersHandler, server, signIn } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
@@ -190,11 +190,11 @@ describe('FolderPage', () => {
     signIn('member');
     const asked: string[] = [];
     server.events.on('request:start', ({ request }) => asked.push(new URL(request.url).pathname));
+    onTestFinished(() => server.events.removeAllListeners());
     const { queryClient } = renderWithApp(routes, { route: '/admin/folders/new' });
     expect(await screen.findByText('Access denied')).toBeTruthy();
     expect(screen.queryByLabelText('Slug')).toBeNull();
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
-    server.events.removeAllListeners();
     // Only what the shell asks for any member: nothing of the admin page.
     expect(asked.toSorted()).toEqual(['/api/auth/me', '/api/connections', '/api/folders']);
   });

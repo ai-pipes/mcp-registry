@@ -24,7 +24,9 @@ export const server = setupServer(
   http.get('/api/artifacts/:kind/:slug/access', () => HttpResponse.json(artifactAccess())),
   http.get('/api/users', () => HttpResponse.json([])),
   // The menu's numbers and who sees Reviews, asked on every page under the shell: nothing waits
-  // and no folder to review. Tests about them override.
+  // and no folder to review. Tests about them override. These stubs also answer a request nobody
+  // expects: a member without the right must not ask for `/api/reviews`, and useMenuCounts.test.tsx
+  // ("neither sees it nor asks for the queue") proves it.
   http.get('/api/connections', () => HttpResponse.json([])),
   http.get('/api/reviews', () => HttpResponse.json([])),
   http.get('/api/folders', () => HttpResponse.json([])),

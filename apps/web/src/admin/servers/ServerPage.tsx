@@ -45,6 +45,8 @@ function useServerActions(slug: string) {
       client.invalidateQueries({ queryKey: queryKeys.servers }),
       client.invalidateQueries({ queryKey: queryKeys.server(slug) }),
       client.invalidateQueries({ queryKey: queryKeys.tools(slug) }),
+      // Which services wait for the administrator: the number in the menu.
+      client.invalidateQueries({ queryKey: queryKeys.connections }),
     ]);
   const sync = useMutation({
     mutationFn: () => api.post(`${base}/sync`, undefined, SyncResult),

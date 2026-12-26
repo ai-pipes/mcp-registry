@@ -453,4 +453,16 @@ describe('ServerForm', () => {
       ).toBe(`unknown user ${ghost}`);
     });
   });
+
+  it('saving a server asks for the connections again', async () => {
+    server.use(http.put('/api/servers/gitea', () => HttpResponse.json(serverView())));
+    const { user, queryClient } = renderWithApp(
+      <ServerForm server={serverView()} onSaved={noop} />,
+    );
+    queryClient.setQueryData(['connections'], []);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(queryClient.getQueryState(['connections'])?.isInvalidated).toBe(true),
+    );
+  });
 });

@@ -137,4 +137,16 @@ describe('ServerPage', () => {
     await screen.findByText('create_issue');
     expect(screen.queryByText(/content checks/i)).toBeNull();
   });
+
+  it('disabling the server asks for the connections again', async () => {
+    server.use(
+      http.post('/api/servers/gitea/status', () => new HttpResponse(null, { status: 204 })),
+    );
+    const { user, queryClient } = mount();
+    queryClient.setQueryData(['connections'], []);
+    await user.click(await screen.findByRole('button', { name: 'Disable' }));
+    await waitFor(() =>
+      expect(queryClient.getQueryState(['connections'])?.isInvalidated).toBe(true),
+    );
+  });
 });

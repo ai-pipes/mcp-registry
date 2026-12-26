@@ -1,6 +1,7 @@
 import type { ArtifactKind, ArtifactView, FolderView } from '@mcp/contracts';
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { useArtifact, useDiff, useFolders } from '@/api/artifacts.ts';
+import { showsError } from '@/api/queryClient.ts';
 import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { kindText } from '@/artifacts/kinds.ts';
@@ -45,7 +46,7 @@ export function useEditableArtifact(
       ) : (
         <ErrorAlert message={artifactErrorText(artifact.error)} />
       );
-  } else if (folders.isError) {
+  } else if (showsError(folders)) {
     blocked = <ErrorAlert message={artifactErrorText(folders.error)} />;
   } else if (view === undefined || folders.data === undefined) {
     blocked = <Skeleton className="h-64 w-full" />;
@@ -94,7 +95,7 @@ export function useNewArtifact(
   const publishable = usePublishableFolders();
   const fallback = publishable.find((f) => f.slug === 'general') ?? publishable[0];
 
-  if (folders.isError)
+  if (showsError(folders))
     return { blocked: <ErrorAlert message={artifactErrorText(folders.error)} /> };
   if (folders.data === undefined) return { blocked: <Skeleton className="h-64 w-full" /> };
   if (fallback === undefined) {

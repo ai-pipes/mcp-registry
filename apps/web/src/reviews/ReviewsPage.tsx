@@ -2,6 +2,7 @@ import type { ReviewItem } from '@mcp/contracts';
 import { ClipboardCheckIcon } from 'lucide-react';
 import { Link } from 'react-router';
 import { useReviews } from '@/api/artifacts.ts';
+import { showsError } from '@/api/queryClient.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { kindText, reviewUrl } from '@/artifacts/kinds.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
@@ -48,7 +49,7 @@ function ReviewRow({ item: { artifact, pending } }: { item: ReviewItem }) {
 export function ReviewsPage() {
   const reviews = useReviews();
   let body;
-  if (reviews.isError) body = <ErrorAlert message={artifactErrorText(reviews.error)} />;
+  if (showsError(reviews)) body = <ErrorAlert message={artifactErrorText(reviews.error)} />;
   else if (reviews.data === undefined) body = <Skeleton className="h-32 w-full" />;
   else if (reviews.data.length === 0) {
     body = <EmptyState icon={ClipboardCheckIcon} title={t.empty} description={t.emptyHint} />;

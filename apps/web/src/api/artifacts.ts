@@ -19,7 +19,6 @@ import {
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from './client.ts';
-import type { ObserverOptions } from './queryClient.ts';
 
 export type ListStatus = 'active' | 'archived' | 'all';
 
@@ -216,16 +215,16 @@ export const useChecks = (
     queryFn: () => api.get(checksPath(kind, slug, version), ContentChecks),
   });
 
-export const useFolders = (status: ListStatus = 'active', options: ObserverOptions = {}) =>
+export const useFolders = (status: ListStatus = 'active', { enabled = true }: Enabled = {}) =>
   useQuery({
-    ...options,
+    enabled,
     queryKey: artifactKeys.folderList(status),
     queryFn: () => api.get(`/api/folders?status=${status}`, z.array(FolderView)),
   });
 
-export const useReviews = (options: ObserverOptions = {}) =>
+export const useReviews = ({ enabled = true }: Enabled = {}) =>
   useQuery({
-    ...options,
+    enabled,
     queryKey: artifactKeys.reviews,
     queryFn: () => api.get('/api/reviews', z.array(ReviewItem)),
   });

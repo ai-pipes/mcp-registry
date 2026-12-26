@@ -6,10 +6,16 @@ function shouldRetry(failureCount: number, error: unknown): boolean {
   return failureCount < 3 && !(isApiError(error) && error.status >= 400 && error.status < 500);
 }
 
-/** What one user of a shared query may set for itself; an absent key leaves the app's default. */
-export interface ObserverOptions {
-  enabled?: boolean;
-  retry?: (failureCount: number, error: Error) => boolean;
+/**
+ * Whether a page shows a query's failure. The menu reads some queries too, so one may hold data and
+ * the failure of a refetch made while the person was elsewhere: not shown while it is asked again.
+ */
+export function showsError(query: {
+  isError: boolean;
+  isFetching: boolean;
+  data: unknown;
+}): boolean {
+  return query.isError && !(query.data !== undefined && query.isFetching);
 }
 
 /** The app's QueryClient. */

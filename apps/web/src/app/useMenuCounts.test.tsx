@@ -1,5 +1,5 @@
 import type { FolderView } from '@mcp/contracts';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import type { RouteObject } from 'react-router';
 import { describe, expect, it } from 'vite-plus/test';
@@ -138,36 +138,15 @@ describe('numbers in the menu', () => {
     expect((await link('Reviews, 99+ waiting')).textContent).toBe('Reviews99+');
   });
 
-  it('failed requests leave the menu without numbers, say nothing and are not repeated', async () => {
+  it('failed requests leave the menu without numbers and say nothing', async () => {
     signIn('admin');
-    const seen = serveMenu({ connections: broken, reviews: broken });
+    serveMenu({ connections: broken, reviews: broken });
     const { queryClient } = renderWithApp(shell(), { route: '/catalog' });
-    // The app repeats a request that failed; the menu does not.
-    queryClient.setDefaultOptions({ queries: { retry: 2, retryDelay: 1 } });
     await waitFor(() => expect(queryClient.getQueryState(['reviews'])?.status).toBe('error'));
     await waitFor(() => expect(queryClient.getQueryState(['connections'])?.status).toBe('error'));
     expect((await link('Tools')).textContent).toBe('Tools');
     expect((await link('Reviews')).textContent).toBe('Reviews');
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(seen).toMatchObject({ connections: 1, reviews: 1 });
-  });
-
-  it('a page that shares a request keeps its own retries', async () => {
-    signIn();
-    let calls = 0;
-    serveMenu({
-      connections: () => {
-        calls += 1;
-        return calls === 1
-          ? errorResponse(500, 'internal')
-          : HttpResponse.json([connection('gitea', 'missing')]);
-      },
-    });
-    const { queryClient } = renderWithApp(shell(<ConnectionsPage />), { route: '/connections' });
-    queryClient.setDefaultOptions({ queries: { retry: 2, retryDelay: 1 } });
-    expect(await screen.findByRole('button', { name: 'Connect gitea' })).toBeTruthy();
-    expect(await link('Tools, 1 to connect')).toBeTruthy();
-    expect(calls).toBe(2);
   });
 
   it('an expired session found by the menu leads to the sign-in page, asking once', async () => {
@@ -294,5 +273,118 @@ describe('who sees Reviews', () => {
     renderWithApp(routes, { route: '/reviews' });
     expect(await screen.findByText('Nothing is waiting for your review')).toBeTruthy();
     await noLink(/^Reviews/);
+  });
+});
+
+/** An answer that waits until the test sends one. */
+function held() {
+  let send!: (res: Response) => void;
+  const response = new Promise<Response>((resolve) => {
+    send = resolve;
+  });
+  return { response, send };
+}
+
+const SKILL = '/api/artifacts/skill/deploy-docker';
+const list = () => [connection('gitea', 'missing')];
+
+const folderHeading = () => screen.findByRole('heading', { name: 'General' });
+const oneFolder = () => HttpResponse.json([folderView()]);
+
+describe('an old failure of a shared query', () => {
+  const pages = [
+    {
+      page: 'Connections',
+      route: '/connections',
+      url: '/api/connections',
+      key: ['connections'],
+      data: list,
+      shown: () => screen.findByRole('button', { name: 'Connect gitea' }),
+    },
+    {
+      page: 'Reviews',
+      route: '/reviews',
+      url: '/api/reviews',
+      key: ['reviews'],
+      data: () => waiting(1),
+      shown: () => screen.findByRole('link', { name: 'deploy-docker' }),
+    },
+    {
+      page: 'the editor of a new skill',
+      route: '/skills/new',
+      url: '/api/folders',
+      key: ['folders', 'all'],
+      data: () => [folderView()],
+      shown: () => screen.findByLabelText('Slug'),
+    },
+    {
+      page: 'the editor of a skill',
+      route: '/skills/deploy-docker/edit',
+      url: '/api/folders',
+      key: ['folders', 'all'],
+      data: () => [folderView()],
+      shown: () => screen.findByRole('button', { name: 'Save' }),
+    },
+  ];
+
+  /** Loads the menu away from the page, fails its refetch, then opens the page. */
+  async function openAfterFailure({ route, url, key, data }: (typeof pages)[number]) {
+    signIn();
+    sessionStorage.clear();
+    let answer: () => Response | Promise<Response> = () => HttpResponse.json(data());
+    // The first handler that matches answers: the one under test goes first.
+    server.use(
+      http.get(url, () => answer()),
+      // The menu of a member asks for the queue only as a reviewer.
+      foldersHandler([folderView({ canReview: url === '/api/reviews' })]),
+      http.get('/api/skill-set/choices', () =>
+        HttpResponse.json({ skills: [], folders: [], hidden: [] }),
+      ),
+      http.get(SKILL, () => HttpResponse.json(artifactView())),
+    );
+    const app = renderWithApp(routes, { route: '/nowhere' });
+    const status = () => app.queryClient.getQueryState(key)?.status;
+    await waitFor(() => expect(status()).toBe('success'));
+    answer = broken;
+    await act(() => app.queryClient.invalidateQueries({ queryKey: key }));
+    expect(status()).toBe('error');
+    const next = held();
+    answer = () => next.response;
+    await act(() => app.router.navigate(route));
+    return next;
+  }
+
+  it.each(pages)('is not shown on $page while it asks again', async (page) => {
+    const next = await openAfterFailure(page);
+    expect(await page.shown()).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    next.send(HttpResponse.json(page.data()));
+  });
+
+  it.each(pages)('gives way to the failure of the request of $page itself', async (page) => {
+    const next = await openAfterFailure(page);
+    await page.shown();
+    next.send(errorResponse(500, 'internal'));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+  });
+
+  it('is not shown on the page of a folder while it asks again', async () => {
+    signIn('admin');
+    let answer: () => Response | Promise<Response> = oneFolder;
+    server.use(http.get('/api/folders', () => answer()));
+    const { router, queryClient } = renderWithApp(routes, { route: '/admin/folders/general' });
+    await folderHeading();
+    answer = broken;
+    await act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    await act(() => router.navigate('/nowhere'));
+
+    const next = held();
+    answer = () => next.response;
+    await act(() => router.navigate('/admin/folders/general'));
+    expect(await folderHeading()).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    next.send(errorResponse(500, 'internal'));
+    expect(await screen.findByRole('alert')).toBeTruthy();
   });
 });
