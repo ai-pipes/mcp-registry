@@ -212,6 +212,8 @@ const artifactAccess = {
 const stubs: Record<string, unknown> = {
   '/api/auth/me': { userId: 'u1', name: 'Anna', role: 'admin', groups: ['mcp-admins'] },
   '/api/version': { version: '3.1.0' },
+  // Home's heading depends on whether the person has an agent. A program has no expiry; the token
+  // below has one, and once the real date passes it, it is no agent any more.
   '/api/oauth/grants': [
     {
       id: 'g1',

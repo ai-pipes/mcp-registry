@@ -111,6 +111,15 @@ describe('routes and access', () => {
     expect(seen).toEqual(['/?a=1&loginError=invalid_state&b=2', '/?a=1&b=2', '/tokens']);
   });
 
+  it('a page opened with the error of a sign-in is Home for a person with a session', async () => {
+    server.use(me('member'), ...homeHandlers());
+    const { router } = renderWithApp(routes, { route: '/?loginError=invalid_state' });
+    expect(await screen.findByRole('group', { name: 'Home' })).toBeTruthy();
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(router.state.location.pathname).toBe('/');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it.each([
     ['/connections', '/catalog'],
     ['/admin', '/admin/servers'],
