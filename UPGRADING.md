@@ -154,7 +154,7 @@ Later, `skills-registry self-update` (or the same command again) updates it with
 
 - **Same commands, options, environment variables and exit codes**: `login`, `logout`, `list`, `search`, `import`, `update`, `install`, `uninstall` and `subagent list|install|update|uninstall` (and, new, `self-update`); `SKILLS_REGISTRY_URL`, `SKILLS_REGISTRY_TOKEN`, `GITHUB_TOKEN`, `GITHUB_API_URL`.
 - **Same files, read and written unchanged**: the login in `~/.config/skills-registry/config.json`, the marker `.agents/skills/<slug>/.skills-registry.json` of every installed skill and `.claude/agents/.skills-registry.json` for subagents. Existing installs keep working: `install`, `uninstall` and `subagent update` recognise what the TypeScript CLI installed.
-- **Log in again** with a token of the new server (Tokens page): `skills-registry login <url>`. Use the same URL as before (for example `https://skills.example.com`, not another host name for the same server): the markers record the server's URL, and installs made under another URL show as modified until you reinstall them with `--force`.
+- **Log in again** with a token of the new server (Tokens page, **My agents** in the menu): `skills-registry login <url>`. Use the same URL as before (for example `https://skills.example.com`, not another host name for the same server): the markers record the server's URL, and installs made under another URL show as modified until you reinstall them with `--force`.
 - **`import` no longer creates folders**: an API token cannot. The default folder is `general`; for another one an admin creates it in the web UI first, then `import --folder <slug>`.
 - **`login` takes only an `sk_` token** (anything else is a usage error, exit 2), and on success prints `logged in to <url>` without the TypeScript CLI's `as <login>`.
 - **Windows: skills the TypeScript CLI linked with a junction.** The TypeScript CLI linked an agent's skill directory to `.agents/skills/<slug>` with a directory junction on Windows; this CLI makes symlinks (or copies). Go reads a junction as a plain directory, so such a link shows as a copy of the skill (or as modified) rather than as a link: run `skills-registry install <slug> --force` once for each such skill to replace the junction with a link of this CLI.
@@ -228,7 +228,7 @@ From 3.0.0 mcp-registry keeps skills and subagents itself, so a separate skills-
    ```
 
 10. **Clients.**
-    - Each person signs in at `PUBLIC_URL` and creates a token (Tokens page, or an admin runs `create-token <sub> --name <name>`).
+    - Each person signs in at `PUBLIC_URL` and creates a token (Tokens page, **My agents** in the menu, or an admin runs `create-token <sub> --name <name>`).
     - CLI users install the Go `skills-registry` binary (see "From skills-registry's TypeScript CLI") and run `skills-registry login https://skills.example.com` with **the same URL as before**: the install markers record the URL, and with another one, existing installs show as modified until reinstalled with `--force`. Windows installs the TypeScript CLI linked with a junction need `--force` once as well.
     - MCP clients are added again with the `claude mcp add` command that `create-token` prints (`https://registry.example.com/mcp`); the skill tools are on mcp-registry's `/mcp`.
 

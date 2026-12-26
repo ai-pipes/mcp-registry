@@ -33,7 +33,7 @@ docker compose exec app mcp-registry create-user --sub <sub> --name "Jane" --adm
 
 ### Tokens for agents
 
-In the UI, open **Tokens**, create a token and copy the command it shows. Or from the CLI:
+In the web UI, open **My work > My agents** (just **My agents** if you are not an administrator), create a token and copy the command it shows. Or from the CLI:
 
 ```sh
 docker compose exec app mcp-registry create-token <sub> --name laptop [--days 30]
@@ -313,7 +313,7 @@ See [the README](README.md#recovering-from-a-key-mismatch): the server and the C
 
 ## Audit log
 
-Admins read the audit log on the Audit page or through `GET /api/audit` (session only, newest first). It records what people and the gateway did: server, tool, token, connection and user changes, sign-ins and refused sign-ins, scheduled syncs that failed or changed tools, CLI operations such as key rotation. Each record has `id`, `at`, `actorId` (null for the gateway itself), `action`, `target` and `meta` (never a secret value), and since 2.3.0 the request context it was written in:
+Admins read the audit log on the Audit page (**Manage > Activity > Audit**) or through `GET /api/audit` (session only, newest first). It records what people and the gateway did: server, tool, token, connection and user changes, sign-ins and refused sign-ins, scheduled syncs that failed or changed tools, CLI operations such as key rotation. Each record has `id`, `at`, `actorId` (null for the gateway itself), `action`, `target` and `meta` (never a secret value), and since 2.3.0 the request context it was written in:
 
 - `ip`: the client address of the HTTP request (behind `TRUST_PROXY`, the `X-Forwarded-For` hop by the same rule as the rate limiters); null outside a request (CLI, scheduler, outbox handlers).
 - `requestId`: the request's `X-Request-Id`, the same value as `reqId` in the access log, so a record leads to its log lines.

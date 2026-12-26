@@ -100,7 +100,8 @@ say "ready at ${BASE_URL}"
 step "Creating the API token \"${TOKEN_NAME}\" for local-admin"
 token_out=$(cli0 create-token local-admin --name "$TOKEN_NAME" 2>&1) ||
   die "create-token failed: ${token_out}
-(an install with other people than local-admin: create the token in the web UI under Tokens)"
+(an install with other people than local-admin: create the token in the web UI under My work > My agents,
+or just My agents for a person who is not an administrator)"
 TOKEN=$(printf '%s\n' "$token_out" | sed -n 's/^\(sk_[A-Za-z0-9_-]*\)$/\1/p' | head -n 1)
 [ -n "$TOKEN" ] || die "create-token printed no token"
 say "created (valid for API_TOKEN_MAX_DAYS, 90 days by default)"
@@ -112,7 +113,7 @@ if [ "$EXAMPLE" = deepwiki ]; then
  "url":"https://mcp.deepwiki.com/mcp","access":{"kind":"all"},"auth":{"kind":"none"}}
 JSON
   then say "added: deepwiki.* tools are in the catalog"
-  else say "not added (it may exist already, or DeepWiki is unreachable; see Servers in the web UI)"
+  else say "not added (it may exist already, or DeepWiki is unreachable; see Manage > Servers in the web UI)"
   fi
 fi
 
@@ -155,7 +156,7 @@ if [ "$EXAMPLE" = deepwiki ]; then
   say "Ask the agent, for example:"
   say "  \"Using the gateway, ask DeepWiki how routing works in the honojs/hono repository.\""
 fi
-say "Add your services in the web UI under Servers (README: \"Add your first server\")."
+say "Add your services in the web UI under Manage > Servers (README: \"Add your first server\")."
 
 say "Stop: docker compose -p ${PROJECT} down   (data stays; 'down -v' deletes it and the secrets key)"
 }

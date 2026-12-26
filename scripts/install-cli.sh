@@ -259,7 +259,7 @@ case ":${PATH:-}:" in
 esac
 
 step "Next: log in to your gateway"
-say "Create a token on the gateway's Tokens page, then run:"
+say "Create a token on the gateway's Tokens page (My agents in the menu), then run:"
 say "  skills-registry login <your gateway URL>"
 say "and paste the token (read without echo; on a pipe, from stdin). Then: skills-registry help"
 say "Update later with: skills-registry self-update (or run this installer again)"

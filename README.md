@@ -231,7 +231,7 @@ skills-registry --version
 
 The binaries are not signed with cosign, and the checksums come from the same release; each binary carries a GitHub build provenance attestation, which proves it was built by this repository's release workflow (`gh attestation verify`, above). On macOS, a binary downloaded with a browser is quarantined by Gatekeeper: after checking it, run `xattr -d com.apple.quarantine ~/.local/bin/skills-registry` (a download with `curl -LO` is not quarantined).
 
-**Log in.** Create a token on the **Tokens** page, then run `skills-registry login <PUBLIC_URL>` and paste it (it is read without echo; on a pipe, from stdin). The CLI checks it against the server and saves the URL and the token. `logout` forgets them.
+**Log in.** Create a token in the web UI under **My work > My agents** (just **My agents** if you are not an administrator), then run `skills-registry login <PUBLIC_URL>` and paste it (it is read without echo; on a pipe, from stdin). The CLI checks it against the server and saves the URL and the token. `logout` forgets them.
 
 **Commands** (`skills-registry help` prints them):
 

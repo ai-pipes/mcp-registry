@@ -90,7 +90,7 @@ ${fence}bash
 sha256sum -c SHA256SUMS --ignore-missing   # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
 gh attestation verify skills-registry-<os>-<arch> -R ${repo} --source-ref refs/tags/v${version}
 chmod +x skills-registry-<os>-<arch> && mv skills-registry-<os>-<arch> ~/.local/bin/skills-registry
-skills-registry login <PUBLIC_URL>          # with an sk_ token from the Tokens page
+skills-registry login <PUBLIC_URL>          # with an sk_ token from the Tokens page (My agents in the menu)
 ${fence}`
     : '';
 

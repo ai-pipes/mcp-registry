@@ -232,7 +232,7 @@ try {
   }
 
   Step 'Next: log in to your gateway'
-  Say "Create a token on the gateway's Tokens page, then run:"
+  Say "Create a token on the gateway's Tokens page (My agents in the menu), then run:"
   Say '  skills-registry login <your gateway URL>'
   Say 'and paste the token (read without echo; on a pipe, from stdin). Then: skills-registry help'
   Say 'Update later with: skills-registry self-update (or run this installer again)'
