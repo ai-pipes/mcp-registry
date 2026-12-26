@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "days": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "day": {
+            "type": "string"
+          },
+          "failed": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "calls",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "hasCalls": {
+      "type": "boolean"
+    },
+    "servers": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "failed": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "server": {
+            "type": "string"
+          },
+          "signIn": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "timeout": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "server",
+          "calls",
+          "failed",
+          "signIn",
+          "timeout"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "hasCalls",
+    "days",
+    "servers"
+  ],
+  "type": "object"
+}

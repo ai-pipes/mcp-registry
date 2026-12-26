@@ -4,9 +4,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Upgrade notes
+
+1. **The migration `0031_calls_by_user.sql` ends the cheap rollback.** It adds an index to the call log; once this version has started on a database, 3.1.x refuses it. Take a dump before upgrading and restore it to go back. Replicas of 3.1.x that are still running keep working during a rolling update; tool calls that end while the index is built, a moment even for a large call log, are answered once it is ready.
+
 ### Added
 
 - **Home, the new start page.** It opens after a sign-in and says whether your agents can work: which agents are connected, which services they can use and which still need your sign-in, the skills they get, and what waits for you, such as a token that expires soon or a review. "Connect an agent" on it gives the command for Claude Code, or the address for another agent, with a sign-in through the browser or with a new token.
+- **Everyone can see how their own agents' calls went.** `GET /api/usage?tz=<time zone>`, in a signed-in session, counts the person's own calls of the last seven days, by day and by server, with the failures and how many of them came from a missing sign-in or a timeout. It names no tools and shows nobody else's calls; the call log itself stays for administrators.
 - **A new menu at the top instead of the side bar.** Everyday pages are under "My work"; administrators switch to "Manage" for servers, people, team skills and activity. Numbers show how many services wait for you to connect and how many changes wait for your review; your name opens a panel with the theme, the version and "Sign out". Every page keeps its address.
 - **One page for tools and sign-ins.** "Tools" takes the place of Catalog and Connections: each service shows whether your agents can use it, a button to connect, sign in again or disconnect, and its tools with what each may do (only reads, may make changes, can delete data). You can search for a tool or a service and show only the services that are ready or only those that need your sign-in. Connecting first explains what will happen; a personal token is typed in a window of its own. Old links to `/connections` still work and lead to the new page.
 - **Light, dark or system theme.** Everyone chooses it in the panel under their name; the choice stays in that browser. Until now the web UI always followed the system.

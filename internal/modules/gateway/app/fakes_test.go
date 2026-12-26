@@ -147,6 +147,17 @@ type fakeLog struct {
 	cutoff  time.Time
 	delErr  error
 	ctxErr  error // ctx.Err() seen by the last Record
+
+	usage      app.UsageCounts
+	usageErr   error
+	usageAsked []app.UsageFilter
+}
+
+func (l *fakeLog) Usage(_ context.Context, f app.UsageFilter) (app.UsageCounts, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.usageAsked = append(l.usageAsked, f)
+	return l.usage, l.usageErr
 }
 
 func (l *fakeLog) Record(ctx context.Context, e app.CallLogEntry) error {

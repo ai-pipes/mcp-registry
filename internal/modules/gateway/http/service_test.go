@@ -61,6 +61,10 @@ func (l *stubLog) List(context.Context, gateway.CallLogFilter) ([]gateway.CallRe
 	return []gateway.CallRecord{{ID: "7"}}, nil
 }
 
+func (l *stubLog) Usage(_ context.Context, f gateway.UsageFilter) (gateway.UsageCounts, error) {
+	return gateway.UsageCounts{HasCalls: f.UserID == "u1"}, nil
+}
+
 func (l *stubLog) DeleteOlderThan(_ context.Context, t time.Time) (int64, error) {
 	l.cutoff = t
 	return 4, l.deleteErr
@@ -162,6 +166,11 @@ func TestServiceRunsTheUseCases(t *testing.T) {
 	admin.Role = identity.RoleAdmin
 	if rows, err := svc.ListCalls(t.Context(), gateway.ListCallsQuery{Principal: admin}); err != nil || len(rows) != 1 {
 		t.Fatalf("ListCalls: %v %v", rows, err)
+	}
+	person := member
+	person.Via = identity.ViaSession
+	if u, err := svc.OwnUsage(t.Context(), gateway.OwnUsageQuery{Principal: person, Zone: time.UTC}); err != nil || !u.HasCalls || len(u.Days) != 7 {
+		t.Fatalf("OwnUsage: %+v %v", u, err)
 	}
 	if got, ok := gateway.ParseOutcome("denied:quota"); !ok || got != gateway.OutcomeDeniedQuota || len(gateway.AllOutcomes()) != 12 {
 		t.Fatalf("outcomes: %v %v %v", got, ok, gateway.AllOutcomes())

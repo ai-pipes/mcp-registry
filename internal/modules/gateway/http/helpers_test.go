@@ -133,6 +133,17 @@ type fakeGateway struct {
 	tasks     []taskCall
 	taskReply gateway.TaskReply
 	taskErr   error
+	// the summary of a person's own calls
+	usage      gateway.Usage
+	usageErr   error
+	usageAsked []gateway.OwnUsageQuery
+}
+
+func (f *fakeGateway) OwnUsage(_ context.Context, q gateway.OwnUsageQuery) (gateway.Usage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.usageAsked = append(f.usageAsked, q)
+	return f.usage, f.usageErr
 }
 
 type taskCall struct {

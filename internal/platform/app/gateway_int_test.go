@@ -286,6 +286,25 @@ func TestGatewayOnTheComposedServer(t *testing.T) {
 		}
 	})
 
+	t.Run("a member reads the summary of their own calls, a token does not", func(t *testing.T) {
+		status, v, raw := bob.do("GET", "/api/usage?tz=Europe/Belgrade", nil)
+		if status != 200 {
+			t.Fatalf("GET /api/usage: %d %s", status, raw)
+		}
+		sum := 0
+		for _, s := range v.(map[string]any)["servers"].([]any) {
+			sum += int(s.(map[string]any)["calls"].(float64))
+		}
+		own := queryInt(t, g.url, `select count(*)::int from gateway.calls where user_id = $1::uuid`, adminID(t, g.rs, "bob"))
+		all := queryInt(t, g.url, `select count(*)::int from gateway.calls`)
+		if sum != own || own == 0 || own == all {
+			t.Fatalf("the summary counts %d calls, the log holds %d of bob's and %d in all: %s", sum, own, all, raw)
+		}
+		if status, body, _ := call(t, "GET", g.rs.base+"/api/usage?tz=UTC", "", nil, "Authorization", "Bearer "+tokB); status != 401 {
+			t.Fatalf("a token on /api/usage: %d %s", status, body)
+		}
+	})
+
 	t.Run("an upstream 401 on oauth_user refreshes once, retries, and spends one unit of the limit", func(t *testing.T) {
 		prov, up := g.provider("retry"), newMCPFake(t, "echo")
 		g.oauthReady(alice, "retry", prov, up, 5)

@@ -12,8 +12,8 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 )
 
-// gatewayWiring is the gateway module built from the runtime: call_tool, `/mcp`, `GET /api/calls`
-// and the history retention. Building it makes no request.
+// gatewayWiring is the gateway module built from the runtime: call_tool, `/mcp`, `GET /api/calls`,
+// `GET /api/usage` and the history retention. Building it makes no request.
 type gatewayWiring struct {
 	rt      Runtime
 	id      identityWiring
@@ -79,7 +79,7 @@ func (w gatewayWiring) httpOptions() gwhttp.Options {
 }
 
 // module is what the gateway adds to the server: `/mcp` (with the artifacts extension, mcpDeps)
-// and `GET /api/calls` with identity's guards, and the retention job (the call log older than CALL_LOG_RETENTION_DAYS and the quota
+// `GET /api/calls` and `GET /api/usage` with identity's guards, and the retention job (the call log older than CALL_LOG_RETENTION_DAYS and the quota
 // counters older than yesterday, at start and then every day). It emits no events and has no
 // closer: in-flight calls end through Runtime.CallsContext when the shutdown begins.
 func (w gatewayWiring) module() Module {

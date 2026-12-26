@@ -63,6 +63,7 @@ export {
   CallsQuery,
   DEFAULT_CALLS_LIMIT,
   MAX_CALLS_LIMIT,
+  UsageResponse,
 } from './calls.ts';
 export { AuditEntry, AuditList, AuditQuery } from './audit.ts';
 export {

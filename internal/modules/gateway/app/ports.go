@@ -96,10 +96,39 @@ type CallLogFilter struct {
 	Limit    int
 }
 
+// UsageFilter selects one person's calls of consecutive days (domain.UsageWeek).
+type UsageFilter struct {
+	UserID string
+	Bounds [domain.UsageDays + 1]time.Time
+	// MaxServers bounds the servers of the answer, never the calls of its days.
+	MaxServers int
+}
+
+// UsageCounts is what the log holds about one person. Interim records are not counted as calls
+// (domain.CountedOutcomes), but any record of any time makes HasCalls true.
+type UsageCounts struct {
+	HasCalls bool
+	Days     [domain.UsageDays]DayCount
+	// Servers are the servers with a counted call, by calls descending, then by the bytes of the name.
+	Servers []ServerUsage
+}
+
+// DayCount is the calls of one day.
+type DayCount struct{ Calls, Failed int }
+
+// ServerUsage is the calls of one server. Server is the name the agent asked for, which need not
+// exist, and is empty for a reference that names no server. SignIn and Timeout are part of Failed.
+type ServerUsage struct {
+	Server                         string
+	Calls, Failed, SignIn, Timeout int
+}
+
 // CallLog is the call log store.
 type CallLog interface {
 	Record(ctx context.Context, e CallLogEntry) error
 	List(ctx context.Context, f CallLogFilter) ([]CallRecord, error)
+	// Usage counts one person's calls.
+	Usage(ctx context.Context, f UsageFilter) (UsageCounts, error)
 	// DeleteOlderThan removes entries that started before t and returns how many.
 	DeleteOlderThan(ctx context.Context, t time.Time) (int64, error)
 }

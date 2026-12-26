@@ -1,7 +1,7 @@
 // Package gateway is the public surface of the gateway module: call_tool (order of checks,
 // argument validation, credentials, the daily limit, the upstream call, the call log), the call
-// log for administrators and the retention of the gateway's history. The MCP layer and the REST
-// route of the call log (the http subpackage) and the composition use the module only through
+// log for administrators, everyone's summary of their own calls and the retention of the gateway's
+// history. The MCP layer and the REST routes of the call log (the http subpackage) and the composition use the module only through
 // this package.
 //
 // This package's tests live in gateway/http (service_test.go): its ports name the catalog's,
@@ -49,6 +49,18 @@ type (
 	CallLogFilter = app.CallLogFilter
 	// CallRecord is a stored call log row with its id.
 	CallRecord = app.CallRecord
+	// UsageFilter selects one person's calls of consecutive days.
+	UsageFilter = app.UsageFilter
+	// UsageCounts is what the call log holds about one person.
+	UsageCounts = app.UsageCounts
+	// OwnUsageQuery asks for the summary of the principal's own calls.
+	OwnUsageQuery = app.OwnUsageQuery
+	// Usage is the summary of one person's calls.
+	Usage = app.Usage
+	// DayUsage is the calls of one calendar day.
+	DayUsage = app.DayUsage
+	// ServerUsage is the calls of one server.
+	ServerUsage = app.ServerUsage
 	// Quota is the daily counter store.
 	Quota = app.Quota
 	// QuotaRequest is one unit against a daily limit.
@@ -178,6 +190,12 @@ func (s *Service) TaskCancel(ctx context.Context, c TaskCommand) (TaskReply, err
 // ListCalls is a page of the call log, newest first; a member gets a forbidden DomainError.
 func (s *Service) ListCalls(ctx context.Context, q ListCallsQuery) ([]CallRecord, error) {
 	return app.ListCalls(ctx, s.d, q)
+}
+
+// OwnUsage is the summary of the signed-in person's own calls; without a session it is an
+// unauthenticated DomainError.
+func (s *Service) OwnUsage(ctx context.Context, q OwnUsageQuery) (Usage, error) {
+	return app.OwnUsage(ctx, s.d, q)
 }
 
 // PruneHistory deletes call log rows older than retentionDays 24-hour days and the quota counters

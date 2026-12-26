@@ -29,6 +29,7 @@ type Gateway interface {
 	TaskUpdate(ctx context.Context, c gateway.TaskCommand) (gateway.TaskReply, error)
 	TaskCancel(ctx context.Context, c gateway.TaskCommand) (gateway.TaskReply, error)
 	ListCalls(ctx context.Context, q gateway.ListCallsQuery) ([]gateway.CallRecord, error)
+	OwnUsage(ctx context.Context, q gateway.OwnUsageQuery) (gateway.Usage, error)
 }
 
 // Deps are the services the routes use; the composition passes the modules' shared services.
@@ -81,9 +82,9 @@ var mcpMethods = []string{
 }
 
 // Routes is everything the gateway serves: /mcp (exactly that path, every method above, behind
-// Host, Origin and the bearer token) and GET /api/calls for administrators (the prefix guards every
-// path at or under /api/calls, so an unknown one there gets the guard's answer first). The guards
-// are identity's.
+// Host, Origin and the bearer token), GET /api/calls for administrators and GET /api/usage for
+// everyone with a session (a prefix guards every path at or under it, so an unknown one there gets
+// the guard's answer first). The guards are identity's.
 func Routes(svc *identity.Service, d Deps, o Options) ([]httpx.Route, []httpx.Prefix) {
 	return RoutesWith(Guards{
 		Session: svc.RequireSession(), Admin: identity.RequireAdmin(), Bearer: svc.RequireBearerToken(), Principal: identity.PrincipalOf,
@@ -97,12 +98,17 @@ func RoutesWith(g Guards, d Deps, o Options) ([]httpx.Route, []httpx.Prefix) {
 		o.Logger = slog.Default()
 	}
 	mcp := MCPHandler(g, d, o)
-	routes := make([]httpx.Route, 0, len(mcpMethods)+1)
+	routes := make([]httpx.Route, 0, len(mcpMethods)+2)
 	for _, m := range mcpMethods {
 		routes = append(routes, httpx.Route{Method: m, Path: "/mcp", Handler: mcp})
 	}
-	routes = append(routes, httpx.Route{Method: http.MethodGet, Path: "/api/calls", Handler: &callsHandler{g: g, gw: d.Gateway}})
-	prefixes := []httpx.Prefix{{Path: "/api/calls", Middleware: []httpx.Middleware{g.Session, g.Admin}}}
+	routes = append(routes,
+		httpx.Route{Method: http.MethodGet, Path: "/api/calls", Handler: &callsHandler{g: g, gw: d.Gateway}},
+		httpx.Route{Method: http.MethodGet, Path: "/api/usage", Handler: &usageHandler{g: g, gw: d.Gateway}})
+	prefixes := []httpx.Prefix{
+		{Path: "/api/calls", Middleware: []httpx.Middleware{g.Session, g.Admin}},
+		{Path: "/api/usage", Middleware: []httpx.Middleware{g.Session}},
+	}
 	return routes, prefixes
 }
 
