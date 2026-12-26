@@ -144,7 +144,7 @@ func TestTwoModulesHandlingOneEventTypeRefuseTheStart(t *testing.T) {
 	url := pgtest.StartURL(t)
 	h := func(context.Context, map[string]any) error { return nil }
 	cfg := baseConfig(url, newKey(t))
-	cfg.Port = freePort(t)
+	cfg.Port = pgtest.FreePort(t)
 	firstStarted := false
 	in := launch(t, cfg, func(o *Options) {
 		o.modules = func(Runtime) []Module {
@@ -181,7 +181,7 @@ func TestAnIncompleteHandlerTableRefusesTheStartAndLeavesTheBacklogAlone(t *test
 	ids := insertBacklog(t, url, "catalog.server_changed", "catalog.tools_changed")
 
 	cfg := baseConfig(url, key)
-	cfg.Port = freePort(t)
+	cfg.Port = pgtest.FreePort(t)
 	in := launch(t, cfg, func(o *Options) {
 		o.modules = func(Runtime) []Module {
 			return []Module{

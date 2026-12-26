@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -70,12 +69,7 @@ const shell = "<!doctype html><title>the web UI</title>"
 // database. A clock, when given, is the extensions' Runtime.Clock (the licence's and SCIM's).
 func newEEStack(t *testing.T, env map[string]string, clock kernel.Clock) *eeStack {
 	t.Helper()
-	ln, err := net.Listen("tcp", "0.0.0.0:0") //nolint:gosec // G102: the server binds every interface; the port probe must match it
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
+	port := pgtest.FreePort(t)
 	base := "http://127.0.0.1:" + strconv.Itoa(port)
 	url := pgtest.StartURL(t)
 	cfg, err := config.Load(map[string]string{

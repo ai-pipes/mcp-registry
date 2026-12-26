@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -53,20 +52,10 @@ type stack struct {
 	logs *syncBuf
 }
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "0.0.0.0:0") //nolint:gosec // G102: the server binds every interface; the port probe must match it
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ln.Close() }()
-	return ln.Addr().(*net.TCPAddr).Port
-}
-
 // newStack configures the edition with the licence key (unset when empty) over a fresh database.
 func newStack(t *testing.T, key string) *stack {
 	t.Helper()
-	port := freePort(t)
+	port := pgtest.FreePort(t)
 	base := "http://127.0.0.1:" + strconv.Itoa(port)
 	cfg, err := config.Load(map[string]string{
 		"DATABASE_URL": pgtest.StartURL(t), "PUBLIC_URL": base, "PORT": strconv.Itoa(port),

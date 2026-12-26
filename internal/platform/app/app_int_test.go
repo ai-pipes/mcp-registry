@@ -229,16 +229,6 @@ func await[T any](t *testing.T, ch <-chan T, what string) T {
 
 func levelOf(r map[string]any) int { return int(r["level"].(float64)) }
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "0.0.0.0:0") //nolint:gosec // G102: the server binds every interface; the port probe must match it
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ln.Close() }()
-	return ln.Addr().(*net.TCPAddr).Port
-}
-
 // exec runs one statement on its own short-lived connection.
 func exec(t *testing.T, url, sql string, args ...any) {
 	t.Helper()
@@ -353,7 +343,7 @@ func TestAnotherKeyIsRefusedWithOneFatalRecord(t *testing.T) {
 	startInstance(t, baseConfig(url, right), nil).stop("SIGTERM")
 
 	cfg := baseConfig(url, wrong)
-	cfg.Port = freePort(t)
+	cfg.Port = pgtest.FreePort(t)
 	in := launch(t, cfg, nil)
 	if code := in.exit(); code != 1 {
 		t.Fatalf("exit %d; log:\n%s", code, in.logs.String())
@@ -395,7 +385,7 @@ func TestDatabaseFromANewerVersionIsRefused(t *testing.T) {
 	exec(t, url, "insert into platform.schema_migrations (name) values ($1)", future)
 
 	cfg := baseConfig(url, key)
-	cfg.Port = freePort(t)
+	cfg.Port = pgtest.FreePort(t)
 	in := launch(t, cfg, nil)
 	if code := in.exit(); code != 1 {
 		t.Fatalf("exit %d; log:\n%s", code, in.logs.String())
@@ -426,7 +416,7 @@ func TestDatabaseFromANewerVersionIsRefused(t *testing.T) {
 func TestAMisconfiguredMigrationSetIsRefusedWithItsText(t *testing.T) {
 	url := pgtest.StartURL(t)
 	cfg := baseConfig(url, newKey(t))
-	cfg.Port = freePort(t)
+	cfg.Port = pgtest.FreePort(t)
 	in := launch(t, cfg, func(o *Options) {
 		o.MigrationSets = []migrate.Set{{Name: "ee", Files: fstest.MapFS{"0001_x.sql": {Data: []byte("select 1")}}}}
 	})
@@ -589,7 +579,7 @@ func TestShutdownTimesOut(t *testing.T) {
 func TestSignalDuringStartStopsBeforeListening(t *testing.T) {
 	url := pgtest.StartURL(t)
 	cfg := baseConfig(url, newKey(t))
-	cfg.Port = freePort(t)
+	cfg.Port = pgtest.FreePort(t)
 	logs := &logBuf{}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(Signal("SIGINT"))
@@ -623,7 +613,7 @@ func TestSignalDuringStartStopsBeforeListening(t *testing.T) {
 func TestSignalDuringFirstStartStopsBeforeListening(t *testing.T) {
 	url := pgtest.StartURL(t)
 	cfg := baseConfig(url, newKey(t))
-	cfg.Port = freePort(t)
+	cfg.Port = pgtest.FreePort(t)
 	logs := &logBuf{}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	t.Cleanup(func() { cancel(nil) })
@@ -900,7 +890,7 @@ func TestSignalWhileWaitingForTheMigrationLock(t *testing.T) {
 	release := holdMigrationLock(t, url)
 
 	cfg := baseConfig(url, key)
-	cfg.Port = freePort(t)
+	cfg.Port = pgtest.FreePort(t)
 	in := launch(t, cfg, nil)
 	waitForLockWaiter(t, url)
 	in.cancel(Signal("SIGTERM"))

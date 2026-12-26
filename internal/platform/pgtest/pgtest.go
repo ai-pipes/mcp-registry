@@ -1,6 +1,6 @@
 //go:build integration
 
-// Package pgtest starts a throwaway Postgres for integration tests.
+// Package pgtest is the support of integration tests: a throwaway Postgres and a free port.
 package pgtest
 
 import (

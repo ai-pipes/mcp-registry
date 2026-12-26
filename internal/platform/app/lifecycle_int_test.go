@@ -43,7 +43,7 @@ func TestTheCoreRefusesActiveRestrictions(t *testing.T) {
 	restrictionsOn(t, url)
 
 	cfg := baseConfig(url, key)
-	cfg.Port = freePort(t)
+	cfg.Port = pgtest.FreePort(t)
 	in := launch(t, cfg, nil)
 	if code := in.exit(); code != 1 {
 		t.Fatalf("exit %d; log:\n%s", code, in.logs.String())
@@ -127,7 +127,7 @@ func TestARefusedCoreAppliesNoMigration(t *testing.T) {
 	restrictionsOn(t, url)
 
 	cfg := baseConfig(url, newKey(t))
-	cfg.Port = freePort(t)
+	cfg.Port = pgtest.FreePort(t)
 	in := launch(t, cfg, nil)
 	if code := in.exit(); code != 1 {
 		t.Fatalf("exit %d; log:\n%s", code, in.logs.String())
