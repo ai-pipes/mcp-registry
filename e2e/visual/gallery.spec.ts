@@ -1,29 +1,15 @@
-import { expect, test, type FrameLocator, type Page } from '@playwright/test';
+import type { FrameLocator, Page } from '@playwright/test';
+import { expect, LOOKS, test, THEMES } from './page.ts';
 
-const ORIGIN = 'http://127.0.0.1:4174';
-// What the entry itself loads. The preview server answers any other path with index.html, so a
-// forgotten API stub would otherwise pass unnoticed.
-const OWN_FILES = new Set(['document', 'script', 'stylesheet', 'font']);
-
-type Theme = 'light' | 'dark';
-
-/** Opens a page of the entry; the list it returns gets every page error and request without a stub. */
-async function open(page: Page, path: string, colorScheme: Theme, width: number, height: number) {
-  const problems: string[] = [];
-  page.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
-  await page.route('**/*', async (route) => {
-    const request = route.request();
-    if (new URL(request.url()).origin === ORIGIN && OWN_FILES.has(request.resourceType())) {
-      await route.continue();
-      return;
-    }
-    problems.push(`request without a stub: ${request.method()} ${request.url()}`);
-    await route.abort();
-  });
-  await page.setViewportSize({ width, height });
-  await page.emulateMedia({ colorScheme });
-  await page.goto(path);
-  return problems;
+// The open popups of the gallery, each in its own frame (visual/OpenPopup.tsx).
+async function expectPopupsOpen(page: Page) {
+  const popups = page.locator('iframe');
+  await expect(popups).toHaveCount(7);
+  await Promise.all(
+    (await popups.all()).map((frame) =>
+      expect(frame.contentFrame().locator('[data-slot$="-content"]')).toBeVisible(),
+    ),
+  );
 }
 
 // An open list follows its field at once: a transition would leave a random width in the picture.
@@ -36,60 +22,47 @@ async function expectListAsWideAsField(page: Page | FrameLocator, list: string, 
 const SELECT = ['[data-slot="select-content"]', '[data-slot="select-trigger"]'] as const;
 const COMBOBOX = ['[data-slot="combobox-content"]', '[data-slot="combobox-chips"]'] as const;
 
-for (const colorScheme of ['light', 'dark'] as const) {
-  for (const width of [1280, 390]) {
-    test(`gallery, ${colorScheme}, ${width}px`, async ({ page }) => {
-      const problems = await open(page, '/gallery', colorScheme, width, 800);
-      await expect(page.locator('[data-visual-gallery]')).toBeVisible();
-      // The open popups, each in its own frame (visual/OpenPopup.tsx).
-      const popups = page.locator('iframe');
-      await expect(popups).toHaveCount(7);
-      await Promise.all(
-        (await popups.all()).map((frame) =>
-          expect(frame.contentFrame().locator('[data-slot$="-content"]')).toBeVisible(),
-        ),
-      );
-      const frame = (name: string) => page.locator(`iframe[src$="/${name}"]`).contentFrame();
-      await expectListAsWideAsField(frame('select'), ...SELECT);
-      await expectListAsWideAsField(frame('combobox'), ...COMBOBOX);
-      // A popup takes the focus when it opens, and the last frame to load would win: give it back.
-      await page.evaluate(async () => {
-        await document.fonts.ready;
-        window.focus();
-      });
-      // Before the picture too: a broken page is reported by its cause and never becomes a baseline.
-      expect(problems).toEqual([]);
-      await expect(page).toHaveScreenshot(`gallery-${colorScheme}-${width}.png`, {
-        fullPage: true,
-      });
-      expect(problems).toEqual([]);
-    });
-  }
+for (const { theme, width, look } of LOOKS) {
+  test(`gallery, ${theme}, ${width}px`, async ({ page, visual }) => {
+    await visual.open('/gallery', { theme, width });
+    await expectPopupsOpen(page);
+    const frame = (name: string) => page.locator(`iframe[src$="/${name}"]`).contentFrame();
+    await expectListAsWideAsField(frame('select'), ...SELECT);
+    await expectListAsWideAsField(frame('combobox'), ...COMBOBOX);
+    await visual.expectPicture(`gallery-${look}`, { fullPage: true });
+  });
+}
 
-  test(`open select, ${colorScheme}`, async ({ page }) => {
-    const problems = await open(page, '/gallery/open/select', colorScheme, 390, 280);
+for (const theme of THEMES) {
+  test(`open select, ${theme}`, async ({ page, visual }) => {
+    await visual.open('/gallery/open/select', {
+      theme,
+      width: 390,
+      height: 280,
+    });
     await expect(page.locator(SELECT[0])).toBeVisible();
     await expectListAsWideAsField(page, ...SELECT);
     // It opens with the chosen item marked.
     await expect(page.getByRole('option', { name: 'Any access' })).toBeFocused();
-    await page.evaluate(() => document.fonts.ready);
-    expect(problems).toEqual([]);
-    await expect(page).toHaveScreenshot(`gallery-select-open-${colorScheme}.png`);
-    expect(problems).toEqual([]);
+    await visual.expectPicture(`gallery-select-open-${theme}`);
   });
 }
 
 // The gallery draws focus with `data-show-focus`; here the inner input has the real one, and the
 // product's own rule must show it on the whole field.
 for (const slot of ['input-group', 'combobox-chips']) {
-  test(`${slot}: focus is drawn around the field`, async ({ page }) => {
-    await page.goto('/gallery');
+  test(`${slot}: focus is drawn around the field`, async ({ page, visual }) => {
+    await visual.open('/gallery', { theme: 'light', width: 1280 });
+    await expectPopupsOpen(page);
     const field = page.locator(`[data-slot="${slot}"]`).first();
     await expect(field).toHaveCSS('outline-style', 'none');
     const input = field.locator('input').first();
-    await input.focus();
+    // A popup may still take the focus just after it opened: then focus again.
+    await expect(async () => {
+      await input.focus();
+      await expect(field).toHaveCSS('outline', 'rgb(79, 70, 229) solid 2px', { timeout: 2_000 });
+    }).toPass({ timeout: 60_000 });
     await expect(input).toHaveCSS('outline-style', 'none');
-    await expect(field).toHaveCSS('outline', 'rgb(79, 70, 229) solid 2px');
     await expect(field).toHaveCSS('outline-offset', '2px');
   });
 }

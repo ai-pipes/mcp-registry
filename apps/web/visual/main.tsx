@@ -7,6 +7,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Outlet, RouterProvider } from 'react-router';
+import { ServersPage } from '@/admin/servers/ServersPage.tsx';
 import { createQueryClient } from '@/api/queryClient.ts';
 import { Toaster } from '@/components/Toaster.tsx';
 import { applyTheme } from '@/lib/theme.ts';
@@ -27,7 +28,10 @@ const router = createBrowserRouter([
         <Outlet />
       </div>
     ),
-    children: [{ path: '/gallery', element: <Gallery /> }],
+    children: [
+      { path: '/gallery', element: <Gallery /> },
+      { path: '/admin/servers', element: <ServersPage /> },
+    ],
   },
   // Framed by the gallery: one open popup in a window of its own.
   { path: '/gallery/open/:name', element: <OpenPopup /> },
