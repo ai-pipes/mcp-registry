@@ -6,10 +6,18 @@ import {
   type CatalogTool,
   type ConnectionSummary,
   type MeResponse,
+  type OAuthGrantSummary,
   type ReviewItem,
   type ServerView,
+  type TokenSummary,
 } from '@mcp/contracts';
-import { artifactSummary, folderView, reviewItem, serverView } from '../test/fixtures.ts';
+import {
+  artifactSummary,
+  folderView,
+  reviewItem,
+  serverView,
+  skillSetEntry,
+} from '../test/fixtures.ts';
 
 const UPDATED = '2026-12-25T18:12:00Z';
 const TRIED = '2026-12-23T21:40:00Z';
@@ -251,3 +259,46 @@ export const SIGN_INS: ConnectionSummary[] = [
   signIn('sentry', 'Sentry', 'oauth_user', 'missing'),
   signIn('notion', 'Notion', 'oauth_user', 'ready'),
 ];
+
+/** More than Home shows, and a service in every state among those it does. */
+const forHome = (slug: string) => slug !== 'linear' && slug !== 'sentry';
+export const HOME_SERVICES = SERVICES.filter(({ slug }) => forHome(slug));
+export const HOME_SIGN_INS = SIGN_INS.filter(({ server }) => forHome(server));
+
+const program = (id: string, clientName: string, lastUsedAt: string): OAuthGrantSummary => ({
+  id,
+  clientName,
+  clientUri: null,
+  startedAt: '2026-12-01T10:00:00Z',
+  lastUsedAt,
+});
+/** Agents that signed in through the browser. */
+export const GRANTS = [
+  program('g1', 'Claude Code', '2026-12-25T17:40:00Z'),
+  program('g2', 'Cursor', '2026-12-24T09:05:00Z'),
+];
+
+export const token = (name: string, rest: Partial<TokenSummary> = {}): TokenSummary => ({
+  id: `token-${name}`,
+  name,
+  prefix: 'sk_example',
+  createdAt: '2026-12-10T10:00:00Z',
+  lastUsedAt: null,
+  revokedAt: null,
+  expiresAt: '2027-03-10T10:00:00Z',
+  ...rest,
+});
+/** One was used, one was not yet, and one expires soon. */
+export const TOKENS = [
+  token('nightly-reports', { expiresAt: '2027-01-04T10:00:00Z' }),
+  token('build-server', { lastUsedAt: '2026-12-24T21:15:00Z' }),
+  token('laptop'),
+];
+
+/** The skills that the agents of the person get. */
+export const SKILL_SET = SKILLS.map(({ slug, name, description, version, folder }, i) =>
+  skillSetEntry({ slug, name, description, version: version ?? 1, folder, required: i === 0 }),
+);
+
+/** Folders of a person who reviews in one of them. */
+export const REVIEWED_FOLDERS = [folderView({ canReview: true }), ...FOLDERS.slice(1)];

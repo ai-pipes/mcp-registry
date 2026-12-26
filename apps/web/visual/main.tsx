@@ -10,7 +10,10 @@ import { createBrowserRouter, Outlet, RouterProvider, type RouteObject } from 'r
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
 import { createQueryClient } from '@/api/queryClient.ts';
 import { routes } from '@/app/routes.tsx';
+import { AuthProvider } from '@/auth/AuthProvider.tsx';
+import { RequireAuth } from '@/auth/RequireAuth.tsx';
 import { Toaster } from '@/components/Toaster.tsx';
+import { HomePage } from '@/home/HomePage.tsx';
 import { applyTheme } from '@/lib/theme.ts';
 import { ToolsPage } from '@/tools/ToolsPage.tsx';
 import { Gallery } from './Gallery.tsx';
@@ -36,6 +39,15 @@ const pages: RouteObject[] = [
       { path: '/gallery', element: <Gallery /> },
       { path: '/admin/servers', element: <ServersPage /> },
       { path: '/catalog', element: <ToolsPage /> },
+      {
+        // Home asks who the person is.
+        element: (
+          <AuthProvider>
+            <RequireAuth />
+          </AuthProvider>
+        ),
+        children: [{ path: '/', element: <HomePage /> }],
+      },
     ],
   },
   // Framed by the gallery: one open popup in a window of its own.
