@@ -1,5 +1,5 @@
 // What every screenshot check shares: the looks, a page whose requests are all stubbed, the picture.
-import { expect, test as base, type Route } from '@playwright/test';
+import { expect, test as base, type Page, type Route } from '@playwright/test';
 
 export { expect };
 
@@ -33,6 +33,12 @@ interface Visual {
   /** Compares the page with its picture. Wait for what must be on the page before. */
   expectPicture: (name: string, options?: { fullPage?: boolean }) => Promise<void>;
 }
+
+/** How much wider each element is than the room it has. */
+export const overflow = (page: Page, selector: string) =>
+  page
+    .locator(selector)
+    .evaluateAll((all) => all.map((e) => Math.max(0, e.scrollWidth - e.clientWidth)));
 
 /** A page error or a request without a stub fails the test, whatever else it checks. */
 export const test = base.extend<{ visual: Visual }>({

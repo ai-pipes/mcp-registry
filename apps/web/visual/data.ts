@@ -2,6 +2,8 @@
 // every date is fixed and nothing here depends on the day of the run.
 import {
   SYNC_NEEDS_CONNECTION,
+  type CatalogServer,
+  type CatalogTool,
   type ConnectionSummary,
   type MeResponse,
   type ReviewItem,
@@ -130,4 +132,122 @@ export const SKILLS = [
     folder: PLATFORM,
   }),
   skill('release-notes', 'Turns the merged changes into notes for the people who upgrade', 1),
+];
+
+const READS = { readOnlyHint: true };
+const DELETES = { destructiveHint: true };
+
+/** What a tool may do (nothing said without `annotations`) after its name and description. */
+type ToolRow = [name: string, description: string, annotations?: CatalogTool['annotations']];
+
+const service = (
+  slug: string,
+  name: string,
+  description: string,
+  tools: ToolRow[],
+): CatalogServer => ({
+  slug,
+  name,
+  description,
+  tools: tools.map(([tool, text, annotations = {}]) => ({
+    ref: `${slug}.${tool}`,
+    title: null,
+    description: text,
+    annotations,
+  })),
+});
+
+const KNOWLEDGE_BASE = 'Customer support knowledge base and ticket search for a team';
+
+/**
+ * Two pages of services. The first one has every state with every sign-in, a service without tools,
+ * one whose tools need pages, and names and descriptions that are hard to fit.
+ */
+export const SERVICES: CatalogServer[] = [
+  service('gitlab', 'GitLab', 'Repositories, merge requests and pipelines', [
+    ['list_merge_requests', 'List merge requests of a project', READS],
+    ['get_merge_request_diff', 'Get the changes of a merge request', READS],
+    ['create_merge_request', 'Open a merge request'],
+    ['merge_merge_request', 'Merge an approved merge request', DELETES],
+    ['list_pipelines', 'List pipelines of a project', READS],
+    ['retry_pipeline', 'Run the failed jobs of a pipeline again'],
+    [
+      'search_repository_files_by_content_and_path_across_all_projects',
+      'Search the files of every project you can read, by their content and by their path. Returns at most 100 files with the lines around each match; narrow the search with a group or a branch when there are more.',
+      READS,
+    ],
+    ['delete_branch', 'Delete a branch that is not protected', DELETES],
+    ['whoami', '', READS],
+    ['create_issue', 'Create an issue in a project'],
+    ...Array.from({ length: 14 }, (_, i): ToolRow => [
+      `get_report_${i + 1}`,
+      'Get a report of a project',
+      READS,
+    ]),
+  ]),
+  service('jira', 'Jira', 'Issues, sprints and boards', [
+    ['search_issues', 'Find issues with a JQL query', READS],
+    ['get_issue', 'Get an issue with its comments', READS],
+    ['create_issue', 'Create an issue in a project'],
+    ['transition_issue', 'Move an issue to another status'],
+    ['delete_issue', 'Delete an issue for good', DELETES],
+  ]),
+  service('confluence', 'Confluence', 'Team knowledge base', [
+    ['search_pages', 'Find pages by text', READS],
+    ['get_page', 'Get the content of a page in Markdown', READS],
+    ['create_page', 'Create a page in a space'],
+    ['delete_page', 'Move a page to the trash', DELETES],
+  ]),
+  service('grafana', 'Grafana', 'Dashboards, metrics and alerts', [
+    ['query_metrics', 'Run a PromQL query over a time range', READS],
+    ['list_alerts', 'List alerts that are firing now', READS],
+    ['silence_alert', 'Silence an alert for a period'],
+  ]),
+  service('figma', 'Figma', 'Design files', [['get_file', 'Get a design file', READS]]),
+  service('linear', 'Linear', 'Product planning', [
+    ['list_issues', 'List issues of a team', READS],
+    ['update_issue', 'Change an issue'],
+  ]),
+  service(
+    'customer-support-knowledge-base-and-ticket-search',
+    KNOWLEDGE_BASE,
+    'Articles for customers, answers of the support team and the history of every ticket since 2019, from https://knowledge-base.support.internal.example.com:8443/articles. Ask the support team to open a section to you before your agents search in it.',
+    Array.from({ length: 1204 }, (_, i): ToolRow => [`section_${i + 1}`, 'Search', READS]),
+  ),
+  service('deepwiki', 'DeepWiki', '', []),
+  service('sentry', 'Sentry', 'Errors and performance of our apps', [
+    ['search_errors', 'Find errors by text, project or release', READS],
+    ['get_issue_details', 'Get an error with its stack trace', READS],
+    ['resolve_issue', 'Mark an error as resolved'],
+  ]),
+  service('clickhouse', 'ClickHouse', 'Analytics warehouse, read-only', [
+    ['list_tables', 'List tables of a database with row counts', READS],
+    ['run_select_query', 'Run a SELECT query and return the rows', READS],
+  ]),
+  service('notion', 'Notion', 'Product notes', [['search', 'Find pages by text', READS]]),
+  service('slack', 'Slack', 'Channels and messages', [['post_message', 'Post a message']]),
+];
+
+const signIn = (
+  server: string,
+  name: string,
+  authKind: ConnectionSummary['authKind'],
+  status: ConnectionSummary['status'],
+): ConnectionSummary => ({ server, name, authKind, status });
+
+/** The person's own sign-ins; the services that are not here need none. */
+export const SIGN_INS: ConnectionSummary[] = [
+  signIn('gitlab', 'GitLab', 'oauth_user', 'ready'),
+  signIn('jira', 'Jira', 'pat_user', 'missing'),
+  signIn('confluence', 'Confluence', 'oauth_user', 'expired'),
+  signIn('figma', 'Figma', 'pat_user', 'ready'),
+  signIn('linear', 'Linear', 'pat_user', 'expired'),
+  signIn(
+    'customer-support-knowledge-base-and-ticket-search',
+    KNOWLEDGE_BASE,
+    'oauth_user',
+    'missing',
+  ),
+  signIn('sentry', 'Sentry', 'oauth_user', 'missing'),
+  signIn('notion', 'Notion', 'oauth_user', 'ready'),
 ];

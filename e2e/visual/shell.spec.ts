@@ -8,7 +8,7 @@ import {
   SERVERS,
   SKILLS,
 } from '../../apps/web/visual/data.ts';
-import { expect, LOOKS, test, THEMES, type Api } from './page.ts';
+import { expect, LOOKS, overflow, test, THEMES, type Api } from './page.ts';
 
 // The app itself, so its menu too (`/shell` in apps/web/visual/main.tsx).
 const SERVERS_PAGE = '/shell/admin/servers';
@@ -78,12 +78,6 @@ for (const theme of THEMES) {
     await visual.expectPicture(`shell-phone-menu-${theme}-390`);
   });
 }
-
-/** How much wider each element is than the room it has. */
-const overflow = (page: Page, selector: string) =>
-  page
-    .locator(selector)
-    .evaluateAll((all) => all.map((e) => Math.max(0, e.scrollWidth - e.clientWidth)));
 
 for (const width of [768, 900, 1100]) {
   test(`nothing scrolls sideways at ${width}px`, async ({ page, visual }) => {

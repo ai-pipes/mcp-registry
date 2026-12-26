@@ -35,7 +35,7 @@ const STATES: Record<Exclude<ServiceState, 'unknown'>, StatusLabelProps['tone']>
 };
 
 const KINDS: Record<ToolKind, ComponentProps<typeof Badge>['variant']> = {
-  reads: 'secondary',
+  reads: 'outline',
   changes: 'warning',
   deletes: 'destructive',
 };
@@ -161,7 +161,10 @@ export function ServiceRow({
           <Monogram name={name} />
           <div className="min-w-0 wrap-anywhere">
             <div className="flex flex-wrap items-baseline gap-x-2">
-              <h2 id={`${id}-name`} className="text-base font-semibold tracking-[-0.01em]">
+              <h2
+                id={`${id}-name`}
+                className="text-lg leading-[1.3] font-semibold tracking-[-0.02em]"
+              >
                 {name}
               </h2>
               <code className="text-[0.8125rem] text-muted-foreground">{slug}</code>
@@ -169,7 +172,7 @@ export function ServiceRow({
             {description && <p className="text-[0.8125rem] text-muted-foreground">{description}</p>}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           {state !== 'unknown' && <StatusLabel tone={STATES[state]}>{t.states[state]}</StatusLabel>}
           {service.authKind && (
             <RowButton

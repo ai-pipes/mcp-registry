@@ -12,6 +12,7 @@ import { createQueryClient } from '@/api/queryClient.ts';
 import { routes } from '@/app/routes.tsx';
 import { Toaster } from '@/components/Toaster.tsx';
 import { applyTheme } from '@/lib/theme.ts';
+import { ToolsPage } from '@/tools/ToolsPage.tsx';
 import { Gallery } from './Gallery.tsx';
 import { OpenPopup } from './OpenPopup.tsx';
 import './visual.css';
@@ -34,6 +35,7 @@ const pages: RouteObject[] = [
     children: [
       { path: '/gallery', element: <Gallery /> },
       { path: '/admin/servers', element: <ServersPage /> },
+      { path: '/catalog', element: <ToolsPage /> },
     ],
   },
   // Framed by the gallery: one open popup in a window of its own.
