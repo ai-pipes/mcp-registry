@@ -44,7 +44,8 @@
 // What cannot be made reliable in Chromium, stated plainly: a body that a navigation drops while the
 // read is in flight cannot be recovered, so T5 and T6 are a blind spot by nature; they are listed,
 // and an /api/ one after a registered secret fails, so a flow has to let the page consume it first:
-// `answersRead`, which `openDocument`, `reloadDocument` and `leave` (fixtures.ts) await for it.
+// `answersRead`, which `openDocument`, `reloadDocument`, `backDocument` and `leave` (fixtures.ts) await
+// for it.
 import type { BrowserContext, CDPSession, Page } from '@playwright/test';
 
 // The product's formats: a prefix plus the base64url of 32 random bytes (43 characters),
