@@ -2,7 +2,7 @@
 
 ## Sign in from an MCP client (OAuth)
 
-The gateway is the OAuth 2.1 authorization server of its own `/mcp` (on unless `MCP_OAUTH=off`), so an MCP client that implements the MCP authorization specification signs the person in without an `sk_` token: give it only the address.
+The gateway is the OAuth 2.1 authorization server of its own `/mcp` (on unless `MCP_OAUTH=off`), so an MCP client that implements the MCP authorization specification signs the person in without an `sk_` token: give it only the address. **Connect an agent** on the web UI's Home page shows it, and the command for Claude Code.
 
 ```sh
 claude mcp add --transport http mcp-registry https://mcp.example.com/mcp

@@ -33,7 +33,7 @@ docker compose exec app mcp-registry create-user --sub <sub> --name "Jane" --adm
 
 ### Tokens for agents
 
-In the web UI, open **My work > My agents** (just **My agents** if you are not an administrator), create a token and copy the command it shows. Or from the CLI:
+In the web UI, open **My work > My agents** (just **My agents** if you are not an administrator), create a token and copy the command it shows; **Connect an agent** on **Home** does the same step by step. Or from the CLI:
 
 ```sh
 docker compose exec app mcp-registry create-token <sub> --name laptop [--days 30]

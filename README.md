@@ -105,7 +105,7 @@ docker compose -p mcp-registry logs app | grep "one-time link"
 
 If it prints nothing, wait a few seconds and run it again: the link is logged after the database migrations.
 
-The link is in the `url` field of the log record and looks like `http://localhost:3000/login#link=ll_...`. Open it within 15 minutes; the page asks for one click on **Sign in with the link**, then you are signed in as an admin. The link works once.
+The link is in the `url` field of the log record and looks like `http://localhost:3000/login#link=ll_...`. Open it within 15 minutes; the page asks for one click on **Sign in with the link**, then you are signed in as an admin and see **Home**, the start page. The link works once.
 
 - **Port 3000 is taken.** Set `PORT` on the `docker compose` side of the command, for example:
 
@@ -150,7 +150,7 @@ curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.1.0/script
 
 The example uses [DeepWiki](https://deepwiki.com), a public MCP server for questions about GitHub repositories. It needs no key. It is a third-party service: the questions your agent asks through it are sent to that server and leave your machine. Any other MCP server that speaks Streamable HTTP is added the same way (see [Adding upstream servers](CONFIGURATION.md#adding-upstream-servers) for the ones that need credentials).
 
-1. In the web UI, switch from **My work** to **Manage** at the top, open **Servers** and press **Add a server**.
+1. In the web UI, press **Add a server** on **Home**. Once the gateway has a server, the button is in **Manage > Servers**: switch from **My work** to **Manage** at the top.
 2. Fill in the form. The slug is the prefix of the tool names (`deepwiki.ask_wiki_question`) and cannot be changed later.
 
    | Field         | Value                                                  |
@@ -172,7 +172,7 @@ The example uses [DeepWiki](https://deepwiki.com), a public MCP server for quest
 
 ## Connect an agent
 
-1. Open **My work > My agents**, press **Create token**, give it a name such as `laptop`, press **Create** and copy the command from the dialog. The token is shown once.
+1. Open **My work > Home** and press **Connect an agent**. Leave **Claude Code** chosen, press **My agent has no browser, use a token**, give the token a name such as `laptop`, press **Create** and copy the command from the dialog. The token is shown once.
 2. Run the command. It registers the gateway in Claude Code:
 
    ```sh
@@ -184,7 +184,7 @@ The example uses [DeepWiki](https://deepwiki.com), a public MCP server for quest
 
 ![The new token dialog: the token field and the start of the claude mcp add command, with the token replaced by a placeholder](.github/assets/connect-agent.png)
 
-Other MCP clients work the same way: the endpoint is `<your URL>/mcp` and the token goes in an `Authorization: Bearer` header. A client that supports MCP's OAuth sign-in needs no token at all: register the address without the header and the client opens the gateway's sign-in and consent page in your browser (see [Sign in from an MCP client](MCP.md#sign-in-from-an-mcp-client-oauth)). The agent sees seven tools, whatever the catalog holds: `list_servers`, `search_tools`, `describe_tool`, `call_tool`, `search_skills`, `list_folders` and `get_skill` (see [How it works](#how-it-works)).
+Other MCP clients work the same way: the endpoint is `<your URL>/mcp` and the token goes in an `Authorization: Bearer` header; the dialog shows both when you choose **Cursor** or **Another agent**. A client that supports MCP's OAuth sign-in, such as Claude Code, needs no token at all: register the address without the header, as the dialog first suggests, and the client opens the gateway's sign-in and consent page in your browser (see [Sign in from an MCP client](MCP.md#sign-in-from-an-mcp-client-oauth)). The agent sees seven tools, whatever the catalog holds: `list_servers`, `search_tools`, `describe_tool`, `call_tool`, `search_skills`, `list_folders` and `get_skill` (see [How it works](#how-it-works)).
 
 Now ask the agent something that needs the server:
 
