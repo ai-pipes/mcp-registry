@@ -25,6 +25,7 @@ export const strings = {
     filters: 'Search and filters',
     clear: 'Clear',
     pages: 'Pages',
+    results: 'Results',
     range: (from: number, to: number, total: number) => `${from}–${to} of ${total}`,
     count: (n: number, noun: string) => `${n} ${noun}`,
     previous: 'Previous',
@@ -710,6 +711,8 @@ export const strings = {
       signInFilter: 'Sign-in',
       anySignIn: 'Any sign-in',
       noun: (n: number) => plural(n, { one: 'server', other: 'servers' }),
+      /** Over the error, when only a refresh failed. */
+      stale: 'This list may be out of date',
       nothingFound: 'Nothing found',
       nothingFoundHint: 'Nothing matches the search and filters.',
       clearFilters: 'Clear filters',

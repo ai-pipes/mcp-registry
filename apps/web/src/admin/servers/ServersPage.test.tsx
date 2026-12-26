@@ -62,6 +62,18 @@ async function choose(user: ReturnType<typeof mount>['user'], filter: string, op
   await user.click(await screen.findByRole('option', { name: option }));
 }
 
+/** The loaded page; from now on the server fails, and `refresh` is a refresh in the background. */
+async function failingRefresh(list: ServerView[], search = '') {
+  answer(list);
+  const app = mount(search);
+  await screen.findByRole('link', { name: list.length > 0 ? 'Server 21' : 'Add a server' });
+  expect(screen.queryByRole('alert')).toBeNull();
+  server.use(http.get('/api/servers', () => errorResponse(500, 'internal')));
+  const refresh = () => act(() => app.queryClient.refetchQueries({ queryKey: queryKeys.servers }));
+  return { ...app, refresh };
+}
+const tryAgain = () => screen.getByRole('button', { name: 'Try again' });
+
 describe('ServersPage', () => {
   it('has a heading, an explanation and a link to add a server', async () => {
     answer([serverView()]);
@@ -255,8 +267,9 @@ describe('ServersPage', () => {
     expect(await screen.findByText('1–20 of 24')).toBeTruthy();
     expect(router.state.location.search).toBe('');
     // The button is gone: the focus stays in the list, not at the top of the page.
-    expect(document.activeElement?.contains(screen.getByRole('table'))).toBe(true);
-    expect(document.activeElement).not.toBe(document.body);
+    const results = screen.getByRole('region', { name: 'Results' });
+    expect(document.activeElement).toBe(results);
+    expect(within(results).getByRole('table')).toBeTruthy();
   });
 
   // A screen reader announces a change of a live region, not one that appears with its text.
@@ -310,15 +323,63 @@ describe('ServersPage', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('keeps the rows when a later refresh fails', async () => {
-    answer([serverView()]);
-    const { queryClient } = mount();
-    await row('Gitea');
-    server.use(http.get('/api/servers', () => errorResponse(500, 'internal')));
-    await act(() => queryClient.refetchQueries({ queryKey: queryKeys.servers }));
-    expect(queryClient.getQueryState(queryKeys.servers)?.status).toBe('error');
-    expect(await row('Gitea')).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
+  it('keeps the list when a later refresh fails, and says that it may be old', async () => {
+    const { refresh, router } = await failingRefresh(many, '?q=server&page=2');
+    const search = screen.getByRole('searchbox', { name: 'Find a server' });
+    search.focus();
+    await refresh();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('This list may be out of date');
+    expect(alert.textContent).toContain('Server error (500)');
+    expect(names()).toEqual(['Server 21', 'Server 22', 'Server 23', 'Server 24']);
+    expect(document.activeElement).toBe(search);
+    expect(router.state.location.search).toBe('?q=server&page=2');
+  });
+
+  it('takes the message away after a refresh that works, and the focus goes to the list', async () => {
+    const { refresh, user } = await failingRefresh(many, '?page=2');
+    await refresh();
+    await screen.findByRole('alert');
+    // It fails again: the message and its button stay.
+    await user.click(tryAgain());
+    await waitFor(() => expect(tryAgain().getAttribute('aria-disabled')).not.toBe('true'));
+    expect(document.activeElement).toBe(tryAgain());
+
+    answer(many.slice(0, 22));
+    await user.click(tryAgain());
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(names()).toEqual(['Server 21', 'Server 22']);
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
+  });
+
+  it('keeps the focus in the list when it refreshes by itself under the button', async () => {
+    const { refresh } = await failingRefresh(many, '?page=2');
+    await refresh();
+    await screen.findByRole('alert');
+    tryAgain().focus();
+    answer(many);
+    await refresh();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
+  });
+
+  it('leaves the focus where it is when the list refreshes by itself', async () => {
+    const { refresh } = await failingRefresh(many, '?page=2');
+    await refresh();
+    await screen.findByRole('alert');
+    const search = screen.getByRole('searchbox', { name: 'Find a server' });
+    search.focus();
+    answer(many);
+    await refresh();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('says so above an empty list too', async () => {
+    const { refresh } = await failingRefresh([]);
+    await refresh();
+    expect((await screen.findByRole('alert')).textContent).toContain('may be out of date');
+    expect(screen.getByRole('heading', { name: 'No servers yet' })).toBeTruthy();
   });
 });
 

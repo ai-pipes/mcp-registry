@@ -1,6 +1,14 @@
 import type { ServerView } from '@mcp/contracts';
 import { PlusIcon } from 'lucide-react';
-import { Fragment, useRef, useState, type MouseEvent } from 'react';
+import {
+  Fragment,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type MouseEvent,
+  type RefObject,
+} from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useServers } from '@/api/queries.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
@@ -169,7 +177,29 @@ function ServerTable({ servers }: { servers: ServerView[] }) {
   );
 }
 
-function ServerList({ servers }: { servers: ServerView[] }) {
+type Results = RefObject<HTMLDivElement | null>;
+
+/** Above the last list there is, when a refresh failed. Its button may go with the focus on it. */
+function StaleAlert({
+  results,
+  ...alert
+}: ComponentProps<typeof ErrorAlert> & { results: Results }) {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = root.current;
+    // Runs while the button is still on the page.
+    return () => {
+      if (node?.contains(document.activeElement)) results.current?.focus({ preventScroll: true });
+    };
+  }, [results]);
+  return (
+    <div ref={root}>
+      <ErrorAlert title={t.stale} {...alert} />
+    </div>
+  );
+}
+
+function ServerList({ servers, results }: { servers: ServerView[]; results: Results }) {
   const access = audienceOptions(servers);
   const list = useListState({
     state: values(STATES),
@@ -180,7 +210,6 @@ function ServerList({ servers }: { servers: ServerView[] }) {
     filterServers(servers, { q: list.q, ...list.filters }),
     list.page,
   );
-  const results = useRef<HTMLDivElement>(null);
   return (
     <>
       <ListFilters
@@ -214,7 +243,14 @@ function ServerList({ servers }: { servers: ServerView[] }) {
         active={list.active}
         onClear={list.clear}
       />
-      <div ref={results} tabIndex={-1} className="flex flex-col gap-7">
+      <div
+        ref={results}
+        role="region"
+        aria-label={strings.list.results}
+        tabIndex={-1}
+        // Not a control: it only holds the place, and the next Tab goes to the first server.
+        className="flex flex-col gap-7 outline-none"
+      >
         {rows.length > 0 ? (
           <ServerTable servers={rows} />
         ) : (
@@ -248,6 +284,9 @@ export function ServersPage() {
   const [lastError, setLastError] = useState(error);
   if (error && error !== lastError) setLastError(error);
 
+  const results = useRef<HTMLDivElement>(null);
+  const alert = { onRetry: () => void refetch(), retrying: isFetching };
+
   let body;
   // First what is loaded: a refresh that fails must not take the list away.
   if (data?.length === 0) {
@@ -259,9 +298,9 @@ export function ServersPage() {
       />
     );
   } else if (data) {
-    body = <ServerList servers={data} />;
+    body = <ServerList servers={data} results={results} />;
   } else if (lastError) {
-    body = <ErrorAlert error={lastError} onRetry={() => void refetch()} retrying={isFetching} />;
+    body = <ErrorAlert error={lastError} {...alert} />;
   } else {
     body = (
       <div role="status">
@@ -278,6 +317,7 @@ export function ServersPage() {
         // The empty state has the same link.
         actions={data?.length !== 0 && <AddServer />}
       />
+      {data && error && <StaleAlert error={error} results={results} {...alert} />}
       {body}
     </div>
   );

@@ -8,6 +8,11 @@ Release steps for the maintainer are in `CONTRIBUTING.md`, "Releasing".
 - The jobs of `ci.yml` are required checks of `main` by name: renaming one needs a change of the branch protection by the owner.
 - CodeQL runs as GitHub's default setup, so there is no file for it here.
 
+## `visual.yml`
+
+- It only compares the screenshots and never writes one: a new picture comes from a developer, approved by the owner.
+- It has no cache and no secrets, and is not a required check until the owner makes it one.
+
 ## `release.yml`
 
 `compat/release_workflow_test.go` pins its structure, with a table of mutations; change both together.

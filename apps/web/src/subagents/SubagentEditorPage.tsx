@@ -239,7 +239,7 @@ function SubagentEditor({
       )}
 
       <Tabs value={mode} onValueChange={(v) => changeMode(v === 'raw' ? 'raw' : 'form')}>
-        <TabsList aria-label={t.tabs}>
+        <TabsList variant="default" aria-label={t.tabs}>
           <TabsTrigger value="form">{t.form}</TabsTrigger>
           <TabsTrigger value="raw">{t.raw}</TabsTrigger>
         </TabsList>
