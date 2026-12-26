@@ -199,7 +199,9 @@ function StaleAlert({
   );
 }
 
+/** The region of the results is there without servers too: it takes the focus of `StaleAlert`. */
 function ServerList({ servers, results }: { servers: ServerView[]; results: Results }) {
+  const empty = servers.length === 0;
   const access = audienceOptions(servers);
   const list = useListState({
     state: values(STATES),
@@ -212,37 +214,39 @@ function ServerList({ servers, results }: { servers: ServerView[]; results: Resu
   );
   return (
     <>
-      <ListFilters
-        search={{ label: t.search, value: list.q, onChange: list.setQ }}
-        filters={[
-          {
-            name: 'state',
-            label: t.columns.state,
-            any: t.anyState,
-            value: list.filters.state,
-            options: STATES,
-            onChange: (v) => list.setFilter('state', v),
-          },
-          {
-            name: 'access',
-            label: t.columns.access,
-            any: t.anyAccess,
-            value: list.filters.access,
-            options: access,
-            onChange: (v) => list.setFilter('access', v),
-          },
-          {
-            name: 'auth',
-            label: t.signInFilter,
-            any: t.anySignIn,
-            value: list.filters.auth,
-            options: SIGN_INS,
-            onChange: (v) => list.setFilter('auth', v),
-          },
-        ]}
-        active={list.active}
-        onClear={list.clear}
-      />
+      {!empty && (
+        <ListFilters
+          search={{ label: t.search, value: list.q, onChange: list.setQ }}
+          filters={[
+            {
+              name: 'state',
+              label: t.columns.state,
+              any: t.anyState,
+              value: list.filters.state,
+              options: STATES,
+              onChange: (v) => list.setFilter('state', v),
+            },
+            {
+              name: 'access',
+              label: t.columns.access,
+              any: t.anyAccess,
+              value: list.filters.access,
+              options: access,
+              onChange: (v) => list.setFilter('access', v),
+            },
+            {
+              name: 'auth',
+              label: t.signInFilter,
+              any: t.anySignIn,
+              value: list.filters.auth,
+              options: SIGN_INS,
+              onChange: (v) => list.setFilter('auth', v),
+            },
+          ]}
+          active={list.active}
+          onClear={list.clear}
+        />
+      )}
       <div
         ref={results}
         role="region"
@@ -251,7 +255,13 @@ function ServerList({ servers, results }: { servers: ServerView[]; results: Resu
         // Not a control: it only holds the place, and the next Tab goes to the first server.
         className="flex flex-col gap-7 outline-none"
       >
-        {rows.length > 0 ? (
+        {empty ? (
+          <EmptyState
+            title={strings.servers.empty}
+            description={strings.servers.emptyHint}
+            action={<AddServer />}
+          />
+        ) : rows.length > 0 ? (
           <ServerTable servers={rows} />
         ) : (
           <EmptyState
@@ -271,7 +281,7 @@ function ServerList({ servers, results }: { servers: ServerView[]; results: Resu
             }
           />
         )}
-        <ListPager {...paged} noun={t.noun} onPage={list.setPage} />
+        {!empty && <ListPager {...paged} noun={t.noun} onPage={list.setPage} />}
       </div>
     </>
   );
@@ -279,25 +289,21 @@ function ServerList({ servers, results }: { servers: ServerView[]; results: Resu
 
 /** `/admin/servers`: all upstream servers. */
 export function ServersPage() {
-  const { data, error, isFetching, refetch } = useServers();
+  const { data, error, errorUpdateCount, isFetching, refetch } = useServers();
   // A new attempt forgets the error at once; the message and its button stay until it ends.
   const [lastError, setLastError] = useState(error);
   if (error && error !== lastError) setLastError(error);
 
   const results = useRef<HTMLDivElement>(null);
-  const alert = { onRetry: () => void refetch(), retrying: isFetching };
+  const alert = {
+    onRetry: () => void refetch(),
+    retrying: isFetching,
+    failures: errorUpdateCount,
+  };
 
   let body;
   // First what is loaded: a refresh that fails must not take the list away.
-  if (data?.length === 0) {
-    body = (
-      <EmptyState
-        title={strings.servers.empty}
-        description={strings.servers.emptyHint}
-        action={<AddServer />}
-      />
-    );
-  } else if (data) {
+  if (data) {
     body = <ServerList servers={data} results={results} />;
   } else if (lastError) {
     body = <ErrorAlert error={lastError} {...alert} />;

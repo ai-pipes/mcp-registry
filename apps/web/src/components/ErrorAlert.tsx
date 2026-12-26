@@ -1,5 +1,5 @@
 import { RefreshCwIcon, TriangleAlertIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { isApiError } from '@/api/errors.ts';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -37,6 +37,11 @@ export interface ErrorAlertProps {
   onRetry?: () => void;
   /** An attempt is running: the button is off until it ends. */
   retrying?: boolean;
+  /**
+   * How many attempts have failed. With each one more the text is put in anew: a screen reader
+   * says nothing about a failure that leaves the alert as it was.
+   */
+  failures?: number;
   className?: string;
 }
 
@@ -47,6 +52,7 @@ export function ErrorAlert({
   title,
   onRetry,
   retrying = false,
+  failures,
   className,
 }: ErrorAlertProps) {
   return (
@@ -55,8 +61,11 @@ export function ErrorAlert({
       className={cn(onRetry && 'md:has-[>svg]:grid-cols-[auto_1fr_auto]', className)}
     >
       <TriangleAlertIcon aria-hidden />
-      <AlertTitle>{title ?? strings.errors.title}</AlertTitle>
-      <AlertDescription>{message ?? describeError(error)}</AlertDescription>
+      {/* Not the whole alert: its button may have the focus. */}
+      <Fragment key={failures}>
+        <AlertTitle>{title ?? strings.errors.title}</AlertTitle>
+        <AlertDescription>{message ?? describeError(error)}</AlertDescription>
+      </Fragment>
       {onRetry && (
         <Button
           variant="outline"

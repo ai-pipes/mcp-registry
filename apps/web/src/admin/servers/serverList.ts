@@ -47,6 +47,10 @@ const groupValue = (group: string) => `g:${group}`;
 const audienceValues = ({ access }: ServerView): string[] =>
   access.kind === 'all' ? [EVERYONE] : access.groups.map(groupValue);
 
+// Only a name that reads like the choice for everyone needs to say that it is a group.
+const groupLabel = (group: string) =>
+  group.toLowerCase() === t.everyone.toLowerCase() ? t.group(group) : group;
+
 /** The choices of the access filter: everyone, then the groups the servers name. */
 export function audienceOptions(
   servers: readonly ServerView[],
@@ -58,7 +62,7 @@ export function audienceOptions(
     { value: EVERYONE, label: t.everyone },
     ...[...groups]
       .toSorted((a, b) => a.localeCompare(b, strings.format.locale))
-      .map((group) => ({ value: groupValue(group), label: group })),
+      .map((group) => ({ value: groupValue(group), label: groupLabel(group) })),
   ];
 }
 

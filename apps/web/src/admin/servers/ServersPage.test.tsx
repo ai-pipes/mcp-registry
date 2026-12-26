@@ -381,6 +381,57 @@ describe('ServersPage', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('may be out of date');
     expect(screen.getByRole('heading', { name: 'No servers yet' })).toBeTruthy();
   });
+
+  it.each([
+    ['was empty before', []],
+    ['had servers before', many],
+  ])('keeps the focus on the page when the list is empty and %s', async (_, before) => {
+    const { refresh, user } = await failingRefresh(before, '?page=2');
+    await refresh();
+    await screen.findByRole('alert');
+    answer([]);
+    await user.click(tryAgain());
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    const results = screen.getByRole('region', { name: 'Results' });
+    expect(within(results).getByRole('heading', { name: 'No servers yet' })).toBeTruthy();
+    expect(document.activeElement).toBe(results);
+  });
+
+  // A screen reader stays silent when the text of a live region does not change.
+  it.each([
+    ['a refresh', many],
+    ['the first load', undefined],
+  ])('announces each failure of %s, and nothing while it tries again', async (_, loaded) => {
+    if (loaded) {
+      const { refresh } = await failingRefresh(loaded, '?page=2');
+      await refresh();
+    } else {
+      server.use(http.get('/api/servers', () => errorResponse(500, 'internal')));
+      mount();
+    }
+    const alert = await screen.findByRole('alert');
+    const button = tryAgain();
+    const first = within(alert).getByText('Server error (500)', { exact: false });
+    const { sent, send } = hold();
+    server.use(
+      http.get('/api/servers', async () => {
+        await sent;
+        return errorResponse(500, 'internal');
+      }),
+    );
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('true'));
+    expect(first.isConnected).toBe(true);
+    send();
+    await waitFor(() => expect(button.getAttribute('aria-disabled')).not.toBe('true'));
+    const second = within(alert).getByText('Server error (500)', { exact: false });
+    expect(second === first).toBe(false);
+    expect(second.textContent).toBe(first.textContent);
+    // The region and the button are the same ones: only the text is new.
+    expect(screen.getByRole('alert')).toBe(alert);
+    expect(document.activeElement).toBe(button);
+  });
 });
 
 async function gitea() {

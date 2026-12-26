@@ -110,8 +110,18 @@ describe('audienceOptions', () => {
     expect(audienceOptions(servers)).toEqual([
       { value: 'everyone', label: 'Everyone' },
       { value: 'g:dev', label: 'dev' },
-      { value: 'g:everyone', label: 'everyone' },
+      { value: 'g:everyone', label: 'everyone (group)' },
       { value: 'g:ops', label: 'ops' },
+    ]);
+  });
+
+  it('marks only a group whose name reads like the choice for everyone', () => {
+    const access = groups(['Everyone', 'everyone', 'everyone-else']);
+    expect(audienceOptions([serverView({ access })])).toEqual([
+      { value: 'everyone', label: 'Everyone' },
+      { value: 'g:everyone', label: 'everyone (group)' },
+      { value: 'g:Everyone', label: 'Everyone (group)' },
+      { value: 'g:everyone-else', label: 'everyone-else' },
     ]);
   });
 });

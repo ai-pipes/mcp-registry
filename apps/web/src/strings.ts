@@ -698,6 +698,8 @@ export const strings = {
         none: 'No sign-in',
       },
       everyone: 'Everyone',
+      /** A group that is itself named "Everyone", in the filter. */
+      group: (name: string) => `${name} (group)`,
       /** After the first groups of a long list: "a, b, c and 27 more". */
       and: 'and',
       more: (n: number) => `${n} more`,
