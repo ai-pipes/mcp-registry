@@ -1,8 +1,7 @@
-import { ConnectCallbackError, StartConnectResponse, type ConnectionSummary } from '@mcp/contracts';
-import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { ConnectCallbackError, type ConnectionSummary } from '@mcp/contracts';
+import type { UseQueryResult } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
-import { api } from '@/api/client.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Badge } from '@/components/ui/badge';
@@ -16,54 +15,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { redirectTo } from '@/lib/navigate.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
+import { useDisconnect, useSavePat, useStartConnect, type ConnectionsTarget } from './mutations.ts';
 
 const t = strings.connections;
-
-/**
- * Whose connections a table manages: the REST base (`/api/connections` for the signed-in person,
- * `/api/users/:id/connections` for an admin managing a service account) and the query key of its
- * list, refreshed after every change.
- */
-export interface ConnectionsTarget {
-  base: string;
-  listKey: readonly unknown[];
-}
-
-const serverPath = (target: ConnectionsTarget, server: string) =>
-  `${target.base}/${encodeURIComponent(server)}`;
-
-function useStartConnect(target: ConnectionsTarget) {
-  return useMutation({
-    mutationFn: async (server: string) => {
-      const { url } = await api.post(
-        `${serverPath(target, server)}/start`,
-        undefined,
-        StartConnectResponse,
-      );
-      redirectTo(url);
-    },
-  });
-}
-
-function useSavePat(target: ConnectionsTarget) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ server, token }: { server: string; token: string }) =>
-      api.put(`${serverPath(target, server)}/pat`, { token }),
-    onSuccess: () => client.invalidateQueries({ queryKey: target.listKey }),
-  });
-}
-
-function useDisconnect(target: ConnectionsTarget) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (server: string) => api.delete(serverPath(target, server)),
-    onSuccess: () => client.invalidateQueries({ queryKey: target.listKey }),
-  });
-}
 
 function statusVariant(status: ConnectionSummary['status']) {
   if (status === 'ready') return 'default';
@@ -88,6 +44,7 @@ function PatForm({
       {
         onSuccess: () => {
           setToken('');
+          save.reset(); // it holds the token
           notify.success(t.tokenSaved(connection.name));
         },
       },

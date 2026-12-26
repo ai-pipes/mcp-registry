@@ -6,11 +6,8 @@ import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { strings } from '@/strings.ts';
-import {
-  ConnectionsTable,
-  useConnectCallback,
-  type ConnectionsTarget,
-} from './ConnectionsTable.tsx';
+import { ConnectionsTable, useConnectCallback } from './ConnectionsTable.tsx';
+import type { ConnectionsTarget } from './mutations.ts';
 
 const t = strings.connections;
 

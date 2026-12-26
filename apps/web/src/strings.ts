@@ -660,6 +660,30 @@ export const strings = {
         'The provider refused the connection. Try again. If it fails again, an administrator should check the client ID and the client secret of this server.',
       internal: 'Internal gateway error. Try again later.',
     },
+    /** The dialog in which a person signs in to a service. */
+    dialog: {
+      signInTitle: (name: string) => `Sign in to ${name}`,
+      signInAgainTitle: (name: string) => `Sign in to ${name} again`,
+      signInHint: (name: string) =>
+        `${name} opens in this tab and asks you to confirm. After that you come back here.`,
+      signInKept: 'The gateway keeps the sign-in encrypted. Your agents never see it.',
+      signIn: (name: string) => `Continue to ${name}`,
+      signingIn: (name: string) => `Opening ${name}…`,
+      tokenTitle: (name: string) => `Connect ${name}`,
+      replaceTitle: (name: string) => `Replace the token for ${name}`,
+      tokenHint: (name: string) =>
+        `Create a personal access token in ${name} and paste it here. Your agents then act there under your name.`,
+      expiredHint: (name: string) =>
+        `The saved token no longer works. Create a new personal access token in ${name} and paste it here.`,
+      replaceHint: (name: string) =>
+        `Create a new personal access token in ${name} and paste it here. It takes the place of the saved one.`,
+      token: (name: string) => `Your ${name} token`,
+      tokenKept: 'It is encrypted and not shown again.',
+      tokenRequired: 'Paste a token first.',
+      replace: 'Replace the token',
+      /** Told in a toast: the dialog was closed before the answer came. */
+      notSaved: (name: string, reason: string) => `The token for ${name} was not saved. ${reason}`,
+    },
   },
   catalog: {
     title: 'Catalog',

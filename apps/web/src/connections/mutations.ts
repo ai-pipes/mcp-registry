@@ -1,0 +1,58 @@
+import { StartConnectResponse } from '@mcp/contracts';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { api } from '@/api/client.ts';
+import { redirectTo } from '@/lib/navigate.ts';
+
+/**
+ * Whose connections are managed: the REST base (`/api/connections` for the signed-in person,
+ * `/api/users/:id/connections` for an admin managing a service account) and the query key of
+ * their list, refreshed after every change.
+ */
+export interface ConnectionsTarget {
+  base: string;
+  listKey: readonly unknown[];
+}
+
+const serverPath = (target: ConnectionsTarget, server: string) =>
+  `${target.base}/${encodeURIComponent(server)}`;
+
+const always = () => true;
+
+/**
+ * Asks for the service's sign-in page and leaves for it, unless `wanted` says by then that the
+ * person changed their mind.
+ */
+export function useStartConnect(target: ConnectionsTarget, wanted: () => boolean = always) {
+  return useMutation({
+    mutationFn: async (server: string) => {
+      const { url } = await api.post(
+        `${serverPath(target, server)}/start`,
+        undefined,
+        StartConnectResponse,
+      );
+      if (wanted()) redirectTo(url);
+    },
+  });
+}
+
+/**
+ * Saves a personal token. A mutation holds what it was called with, here the token: `gcTime: 0`
+ * drops it as soon as nothing observes it, so the caller resets it after the answer.
+ */
+export function useSavePat(target: ConnectionsTarget) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ server, token }: { server: string; token: string }) =>
+      api.put(`${serverPath(target, server)}/pat`, { token }),
+    gcTime: 0,
+    onSuccess: () => client.invalidateQueries({ queryKey: target.listKey }),
+  });
+}
+
+export function useDisconnect(target: ConnectionsTarget) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (server: string) => api.delete(serverPath(target, server)),
+    onSuccess: () => client.invalidateQueries({ queryKey: target.listKey }),
+  });
+}
