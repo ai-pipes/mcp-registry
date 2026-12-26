@@ -19,11 +19,25 @@ export function serverHost(url: string): string {
   return (URL.canParse(url) && new URL(url).host) || url;
 }
 
-/** Groups by name, then people as a number: the list of servers does not have their names. */
-export function serverAudience(access: ServerView['access']): string {
-  if (access.kind === 'all') return t.everyone;
-  const people = access.users?.length ?? 0;
-  return [...access.groups, ...(people > 0 ? [t.people(people)] : [])].join(', ');
+// One more group is cut to three names and "2 more": it never says "and 1 more".
+const MAX_GROUPS = 4;
+
+/**
+ * Groups by name, a long list cut, then people as a number: the list of servers does not have their
+ * names. A sentence in parts to join with spaces: a line should break only between them.
+ */
+export function serverAudience(access: ServerView['access']): string[] {
+  if (access.kind === 'all') return [t.everyone];
+  const { groups, users = [] } = access;
+  const shown = groups.length > MAX_GROUPS ? groups.slice(0, MAX_GROUPS - 1) : groups;
+  const hidden = groups.length - shown.length;
+  const parts = shown.map((group, i) => (i < shown.length - 1 ? `${group},` : group));
+  if (hidden > 0) parts.push(t.and, t.more(hidden));
+  if (users.length > 0) {
+    if (parts.length > 0) parts.push(`${parts.pop()},`);
+    parts.push(t.people(users.length));
+  }
+  return parts;
 }
 
 const EVERYONE = 'everyone';

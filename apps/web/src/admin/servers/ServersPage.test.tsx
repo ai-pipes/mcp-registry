@@ -229,6 +229,20 @@ describe('ServersPage', () => {
     expect(await screen.findByText('2 servers')).toBeTruthy();
   });
 
+  it('shortens a long list of groups, and finds the server by one it does not name', async () => {
+    const groups = ['ops', 'dev', 'qa', 'design', 'sales'];
+    answer([
+      serverView({ slug: 'a', name: 'Ann', access: { kind: 'groups', groups } }),
+      serverView({ slug: 'b', name: 'Bob' }),
+    ]);
+    const { user } = mount();
+    const access = within(await row('Ann')).getAllByRole('cell')[2]!;
+    expect(access.textContent).toBe('ops, dev, qa and 2 more');
+    await choose(user, 'Who can use it', 'sales');
+    expect(await screen.findByText('1 server')).toBeTruthy();
+    expect(names()).toEqual(['Ann']);
+  });
+
   it('says that nothing is found and shows the list again after clearing', async () => {
     answer(many);
     const { user, router } = mount('?state=failed');

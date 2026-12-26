@@ -40,14 +40,32 @@ describe('serverHost', () => {
   });
 });
 
+const teams = (n: number) =>
+  Array.from({ length: n }, (_, i) => `team-${String(i + 1).padStart(2, '0')}`);
+
 describe('serverAudience', () => {
   it.each([
     ['Everyone', { kind: 'all' }],
     ['a, b', groups(['a', 'b'])],
-    ['a, 2\u00a0people', groups(['a'], [ANNA, OLEG])],
-    ['1\u00a0person', groups([], [ANNA])],
+    ['a, 2 people', groups(['a'], [ANNA, OLEG])],
+    ['1 person', groups([], [ANNA])],
+    ['a, b, c, d', groups(['a', 'b', 'c', 'd'])],
+    ['a, b, c and 2 more', groups(['a', 'b', 'c', 'd', 'e'])],
+    ['team-01, team-02, team-03 and 27 more', groups(teams(30))],
+    ['a, b, c and 2 more, 2 people', groups(['a', 'b', 'c', 'd', 'e'], [ANNA, OLEG])],
   ] satisfies [string, ServerView['access']][])('is %s', (text, access) => {
-    expect(serverAudience(access)).toBe(text);
+    expect(serverAudience(access).join(' ')).toBe(text);
+  });
+
+  it('keeps a name with its comma, and a number with its word, in one part', () => {
+    expect(serverAudience(groups(['Core team', 'b', 'c', 'd', 'e'], [ANNA, OLEG]))).toEqual([
+      'Core team,',
+      'b,',
+      'c',
+      'and',
+      '2 more,',
+      '2 people',
+    ]);
   });
 });
 

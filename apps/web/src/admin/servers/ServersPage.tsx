@@ -1,6 +1,6 @@
 import type { ServerView } from '@mcp/contracts';
 import { PlusIcon } from 'lucide-react';
-import { useRef, useState, type MouseEvent } from 'react';
+import { Fragment, useRef, useState, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useServers } from '@/api/queries.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
@@ -118,7 +118,13 @@ function ServerRow({ server }: { server: ServerView }) {
         data-label={t.phone.access}
         className="whitespace-normal wrap-anywhere md:min-w-36"
       >
-        {serverAudience(server.access)}
+        {serverAudience(server.access).map((part, i) => (
+          // Moves to the next line whole; only a part longer than the column breaks inside.
+          <Fragment key={i}>
+            {i > 0 && ' '}
+            <span className="inline-block max-w-full">{part}</span>
+          </Fragment>
+        ))}
       </TableCell>
       <TableCell
         data-label={t.phone.signIn}

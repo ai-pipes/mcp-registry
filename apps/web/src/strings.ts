@@ -697,8 +697,10 @@ export const strings = {
         none: 'No sign-in',
       },
       everyone: 'Everyone',
-      /** The number and its word stay on one line. */
-      people: (n: number) => `${n}\u00a0${plural(n, { one: 'person', other: 'people' })}`,
+      /** After the first groups of a long list: "a, b, c and 27 more". */
+      and: 'and',
+      more: (n: number) => `${n} more`,
+      people: (n: number) => `${n} ${plural(n, { one: 'person', other: 'people' })}`,
       /** Before the time of an attempt that failed. */
       tried: 'Tried',
       never: 'Never',
