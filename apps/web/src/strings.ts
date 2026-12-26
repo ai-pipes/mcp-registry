@@ -58,6 +58,13 @@ export const strings = {
     logout: 'Sign out',
     roleAdmin: 'admin',
     roleMember: 'member',
+    modes: { work: 'My work', manage: 'Manage' },
+    tools: 'Tools',
+    library: 'Library',
+    agents: 'My agents',
+    people: 'People',
+    teamSkills: 'Team skills',
+    activity: 'Activity',
   },
   artifacts: {
     submittedForReview: 'Submitted for review',

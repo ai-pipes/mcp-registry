@@ -1,0 +1,135 @@
+/**
+ * What the menu holds: two modes, their sections and the pages of each. Which of them is
+ * highlighted follows from the address alone; nothing is stored.
+ */
+import {
+  ActivityIcon,
+  BotIcon,
+  ClipboardCheckIcon,
+  LayersIcon,
+  LibraryIcon,
+  ServerIcon,
+  UsersIcon,
+  WrenchIcon,
+  type LucideIcon,
+} from 'lucide-react';
+import { strings } from '@/strings.ts';
+
+export type Mode = 'work' | 'manage';
+
+export interface SectionPage {
+  to: string;
+  label: string;
+  /** Beginnings of the addresses that belong to the page, matched by whole segments. */
+  under: readonly string[];
+}
+
+export type SectionId =
+  | 'tools'
+  | 'library'
+  | 'reviews'
+  | 'agents'
+  | 'servers'
+  | 'people'
+  | 'teamSkills'
+  | 'activity';
+
+export interface Section {
+  id: SectionId;
+  mode: Mode;
+  label: string;
+  icon: LucideIcon;
+  /** The first page is where the section leads. */
+  pages: readonly SectionPage[];
+}
+
+/** A page that owns its own address and everything below it, plus `more`. */
+function page(to: string, label: string, ...more: string[]): SectionPage {
+  return { to, label, under: [to, ...more] };
+}
+
+const { nav } = strings;
+
+export const SECTIONS: readonly Section[] = [
+  {
+    id: 'tools',
+    mode: 'work',
+    label: nav.tools,
+    icon: WrenchIcon,
+    pages: [page('/catalog', nav.catalog), page('/connections', nav.connections)],
+  },
+  {
+    id: 'library',
+    mode: 'work',
+    label: nav.library,
+    icon: LibraryIcon,
+    pages: [
+      page('/skills', nav.skills),
+      page('/subagents', nav.subagents),
+      // Folders are edited at an admin address and stay part of the library.
+      page('/folders', nav.folders, '/admin/folders'),
+      page('/my-skills', nav.mySkills),
+    ],
+  },
+  {
+    id: 'reviews',
+    mode: 'work',
+    label: nav.reviews,
+    icon: ClipboardCheckIcon,
+    pages: [page('/reviews', nav.reviews)],
+  },
+  {
+    id: 'agents',
+    mode: 'work',
+    label: nav.agents,
+    icon: BotIcon,
+    pages: [page('/tokens', nav.tokens)],
+  },
+  {
+    id: 'servers',
+    mode: 'manage',
+    label: nav.servers,
+    icon: ServerIcon,
+    pages: [page('/admin/servers', nav.servers)],
+  },
+  {
+    id: 'people',
+    mode: 'manage',
+    label: nav.people,
+    icon: UsersIcon,
+    pages: [
+      page('/admin/users', nav.users, '/admin/service-accounts'),
+      page('/admin/groups', nav.groups),
+    ],
+  },
+  {
+    id: 'teamSkills',
+    mode: 'manage',
+    label: nav.teamSkills,
+    icon: LayersIcon,
+    pages: [page('/admin/baselines', nav.baselines)],
+  },
+  {
+    id: 'activity',
+    mode: 'manage',
+    label: nav.activity,
+    icon: ActivityIcon,
+    pages: [page('/admin/calls', nav.calls), page('/admin/audit', nav.audit)],
+  },
+];
+
+/** The page each mode opens on. */
+export const MODE_HOME: Record<Mode, string> = { work: '/catalog', manage: '/admin/servers' };
+
+function isWithin(pathname: string, beginning: string): boolean {
+  return pathname === beginning || pathname.startsWith(`${beginning}/`);
+}
+
+/** The mode, section and page of an address; an unknown one has a mode only. */
+export function locate(pathname: string): { mode: Mode; section?: Section; page?: SectionPage } {
+  for (const section of SECTIONS) {
+    const found = section.pages.find((p) => p.under.some((u) => isWithin(pathname, u)));
+    if (found) return { mode: section.mode, section, page: found };
+  }
+  return { mode: isWithin(pathname, '/admin') ? 'manage' : 'work' };
+}
