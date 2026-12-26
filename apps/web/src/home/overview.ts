@@ -64,9 +64,10 @@ export function headline({
   agents: Agent[] | undefined;
   loading: boolean;
 }): Headline {
+  // Rests on the services alone, so it does not wait for the agents.
+  if (services?.length === 0) return { kind: 'noServices' };
   if (loading) return { kind: 'loading' };
   if (services === undefined) return { kind: 'unknown' };
-  if (services.length === 0) return { kind: 'noServices' };
   if (agents === undefined) return { kind: 'unknown' };
   if (agents.length === 0) return { kind: 'firstAgent' };
   if (services.some((s) => s.state === 'unknown')) return { kind: 'unknown' };

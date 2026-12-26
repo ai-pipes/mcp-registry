@@ -114,16 +114,21 @@ describe('headline', () => {
   const expired = service('expired', 'expired');
   const unknown = service('unknown', 'unknown');
 
-  it('says that it is loading before anything else', () => {
-    expect(of([], [], true)).toEqual({ kind: 'loading' });
+  it.each<[string, Service[] | undefined, Agent[] | undefined]>([
+    ['the services', undefined, [agent]],
+    ['the agents', [ready], undefined],
+    ['the rest of the agents', [missing], [agent]],
+  ])('says that it is loading while %s are awaited', (_name, services, agents) => {
+    expect(of(services, agents, true)).toEqual({ kind: 'loading' });
   });
 
-  it.each<[string, Agent[] | undefined]>([
-    ['no agent', []],
-    ['agents', [agent]],
-    ['agents not known', undefined],
-  ])('says that there are no services, with %s', (_name, agents) => {
-    expect(of([], agents)).toEqual({ kind: 'noServices' });
+  it.each<[string, Agent[] | undefined, boolean]>([
+    ['no agent', [], false],
+    ['agents', [agent], false],
+    ['agents not known', undefined, false],
+    ['agents that still load', undefined, true],
+  ])('says that there are no services, with %s', (_name, agents, loading) => {
+    expect(of([], agents, loading)).toEqual({ kind: 'noServices' });
   });
 
   it('asks for a first agent, whatever the services wait for', () => {

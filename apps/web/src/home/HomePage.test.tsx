@@ -329,6 +329,31 @@ describe('without services', () => {
     expect(panels()).toEqual([]);
   });
 
+  it.each(['grants', 'tokens'] as const)('the header does not wait for the %s', async (name) => {
+    const slow = held();
+    serve(none);
+    answers[name] = slow.answer;
+    const app = open({ role: 'admin' });
+    await title('Add the first server');
+    expect(screen.queryByRole('region', { name: DIAGRAM })).toBeNull();
+    slow.send(HttpResponse.json([]));
+    await settled(app);
+    await title('Add the first server');
+  });
+
+  it('while the services load there is the diagram, whatever the agents are', async () => {
+    const slow = held();
+    serve({ ...none, grants: [] });
+    answers.catalog = slow.answer;
+    const app = open({ role: 'admin' });
+    await diagram();
+    await waitFor(() => expect(app.queryClient.isFetching()).toBe(1));
+    await title('Home');
+    slow.send(HttpResponse.json([]));
+    await title('Add the first server');
+    expect(screen.queryByRole('region', { name: DIAGRAM })).toBeNull();
+  });
+
   it('the focus on "Add a server" stays on the page when a service comes', async () => {
     serve(none);
     const app = open({ role: 'admin' });
