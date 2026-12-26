@@ -1,6 +1,6 @@
 import type { OAuthGrantSummary, TokenSummary } from '@mcp/contracts';
 import type { Service } from '../tools/services.ts';
-import { expiringSoon, isLive } from '../tokens/TokenTable.tsx';
+import { expiringSoon, isLive } from '../tokens/lifetime.ts';
 
 export interface Agent {
   id: string;
@@ -18,7 +18,10 @@ function byLastUse(agents: Agent[]): Agent[] {
   return agents.toSorted((a, b) => at(b) - at(a));
 }
 
-/** The allowed programs, then the live tokens. A list that is not loaded adds nothing. */
+/**
+ * The allowed programs, then the live tokens. A list that is not loaded adds nothing: the result is
+ * then partial, and an empty one does not mean that the person has no agents.
+ */
 export function toAgents(
   grants: OAuthGrantSummary[] | undefined,
   tokens: TokenSummary[] | undefined,

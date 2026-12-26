@@ -14,8 +14,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { strings } from '@/strings.ts';
 import { ConnectedClients } from './ConnectedClients.tsx';
 import { CreateTokenDialog } from './CreateTokenDialog.tsx';
+import { expiringSoon, isLive } from './lifetime.ts';
 import { useTokenRotation } from './RotateTokenDialog.tsx';
-import { TokenTable, expiringSoon, isLive } from './TokenTable.tsx';
+import { TokenTable } from './TokenTable.tsx';
 
 const t = strings.tokens;
 

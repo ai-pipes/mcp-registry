@@ -20,8 +20,9 @@ import type { ConnectionsTarget } from '@/connections/mutations.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { CreateTokenDialog } from '@/tokens/CreateTokenDialog.tsx';
+import { isLive } from '@/tokens/lifetime.ts';
 import { useTokenRotation } from '@/tokens/RotateTokenDialog.tsx';
-import { TokenTable, isLive } from '@/tokens/TokenTable.tsx';
+import { TokenTable } from '@/tokens/TokenTable.tsx';
 import { formatGroups, parseGroups } from './groups.ts';
 import { useRevokeUserToken, useSetDisabled } from './mutations.ts';
 
