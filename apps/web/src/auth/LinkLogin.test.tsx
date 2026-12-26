@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { AuthProvider, useAuth } from './AuthProvider.tsx';
 import { LinkLogin } from './LinkLogin.tsx';
 import { routes } from '@/app/routes.tsx';
-import { errorResponse, server } from '../../test/msw/handlers.ts';
+import { errorResponse, homeHandlers, server } from '../../test/msw/handlers.ts';
 import { strings } from '@/strings.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
@@ -24,8 +24,7 @@ function AfterSession() {
 }
 
 const signedOut = http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated'));
-const catalogHeading = () => screen.findByRole('heading', { name: 'Tools', level: 1 });
-const catalog = http.get('/api/catalog', () => HttpResponse.json([]));
+const home = () => screen.findByRole('group', { name: 'Home' });
 
 describe('LinkLogin', () => {
   const bodies: unknown[] = [];
@@ -46,7 +45,7 @@ describe('LinkLogin', () => {
         if (res.status === 204) session = true;
         return res;
       }),
-      catalog,
+      ...homeHandlers(),
     );
     return {
       appear: () => {
@@ -79,13 +78,13 @@ describe('LinkLogin', () => {
     expect(router.state.location.hash).toBe('');
   });
 
-  it('signs in after confirmation and lands on the catalog', async () => {
+  it('signs in after confirmation and lands on Home', async () => {
     signedOutWithLink();
     const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
     await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
-    expect(await catalogHeading()).toBeTruthy();
+    expect(await home()).toBeTruthy();
     expect(bodies).toEqual([{ code: 'll_x' }]);
-    expect(router.state.location.pathname).toBe('/catalog');
+    expect(router.state.location.pathname).toBe('/');
   });
 
   it('sends exactly one POST after one confirmation under StrictMode', async () => {
@@ -94,16 +93,18 @@ describe('LinkLogin', () => {
       route: '/login#link=ll_x',
     });
     await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
-    await catalogHeading();
+    await home();
     await new Promise((r) => setTimeout(r, 200));
     expect(bodies).toEqual([{ code: 'll_x' }]);
   });
 
   it('cancel returns to the login page without sending', async () => {
     signedOutWithLink();
-    const { user } = renderWithApp(routes, { route: '/login#link=ll_x' });
+    const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
     await user.click(await screen.findByRole('button', { name: 'Cancel' }));
-    expect(await screen.findByRole('link', { name: 'Sign in with SSO' })).toBeTruthy();
+    const link = await screen.findByRole('link', { name: 'Sign in with SSO' });
+    expect(link.getAttribute('href')).toBe('/api/auth/login?returnTo=%2F');
+    expect(router.state.location.pathname).toBe('/');
     expect(bodies).toEqual([]);
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -123,7 +124,7 @@ describe('LinkLogin', () => {
     const confirm = await screen.findByRole('button', { name: 'Sign in with the link' });
     ctl.appear(); // another tab signed in
     await user.click(confirm);
-    await catalogHeading();
+    await home();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -149,13 +150,13 @@ describe('LinkLogin', () => {
             ? new HttpResponse(null, { status: 204 })
             : errorResponse(linkStatus, 'invalid_link');
         }),
-        catalog,
+        ...homeHandlers(),
       );
     }
     it('ignores a link fragment outside /login', async () => {
       signedIn(204);
       renderWithApp(routes, { route: '/catalog#link=ll_x' });
-      await catalogHeading();
+      await screen.findByRole('heading', { name: 'Tools', level: 1 });
       expect(sessionBodies).toEqual([]);
     });
 
@@ -170,19 +171,32 @@ describe('LinkLogin', () => {
       expect(router.state.location.hash).toBe('');
     });
 
+    it('goes back to Home when links are disabled', async () => {
+      signedIn(204);
+      server.use(
+        http.get('/api/auth/methods', () => HttpResponse.json({ oidc: true, links: false })),
+      );
+      const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
+      await user.click(await screen.findByRole('button', { name: 'Back to sign-in' }));
+      await home();
+      expect(router.state.location.pathname).toBe('/');
+      expect(sessionBodies).toEqual([]);
+    });
+
     it('replaces the session only after confirmation', async () => {
       signedIn(204);
       const { user } = renderWithApp(routes, { route: '/login#link=ll_x' });
       await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
-      await catalogHeading();
+      await home();
       expect(sessionBodies).toEqual([{ code: 'll_x' }]);
     });
 
     it('stays signed in when the person declines', async () => {
       signedIn(204);
-      const { user } = renderWithApp(routes, { route: '/login#link=ll_x' });
+      const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
       await user.click(await screen.findByRole('button', { name: 'Stay signed in' }));
-      await catalogHeading();
+      await home();
+      expect(router.state.location.pathname).toBe('/');
       expect(sessionBodies).toEqual([]);
     });
 
@@ -190,7 +204,7 @@ describe('LinkLogin', () => {
       signedIn(401);
       const { user } = renderWithApp(routes, { route: '/login#link=ll_x' });
       await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
-      await catalogHeading();
+      await home();
       expect(sessionBodies).toEqual([{ code: 'll_x' }]);
       expect(screen.queryByRole('alert')).toBeNull();
     });
@@ -206,7 +220,7 @@ describe('LinkLogin', () => {
           sessionBodies.push(await request.json());
           return new HttpResponse(null, { status: 204 });
         }),
-        catalog,
+        ...homeHandlers(),
       );
     });
 
@@ -232,7 +246,7 @@ describe('LinkLogin', () => {
         calls += 1;
         return new HttpResponse(null, { status: 204 });
       }),
-      catalog,
+      ...homeHandlers(),
     );
     // `LinkLogin` mounts only once `/me` has settled, so `status` is never `loading` for it.
     const { router, user } = renderWithApp(
@@ -248,7 +262,7 @@ describe('LinkLogin', () => {
               ),
               children: [
                 { path: 'login', element: <p>login</p> },
-                { path: 'catalog', element: <p>catalog</p> },
+                { index: true, element: <p>home</p> },
               ],
             },
           ],
@@ -260,15 +274,15 @@ describe('LinkLogin', () => {
     expect(calls).toBe(0);
     expect(screen.getAllByRole('button', { name: 'Sign in with the link' })).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: 'Sign in with the link' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/catalog'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'));
     await new Promise((r) => setTimeout(r, 200));
     expect(calls).toBe(1);
   });
 
-  it('/login without a fragment goes to the catalog', async () => {
+  it('/login without a fragment goes to Home', async () => {
     server.use(signedOut);
     const { router } = renderWithApp(routes, { route: '/login' });
     await screen.findByRole('link', { name: 'Sign in with SSO' });
-    expect(router.state.location.pathname).toBe('/catalog');
+    expect(router.state.location.pathname).toBe('/');
   });
 });

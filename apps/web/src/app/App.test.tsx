@@ -3,18 +3,18 @@ import { act, render, screen } from '@testing-library/react';
 import { delay, HttpResponse, http } from 'msw';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { setThemeChoice, THEME_KEY } from '@/lib/theme.ts';
-import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
+import { errorResponse, homeHandlers, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { App } from './App.tsx';
 import { routes } from './routes.tsx';
 
 describe('App', () => {
-  it('runs the routes on the browser router: signed in, / opens Tools in the shell', async () => {
+  it('runs the routes on the browser router: signed in, / opens Home in the shell', async () => {
     server.use(
       http.get('/api/auth/me', () =>
         HttpResponse.json({ userId: 'u1', name: 'Anna', role: 'member', groups: [] }),
       ),
-      http.get('/api/catalog', () => HttpResponse.json([])),
+      ...homeHandlers(),
     );
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -22,7 +22,7 @@ describe('App', () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByRole('navigation', { name: 'Navigation' })).toBeTruthy();
-    expect(await screen.findByRole('heading', { name: 'Tools', level: 1 })).toBeTruthy();
+    expect(await screen.findByRole('group', { name: 'Home' })).toBeTruthy();
   });
 });
 

@@ -7,6 +7,7 @@ import { ariaCurrent, locate, MODE_HOME, SECTIONS, type Mode, type SectionId } f
 
 /** Address, mode, section and the link of the page that is highlighted. */
 const ADDRESSES: [string, Mode, SectionId | undefined, string | undefined][] = [
+  ['/', 'work', 'home', '/'],
   ['/catalog', 'work', 'tools', '/catalog'],
   ['/connections', 'work', 'tools', '/catalog'],
   ['/skills', 'work', 'library', '/skills'],
@@ -37,8 +38,8 @@ const ADDRESSES: [string, Mode, SectionId | undefined, string | undefined][] = [
   ['/admin/baselines', 'manage', 'teamSkills', '/admin/baselines'],
   ['/admin/calls', 'manage', 'activity', '/admin/calls'],
   ['/admin/audit', 'manage', 'activity', '/admin/audit'],
-  ['/', 'work', undefined, undefined],
   ['/nope', 'work', undefined, undefined],
+  ['//nope', 'work', undefined, undefined],
   ['/skillsx', 'work', undefined, undefined],
   ['/adminx', 'work', undefined, undefined],
   ['/admin', 'manage', undefined, undefined],
@@ -71,6 +72,7 @@ describe('locate', () => {
   // A page added without a section would be open with nothing highlighted in the menu.
   it('finds a section for every page of the routes', () => {
     const pages = pagesUnderLayout(routes);
+    expect(pages).toContain('/');
     expect(pages).toContain('/catalog');
     expect(pages).toContain('/admin/audit');
     expect(pages.filter((path) => !locate(path).section)).toEqual([]);
@@ -99,6 +101,7 @@ describe('ariaCurrent', () => {
     ['/Admin/Users/', '/admin/users', 'page'],
     ['/admin/service-accounts/1', '/admin/users', 'true'],
     ['/skills/pdf', '/skills', 'true'],
+    ['/', '/', 'page'],
   ])('%s, a link to %s: %s', (pathname, to, current) => {
     expect(ariaCurrent(pathname, to, true)).toBe(current);
   });
@@ -111,6 +114,7 @@ describe('ariaCurrent', () => {
 describe('sections', () => {
   it('names the modes and the sections in the order of the menu', () => {
     expect(SECTIONS.map((s) => [s.mode, s.label, s.pages.map((p) => p.label)])).toEqual([
+      ['work', 'Home', ['Home']],
       ['work', 'Tools', ['Tools']],
       ['work', 'Library', ['Skills', 'Subagents', 'Folders', 'My skills']],
       ['work', 'Reviews', ['Reviews']],
@@ -123,7 +127,7 @@ describe('sections', () => {
   });
 
   it('opens a mode on a page of that mode', () => {
-    expect(MODE_HOME).toEqual({ work: '/catalog', manage: '/admin/servers' });
+    expect(MODE_HOME).toEqual({ work: '/', manage: '/admin/servers' });
     expect(locate(MODE_HOME.work).mode).toBe('work');
     expect(locate(MODE_HOME.manage).mode).toBe('manage');
   });

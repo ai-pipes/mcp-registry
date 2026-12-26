@@ -63,6 +63,7 @@ export const strings = {
     roleAdmin: 'admin',
     roleMember: 'member',
     modes: { work: 'My work', manage: 'Manage' },
+    home: 'Home',
     tools: 'Tools',
     library: 'Library',
     agents: 'My agents',

@@ -5,7 +5,7 @@ import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { strings } from '@/strings.ts';
 
-const DEFAULT_RETURN = '/catalog';
+const DEFAULT_RETURN = '/';
 
 /**
  * Only an in-app path may be a return target: one leading `/`, no `//host`, no backslash or
@@ -15,7 +15,7 @@ function safeReturnTo(path: string): string {
   if (!path.startsWith('/') || path.startsWith('//')) return DEFAULT_RETURN;
   // oxlint-disable-next-line no-control-regex -- control characters are exactly what we reject
   if (/[\\\u0000-\u001f\u007f]/.test(path)) return DEFAULT_RETURN;
-  return path === '/' ? DEFAULT_RETURN : path;
+  return path;
 }
 
 /**

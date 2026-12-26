@@ -44,6 +44,13 @@ export function foldersHandler(folders: FolderView[] = [folderView()]) {
   return http.get('/api/folders', () => HttpResponse.json(folders));
 }
 
+/** What Home, the page after a sign-in, asks for besides the menu: nothing is there yet. */
+export function homeHandlers() {
+  return ['/api/catalog', '/api/oauth/grants', '/api/tokens', '/api/skill-set'].map((path) =>
+    http.get(path, () => HttpResponse.json([])),
+  );
+}
+
 /**
  * What every artifact page reads besides the artifact itself: the caller's folder rights and
  * skill-set choices. Spread into `server.use(...)`; a later `server.use` overrides either.

@@ -3,7 +3,7 @@ import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
 import { strings } from '@/strings.ts';
-import { errorResponse, server } from '../../test/msw/handlers.ts';
+import { errorResponse, homeHandlers, server } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
 // The real followClientRedirect runs; only the browser's navigation is replaced.
@@ -215,7 +215,7 @@ describe('consent page', () => {
     expect(link.getAttribute('href')).toBe('/api/auth/login?returnTo=%2Fconsent%3Frequest%3Dabc');
   });
 
-  it('an old remembered request is dropped and the person lands on the catalog', async () => {
+  it('an old remembered request is dropped and the person lands on Home', async () => {
     sessionStorage.setItem(
       'mcp.oauthRequest',
       JSON.stringify({ id: 'old', at: Date.now() - 11 * 60 * 1000 }),
@@ -229,12 +229,12 @@ describe('consent page', () => {
         session = true;
         return new HttpResponse(null, { status: 204 });
       }),
-      http.get('/api/catalog', () => HttpResponse.json([])),
+      ...homeHandlers(),
     );
     const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
     await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
-    await screen.findByRole('heading', { name: 'Tools', level: 1 });
-    expect(router.state.location.pathname).toBe('/catalog');
+    await screen.findByRole('group', { name: 'Home' });
+    expect(router.state.location.pathname).toBe('/');
     expect(sessionStorage.getItem('mcp.oauthRequest')).toBeNull();
   });
 
@@ -246,14 +246,14 @@ describe('consent page', () => {
         session ? HttpResponse.json(me) : errorResponse(401, 'unauthenticated'),
       ),
       http.post('/api/auth/link', () => errorResponse(401, 'invalid_link')),
-      http.get('/api/catalog', () => HttpResponse.json([])),
+      ...homeHandlers(),
     );
     const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
     const confirm = await screen.findByRole('button', { name: 'Sign in with the link' });
     session = true; // another tab signed in
     await user.click(confirm);
-    await screen.findByRole('heading', { name: 'Tools', level: 1 });
-    expect(router.state.location.pathname).toBe('/catalog');
+    await screen.findByRole('group', { name: 'Home' });
+    expect(router.state.location.pathname).toBe('/');
     expect(sessionStorage.getItem('mcp.oauthRequest')).toBeNull();
   });
 

@@ -86,7 +86,7 @@ export function LinkLogin() {
       failure = e;
     }
     if (failure === null) {
-      // A failed reload is not a sign-in error: the normal flow decides from `/catalog`.
+      // A failed reload is not a sign-in error: the normal flow decides from `/`.
       try {
         await reloadSession(queryClient);
       } catch {
@@ -95,7 +95,7 @@ export function LinkLogin() {
       // A connection started in an MCP client goes on with its consent page; a request that
       // expired meanwhile is answered there.
       const request = takeRequest();
-      finish(request === null ? '/catalog' : `/consent?request=${encodeURIComponent(request)}`);
+      finish(request === null ? '/' : `/consent?request=${encodeURIComponent(request)}`);
       return;
     }
     // Another tab may have signed in meanwhile: a session that exists now wins, silently.
@@ -106,7 +106,7 @@ export function LinkLogin() {
     }
     if (queryClient.getQueryData(ME_KEY) != null) {
       forgetRequest(); // the consent request is not carried into a session found silently
-      finish('/catalog');
+      finish('/');
       return;
     }
     const error = isApiError(failure) ? failure.code : 'internal';
@@ -135,7 +135,7 @@ export function LinkLogin() {
         title={strings.login.title}
         hint={strings.login.linksDisabled}
         cancelLabel={strings.login.linksDisabledBack}
-        onCancel={() => finish(status === 'signed-out' ? '/' : '/catalog')}
+        onCancel={() => finish('/')}
       />
     );
   }
@@ -160,7 +160,7 @@ export function LinkLogin() {
         }}
         onCancel={() => {
           held.current = null;
-          finish(signedOut ? '/' : '/catalog');
+          finish('/');
         }}
       />
     );

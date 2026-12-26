@@ -212,6 +212,15 @@ const artifactAccess = {
 const stubs: Record<string, unknown> = {
   '/api/auth/me': { userId: 'u1', name: 'Anna', role: 'admin', groups: ['mcp-admins'] },
   '/api/version': { version: '3.1.0' },
+  '/api/oauth/grants': [
+    {
+      id: 'g1',
+      clientName: 'Claude Code',
+      clientUri: null,
+      startedAt: '2026-10-30T10:00:00Z',
+      lastUsedAt: '2026-12-01T10:00:00Z',
+    },
+  ],
   '/api/catalog': [{ slug: 'gitea', name: 'Gitea', description: 'Git', tools: [tool] }],
   '/api/connections': [
     { server: 'gitea', name: 'Gitea', authKind: 'oauth_user', status: 'missing' },
@@ -376,6 +385,7 @@ async function stubApi(page: Page): Promise<void> {
 // stubbed data renders, so a stub the page refuses (a contract mismatch shows an error instead)
 // fails here.
 const pages: [path: string, section: string, heading: string, shows?: string][] = [
+  ['/', 'Home', '1 service needs your sign-in', 'Claude Code'],
   ['/catalog', 'Tools', 'Tools'],
   ['/tokens', 'My agents', 'Tokens'],
   ['/connections', 'Tools', 'Tools'],

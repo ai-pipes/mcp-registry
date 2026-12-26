@@ -36,6 +36,21 @@ describe('LoginPage', () => {
     expect(screen.queryByText('mcp-registry login-link <sub>')).toBeNull();
   });
 
+  it.each([
+    ['/', '/'],
+    ['/catalog?show=need', '/catalog?show=need'],
+    ['https://evil.example', '/'],
+    ['//evil.example', '/'],
+    ['/\\evil.example', '/'],
+    ['/\t/evil.example', '/'],
+  ])('after a sign-in %j leads to %s', async (returnTo, target) => {
+    renderWithApp(<LoginPage returnTo={returnTo} />);
+    const link = await screen.findByRole('link', { name: 'Sign in with SSO' });
+    expect(link.getAttribute('href')).toBe(
+      `/api/auth/login?returnTo=${encodeURIComponent(target)}`,
+    );
+  });
+
   it('shows the SSO button when the methods request fails, without asking again', async () => {
     let asked = 0;
     server.use(

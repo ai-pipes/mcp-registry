@@ -1,5 +1,6 @@
 import { PlusIcon } from 'lucide-react';
-import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useSearchParams } from 'react-router';
 import { queryKeys, useCatalog, useConnections, useGrants, useTokens } from '@/api/queries.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
@@ -130,9 +131,30 @@ function Rest({
 const isLoading = (parts: Loaded<unknown>[], known: number) =>
   parts.some((part) => part.loading && !(part.retrying && known > 0));
 
+/**
+ * The server answers a failed sign-in with `/?loginError=`, also in a browser that has a session.
+ * Nothing is wrong for the person then, so it only leaves the address.
+ */
+function useDropLoginError() {
+  const [params, setParams] = useSearchParams();
+  const present = params.has('loginError');
+  useEffect(() => {
+    if (!present) return;
+    setParams(
+      (now) => {
+        const rest = new URLSearchParams(now);
+        rest.delete('loginError');
+        return rest;
+      },
+      { replace: true, preventScrollReset: true },
+    );
+  }, [present, setParams]);
+}
+
 /** `/`: whether the person's agents can work, what each of them can use, and what waits for the person. */
 export function HomePage() {
   const { me } = useAuth();
+  useDropLoginError();
   const catalog = useLoaded(useCatalog());
   const connections = useLoaded(useConnections());
   const grants = useLoaded(useGrants());

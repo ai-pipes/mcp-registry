@@ -1,7 +1,7 @@
-import { screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
-import { errorResponse, server } from '../../test/msw/handlers.ts';
+import { errorResponse, homeHandlers, server } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { routes } from './routes.tsx';
 
@@ -35,7 +35,7 @@ describe('routes and access', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain(text);
     const link = await screen.findByRole('link', { name: 'Sign in with SSO' });
-    expect(link.getAttribute('href')).toBe('/api/auth/login?returnTo=%2Fcatalog');
+    expect(link.getAttribute('href')).toBe('/api/auth/login?returnTo=%2F');
   });
 
   it('the login page follows the system dark theme', async () => {
@@ -85,13 +85,42 @@ describe('routes and access', () => {
     expect(await screen.findByText('No servers yet')).toBeTruthy();
   });
 
-  it('/ goes to the catalog', async () => {
-    server.use(
-      me('member'),
-      http.get('/api/catalog', () => HttpResponse.json([])),
-    );
+  it('/ is Home', async () => {
+    server.use(me('member'), ...homeHandlers());
     const { router } = renderWithApp(routes, { route: '/' });
-    expect(await screen.findByText('No services yet')).toBeTruthy();
-    expect(router.state.location.pathname).toBe('/catalog');
+    expect(await screen.findByRole('group', { name: 'Home' })).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/');
+  });
+
+  it('the error of a sign-in leaves the address of a signed-in person, and nothing else does', async () => {
+    server.use(me('member'), ...homeHandlers());
+    const { router } = renderWithApp(routes, { route: '/tokens' });
+    await screen.findByRole('heading', { name: 'Tokens', level: 1 });
+    const seen: string[] = [];
+    router.subscribe(({ location }) => {
+      const address = location.pathname + location.search;
+      if (seen.at(-1) !== address) seen.push(address);
+    });
+    await act(() => router.navigate('/?a=1&loginError=invalid_state&b=2'));
+    expect(await screen.findByRole('group', { name: 'Home' })).toBeTruthy();
+    await waitFor(() => expect(router.state.location.search).toBe('?a=1&b=2'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    // The address was replaced: "back" does not lead to the error.
+    await act(() => router.navigate(-1));
+    await screen.findByRole('heading', { name: 'Tokens', level: 1 });
+    expect(seen).toEqual(['/?a=1&loginError=invalid_state&b=2', '/?a=1&b=2', '/tokens']);
+  });
+
+  it.each([
+    ['/connections', '/catalog'],
+    ['/admin', '/admin/servers'],
+  ])('%s still leads to %s', async (route, page) => {
+    server.use(
+      me('admin'),
+      http.get('/api/catalog', () => HttpResponse.json([])),
+      http.get('/api/servers', () => HttpResponse.json([])),
+    );
+    const { router } = renderWithApp(routes, { route });
+    await waitFor(() => expect(router.state.location.pathname).toBe(page));
   });
 });

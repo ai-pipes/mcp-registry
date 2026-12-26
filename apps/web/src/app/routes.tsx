@@ -19,6 +19,7 @@ import { ReviewPage } from '@/reviews/ReviewPage.tsx';
 import { ReviewsPage } from '@/reviews/ReviewsPage.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { FoldersPage } from '@/folders/FoldersPage.tsx';
+import { HomePage } from '@/home/HomePage.tsx';
 import { MySkillsPage } from '@/skillset/MySkillsPage.tsx';
 import { ConnectionsRedirect } from '@/tools/ConnectionsRedirect.tsx';
 import { ToolsPage } from '@/tools/ToolsPage.tsx';
@@ -42,16 +43,16 @@ function Root() {
 }
 
 /**
- * `/` → `/catalog`. Everything sits behind `RequireAuth` (a signed-out visitor sees the login
- * page at the same URL, so `/?loginError=` from the OIDC callback lands on it); `/admin/**` is
- * additionally behind `RequireAdmin` (members get "Access denied" and no menu items).
+ * `/` is Home, the page after a sign-in. Everything sits behind `RequireAuth` (a signed-out visitor
+ * sees the login page at the same URL, so `/?loginError=` from the OIDC callback lands on it);
+ * `/admin/**` is additionally behind `RequireAdmin` (members get "Access denied" and no menu items).
  */
 export const routes: RouteObject[] = [
   {
     element: <Root />,
     children: [
       // `/login#link=<code>` is handled by LinkLogin; without a fragment there is nothing to do here.
-      { path: 'login', element: <Navigate to="/catalog" replace /> },
+      { path: 'login', element: <Navigate to="/" replace /> },
       // The server's refusals before any sign-in (`/consent/error?code=`): no session needed.
       { path: 'consent/error', element: <OAuthErrorPage /> },
       {
@@ -61,7 +62,7 @@ export const routes: RouteObject[] = [
           {
             element: <Layout />,
             children: [
-              { index: true, element: <Navigate to="/catalog" replace /> },
+              { index: true, element: <HomePage /> },
               { path: 'catalog', element: <ToolsPage /> },
               { path: 'skills', element: <ArtifactListPage kind="skill" /> },
               { path: 'skills/new', element: <EditorPage /> },

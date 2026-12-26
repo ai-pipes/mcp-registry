@@ -6,6 +6,7 @@ import {
   ActivityIcon,
   BotIcon,
   ClipboardCheckIcon,
+  HouseIcon,
   LayersIcon,
   LibraryIcon,
   ServerIcon,
@@ -25,6 +26,7 @@ export interface SectionPage {
 }
 
 export type SectionId =
+  | 'home'
   | 'tools'
   | 'library'
   | 'reviews'
@@ -43,7 +45,7 @@ export interface Section {
   pages: readonly [SectionPage, ...SectionPage[]];
 }
 
-/** A page that owns its own address and everything below it, plus `more`. */
+/** A page that owns its own address and everything below it, plus `more`; `/` owns itself only. */
 function page(to: string, label: string, ...more: string[]): SectionPage {
   return { to, label, under: [to, ...more] };
 }
@@ -51,6 +53,13 @@ function page(to: string, label: string, ...more: string[]): SectionPage {
 const { nav } = strings;
 
 export const SECTIONS: readonly Section[] = [
+  {
+    id: 'home',
+    mode: 'work',
+    label: nav.home,
+    icon: HouseIcon,
+    pages: [page('/', nav.home)],
+  },
   {
     id: 'tools',
     mode: 'work',
@@ -120,15 +129,16 @@ export const SECTIONS: readonly Section[] = [
 ];
 
 /** The page each mode opens on. */
-export const MODE_HOME: Record<Mode, string> = { work: '/catalog', manage: '/admin/servers' };
+export const MODE_HOME: Record<Mode, string> = { work: '/', manage: '/admin/servers' };
 
 /** The address as the router compares it: in any case, with or without a slash at the end. */
 function normalize(pathname: string): string {
-  return pathname.toLowerCase().replace(/\/+$/, '');
+  return pathname.toLowerCase().replace(/\/+$/, '') || '/';
 }
 
 function isWithin(pathname: string, beginning: string): boolean {
-  return pathname === beginning || pathname.startsWith(`${beginning}/`);
+  // Everything is below `/`, so it stands for its own address only.
+  return pathname === beginning || (beginning !== '/' && pathname.startsWith(`${beginning}/`));
 }
 
 /** The mode, section and page of an address; an unknown one has a mode only. */

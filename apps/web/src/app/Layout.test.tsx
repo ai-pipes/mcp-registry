@@ -44,9 +44,9 @@ describe('top bar', () => {
     expect(sections()).toEqual(['Servers', 'People', 'Team skills', 'Activity']);
 
     await user.click(mode('My work'));
-    expect(router.state.location.pathname).toBe('/catalog');
+    expect(router.state.location.pathname).toBe('/');
     expect(mode('My work').getAttribute('aria-pressed')).toBe('true');
-    expect(sections()).toEqual(['Tools', 'Library', 'Reviews', 'My agents']);
+    expect(sections()).toEqual(['Home', 'Tools', 'Library', 'Reviews', 'My agents']);
 
     await user.click(mode('Manage'));
     expect(router.state.location.pathname).toBe('/admin/servers');
@@ -87,11 +87,29 @@ describe('top bar', () => {
     );
   });
 
-  it('a section of one page has no row of links', async () => {
-    signIn('admin');
-    renderWithApp(shell(), { route: '/admin/servers' });
-    await bar();
-    expect(screen.getAllByRole('navigation')).toHaveLength(1);
+  it.each(['/admin/servers', '/'])(
+    'a section of one page has no row of links: %s',
+    async (route) => {
+      signIn('admin');
+      renderWithApp(shell(), { route });
+      await bar();
+      expect(screen.getAllByRole('navigation')).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ['/', 'Home', 'page'],
+    ['/catalog', 'Tools', 'page'],
+    ['/skills/pdf', 'Library', 'true'],
+  ])('at %s only %s is highlighted', async (route, name, current) => {
+    signIn();
+    renderWithApp(shell(), { route });
+    const nav = within(await bar()).getByRole('navigation', { name: 'Navigation' });
+    const highlighted = within(nav)
+      .getAllByRole('link')
+      .filter((link) => link.hasAttribute('aria-current'));
+    expect(labels(highlighted)).toEqual([name]);
+    expect(highlighted[0]!.getAttribute('aria-current')).toBe(current);
   });
 
   it('an unknown address highlights nothing', async () => {
@@ -103,9 +121,9 @@ describe('top bar', () => {
 
   it.each([
     ['admin', '/admin/audit', '/admin/servers'],
-    ['admin', '/tokens', '/catalog'],
+    ['admin', '/tokens', '/'],
     // Manage is not theirs, whatever address they typed.
-    ['member', '/admin/audit', '/catalog'],
+    ['member', '/admin/audit', '/'],
   ] as const)('the name of an %s at %s leads to %s', async (role, route, home) => {
     signIn(role);
     renderWithApp(shell(), { route });
@@ -369,7 +387,7 @@ describe('phone menu', () => {
     const menu = await openMenu(user);
     await user.click(within(menu).getByRole('button', { name: 'My work' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(router.state.location.pathname).toBe('/catalog');
+    expect(router.state.location.pathname).toBe('/');
   });
 
   it('closes when the browser goes back', async () => {
