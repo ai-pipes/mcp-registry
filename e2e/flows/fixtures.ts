@@ -322,6 +322,7 @@ const { nav } = strings;
  */
 const MENU: Record<keyof typeof nav.modes, Record<string, string[]>> = {
   work: {
+    [nav.home]: [nav.home],
     [nav.tools]: [nav.tools],
     [nav.library]: [nav.skills, nav.subagents, nav.folders, nav.mySkills],
     [nav.reviews]: [nav.reviews],
@@ -403,7 +404,21 @@ export function watchReturns(page: Page): string[] {
 }
 
 /**
- * Signs `page` in with a link through the confirmation card, as a person does. Ends on /catalog.
+ * Home, with the answer of every part of it: its title is a headline then, whichever it is, and
+ * nothing failed.
+ */
+export async function homeReady(page: Page): Promise<void> {
+  const { home, common } = strings;
+  const content = page.getByRole('group', { name: home.title, exact: true });
+  const headline = content.getByRole('heading', { level: 1 });
+  await expect(headline).toBeVisible();
+  await expect(headline).not.toHaveText(home.title);
+  await expect(content.getByText(common.loading)).toHaveCount(0);
+  await expect(content.getByRole('alert')).toHaveCount(0);
+}
+
+/**
+ * Signs `page` in with a link through the confirmation card, as a person does. Ends on Home, at `/`.
  * The link's code is a secret from the moment it is used: it must not come back in any response.
  */
 export async function signInWith(page: Page, link: string): Promise<void> {
@@ -412,7 +427,8 @@ export async function signInWith(page: Page, link: string): Promise<void> {
   if (w !== undefined && code !== undefined) registerSecret(w, code, 'the sign-in link code');
   await openDocument(page, link);
   await page.getByRole('button', { name: strings.login.switchConfirm }).click();
-  await expect(page.getByRole('heading', { level: 1, name: strings.catalog.title })).toBeVisible();
+  await homeReady(page);
+  await expect(page).toHaveURL((url) => url.pathname === '/');
   await openAccount(page); // shows the version
   await closeAccount(page);
 }

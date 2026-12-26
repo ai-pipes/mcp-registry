@@ -13,6 +13,7 @@ import {
   openDocument,
   openPage,
   openAccount,
+  homeReady,
   closeAccount,
 } from './fixtures.ts';
 
@@ -63,16 +64,16 @@ test('the first-start link opens a confirmation, sends nothing until the click, 
   await page.getByRole('button', { name: strings.login.switchConfirm }).click();
 
   // Signed in: the shell names the person and the role.
-  const catalogHeading = page.getByRole('heading', { level: 1, name: strings.catalog.title });
+  const home = page.getByRole('group', { name: strings.home.title, exact: true });
   const spent = page.getByText(strings.login.errors['invalid_link']!);
-  await catalogHeading.or(spent).waitFor();
+  await home.or(spent).waitFor();
   if (await spent.isVisible()) {
     throw new Error(
       'the first-start link was already used or has expired: this flow needs the fresh link of a stack whose first admin has not signed in yet',
     );
   }
-  await expect(catalogHeading).toBeVisible();
-  await expect(page).toHaveURL(`${base}/catalog`);
+  await homeReady(page);
+  await expect(page).toHaveURL(`${base}/`);
   expect(sent).toEqual(['POST']);
   const account = await openAccount(page);
   await expect(account.getByText('Admin', { exact: true })).toBeVisible();
