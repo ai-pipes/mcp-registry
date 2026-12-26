@@ -579,6 +579,27 @@ export const strings = {
     signOutEverywhereDescription:
       'Every browser session of your account, this one included, ends now. API tokens keep working.',
   },
+  connectAgent: {
+    title: 'Connect an agent',
+    hint: 'Through this gateway your agent can use the services that are open to you.',
+    agent: 'Agent',
+    agents: { claude: 'Claude Code', cursor: 'Cursor', other: 'Another agent' },
+    steps: 'How to connect',
+    useToken: 'My agent has no browser, use a token',
+    useBrowser: 'Sign in through the browser instead',
+    commandBrowser:
+      'Run this command in a terminal. Then type /mcp in Claude Code, pick mcp-registry and choose Authenticate.',
+    commandToken: 'Run this command in a terminal. Claude Code then signs in with the token.',
+    addressBrowser: (agent: string) =>
+      `Add an MCP server with this address in the settings of ${agent}. It then opens the sign-in page in your browser.`,
+    addressToken: (agent: string) =>
+      `Add an MCP server with this address and this header in the settings of ${agent}.`,
+    /** How the sentences above name the agent. */
+    settingsOf: { cursor: 'Cursor', other: 'your agent' },
+    tokenHint: 'The agent signs in with a token instead. Create one for it here.',
+    address: 'Address',
+    header: 'Header',
+  },
   oauth: {
     consentTitle: (client: string) => `${client} wants to connect`,
     consentFallbackTitle: 'Connect a client',

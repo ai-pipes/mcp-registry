@@ -1,11 +1,8 @@
-import { CreateTokenResponse, type CreateTokenRequest } from '@mcp/contracts';
-import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import type { CreateTokenResponse } from '@mcp/contracts';
+import type { QueryKey } from '@tanstack/react-query';
 import { TriangleAlertIcon } from 'lucide-react';
-import { useId, useState, type FormEvent } from 'react';
-import { api } from '@/api/client.ts';
-import { isApiError } from '@/api/errors.ts';
+import { useState } from 'react';
 import { CopyField } from '@/components/CopyField.tsx';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -15,15 +12,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { strings } from '@/strings.ts';
+import { connectCommand } from './connect.ts';
+import { TokenForm, useCreateToken } from './TokenForm.tsx';
 
 const t = strings.tokens;
 
-/** The command that registers the gateway in Claude Code with the given token. */
-function connectCommand(token: string): string {
-  return `claude mcp add --transport http mcp-registry ${window.location.origin}/mcp --header "Authorization: Bearer ${token}"`;
+/** The warning over a value that is shown only once. */
+export function ShownOnce() {
+  return (
+    <div role="status" className="flex gap-2 rounded-lg border border-destructive/50 p-3">
+      <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
+      <div className="flex flex-col gap-1">
+        <p className="font-medium">{t.shownOnce}</p>
+        <p className="text-muted-foreground">{t.shownOnceHint}</p>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -33,13 +38,7 @@ function connectCommand(token: string): string {
 export function ShownToken({ token, onDone }: { token: string; onDone: () => void }) {
   return (
     <div className="flex flex-col gap-4">
-      <div role="status" className="flex gap-2 rounded-lg border border-destructive/50 p-3">
-        <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
-        <div className="flex flex-col gap-1">
-          <p className="font-medium">{t.shownOnce}</p>
-          <p className="text-muted-foreground">{t.shownOnceHint}</p>
-        </div>
-      </div>
+      <ShownOnce />
       <CopyField label={t.token} value={token} />
       <CopyField label={t.connectCommand} value={connectCommand(token)} />
       <DialogFooter>
@@ -49,30 +48,6 @@ export function ShownToken({ token, onDone }: { token: string; onDone: () => voi
       </DialogFooter>
     </div>
   );
-}
-
-/**
- * `POST <path>` (`CreateTokenRequest` -> `CreateTokenResponse`). The plaintext token must not sit
- * in the shared MutationCache (it would outlive the dialog), so the result goes to `onCreated`
- * and the mutation itself holds no data; `gcTime: 0` drops the finished mutation as soon as
- * nothing observes it.
- */
-function useCreateToken(
-  path: string,
-  listKey: QueryKey,
-  onCreated: (created: CreateTokenResponse) => void,
-) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: async (body: CreateTokenRequest): Promise<void> => {
-      onCreated(await api.post(path, body, CreateTokenResponse));
-    },
-    gcTime: 0,
-    // Not returned: the list refresh must not keep the mutation pending (and the dialog stuck).
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: listKey });
-    },
-  });
 }
 
 /**
@@ -91,14 +66,8 @@ export function CreateTokenDialog({
   path: string;
   listKey: QueryKey;
 }) {
-  const nameId = useId();
-  const errorId = `${nameId}-error`;
-  const daysId = `${nameId}-days`;
-  const daysErrorId = `${daysId}-error`;
-  const [name, setName] = useState('');
-  const [nameError, setNameError] = useState(false);
-  const [days, setDays] = useState('');
-  const [daysError, setDaysError] = useState<string | null>(null);
+  // A form of its own for each opening: closing forgets what was typed.
+  const [opening, setOpening] = useState(0);
   // Lives only in this component: gone when the dialog closes or the page is left.
   const [created, setCreated] = useState<CreateTokenResponse | null>(null);
   const create = useCreateToken(path, listKey, setCreated);
@@ -109,46 +78,11 @@ export function CreateTokenDialog({
     onOpenChange(next);
     if (!next) {
       // forget the plaintext token as soon as the dialog closes
-      setName('');
-      setNameError(false);
-      setDays('');
-      setDaysError(null);
+      setOpening((n) => n + 1);
       setCreated(null);
       create.reset();
     }
   }
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    if (name.trim() === '') {
-      setNameError(true);
-      return;
-    }
-    setNameError(false);
-    const trimmed = days.trim();
-    if (trimmed === '') {
-      setDaysError(null);
-      create.mutate({ name: name.trim() });
-      return;
-    }
-    const value = Number(trimmed);
-    if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(value) || value < 1) {
-      setDaysError(t.daysInvalid);
-      return;
-    }
-    setDaysError(null);
-    create.mutate({ name: name.trim(), days: value });
-  }
-
-  // The server alone knows the maximum (`API_TOKEN_MAX_DAYS`): its 422 text goes under the field.
-  const serverDaysError =
-    create.isError &&
-    isApiError(create.error) &&
-    create.error.status === 422 &&
-    create.error.message.startsWith('days:')
-      ? create.error.message
-      : null;
-  const shownDaysError = daysError ?? serverDaysError;
 
   return (
     <Dialog open={open} onOpenChange={change}>
@@ -160,60 +94,7 @@ export function CreateTokenDialog({
         {created ? (
           <ShownToken token={created.token} onDone={() => change(false)} />
         ) : (
-          <form className="flex flex-col gap-4" noValidate onSubmit={submit}>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={nameId}>{t.name}</Label>
-              <Input
-                id={nameId}
-                value={name}
-                maxLength={100}
-                placeholder={t.namePlaceholder}
-                aria-invalid={nameError || undefined}
-                aria-describedby={nameError ? errorId : undefined}
-                onChange={(e) => setName(e.target.value)}
-              />
-              {nameError && (
-                <p id={errorId} className="text-sm text-destructive">
-                  {t.nameRequired}
-                </p>
-              )}
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={daysId}>{t.days}</Label>
-              <Input
-                id={daysId}
-                value={days}
-                inputMode="numeric"
-                placeholder={t.daysPlaceholder}
-                aria-invalid={shownDaysError !== null || undefined}
-                aria-describedby={shownDaysError !== null ? daysErrorId : undefined}
-                onChange={(e) => {
-                  setDays(e.target.value);
-                  setDaysError(null);
-                  if (create.isError) create.reset();
-                }}
-              />
-              {shownDaysError !== null && (
-                <p id={daysErrorId} className="text-sm text-destructive">
-                  {shownDaysError}
-                </p>
-              )}
-            </div>
-            {create.isError && serverDaysError === null && <ErrorAlert error={create.error} />}
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={create.isPending}
-                onClick={() => change(false)}
-              >
-                {strings.confirm.cancel}
-              </Button>
-              <Button type="submit" disabled={create.isPending}>
-                {create.isPending ? t.submitting : t.submit}
-              </Button>
-            </DialogFooter>
-          </form>
+          <TokenForm key={opening} create={create} onCancel={() => change(false)} />
         )}
       </DialogContent>
     </Dialog>
