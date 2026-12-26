@@ -6,7 +6,7 @@ import { redirectTo } from '@/lib/navigate.ts';
 /**
  * Whose connections are managed: the REST base (`/api/connections` for the signed-in person,
  * `/api/users/:id/connections` for an admin managing a service account) and the query key of
- * their list, refreshed after every change.
+ * their list, refreshed after every attempt to change it: an error may come after the change was made.
  */
 export interface ConnectionsTarget {
   base: string;
@@ -46,7 +46,7 @@ export function useSavePat(target: ConnectionsTarget) {
     mutationFn: ({ server, token }: { server: string; token: string }) =>
       api.put(`${serverPath(target, server)}/pat`, { token }),
     gcTime: 0,
-    onSuccess: () => void client.invalidateQueries({ queryKey: target.listKey }),
+    onSettled: () => void client.invalidateQueries({ queryKey: target.listKey }),
   });
 }
 
@@ -55,6 +55,6 @@ export function useDisconnect(target: ConnectionsTarget) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (server: string) => api.delete(serverPath(target, server)),
-    onSuccess: () => void client.invalidateQueries({ queryKey: target.listKey }),
+    onSettled: () => void client.invalidateQueries({ queryKey: target.listKey }),
   });
 }

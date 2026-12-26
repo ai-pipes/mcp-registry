@@ -440,6 +440,50 @@ describe('ServiceAccountPage connections', () => {
     expect(field).toHaveProperty('value', '');
   });
 
+  it('a refused Disconnect shows the state the server has now, and keeps the refusal', async () => {
+    useBot();
+    server.use(
+      http.delete('/api/users/s1/connections/tracker', () => {
+        server.use(
+          http.get('/api/users/s1/connections', () =>
+            HttpResponse.json([{ ...botConnections[1], status: 'missing' }]),
+          ),
+        );
+        return errorResponse(500, 'internal');
+      }),
+    );
+    const { user } = renderAccountPage();
+    await user.click(await screen.findByRole('button', { name: 'Disconnect Tracker' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
+    // Behind the question, so hidden from the accessibility tree.
+    const row = screen.getByRole('row', { name: /Tracker/, hidden: true });
+    expect(await within(row).findByText('Not connected')).toBeTruthy();
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(row.contains(document.activeElement)).toBe(true));
+  });
+
+  it('a refused token stays in its field when the list cannot be refreshed either', async () => {
+    useBot();
+    const { user } = renderAccountPage();
+    const field = await screen.findByLabelText('Token for Tracker');
+    let asked = false;
+    server.use(
+      http.put('/api/users/s1/connections/tracker/pat', () => errorResponse(500, 'internal')),
+      http.get('/api/users/s1/connections', () => {
+        asked = true;
+        return errorResponse(500, 'internal');
+      }),
+    );
+    await user.type(field, 'bot-pat{Enter}');
+    // The refusal, and the list that may be out of date.
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+    expect(asked).toBe(true);
+    expect(field.isConnected).toBe(true);
+    expect(field).toHaveProperty('value', 'bot-pat');
+  });
+
   it('?connected= after the callback shows a toast and cleans the query string', async () => {
     useBot();
     const { router } = renderWithApp(<ServiceAccountPage />, {

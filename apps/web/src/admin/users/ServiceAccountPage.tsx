@@ -6,6 +6,7 @@ import { Link, useParams } from 'react-router';
 import { api } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
 import { queryKeys, useUserConnections, useUsers, useUserTokens } from '@/api/queries.ts';
+import { closesPage } from '@/api/queryClient.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -153,7 +154,8 @@ function ServiceAccountConnections({ account }: { account: UserSummary }) {
     listKey: queryKeys.userConnections(account.id),
   };
   let body;
-  if (connections.isError) body = <ErrorAlert error={connections.error} />;
+  // A list that is only out of date stays: a token may be typed in it.
+  if (closesPage(connections)) body = null;
   else if (connections.data === undefined) body = <Skeleton className="h-16 w-full" />;
   else if (connections.data.length === 0)
     body = <p className="text-muted-foreground">{t.noConnections}</p>;
@@ -167,6 +169,7 @@ function ServiceAccountConnections({ account }: { account: UserSummary }) {
       <p className="text-sm text-muted-foreground">{t.connectionsHint}</p>
       {callbackAlert}
       {failure !== null && <ErrorAlert title={strings.connections.errorTitle} error={failure} />}
+      {connections.isError && <ErrorAlert error={connections.error} />}
       {body}
     </section>
   );

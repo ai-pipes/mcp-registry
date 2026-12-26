@@ -256,6 +256,23 @@ describe('connecting with a personal token', () => {
     expect(saved).toEqual(['Jira']);
   });
 
+  it('a refusal refreshes the list too, and keeps its text and the token', async () => {
+    server.use(http.put(PAT, () => errorResponse(500, 'internal')));
+    const { user, queryClient } = await openDialog('Jira');
+    let asked = 0;
+    list = () => {
+      asked += 1;
+      return Promise.resolve(services.map((s) => ({ ...s, status: 'expired' satisfies Status })));
+    };
+    await user.type(field(), `${TOKEN}{Enter}`);
+    const refusal = await screen.findByRole('alert');
+    await waitFor(() => expect(asked).toBe(1));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(refusal.isConnected).toBe(true);
+    expect(field().value).toBe(TOKEN);
+    expect(cached(queryClient)).not.toContain(TOKEN);
+  });
+
   it.each(['Escape', 'Cancel'])('%s closes and forgets the token', async (way) => {
     const { user, queryClient } = await openDialog('Jira');
     await user.type(field(), TOKEN);
