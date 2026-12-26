@@ -5,6 +5,6 @@ import type { ReactElement } from 'react';
  * `ee/index.ts`; both are typed by this, so they cannot drift apart.
  */
 export interface EditionModule {
-  /** Shown at the bottom of the sidebar, above the version; the core shows nothing. */
-  SidebarFooter: () => ReactElement | null;
+  /** Shown at the bottom of the account panel, under the version; the core shows nothing. */
+  AccountFooter: () => ReactElement | null;
 }

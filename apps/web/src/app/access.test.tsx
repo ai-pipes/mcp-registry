@@ -69,8 +69,10 @@ describe('routes and access', () => {
     server.use(me('member'));
     renderWithApp(routes, { route: '/admin/users' });
     expect(await screen.findByText('Access denied')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'People' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Users' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Tokens' })).toBeTruthy();
+    expect(screen.queryByText('Manage')).toBeNull();
+    expect(screen.getByRole('link', { name: 'My agents' })).toBeTruthy();
   });
 
   it('an admin sees the admin menu', async () => {
@@ -79,7 +81,7 @@ describe('routes and access', () => {
       http.get('/api/servers', () => HttpResponse.json([])),
     );
     renderWithApp(routes, { route: '/admin/servers' });
-    expect(await screen.findByRole('link', { name: 'Users' })).toBeTruthy();
+    expect(await screen.findByRole('link', { name: 'People' })).toBeTruthy();
     expect(await screen.findByText('No servers yet')).toBeTruthy();
   });
 

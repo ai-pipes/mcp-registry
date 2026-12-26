@@ -165,15 +165,15 @@ describe('FoldersPage', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/admin/folders/new'));
   });
 
-  it('the menu lists Folders after Subagents', async () => {
+  it('Library lists Folders after Subagents', async () => {
     signIn('member');
     listFolders();
     renderWithApp(routes, { route: '/folders' });
-    const nav = await screen.findByRole('navigation', { name: 'Navigation' });
+    const nav = await screen.findByRole('navigation', { name: 'Library' });
     const names = within(nav)
       .getAllByRole('link')
       .map((l) => l.textContent);
-    expect(names.slice(0, 4)).toEqual(['Catalog', 'Skills', 'Subagents', 'Folders']);
+    expect(names.slice(0, 3)).toEqual(['Skills', 'Subagents', 'Folders']);
   });
 
   it('the folders page subscribes a folder', async () => {

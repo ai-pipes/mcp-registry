@@ -1,10 +1,6 @@
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { Radio } from '@base-ui/react/radio';
+import { segment, segmentedList } from '@/app/segmented.ts';
+import { RadioGroup } from '@/components/ui/radio-group';
 import { setThemeChoice, useTheme, type ThemeChoice } from '@/lib/theme.ts';
 import { strings } from '@/strings.ts';
 
@@ -19,23 +15,18 @@ const ITEMS: { value: ThemeChoice; label: string }[] = [
 export function ThemeSwitch() {
   const { choice } = useTheme();
   return (
-    <Select
+    <RadioGroup
+      aria-label={t.label}
       value={choice}
-      onValueChange={(value) => {
-        if (value !== null) setThemeChoice(value);
-      }}
-      items={ITEMS}
+      onValueChange={setThemeChoice}
+      className={segmentedList}
     >
-      <SelectTrigger size="sm" aria-label={t.label} className="w-full">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {ITEMS.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
-            {item.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+      {ITEMS.map((item) => (
+        // The kit's radio is a circle beside its label; here the label itself is the control.
+        <Radio.Root key={item.value} value={item.value} className={segment}>
+          {item.label}
+        </Radio.Root>
+      ))}
+    </RadioGroup>
   );
 }

@@ -40,6 +40,10 @@ export const strings = {
   nav: {
     label: 'Navigation',
     openMenu: 'Open menu',
+    menu: 'Menu',
+    skip: 'Skip to content',
+    account: (name: string) => `${name}, account`,
+    mode: 'Mode',
     catalog: 'Catalog',
     skills: 'Skills',
     subagents: 'Subagents',

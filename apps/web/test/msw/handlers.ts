@@ -13,7 +13,7 @@ export function errorResponse(status: number, code: string, message = code) {
 export const server = setupServer(
   // Default: SSO is configured; tests for a server without it override this.
   http.get('/api/auth/methods', () => HttpResponse.json({ oidc: true, links: true })),
-  // The sidebar shows the gateway version; tests that care override this.
+  // The account panel shows the gateway version; tests that care override this.
   http.get('/api/version', () => HttpResponse.json({ version: '0.0.0-test' })),
   // Artifact, diff and review pages ask for the content checks; a clean version shows nothing.
   http.get('/api/artifacts/:kind/:slug/checks', () =>

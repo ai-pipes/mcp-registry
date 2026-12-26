@@ -3,6 +3,7 @@ import { HttpResponse, http } from 'msw';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
 import { draftKey, freezeDrafts, saveDraft, unfreezeDrafts, type Draft } from '@/editor/draft.ts';
+import { openAccount } from '../../test/account.ts';
 import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
@@ -27,7 +28,8 @@ describe('drafts and the session', () => {
     saveDraft(draftKey('subagent'), draft);
     sessionStorage.setItem('other', 'x');
     const { user } = renderWithApp(routes, { route: QUIET });
-    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await openAccount(user);
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('link', { name: 'Sign in with SSO' })).toBeTruthy();
     expect(draftKeys()).toEqual([]);
     expect(sessionStorage.getItem('other')).toBe('x');
@@ -57,7 +59,8 @@ describe('drafts and the session', () => {
     server.use(http.post('/api/auth/logout', () => errorResponse(500, 'internal')));
     saveDraft(KEY, draft);
     const { user } = renderWithApp(routes, { route: QUIET });
-    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await openAccount(user);
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(draftKeys()).toEqual([KEY]);
     sessionStorage.clear();
@@ -83,7 +86,7 @@ describe('drafts and the session', () => {
     signIn();
     freezeDrafts();
     renderWithApp(routes, { route: QUIET });
-    expect(await screen.findByText('Anna')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Anna, account' })).toBeTruthy();
     await waitFor(() => {
       saveDraft(KEY, draft);
       expect(draftKeys()).toEqual([KEY]);
@@ -100,7 +103,8 @@ describe('drafts and the session', () => {
     );
     saveDraft(KEY, draft);
     const { user } = renderWithApp(routes, { route: QUIET });
-    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await openAccount(user);
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('link', { name: 'Sign in with SSO' })).toBeTruthy();
     saveDraft(KEY, draft);
     expect(draftKeys()).toEqual([]);
@@ -111,7 +115,7 @@ describe('drafts and the session', () => {
     saveDraft(KEY, draft);
     saveDraft(draftKey('subagent'), { ...draft, user: 'u2' });
     renderWithApp(routes, { route: QUIET });
-    expect(await screen.findByText('Anna')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Anna, account' })).toBeTruthy();
     await waitFor(() => expect(draftKeys()).toEqual([KEY]));
   });
 });

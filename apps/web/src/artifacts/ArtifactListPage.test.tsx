@@ -220,14 +220,14 @@ describe('ArtifactListPage', () => {
     expect(screen.getByRole('link', { name: 'New subagent' })).toBeTruthy();
   });
 
-  it('the menu offers Skills and Subagents right after Catalog', async () => {
+  it('Library offers Skills and Subagents first', async () => {
     signIn();
     server.use(listHandler('skill', []), foldersHandler());
     renderWithApp(routes, { route: '/skills' });
-    const nav = await screen.findByRole('navigation', { name: 'Navigation' });
+    const nav = await screen.findByRole('navigation', { name: 'Library' });
     const names = within(nav)
       .getAllByRole('link')
       .map((a) => a.textContent);
-    expect(names.slice(0, 3)).toEqual(['Catalog', 'Skills', 'Subagents']);
+    expect(names.slice(0, 2)).toEqual(['Skills', 'Subagents']);
   });
 });

@@ -9,6 +9,11 @@ import { renderWithApp } from '../../test/setup.ts';
 
 const ops = { slug: 'ops', name: 'Ops' };
 
+const names = (nav: HTMLElement) =>
+  within(nav)
+    .getAllByRole('link')
+    .map((l) => l.textContent);
+
 interface Seen {
   posts: { path: string; body: unknown }[];
   puts: { path: string; body: unknown }[];
@@ -147,51 +152,22 @@ describe('MySkillsPage', () => {
     expect(screen.getByText('You have hidden no skills')).toBeTruthy();
   });
 
-  it('the member menu lists My skills between Folders and Reviews, the admin menu Baselines', async () => {
+  it('is the last page of Library; Baselines are in the menu of an administrator', async () => {
     signIn('member');
     setup([], { skills: [], folders: [], hidden: [] });
     const first = renderWithApp(routes, { route: '/my-skills' });
-    const nav = await screen.findByRole('navigation', { name: 'Navigation' });
+    const pages = await screen.findByRole('navigation', { name: 'Library' });
     await screen.findByText('Your skill set is empty');
-    expect(
-      within(nav)
-        .getAllByRole('link')
-        .map((l) => l.textContent),
-    ).toEqual([
-      'Catalog',
-      'Skills',
-      'Subagents',
-      'Folders',
-      'My skills',
-      'Reviews',
-      'Connections',
-      'Tokens',
-    ]);
+    expect(names(pages)).toEqual(['Skills', 'Subagents', 'Folders', 'My skills']);
     first.unmount();
     signIn('admin');
     server.use(http.get('/api/baselines', () => HttpResponse.json([])));
     renderWithApp(routes, { route: '/admin/baselines' });
     const adminNav = await screen.findByRole('navigation', { name: 'Navigation' });
     await screen.findByText('No baselines yet');
+    expect(names(adminNav)).toEqual(['Servers', 'People', 'Team skills', 'Activity']);
     expect(
-      within(adminNav)
-        .getAllByRole('link')
-        .map((l) => l.textContent),
-    ).toEqual([
-      'Catalog',
-      'Skills',
-      'Subagents',
-      'Folders',
-      'My skills',
-      'Reviews',
-      'Connections',
-      'Tokens',
-      'Servers',
-      'Users',
-      'Groups',
-      'Baselines',
-      'Call log',
-      'Audit',
-    ]);
+      within(adminNav).getByRole('link', { name: 'Team skills' }).getAttribute('aria-current'),
+    ).toBe('page');
   });
 });

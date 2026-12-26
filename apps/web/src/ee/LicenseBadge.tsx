@@ -3,6 +3,7 @@ import { LicenseView } from '@mcp/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
+import { cn } from '@/lib/utils.ts';
 import { licenseStrings } from './strings.ts';
 
 function statusText(view: LicenseView): string {
@@ -37,7 +38,13 @@ export function LicenseBadge() {
   if (me?.role !== 'admin' || !license.data) return null;
   const view = license.data;
   return (
-    <div className="px-2.5 text-xs text-muted-foreground">
+    <div
+      className={cn(
+        'rounded-lg bg-muted px-3.5 py-3 text-[0.8125rem] wrap-anywhere',
+        view.status === 'valid' && 'bg-success-muted',
+        view.status === 'grace' && 'bg-warning-muted',
+      )}
+    >
       <div className="font-medium">{licenseStrings.title}</div>
       <div>
         {statusText(view)}

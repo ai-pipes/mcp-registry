@@ -64,14 +64,14 @@ describe('ReviewsPage', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
   });
 
-  it('the menu offers Reviews between My skills and Connections', async () => {
+  it('the menu offers Reviews between Library and My agents', async () => {
     signIn('member', 'u2');
     server.use(http.get('/api/reviews', () => HttpResponse.json([])));
     renderWithApp(routes, { route: '/reviews' });
     await screen.findByText('Nothing is waiting for your review');
     const nav = within(screen.getAllByRole('navigation', { name: 'Navigation' })[0]!);
     const names = nav.getAllByRole('link').map((l) => l.textContent);
-    expect(names.indexOf('Reviews')).toBe(names.indexOf('My skills') + 1);
-    expect(names.indexOf('Connections')).toBe(names.indexOf('Reviews') + 1);
+    expect(names.indexOf('Reviews')).toBe(names.indexOf('Library') + 1);
+    expect(names.indexOf('My agents')).toBe(names.indexOf('Reviews') + 1);
   });
 });
