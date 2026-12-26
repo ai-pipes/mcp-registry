@@ -10,6 +10,7 @@ React 19 SPA on Vite+, served by the Go server. UI kit: **shadcn/ui on Base UI; 
 - Colours, radii and fonts are the theme variables there, with shadcn's names: a component never holds a colour of its own. `test/themeTokens.test.ts` checks their contrast.
 - Light, dark or system is `src/lib/theme.ts`: kept in the browser only, applied before the first render, kept in step by the root route.
 - All texts are English and live in `src/strings.ts` (the enterprise ones in `src/ee/strings.ts`). Success through `notify.success`; form errors under the field.
+- `/connections` stays as a redirect to the Tools page: the server's sign-in callback and the agents' error messages send people there.
 - Admin pages sit under `RequireAdmin`, and a member's page never calls an admin route.
 
 ## Adding a page
@@ -43,6 +44,7 @@ A list has filters and pages: `useListState` (`src/lib/listState.ts`) keeps them
 ## Secrets
 
 - Tokens and secrets are never kept in the query cache or shown after their dialog closes; secret fields are write-only.
+- A mutation keeps its variables: one that is called with a secret has `gcTime: 0`, and its caller resets it after the answer, also after a refusal.
 - A sign-in link's code is stripped from the URL at once and sent only after a click.
 - An OAuth consent's request id is in that page's own query and in JSON bodies, never in an API path.
 
