@@ -3,7 +3,7 @@ import { act, createEvent, fireEvent, screen, waitFor, within } from '@testing-l
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { queryKeys } from '@/api/queries.ts';
-import { formatDateTime } from '@/lib/format.ts';
+import { formatDateTime, formatShortDateTime } from '@/lib/format.ts';
 import { serverView } from '../../../test/fixtures.ts';
 import { errorResponse, server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
@@ -98,7 +98,7 @@ describe('ServersPage', () => {
       'dev, ops',
       'No sign-in',
       '48',
-      formatDateTime(at),
+      formatShortDateTime(at),
     ]);
     // What a phone shows in front of the value.
     expect(cells.map((c) => c.getAttribute('data-label'))).toEqual([
@@ -113,7 +113,7 @@ describe('ServersPage', () => {
   });
 
   it('names every state and when the tools were updated, never the raw error', async () => {
-    const date = formatDateTime(at);
+    const date = formatShortDateTime(at);
     answer([
       serverView({ slug: 'a', name: 'Ann', lastSyncAt: at }),
       serverView({ slug: 'b', name: 'Bob', lastSyncAt: at, lastSyncError: 'secret upstream text' }),
@@ -126,6 +126,11 @@ describe('ServersPage', () => {
     expect(await shown('Bob')).toEqual(['Tool update failed', `Tried ${date}`]);
     expect(await shown('Cat')).toEqual(["Needs an admin's sign-in", `Tried ${date}`]);
     expect(await shown('Dan')).toEqual(['Not updated yet', 'Never']);
+    // The full date is in the tooltip, also after a failure.
+    for (const time of container.querySelectorAll('time')) {
+      expect([time.title, time.dateTime]).toEqual([formatDateTime(at), at]);
+    }
+    expect(container.querySelectorAll('time')).toHaveLength(4);
     expect(await shown('Zed')).toEqual(['Turned off', date]);
     expect(container.innerHTML).not.toContain('secret upstream text');
     expect(container.innerHTML).not.toContain(SYNC_NEEDS_CONNECTION);

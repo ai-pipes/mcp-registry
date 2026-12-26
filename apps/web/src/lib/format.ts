@@ -8,3 +8,15 @@ export function formatDateTime(iso: string): string {
     new Date(iso),
   );
 }
+
+/** For a list: the date and time without the year when it is the current one, both in the reader's zone. */
+export function formatShortDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (date.getFullYear() !== new Date().getFullYear()) return formatDateTime(iso);
+  return new Intl.DateTimeFormat(locale, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date);
+}

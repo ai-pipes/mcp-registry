@@ -61,8 +61,8 @@ for (const slot of ['input-group', 'combobox-chips']) {
     await expect(async () => {
       await input.focus();
       await expect(field).toHaveCSS('outline', 'rgb(79, 70, 229) solid 2px', { timeout: 2_000 });
+      await expect(field).toHaveCSS('outline-offset', '2px', { timeout: 2_000 });
+      await expect(input).toHaveCSS('outline-style', 'none', { timeout: 2_000 });
     }).toPass({ timeout: 60_000 });
-    await expect(input).toHaveCSS('outline-style', 'none');
-    await expect(field).toHaveCSS('outline-offset', '2px');
   });
 }

@@ -43,7 +43,7 @@ pnpm visual                       # screenshots of the UI kit and single pages i
 - A failed run leaves the expected, the actual and the difference picture in `node_modules/.cache/playwright/visual-results`; in CI they are the artifact `visual-results`. Extra arguments go to Playwright: `pnpm visual servers.spec`.
 - A new page has no picture yet, so its test fails until the owner has approved how it looks. Then `pnpm visual:update` writes it.
 - After an intended change of the look, run `pnpm visual:update`, look at every changed picture and commit it with the change. Never update a picture to get green.
-- After an update of `@playwright/test`, set the version and the digest of the image in `scripts/visual.sh`.
+- After an update of `@playwright/test`, set the version and the digest of the image in `scripts/visual.sh`, run `pnpm visual:update` and look at every changed picture: a new browser may draw the same page differently.
 
 ## Migrations
 

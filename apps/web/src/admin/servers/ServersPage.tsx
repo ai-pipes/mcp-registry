@@ -19,7 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { formatDateTime } from '@/lib/format.ts';
+import { formatDateTime, formatShortDateTime } from '@/lib/format.ts';
 import { paginate, useListState } from '@/lib/listState.ts';
 import { strings } from '@/strings.ts';
 import {
@@ -62,7 +62,9 @@ function ToolsUpdated({ server: { lastSyncAt, lastSyncError } }: { server: Serve
   return (
     <>
       {lastSyncError && `${t.tried} `}
-      <time dateTime={lastSyncAt}>{formatDateTime(lastSyncAt)}</time>
+      <time dateTime={lastSyncAt} title={formatDateTime(lastSyncAt)} className="whitespace-nowrap">
+        {formatShortDateTime(lastSyncAt)}
+      </time>
     </>
   );
 }
@@ -127,10 +129,7 @@ function ServerRow({ server }: { server: ServerView }) {
       <TableCell data-label={t.columns.tools} className="text-right tabular-nums">
         {server.toolCount}
       </TableCell>
-      <TableCell
-        data-label={t.phone.updated}
-        className="whitespace-normal text-balance text-muted-foreground"
-      >
+      <TableCell data-label={t.phone.updated} className="whitespace-normal text-muted-foreground">
         <ToolsUpdated server={server} />
       </TableCell>
     </TableRow>
