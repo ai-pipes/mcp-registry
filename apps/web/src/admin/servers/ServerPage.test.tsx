@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { serverView } from '../../../test/fixtures.ts';
 import { server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
+import { silentConnections } from '../../../test/silentConnections.ts';
 import { ServerPage } from './ServerPage.tsx';
 
 const tool = (name: string, hidden = false) => ({
@@ -18,14 +19,14 @@ const tool = (name: string, hidden = false) => ({
   hidden,
 });
 
-function mount(view = serverView()) {
+function mount(view = serverView(), page = <ServerPage />) {
   server.use(
     http.get('/api/servers/gitea', () => HttpResponse.json(view)),
     http.get('/api/servers/gitea/tools', () =>
       HttpResponse.json([tool('create_issue'), tool('list_repos', true)]),
     ),
   );
-  return renderWithApp(<ServerPage />, {
+  return renderWithApp(page, {
     route: '/admin/servers/gitea',
     path: '/admin/servers/:slug',
   });
@@ -147,6 +148,30 @@ describe('ServerPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Disable' }));
     await waitFor(() =>
       expect(queryClient.getQueryState(['connections'])?.isInvalidated).toBe(true),
+    );
+  });
+
+  it.each([
+    ['Sync now', 'Added 3, changed 1, removed 2'],
+    ['Disable', 'Status updated'],
+  ])('"%s" can be pressed again without waiting for the menu', async (name, toast) => {
+    server.use(
+      http.post('/api/servers/gitea/sync', () =>
+        HttpResponse.json({ added: 3, changed: 1, removed: 2 }),
+      ),
+      http.post('/api/servers/gitea/status', () => new HttpResponse(null, { status: 204 })),
+    );
+    const { user } = mount(
+      serverView(),
+      <>
+        {silentConnections()}
+        <ServerPage />
+      </>,
+    );
+    await user.click(await screen.findByRole('button', { name }));
+    await screen.findByText(toast);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name })).toHaveProperty('disabled', false),
     );
   });
 });

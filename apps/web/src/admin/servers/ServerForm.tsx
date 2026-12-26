@@ -55,6 +55,9 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setF((prev) => ({ ...prev, [key]: value }));
 
+  // Which services wait for the administrator: the number in the menu. Nothing here waits for it.
+  const refreshMenu = () => void client.invalidateQueries({ queryKey: queryKeys.connections });
+
   const save = useMutation({
     mutationFn: async ({
       body,
@@ -82,7 +85,7 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
       setF((prev) => ({ ...prev, secret: '' })); // a typed secret is never kept after saving
       await client.invalidateQueries({ queryKey: queryKeys.servers });
       await client.invalidateQueries({ queryKey: queryKeys.server(saved.slug) });
-      await client.invalidateQueries({ queryKey: queryKeys.connections });
+      refreshMenu();
       notify.success(editing ? strings.servers.saved : strings.servers.created);
       onSaved(saved);
     },
@@ -91,7 +94,7 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
         // The server PUT may have succeeded before /secret failed: show the real state.
         await client.invalidateQueries({ queryKey: queryKeys.server(server.slug) });
         await client.invalidateQueries({ queryKey: queryKeys.tools(server.slug) });
-        await client.invalidateQueries({ queryKey: queryKeys.connections });
+        refreshMenu();
       }
       if (isApiError(e)) {
         const mapped = serverErrorField(e.code, e.message);

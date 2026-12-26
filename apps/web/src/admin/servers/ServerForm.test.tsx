@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { serverView } from '../../../test/fixtures.ts';
 import { errorResponse, server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
+import { silentConnections } from '../../../test/silentConnections.ts';
 import { ServerForm } from './ServerForm.tsx';
 
 const noop = () => {};
@@ -464,5 +465,33 @@ describe('ServerForm', () => {
     await waitFor(() =>
       expect(queryClient.getQueryState(['connections'])?.isInvalidated).toBe(true),
     );
+  });
+
+  it('a save does not wait for the connections of the menu', async () => {
+    server.use(http.put('/api/servers/gitea', () => HttpResponse.json(serverView())));
+    let saved = false;
+    const { user } = renderWithApp(
+      <>
+        {silentConnections()}
+        <ServerForm server={serverView()} onSaved={() => (saved = true)} />
+      </>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Server saved')).toBeTruthy();
+    expect(saved).toBe(true);
+  });
+
+  it('a refusal does not wait for the connections of the menu', async () => {
+    server.use(
+      http.put('/api/servers/gitea', () => errorResponse(409, 'server_conflict', 'changed')),
+    );
+    const { user } = renderWithApp(
+      <>
+        {silentConnections()}
+        <ServerForm server={serverView()} onSaved={noop} />
+      </>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
   });
 });

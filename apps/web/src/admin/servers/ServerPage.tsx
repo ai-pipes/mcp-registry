@@ -40,14 +40,15 @@ function ConnectFirst() {
 function useServerActions(slug: string) {
   const client = useQueryClient();
   const base = `/api/servers/${encodeURIComponent(slug)}`;
-  const refresh = () =>
-    Promise.all([
+  const refresh = () => {
+    // Which services wait for the administrator: the number in the menu. The buttons do not wait for it.
+    void client.invalidateQueries({ queryKey: queryKeys.connections });
+    return Promise.all([
       client.invalidateQueries({ queryKey: queryKeys.servers }),
       client.invalidateQueries({ queryKey: queryKeys.server(slug) }),
       client.invalidateQueries({ queryKey: queryKeys.tools(slug) }),
-      // Which services wait for the administrator: the number in the menu.
-      client.invalidateQueries({ queryKey: queryKeys.connections }),
     ]);
+  };
   const sync = useMutation({
     mutationFn: () => api.post(`${base}/sync`, undefined, SyncResult),
     onSuccess: async (r) => {
