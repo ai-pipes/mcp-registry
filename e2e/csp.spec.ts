@@ -449,6 +449,26 @@ test('the account panel and the phone menu open under the strict CSP', async ({ 
   await checkCsp();
 });
 
+// The tools under a service, the two dialogs of a sign-in and the question before Disconnect.
+test('the Tools page opens its tools and dialogs under the strict CSP', async ({ page }) => {
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
+  await page.goto('/catalog');
+  await page.getByRole('button', { name: '1 tool, Gitea' }).click();
+  await expect(page.getByRole('listitem')).toHaveCount(1);
+  const opens = async (button: string, role: 'dialog' | 'alertdialog', name: string) => {
+    await page.getByRole('button', { name: button }).click();
+    const dialog = page.getByRole(role, { name });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+  };
+  await opens('Connect Gitea', 'dialog', 'Sign in to Gitea');
+  await opens('Replace the token for Grafana', 'dialog', 'Replace the token for Grafana');
+  await opens('Disconnect Grafana', 'alertdialog', 'Disconnect Grafana?');
+  await checkCsp();
+});
+
 // The audit row's tooltip (request id) is a Base UI popup positioned by script: opening it and
 // filling the date filters must not trip the policy either.
 test('hidden characters are marked in the file, the diff and the editor under the CSP', async ({

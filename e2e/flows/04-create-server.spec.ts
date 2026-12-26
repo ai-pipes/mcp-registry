@@ -11,6 +11,8 @@ import {
   shellReady,
   openDocument,
   openPage,
+  findService,
+  openTools,
 } from './fixtures.ts';
 
 const f = strings.form;
@@ -29,8 +31,10 @@ test('a server made in the form shows its synced tools on its page and in the ca
   await signInWith(page, admin.link);
 
   // Before: the catalog has the registered server and nothing of the new one.
-  await openPage(page, strings.nav.catalog);
-  await expect(page.getByText(upstream.name)).toBeVisible();
+  await openPage(page, strings.nav.tools);
+  await findService(page, upstream);
+  await page.getByRole('searchbox', { name: strings.catalog.search }).fill(slug);
+  await expect(page.getByText(strings.catalog.nothingFound)).toBeVisible();
   await expect(page.getByText(slug)).toHaveCount(0);
 
   await openDocument(page, `${base}/admin/servers`);
@@ -62,12 +66,11 @@ test('a server made in the form shows its synced tools on its page and in the ca
   await expect(row.getByText(strings.servers.list.signIn.none)).toBeVisible();
   await expect(row.getByRole('cell', { name: '2', exact: true })).toBeVisible();
 
-  // The catalog: the server's card with its refs.
+  // The catalog: the service with its refs.
   await openDocument(page, `${base}/catalog`);
   await shellReady(page);
-  // The search box narrows the catalog to this server, so what follows is about its card only.
-  await page.getByRole('searchbox', { name: strings.catalog.search }).fill(slug);
-  await expect(page.getByText(strings.catalog.tools(2))).toBeVisible();
+  // The search narrows the catalog to this server, so what follows is about it only.
+  await openTools(await findService(page, { slug, name: formName }), 2);
   await expect(page.getByText(`${slug}.alpha`, { exact: true })).toBeVisible();
   await expect(page.getByText(`${slug}.beta`, { exact: true })).toBeVisible();
   await expect(page.getByText(upstream.name)).toHaveCount(0); // the other server is filtered out

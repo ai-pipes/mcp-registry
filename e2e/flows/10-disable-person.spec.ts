@@ -20,8 +20,8 @@ test('disabling a person ends the session of their open tab at its next action',
   const stacks = await getStacks();
   guard.excuseRefusal(
     401,
-    /^\/api\/catalog$/,
-    "the request the disabled person's next click makes",
+    /^\/api\/(catalog|connections)$/,
+    "the two requests the disabled person's next click makes",
     page,
   );
   const base = stacks.plain.baseURL;
@@ -36,7 +36,7 @@ test('disabling a person ends the session of their open tab at its next action',
   await expect(page.getByRole('heading', { level: 1, name: strings.tokens.title })).toBeVisible();
 
   // Control: before the disabling, the next action works.
-  await openPage(page, strings.nav.catalog);
+  await openPage(page, strings.nav.tools);
   await expect(page.getByRole('heading', { level: 1, name: strings.catalog.title })).toBeVisible();
   await openPage(page, strings.nav.tokens);
   await expect(page.getByRole('heading', { level: 1, name: strings.tokens.title })).toBeVisible();
@@ -56,13 +56,13 @@ test('disabling a person ends the session of their open tab at its next action',
   await expect(row.getByText(strings.users.disabled, { exact: true })).toBeVisible();
 
   // The open tab: the next action leads to the sign-in page.
-  await openPage(page, strings.nav.catalog);
+  await openPage(page, strings.nav.tools);
   await expect(page.getByRole('heading', { level: 1, name: strings.login.title })).toBeVisible();
   await expect(page.getByRole('banner')).toHaveCount(0);
 
   // No way back with a new link, and the admin carries on.
   await expect(control.loginLink('plain', victim.sub)).rejects.toThrow(/login-link/);
-  await openPage(adminPage, strings.nav.catalog);
+  await openPage(adminPage, strings.nav.tools);
   await expect(
     adminPage.getByRole('heading', { level: 1, name: strings.catalog.title }),
   ).toBeVisible();

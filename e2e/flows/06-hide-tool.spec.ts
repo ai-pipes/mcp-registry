@@ -11,6 +11,8 @@ import {
   shellReady,
   openDocument,
   reloadDocument,
+  findService,
+  openTools,
 } from './fixtures.ts';
 
 test('a hidden tool stays hidden after a reload and leaves the member catalog', async ({
@@ -26,15 +28,15 @@ test('a hidden tool stays hidden after a reload and leaves the member catalog', 
   const memberPage = await guard.newPage();
   await signInWith(memberPage, member.link);
 
-  const memberSees = async (tool: string) => {
+  const memberSees = async (tool: string, count: number) => {
     await openDocument(memberPage, `${base}/catalog`);
     await shellReady(memberPage);
-    await expect(memberPage.getByText(server.name)).toBeVisible();
+    await openTools(await findService(memberPage, server), count);
     return memberPage.getByText(`${server.slug}.${tool}`, { exact: true });
   };
   // Before: the member sees both.
-  await expect(await memberSees('alpha')).toBeVisible();
-  await expect(await memberSees('beta')).toBeVisible();
+  await expect(await memberSees('alpha', 2)).toBeVisible();
+  await expect(await memberSees('beta', 2)).toBeVisible();
 
   await openDocument(page, `${base}/admin/servers/${server.slug}`);
   await shellReady(page);
@@ -57,8 +59,8 @@ test('a hidden tool stays hidden after a reload and leaves the member catalog', 
   ).not.toBeChecked();
 
   // The member's catalog lost the hidden tool and kept the other one.
-  await expect(await memberSees('alpha')).toBeVisible();
-  await expect(await memberSees('beta')).toHaveCount(0);
+  await expect(await memberSees('alpha', 1)).toBeVisible();
+  await expect(await memberSees('beta', 1)).toHaveCount(0);
   // The admin's own tool list still shows it (that is where it is switched back on).
   await expect(page.getByRole('row', { name: /beta/ })).toBeVisible();
 
@@ -67,5 +69,5 @@ test('a hidden tool stays hidden after a reload and leaves the member catalog', 
   await expect(
     page.getByRole('checkbox', { name: strings.tools.hiddenAria('beta') }),
   ).not.toBeChecked();
-  await expect(await memberSees('beta')).toBeVisible();
+  await expect(await memberSees('beta', 2)).toBeVisible();
 });

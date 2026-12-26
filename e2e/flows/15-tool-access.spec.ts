@@ -11,6 +11,8 @@ import {
   shellReady,
   openDocument,
   reloadDocument,
+  findService,
+  openTools,
 } from './fixtures.ts';
 
 const t = strings.tools;
@@ -50,15 +52,15 @@ test('a tool given to one person leaves the catalog of everyone else', async ({ 
   await expect(page.getByRole('row', { name: /issue_drop/ })).toContainText(t.people(1));
   await expect(page.getByRole('row', { name: /issue_list/ })).toContainText(t.accessInherit);
 
-  const sees = async (person: typeof page, tool: string, times: number) => {
+  const sees = async (person: typeof page, all: number, tool: string, times: number) => {
     await openDocument(person, `${base}/catalog`);
     await shellReady(person);
-    await expect(person.getByText(server.name)).toBeVisible();
+    await openTools(await findService(person, server), all);
     await expect(person.getByText(`${server.slug}.${tool}`, { exact: true })).toHaveCount(times);
   };
-  await sees(namedPage, 'issue_drop', 1);
-  await sees(namedPage, 'repo_drop', 1);
-  await sees(otherPage, 'issue_list', 1);
-  await sees(otherPage, 'issue_drop', 0);
-  await sees(otherPage, 'repo_drop', 0);
+  await sees(namedPage, 3, 'issue_drop', 1);
+  await sees(namedPage, 3, 'repo_drop', 1);
+  await sees(otherPage, 1, 'issue_list', 1);
+  await sees(otherPage, 1, 'issue_drop', 0);
+  await sees(otherPage, 1, 'repo_drop', 0);
 });

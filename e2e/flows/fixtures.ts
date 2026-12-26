@@ -322,7 +322,7 @@ const { nav } = strings;
  */
 const MENU: Record<keyof typeof nav.modes, Record<string, string[]>> = {
   work: {
-    [nav.tools]: [nav.catalog, nav.connections],
+    [nav.tools]: [nav.tools],
     [nav.library]: [nav.skills, nav.subagents, nav.folders, nav.mySkills],
     [nav.reviews]: [nav.reviews],
     [nav.agents]: [nav.tokens],
@@ -365,6 +365,41 @@ export async function openPage(page: Page, label: string): Promise<void> {
   if (first) return;
   const row = page.getByRole('navigation', { name: section, exact: true });
   await row.getByRole('link', { name: label, exact: true }).click();
+}
+
+/**
+ * A service on the Tools page. The list has pages, so it is searched for; that leaves the search in
+ * the address. A service found by its slug stays closed.
+ */
+export async function findService(
+  page: Page,
+  server: { slug: string; name: string },
+): Promise<Locator> {
+  await page.getByRole('searchbox', { name: strings.catalog.search }).fill(server.slug);
+  const row = page.getByRole('article', { name: server.name, exact: true });
+  await expect(row).toBeVisible();
+  return row;
+}
+
+/** Opens the list of tools of a service found before: the row says how many there are. */
+export async function openTools(service: Locator, count: number): Promise<void> {
+  const number = service.getByRole('button', { expanded: false });
+  await expect(number).toHaveText(strings.catalog.tools(count));
+  await number.click();
+  await expect(service.getByRole('listitem')).toHaveCount(count);
+}
+
+/**
+ * Where the server sent the browser on `/connections`, with the parameters: the page moves on to
+ * /catalog at once, so the address bar shows only the end of the way.
+ */
+export function watchReturns(page: Page): string[] {
+  const seen: string[] = [];
+  page.on('request', (r) => {
+    const { pathname, search } = new URL(r.url());
+    if (r.isNavigationRequest() && pathname === '/connections') seen.push(pathname + search);
+  });
+  return seen;
 }
 
 /**

@@ -15,8 +15,8 @@ test('an expired session shows the sign-in page at the next action', async ({ pa
   const stacks = await getStacks();
   guard.excuseRefusal(
     401,
-    /^\/api\/catalog$/,
-    'the request the next click makes on an expired session',
+    /^\/api\/(catalog|connections)$/,
+    'the two requests the next click makes on an expired session',
     page,
   );
   const base = stacks.plain.baseURL;
@@ -32,7 +32,7 @@ test('an expired session shows the sign-in page at the next action', async ({ pa
 
   await control.expireSession('plain', person.sub);
 
-  await openPage(page, strings.nav.catalog);
+  await openPage(page, strings.nav.tools);
   await expect(page.getByRole('heading', { level: 1, name: strings.login.title })).toBeVisible();
   await expect(page.getByText(strings.errors.unknown)).toHaveCount(0);
   await expect(page.getByText(strings.login.errorTitle)).toHaveCount(0);

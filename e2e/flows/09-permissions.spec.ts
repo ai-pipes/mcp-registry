@@ -43,13 +43,13 @@ test('a member sees no administration and is denied /admin/calls and /admin/audi
       adminLinks.map((name) => expect(page.getByRole('link', { name })).toHaveCount(0)),
     );
   };
-  await openPage(page, nav.catalog);
+  await openPage(page, nav.tools);
   await expect(page.getByRole('heading', { level: 1, name: strings.catalog.title })).toBeVisible();
   await noAdministration();
-  await openPage(page, nav.connections);
-  await expect(
-    page.getByRole('heading', { level: 1, name: strings.connections.title }),
-  ).toBeVisible();
+  // The address services and agents send people to.
+  await openDocument(page, `${base}/connections`);
+  await expect(page.getByRole('heading', { level: 1, name: strings.catalog.title })).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === '/catalog');
   await noAdministration();
   await openPage(page, nav.tokens);
   await expect(page.getByRole('heading', { level: 1, name: strings.tokens.title })).toBeVisible();

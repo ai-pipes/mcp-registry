@@ -3,6 +3,7 @@ import {
   expect,
   strings,
   test,
+  control,
   getStacks,
   newPerson,
   signInWith,
@@ -33,18 +34,23 @@ test('a reload on /admin/servers/new and /connections serves the app, /api/unkno
   await shellReady(page);
   await expect(page).toHaveURL(`${base}/admin/servers/new`);
 
+  // The address agents give for a sign-in leads to the services that wait for one.
+  await control.registerServer('plain', 'oauth_user');
+  const toolsShown = async () => {
+    await shellReady(page);
+    await expect(
+      page.getByRole('heading', { level: 1, name: strings.catalog.title }),
+    ).toBeVisible();
+    await expect(page.getByRole('article').first()).toBeVisible();
+    await expect(page).toHaveURL(`${base}/catalog?show=need`);
+  };
   await openDocument(page, `${base}/connections`);
-  await shellReady(page);
-  await shellReady(page);
-  await expect(page.getByText(strings.connections.empty).or(page.getByRole('table'))).toBeVisible();
+  await toolsShown();
   await reloadDocument(page);
-  await shellReady(page);
-  await expect(
-    page.getByRole('heading', { level: 1, name: strings.connections.title }),
-  ).toBeVisible();
-  await shellReady(page);
-  await expect(page.getByText(strings.connections.empty).or(page.getByRole('table'))).toBeVisible();
-  await expect(page).toHaveURL(`${base}/connections`);
+  await toolsShown();
+  // The server gives the app at the old address each time, not only at the first one.
+  await openDocument(page, `${base}/connections`);
+  await toolsShown();
 
   // An unknown page is the app's own "not found"; an unknown API path is a JSON 404, not the app.
   await openDocument(page, `${base}/no-such-page`);
