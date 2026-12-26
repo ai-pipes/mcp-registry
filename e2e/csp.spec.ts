@@ -211,6 +211,7 @@ const artifactAccess = {
 // A string stub is a file body (text/plain); anything else is JSON.
 const stubs: Record<string, unknown> = {
   '/api/auth/me': { userId: 'u1', name: 'Anna', role: 'admin', groups: ['mcp-admins'] },
+  '/api/version': { version: '3.1.0' },
   '/api/catalog': [{ slug: 'gitea', name: 'Gitea', description: 'Git', tools: [tool] }],
   '/api/connections': [
     { server: 'gitea', name: 'Gitea', authKind: 'oauth_user', status: 'missing' },
@@ -371,53 +372,81 @@ async function stubApi(page: Page): Promise<void> {
   });
 }
 
-// The artifact pages also name a text their stubbed data renders, so a stub the page refuses
+// Each page with the section of the menu it belongs to. The artifact pages also name a text their stubbed data renders, so a stub the page refuses
 // (a contract mismatch shows an error instead) fails here.
-const pages: [path: string, heading: string, shows?: string][] = [
-  ['/catalog', 'Catalog'],
-  ['/tokens', 'Tokens'],
-  ['/connections', 'Connections'],
-  ['/connections?connected=gitea', 'Connections'],
-  ['/admin/servers', 'Servers'],
-  ['/admin/servers/new', 'New server'],
-  ['/admin/servers/gitea', 'Gitea'],
-  ['/admin/users', 'Users'],
-  ['/admin/service-accounts/s1', 'CI Bot'],
-  ['/admin/groups', 'Groups'],
-  ['/admin/calls', 'Call log'],
-  ['/admin/audit', 'Audit'],
-  ['/skills', 'Skills', 'Deploy with Docker'],
-  ['/skills/deploy-docker', 'deploy-docker', 'it is waiting for review'],
-  ['/skills/deploy-docker?file=scripts%2Frun.sh', 'deploy-docker', 'echo deploy'],
-  ['/skills/deploy-docker/history', 'History: deploy-docker', 'First version'],
-  ['/skills/deploy-docker/diff?from=1&to=pending', 'Pending changes', 'Rollback'],
-  ['/skills/deploy-docker/edit', 'Edit deploy-docker', 'scripts/run.sh'],
-  ['/subagents', 'Subagents', 'Reviews changes'],
-  ['/subagents/reviewer', 'reviewer', 'Review the diff.'],
-  ['/subagents/new', 'New subagent', 'Inherit all tools'],
-  ['/folders', 'Folders', 'Review required'],
-  ['/admin/folders/general', 'General', 'local:ops'],
-  ['/reviews', 'Reviews', 'Add the rollback step'],
-  ['/reviews/skill/deploy-docker', 'Review: deploy-docker', 'Rollback'],
-  ['/my-skills', 'My skills', 'Required by an administrator'],
-  ['/admin/baselines', 'Baselines', 'deploy-docker'],
+const pages: [path: string, section: string, heading: string, shows?: string][] = [
+  ['/catalog', 'Tools', 'Catalog'],
+  ['/tokens', 'My agents', 'Tokens'],
+  ['/connections', 'Tools', 'Connections'],
+  ['/connections?connected=gitea', 'Tools', 'Connections'],
+  ['/admin/servers', 'Servers', 'Servers'],
+  ['/admin/servers/new', 'Servers', 'New server'],
+  ['/admin/servers/gitea', 'Servers', 'Gitea'],
+  ['/admin/users', 'People', 'Users'],
+  ['/admin/service-accounts/s1', 'People', 'CI Bot'],
+  ['/admin/groups', 'People', 'Groups'],
+  ['/admin/calls', 'Activity', 'Call log'],
+  ['/admin/audit', 'Activity', 'Audit'],
+  ['/skills', 'Library', 'Skills', 'Deploy with Docker'],
+  ['/skills/deploy-docker', 'Library', 'deploy-docker', 'it is waiting for review'],
+  ['/skills/deploy-docker?file=scripts%2Frun.sh', 'Library', 'deploy-docker', 'echo deploy'],
+  ['/skills/deploy-docker/history', 'Library', 'History: deploy-docker', 'First version'],
+  ['/skills/deploy-docker/diff?from=1&to=pending', 'Library', 'Pending changes', 'Rollback'],
+  ['/skills/deploy-docker/edit', 'Library', 'Edit deploy-docker', 'scripts/run.sh'],
+  ['/subagents', 'Library', 'Subagents', 'Reviews changes'],
+  ['/subagents/reviewer', 'Library', 'reviewer', 'Review the diff.'],
+  ['/subagents/new', 'Library', 'New subagent', 'Inherit all tools'],
+  ['/folders', 'Library', 'Folders', 'Review required'],
+  ['/admin/folders/general', 'Library', 'General', 'local:ops'],
+  ['/reviews', 'Reviews', 'Reviews', 'Add the rollback step'],
+  ['/reviews/skill/deploy-docker', 'Reviews', 'Review: deploy-docker', 'Rollback'],
+  ['/my-skills', 'Library', 'My skills', 'Required by an administrator'],
+  ['/admin/baselines', 'Team skills', 'Baselines', 'deploy-docker'],
 ];
 
-for (const [path, heading, shows] of pages) {
+for (const [path, section, heading, shows] of pages) {
   test(`${path} renders under the strict CSP`, async ({ page }) => {
     const checkCsp = await watchCsp(page);
     await stubApi(page);
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
     if (shows !== undefined) await expect(page.getByText(shows).first()).toBeVisible();
-    // Signed in as admin: the admin menu is part of the shell. Looked up in the
-    // sidebar, since a page may link back to Users itself (the service account page).
+    // Signed in as admin: the way to the administration is part of the shell on every page. The bar
+    // shows the page's own section; its name may go on with a number.
+    const bar = page.getByRole('banner');
+    await expect(bar.getByRole('button', { name: 'Manage', exact: true })).toBeVisible();
     await expect(
-      page.getByRole('navigation', { name: 'Navigation' }).getByRole('link', { name: 'Users' }),
-    ).toBeVisible();
+      bar.getByRole('navigation', { name: 'Navigation' }).locator('[aria-current]'),
+    ).toHaveText(new RegExp(`^${section}\\d*$`));
     await checkCsp();
   });
 }
+
+// The panel under the name and the menu of a phone are Base UI popups: placed by script, with the
+// page behind the menu locked.
+test('the account panel and the phone menu open under the strict CSP', async ({ page }) => {
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
+  await page.goto('/admin/servers');
+  await page.getByRole('button', { name: 'Anna, account' }).click();
+  const panel = page.getByRole('dialog', { name: 'Anna' });
+  await expect(panel.getByText('v3.1.0')).toBeVisible();
+  await panel.getByRole('radio', { name: 'Dark' }).click();
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await checkCsp();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  const menu = page.getByRole('dialog', { name: 'Menu' });
+  await expect(menu.getByRole('button', { name: 'Manage', exact: true })).toBeVisible();
+  await checkCsp();
+  await menu.getByRole('link', { name: 'Groups' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Groups' })).toBeVisible();
+  await expect(menu).toBeHidden();
+  await checkCsp();
+});
 
 // The audit row's tooltip (request id) is a Base UI popup positioned by script: opening it and
 // filling the date filters must not trip the policy either.
