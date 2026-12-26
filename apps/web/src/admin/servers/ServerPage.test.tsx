@@ -54,7 +54,23 @@ describe('ServerPage', () => {
     mount(serverView({ lastSyncError: SYNC_NEEDS_CONNECTION }));
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Connect your own account');
-    expect(within(alert).getByRole('link').getAttribute('href')).toBe('/catalog?show=need');
+    expect(within(alert).getByRole('link').getAttribute('href')).toBe('/catalog?q=gitea');
+  });
+
+  it('the link to connect the account carries any slug whole', async () => {
+    const slug = 'a&b=c d';
+    const path = `/api/servers/${encodeURIComponent(slug)}`;
+    const view = serverView({ slug, lastSyncError: SYNC_NEEDS_CONNECTION });
+    server.use(
+      http.get(path, () => HttpResponse.json(view)),
+      http.get(`${path}/tools`, () => HttpResponse.json([])),
+    );
+    renderWithApp(<ServerPage />, {
+      route: `/admin/servers/${encodeURIComponent(slug)}`,
+      path: '/admin/servers/:slug',
+    });
+    const link = within(await screen.findByRole('alert')).getByRole<HTMLAnchorElement>('link');
+    expect(new URL(link.href).searchParams.get('q')).toBe(slug);
   });
 
   it('shows the upstream MCP protocol version when it is known', async () => {
@@ -69,7 +85,7 @@ describe('ServerPage', () => {
     expect(screen.queryByText('MCP protocol')).toBeNull();
   });
 
-  it('a sync refused for a missing connection links to the services that need a sign-in', async () => {
+  it('a sync refused for a missing connection links to the server among the tools', async () => {
     server.use(
       http.post('/api/servers/gitea/sync', () =>
         HttpResponse.json(
@@ -82,7 +98,7 @@ describe('ServerPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Sync now' }));
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain(SYNC_NEEDS_CONNECTION);
-    expect(within(alert).getByRole('link').getAttribute('href')).toBe('/catalog?show=need');
+    expect(within(alert).getByRole('link').getAttribute('href')).toBe('/catalog?q=gitea');
   });
 
   it('the "Hidden" switch of a tool changes that tool alone', async () => {

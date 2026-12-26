@@ -26,11 +26,11 @@ function BackLink() {
 }
 
 /** The first sync of a server with personal credentials runs as the administrator who presses it. */
-function ConnectFirst() {
+function ConnectFirst({ slug }: { slug: string }) {
   return (
     <>
       {SYNC_NEEDS_CONNECTION}. {t.connectFirst}{' '}
-      <Link to="/catalog?show=need" className="underline">
+      <Link to={`/catalog?q=${encodeURIComponent(slug)}`} className="underline">
         {t.connectFirstLink}
       </Link>
     </>
@@ -112,7 +112,7 @@ function ExistingServer({ slug }: { slug: string }) {
           error={sync.error}
           message={
             isApiError(sync.error) && sync.error.code === 'needs_connection' ? (
-              <ConnectFirst />
+              <ConnectFirst slug={slug} />
             ) : undefined
           }
         />
@@ -120,7 +120,13 @@ function ExistingServer({ slug }: { slug: string }) {
       {s.lastSyncError && !sync.isError && (
         <ErrorAlert
           title={t.syncErrorTitle}
-          message={s.lastSyncError === SYNC_NEEDS_CONNECTION ? <ConnectFirst /> : s.lastSyncError}
+          message={
+            s.lastSyncError === SYNC_NEEDS_CONNECTION ? (
+              <ConnectFirst slug={slug} />
+            ) : (
+              s.lastSyncError
+            )
+          }
         />
       )}
       {s.protocolVersion !== undefined && (
