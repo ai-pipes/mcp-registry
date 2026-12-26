@@ -30,7 +30,7 @@ function ConnectFirst() {
   return (
     <>
       {SYNC_NEEDS_CONNECTION}. {t.connectFirst}{' '}
-      <Link to="/connections" className="underline">
+      <Link to="/catalog?show=need" className="underline">
         {t.connectFirstLink}
       </Link>
     </>

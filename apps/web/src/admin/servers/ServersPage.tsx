@@ -14,6 +14,7 @@ import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { ListFilters } from '@/components/ListFilters.tsx';
 import { ListPager } from '@/components/ListPager.tsx';
+import { Monogram } from '@/components/Monogram.tsx';
 import { PageHeader } from '@/components/PageHeader.tsx';
 import { StatusLabel, type StatusLabelProps } from '@/components/StatusLabel.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -101,12 +102,7 @@ function ServerRow({ server }: { server: ServerView }) {
     >
       <TableCell className="whitespace-normal wrap-anywhere @min-[1060px]:min-w-66 @min-[1100px]:min-w-72">
         <div className="flex items-center gap-2.5">
-          <span
-            aria-hidden
-            className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-[0.8125rem] font-medium"
-          >
-            {Array.from(server.name).slice(0, 2).join('').toUpperCase()}
-          </span>
+          <Monogram name={server.name} />
           <div className="min-w-0">
             <Link
               to={url}

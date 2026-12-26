@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { redirectTo } from '@/lib/navigate.ts';
-import { server } from '../../../test/msw/handlers.ts';
+import { errorResponse, server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
 import { parseGroups } from './groups.ts';
 import { ServiceAccountPage } from './ServiceAccountPage.tsx';
@@ -348,6 +348,27 @@ describe('ServiceAccountPage connections', () => {
     const dialog = await screen.findByRole('alertdialog');
     await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
     await waitFor(() => expect(deleted).toBe(true));
+  });
+
+  it('a saved token leaves its field, a refused one stays there and in nothing else', async () => {
+    useBot();
+    const PAT = '/api/users/s1/connections/tracker/pat';
+    server.use(http.put(PAT, () => errorResponse(500, 'internal')));
+    const { user, queryClient } = renderAccountPage();
+    const field = await screen.findByLabelText('Token for Tracker');
+    await user.type(field, 'bot-pat{Enter}');
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    const mutations = () => queryClient.getMutationCache().getAll();
+    await waitFor(() =>
+      expect(JSON.stringify(mutations().map((m) => m.state))).not.toContain('bot-pat'),
+    );
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(field).toHaveProperty('value', 'bot-pat');
+    server.use(http.put(PAT, () => new HttpResponse(null, { status: 204 })));
+    await user.click(screen.getByRole('button', { name: 'Save token for Tracker' }));
+    expect(await screen.findByText('Token for Tracker saved')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(field).toHaveProperty('value', '');
   });
 
   it('?connected= after the callback shows a toast and cleans the query string', async () => {

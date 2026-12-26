@@ -24,7 +24,7 @@ function AfterSession() {
 }
 
 const signedOut = http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated'));
-const catalogHeading = () => screen.findByRole('heading', { name: 'Catalog', level: 1 });
+const catalogHeading = () => screen.findByRole('heading', { name: 'Tools', level: 1 });
 const catalog = http.get('/api/catalog', () => HttpResponse.json([]));
 
 describe('LinkLogin', () => {

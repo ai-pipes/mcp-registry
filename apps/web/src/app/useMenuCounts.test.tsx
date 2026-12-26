@@ -14,7 +14,7 @@ import {
 import { renderWithApp } from '../../test/setup.ts';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { RequireAuth } from '@/auth/RequireAuth.tsx';
-import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
+import { ToolsPage } from '@/tools/ToolsPage.tsx';
 import { Layout } from './Layout.tsx';
 import { routes } from './routes.tsx';
 
@@ -161,6 +161,7 @@ describe('numbers in the menu', () => {
 
   it('follows a disconnected service without a reload', async () => {
     signIn();
+    server.use(http.get('/api/catalog', () => HttpResponse.json([])));
     let status: 'ready' | 'missing' = 'ready';
     serveMenu({ connections: () => HttpResponse.json([connection('gitea', status)]) });
     server.use(
@@ -169,7 +170,7 @@ describe('numbers in the menu', () => {
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    const { user } = renderWithApp(shell(<ConnectionsPage />), { route: '/connections' });
+    const { user } = renderWithApp(shell(<ToolsPage />), { route: '/catalog' });
     await user.click(await screen.findByRole('button', { name: 'Disconnect gitea' }));
     const dialog = await screen.findByRole('alertdialog');
     await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
@@ -178,6 +179,7 @@ describe('numbers in the menu', () => {
 
   it('follows a saved token without a reload', async () => {
     signIn();
+    server.use(http.get('/api/catalog', () => HttpResponse.json([])));
     let status: 'ready' | 'missing' = 'missing';
     serveMenu({
       connections: () =>
@@ -189,10 +191,10 @@ describe('numbers in the menu', () => {
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    const { user } = renderWithApp(shell(<ConnectionsPage />), { route: '/connections' });
+    const { user } = renderWithApp(shell(<ToolsPage />), { route: '/catalog' });
     await link('Tools, 1 to connect');
-    await user.type(screen.getByLabelText('Token for grafana'), 't');
-    await user.click(screen.getByRole('button', { name: 'Save token for grafana' }));
+    await user.click(await screen.findByRole('button', { name: 'Connect grafana' }));
+    await user.type(await screen.findByLabelText('Your grafana token'), 't{Enter}');
     expect(await link('Tools')).toBeTruthy();
   });
 
@@ -316,8 +318,8 @@ const oneFolder = () => HttpResponse.json([folderView()]);
 describe('an old failure of a shared query', () => {
   const pages = [
     {
-      page: 'Connections',
-      route: '/connections',
+      page: 'Tools',
+      route: '/catalog',
       url: '/api/connections',
       key: ['connections'],
       data: list,
@@ -362,6 +364,7 @@ describe('an old failure of a shared query', () => {
       http.get('/api/skill-set/choices', () =>
         HttpResponse.json({ skills: [], folders: [], hidden: [] }),
       ),
+      http.get('/api/catalog', () => HttpResponse.json([])),
       http.get(SKILL, () => HttpResponse.json(artifactView())),
     );
     const app = renderWithApp(routes, { route: '/nowhere' });

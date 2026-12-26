@@ -27,7 +27,7 @@ import { useSavePat, useStartConnect, type ConnectionsTarget } from './mutations
 
 const t = strings.connections;
 
-interface ConnectService {
+export interface ConnectService {
   slug: string;
   name: string;
   authKind: ConnectionSummary['authKind'];

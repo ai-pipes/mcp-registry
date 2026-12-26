@@ -136,7 +136,7 @@ function ServiceAccountTokens({ account }: { account: UserSummary }) {
 }
 
 /**
- * The account's connections (`/api/users/:id/connections`): the same table as `/connections`,
+ * The account's connections (`/api/users/:id/connections`): what the Tools page is for a person,
  * managed by the admin. The OAuth callback returns here with `?connected=` or `?error=`; for a
  * disabled account (which has no connections to list) only that error is shown.
  */

@@ -173,7 +173,7 @@ const noTexts: Partial<Record<ConnectCallbackError, string>> = {};
 /**
  * The OAuth callback lands on the page with `?connected=<server>` or `?error=<code>`: a toast
  * naming a server the list knows (never the raw text of the URL) or the returned error text, shown
- * once; then the query string is cleared. Returns the error text to show. `texts` replaces the
+ * once; then the two leave the address. Returns the error text to show. `texts` replaces the
  * text of some codes on a page where they mean something else.
  */
 export function useConnectCallback(
@@ -197,7 +197,16 @@ export function useConnectCallback(
       const name = connections.data?.find((c) => c.server === connectedSlug)?.name;
       if (name !== undefined) notify.success(t.connected(name));
     }
-    setParams({}, { replace: true });
+    // Only its own two: the page may keep a search and filters there.
+    setParams(
+      (now) => {
+        const rest = new URLSearchParams(now);
+        rest.delete('connected');
+        rest.delete('error');
+        return rest;
+      },
+      { replace: true, preventScrollReset: true },
+    );
   }, [
     connectedSlug,
     errorCode,

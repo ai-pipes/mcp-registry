@@ -91,7 +91,7 @@ describe('routes and access', () => {
       http.get('/api/catalog', () => HttpResponse.json([])),
     );
     const { router } = renderWithApp(routes, { route: '/' });
-    expect(await screen.findByText('The catalog is empty')).toBeTruthy();
+    expect(await screen.findByText('No services yet')).toBeTruthy();
     expect(router.state.location.pathname).toBe('/catalog');
   });
 });

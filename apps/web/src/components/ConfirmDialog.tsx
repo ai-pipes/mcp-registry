@@ -36,6 +36,8 @@ export interface ConfirmDialogProps {
   open?: boolean;
   /** Called on every open/close, including the close after a successful confirmation. */
   onOpenChange?: (open: boolean) => void;
+  /** Where the focus goes at closing; without it, back to what had it before. */
+  finalFocus?: () => HTMLElement | boolean;
 }
 
 /** «Are you sure?» on top of the shadcn `alert-dialog`; shared by every confirm-first action. */
@@ -49,6 +51,7 @@ export function ConfirmDialog({
   errorText,
   open: controlledOpen,
   onOpenChange: notifyOpenChange,
+  finalFocus,
 }: ConfirmDialogProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
@@ -81,7 +84,7 @@ export function ConfirmDialog({
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       {trigger && <AlertDialogTrigger render={trigger} />}
-      <AlertDialogContent>
+      <AlertDialogContent finalFocus={finalFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {description && <AlertDialogDescription>{description}</AlertDialogDescription>}

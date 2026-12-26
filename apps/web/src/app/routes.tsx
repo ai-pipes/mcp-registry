@@ -2,7 +2,6 @@ import { Navigate, Outlet, type RouteObject } from 'react-router';
 import { RequireAdmin, RequireAuth } from '@/auth/RequireAuth.tsx';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { LinkLogin } from '@/auth/LinkLogin.tsx';
-import { CatalogPage } from '@/catalog/CatalogPage.tsx';
 import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
 import { FolderPage } from '@/admin/folders/FolderPage.tsx';
@@ -21,7 +20,8 @@ import { ReviewsPage } from '@/reviews/ReviewsPage.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { FoldersPage } from '@/folders/FoldersPage.tsx';
 import { MySkillsPage } from '@/skillset/MySkillsPage.tsx';
-import { ConnectionsPage } from '@/connections/ConnectionsPage.tsx';
+import { ConnectionsRedirect } from '@/tools/ConnectionsRedirect.tsx';
+import { ToolsPage } from '@/tools/ToolsPage.tsx';
 import { EditorPage } from '@/editor/EditorPage.tsx';
 import { ConsentPage } from '@/oauth/ConsentPage.tsx';
 import { OAuthErrorPage } from '@/oauth/OAuthErrorPage.tsx';
@@ -62,7 +62,7 @@ export const routes: RouteObject[] = [
             element: <Layout />,
             children: [
               { index: true, element: <Navigate to="/catalog" replace /> },
-              { path: 'catalog', element: <CatalogPage /> },
+              { path: 'catalog', element: <ToolsPage /> },
               { path: 'skills', element: <ArtifactListPage kind="skill" /> },
               { path: 'skills/new', element: <EditorPage /> },
               { path: 'skills/:slug', element: <ArtifactPage kind="skill" /> },
@@ -79,7 +79,7 @@ export const routes: RouteObject[] = [
               { path: 'my-skills', element: <MySkillsPage /> },
               { path: 'reviews', element: <ReviewsPage /> },
               { path: 'reviews/:kind/:slug', element: <ReviewPage /> },
-              { path: 'connections', element: <ConnectionsPage /> },
+              { path: 'connections', element: <ConnectionsRedirect /> },
               { path: 'tokens', element: <TokensPage /> },
               {
                 path: 'admin',

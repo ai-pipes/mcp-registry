@@ -376,10 +376,10 @@ async function stubApi(page: Page): Promise<void> {
 // stubbed data renders, so a stub the page refuses (a contract mismatch shows an error instead)
 // fails here.
 const pages: [path: string, section: string, heading: string, shows?: string][] = [
-  ['/catalog', 'Tools', 'Catalog'],
+  ['/catalog', 'Tools', 'Tools'],
   ['/tokens', 'My agents', 'Tokens'],
-  ['/connections', 'Tools', 'Connections'],
-  ['/connections?connected=gitea', 'Tools', 'Connections'],
+  ['/connections', 'Tools', 'Tools'],
+  ['/connections?connected=gitea', 'Tools', 'Tools'],
   ['/admin/servers', 'Servers', 'Servers'],
   ['/admin/servers/new', 'Servers', 'New server'],
   ['/admin/servers/gitea', 'Servers', 'Gitea'],

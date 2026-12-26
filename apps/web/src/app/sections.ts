@@ -56,7 +56,8 @@ export const SECTIONS: readonly Section[] = [
     mode: 'work',
     label: nav.tools,
     icon: WrenchIcon,
-    pages: [page('/catalog', nav.catalog), page('/connections', nav.connections)],
+    // The old address of the sign-ins leads there.
+    pages: [page('/catalog', nav.tools, '/connections')],
   },
   {
     id: 'library',

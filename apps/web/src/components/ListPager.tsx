@@ -7,6 +7,8 @@ export interface ListPagerProps extends Omit<Paged<unknown>, 'rows'> {
   /** The word for `n` rows: 1 server, 6 servers. */
   noun: (n: number) => string;
   onPage: (n: number) => void;
+  /** The name of the buttons, when a page has several lists. */
+  label?: string;
 }
 
 /**
@@ -14,7 +16,16 @@ export interface ListPagerProps extends Omit<Paged<unknown>, 'rows'> {
  * mounted, in the same place, when nothing is found: a screen reader announces a change of its
  * status, not a status that comes or goes. Without rows only a screen reader gets it.
  */
-export function ListPager({ page, pages, from, to, total, noun, onPage }: ListPagerProps) {
+export function ListPager({
+  page,
+  pages,
+  from,
+  to,
+  total,
+  noun,
+  onPage,
+  label = strings.list.pages,
+}: ListPagerProps) {
   return (
     <div className={total === 0 ? 'sr-only' : 'flex min-h-8.5 flex-wrap items-center gap-2.5'}>
       <span role="status" className="flex-1 text-[0.8125rem] text-muted-foreground">
@@ -22,7 +33,7 @@ export function ListPager({ page, pages, from, to, total, noun, onPage }: ListPa
       </span>
       {pages > 1 && (
         // On the first and the last page a button goes off under the finger: it keeps the focus.
-        <nav aria-label={strings.list.pages} className="flex gap-2.5">
+        <nav aria-label={label} className="flex gap-2.5">
           <Button
             variant="outline"
             size="sm"

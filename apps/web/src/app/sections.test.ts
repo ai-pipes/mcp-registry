@@ -8,7 +8,7 @@ import { ariaCurrent, locate, MODE_HOME, SECTIONS, type Mode, type SectionId } f
 /** Address, mode, section and the link of the page that is highlighted. */
 const ADDRESSES: [string, Mode, SectionId | undefined, string | undefined][] = [
   ['/catalog', 'work', 'tools', '/catalog'],
-  ['/connections', 'work', 'tools', '/connections'],
+  ['/connections', 'work', 'tools', '/catalog'],
   ['/skills', 'work', 'library', '/skills'],
   ['/skills/new', 'work', 'library', '/skills'],
   ['/skills/pdf', 'work', 'library', '/skills'],
@@ -104,14 +104,14 @@ describe('ariaCurrent', () => {
   });
 
   it('says nothing about a link that is not highlighted', () => {
-    expect(ariaCurrent('/catalog', '/connections', false)).toBeUndefined();
+    expect(ariaCurrent('/skills', '/folders', false)).toBeUndefined();
   });
 });
 
 describe('sections', () => {
   it('names the modes and the sections in the order of the menu', () => {
     expect(SECTIONS.map((s) => [s.mode, s.label, s.pages.map((p) => p.label)])).toEqual([
-      ['work', 'Tools', ['Catalog', 'Connections']],
+      ['work', 'Tools', ['Tools']],
       ['work', 'Library', ['Skills', 'Subagents', 'Folders', 'My skills']],
       ['work', 'Reviews', ['Reviews']],
       ['work', 'My agents', ['Tokens']],

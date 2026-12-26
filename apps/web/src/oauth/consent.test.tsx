@@ -233,7 +233,7 @@ describe('consent page', () => {
     );
     const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
     await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
-    await screen.findByRole('heading', { name: 'Catalog', level: 1 });
+    await screen.findByRole('heading', { name: 'Tools', level: 1 });
     expect(router.state.location.pathname).toBe('/catalog');
     expect(sessionStorage.getItem('mcp.oauthRequest')).toBeNull();
   });
@@ -252,7 +252,7 @@ describe('consent page', () => {
     const confirm = await screen.findByRole('button', { name: 'Sign in with the link' });
     session = true; // another tab signed in
     await user.click(confirm);
-    await screen.findByRole('heading', { name: 'Catalog', level: 1 });
+    await screen.findByRole('heading', { name: 'Tools', level: 1 });
     expect(router.state.location.pathname).toBe('/catalog');
     expect(sessionStorage.getItem('mcp.oauthRequest')).toBeNull();
   });

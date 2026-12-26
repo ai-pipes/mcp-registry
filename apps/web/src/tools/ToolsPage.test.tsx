@@ -1,0 +1,611 @@
+import type { CatalogServer, CatalogTool, ConnectionSummary } from '@mcp/contracts';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { routes } from '@/app/routes.tsx';
+import { redirectTo } from '@/lib/navigate.ts';
+import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
+import { renderWithApp } from '../../test/setup.ts';
+import { ToolsPage } from './ToolsPage.tsx';
+
+vi.mock('@/lib/navigate.ts', () => ({ redirectTo: vi.fn() }));
+
+const tool = (ref: string, over: Partial<CatalogTool> = {}): CatalogTool => ({
+  ref,
+  title: null,
+  description: '',
+  annotations: {},
+  ...over,
+});
+
+const catalogRow = (slug: string, name: string, tools: CatalogTool[] = []): CatalogServer => ({
+  slug,
+  name,
+  description: '',
+  tools,
+});
+
+const connection = (
+  slug: string,
+  name: string,
+  status: ConnectionSummary['status'],
+  authKind: ConnectionSummary['authKind'] = 'oauth_user',
+): ConnectionSummary => ({ server: slug, name, authKind, status });
+
+const catalog: CatalogServer[] = [
+  {
+    ...catalogRow('gitea', 'Gitea', [
+      tool('gitea.create_issue', { description: 'Create an issue' }),
+      tool('gitea.delete_repo', { annotations: { destructiveHint: true } }),
+      tool('gitea.list_repos', { annotations: { readOnlyHint: true } }),
+    ]),
+    description: 'Git hosting',
+  },
+  catalogRow('youtrack', 'YouTrack', [tool('youtrack.search')]),
+  catalogRow('old', 'Old', [tool('old.read')]),
+  catalogRow('grafana', 'Grafana'),
+  catalogRow('jira', 'Jira', [tool('jira.find')]),
+  catalogRow('docs', 'Docs', [tool('docs.read')]),
+];
+
+const connections: ConnectionSummary[] = [
+  connection('gitea', 'Gitea', 'missing'),
+  connection('youtrack', 'YouTrack', 'ready'),
+  connection('old', 'Old', 'expired'),
+  connection('grafana', 'Grafana', 'missing', 'pat_user'),
+  connection('jira', 'Jira', 'ready', 'pat_user'),
+];
+
+type Answer = () => Response | Promise<Response>;
+let answerCatalog: Answer;
+let answerConnections: Answer;
+const json =
+  (body: CatalogServer[] | ConnectionSummary[]): Answer =>
+  () =>
+    HttpResponse.json(body);
+const broken: Answer = () => errorResponse(500, 'internal');
+
+beforeEach(() => {
+  vi.mocked(redirectTo).mockClear();
+  answerCatalog = json(catalog);
+  answerConnections = json(connections);
+  server.use(
+    http.get('/api/catalog', () => answerCatalog()),
+    http.get('/api/connections', () => answerConnections()),
+  );
+});
+
+const open = (route = '/catalog') => renderWithApp(<ToolsPage />, { route });
+const openApp = (route: string) => {
+  signIn();
+  return renderWithApp(routes, { route });
+};
+
+const row = (name: string) => screen.findByRole('article', { name });
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const names = () =>
+  screen.queryAllByRole('article').map((r) => within(r).getByRole('heading').textContent);
+const buttonsOf = async (name: string) =>
+  within(await row(name))
+    .queryAllByRole('button')
+    .map((b) => b.getAttribute('aria-label') ?? b.textContent);
+const results = () => screen.getByRole('region', { name: 'Results' });
+const searchField = () => screen.getByRole('searchbox', { name: 'Find a tool or a service' });
+
+/** The full names of the tools on screen. */
+const refs = () =>
+  screen.getAllByRole('listitem').map((item) => item.querySelector('code')?.textContent);
+
+/** An answer that waits until the test sends one. */
+function held() {
+  let send!: (res: Response) => void;
+  const response = new Promise<Response>((resolve) => (send = resolve));
+  return { answer: () => response, send };
+}
+
+describe('the list of services', () => {
+  it('shows what each service is, its state and its actions', async () => {
+    open();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tools' })).toBeTruthy();
+    expect(screen.getByText(/Agents act under your name/)).toBeTruthy();
+    const gitea = await row('Gitea');
+    expect(within(gitea).getByText('gitea')).toBeTruthy();
+    expect(within(gitea).getByText('Git hosting')).toBeTruthy();
+    expect(names()).toEqual(['Gitea', 'YouTrack', 'Old', 'Grafana', 'Jira', 'Docs']);
+    expect(screen.getAllByText('Connected')).toHaveLength(2);
+    expect(screen.getAllByText('Not connected')).toHaveLength(2);
+    expect(screen.getByText('Sign-in expired')).toBeTruthy();
+    expect(within(await row('Docs')).getByText('Works right away')).toBeTruthy();
+    expect(screen.getByText('6 services')).toBeTruthy();
+  });
+
+  it.each([
+    ['Gitea', ['Connect Gitea', '3 tools, Gitea']],
+    ['YouTrack', ['Sign in again to YouTrack', 'Disconnect YouTrack', '1 tool, YouTrack']],
+    ['Old', ['Sign in again to Old', 'Disconnect Old', '1 tool, Old']],
+    ['Grafana', ['Connect Grafana']],
+    ['Jira', ['Replace the token for Jira', 'Disconnect Jira', '1 tool, Jira']],
+    ['Docs', ['1 tool, Docs']],
+  ])('%s has the buttons of its state, each with its name', async (name, expected) => {
+    open();
+    expect(await buttonsOf(name)).toEqual(expected);
+  });
+
+  it('opens the tools by their number, with what each may do', async () => {
+    const { user } = open();
+    await row('Gitea');
+    expect(screen.queryByText('gitea.create_issue')).toBeNull();
+    const toggle = button('3 tools, Gitea');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await user.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const items = within(await row('Gitea')).getAllByRole('listitem');
+    expect(items.map((i) => i.textContent)).toEqual([
+      'gitea.create_issueCreate an issueMay make changes',
+      'gitea.delete_repoCan delete data',
+      'gitea.list_reposOnly reads',
+    ]);
+    await user.click(toggle);
+    expect(screen.queryByText('gitea.create_issue')).toBeNull();
+  });
+
+  it('a service without tools says so', async () => {
+    open();
+    expect(within(await row('Grafana')).getByText('No tools')).toBeTruthy();
+  });
+
+  it('a service the catalog does not have yet says nothing about its tools', async () => {
+    answerCatalog = json([]);
+    open();
+    const gitea = await row('Gitea');
+    expect(gitea.textContent).not.toMatch(/tool/i);
+    expect(await buttonsOf('Gitea')).toEqual(['Connect Gitea']);
+  });
+
+  it('shows ten tools of a service at a time', async () => {
+    const tools = Array.from({ length: 23 }, (_, i) => tool(`big.tool_${i + 1}`));
+    answerCatalog = json([catalogRow('big', 'Big', tools)]);
+    answerConnections = json([]);
+    const { user, router } = open();
+    await row('Big');
+    await user.click(button('23 tools, Big'));
+    expect(refs()).toEqual(tools.slice(0, 10).map((x) => x.ref));
+    const pages = within(screen.getByRole('navigation', { name: 'Pages of Big tools' }));
+    await user.click(pages.getByRole('button', { name: 'Next' }));
+    await user.click(pages.getByRole('button', { name: 'Next' }));
+    expect(refs()).toEqual(tools.slice(20).map((x) => x.ref));
+    expect(router.state.location.search).toBe('');
+    // Another search starts from its own first page.
+    await user.type(searchField(), 'tool_');
+    expect(refs()).toEqual(tools.slice(0, 10).map((x) => x.ref));
+  });
+
+  it('shows ten services at a time and keeps the page in the address', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => catalogRow(`s${i + 1}`, `Service ${i + 1}`));
+    answerCatalog = json(many);
+    answerConnections = json([]);
+    const { user, router } = open();
+    await row('Service 1');
+    expect(names()).toHaveLength(10);
+    expect(screen.getByText('1–10 of 12')).toBeTruthy();
+    await user.click(button('Next'));
+    await waitFor(() => expect(names()).toEqual(['Service 11', 'Service 12']));
+    expect(router.state.location.search).toBe('?page=2');
+  });
+
+  it('says when there are no services at all', async () => {
+    answerCatalog = json([]);
+    answerConnections = json([]);
+    open();
+    expect(await screen.findByText('No services yet')).toBeTruthy();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('search and filter', () => {
+  it('a found tool opens its service and is listed alone', async () => {
+    const { user, router } = open();
+    await row('Gitea');
+    await user.type(searchField(), 'create');
+    await waitFor(() => expect(names()).toEqual(['Gitea']));
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByText('gitea.create_issue')).toBeTruthy();
+    expect(button('1 of 3 tools, Gitea').getAttribute('aria-expanded')).toBe('true');
+    expect(router.state.location.search).toBe('?q=create');
+    await user.click(button('1 of 3 tools, Gitea'));
+    expect(screen.queryByText('gitea.create_issue')).toBeNull();
+    // The next search opens it again.
+    await user.type(searchField(), '_');
+    expect(await screen.findByText('gitea.create_issue')).toBeTruthy();
+  });
+
+  it('a found service stays closed', async () => {
+    open('/catalog?q=gitea');
+    await row('Gitea');
+    expect(names()).toEqual(['Gitea']);
+    expect(button('3 tools, Gitea').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('nothing found offers to clear, and the focus stays in the list', async () => {
+    const { user, router } = open();
+    await row('Gitea');
+    await user.type(searchField(), 'zzz');
+    expect(await screen.findByText('Nothing found')).toBeTruthy();
+    await user.click(button('Clear filters'));
+    await row('Gitea');
+    expect(router.state.location.search).toBe('');
+    expect(document.activeElement).toBe(results());
+  });
+
+  it.each([
+    ['ready', ['YouTrack', 'Jira', 'Docs']],
+    ['need', ['Gitea', 'Old', 'Grafana']],
+    ['other', ['Gitea', 'YouTrack', 'Old', 'Grafana', 'Jira', 'Docs']],
+  ])('?show=%s', async (show, expected) => {
+    open(`/catalog?show=${show}`);
+    await row(expected[0]!);
+    expect(names()).toEqual(expected);
+  });
+
+  it('the filter is chosen on the page and kept in the address', async () => {
+    const { user, router } = open();
+    await row('Gitea');
+    await user.click(screen.getByRole('combobox', { name: 'Show' }));
+    await user.click(await screen.findByRole('option', { name: 'Needs sign-in' }));
+    await waitFor(() => expect(names()).toEqual(['Gitea', 'Old', 'Grafana']));
+    expect(router.state.location.search).toBe('?show=need');
+  });
+});
+
+describe('signing in', () => {
+  const url = 'https://gitea.example.com/login/oauth/authorize?x=1';
+
+  it('"Connect" explains, starts the flow and sends the browser to the returned url', async () => {
+    let called = false;
+    server.use(
+      http.post('/api/connections/gitea/start', () => {
+        called = true;
+        return HttpResponse.json({ url });
+      }),
+    );
+    const { user } = open();
+    await row('Gitea');
+    await user.click(button('Connect Gitea'));
+    expect(await screen.findByRole('heading', { name: 'Sign in to Gitea' })).toBeTruthy();
+    expect(called).toBe(false);
+    await user.click(button('Continue to Gitea'));
+    await waitFor(() => expect(redirectTo).toHaveBeenCalledWith(url));
+    expect(called).toBe(true);
+  });
+
+  it('a start failure is told', async () => {
+    server.use(
+      http.post('/api/connections/gitea/start', () => errorResponse(400, 'invalid_auth_kind')),
+    );
+    const { user } = open();
+    await row('Gitea');
+    await user.click(button('Connect Gitea'));
+    await user.click(await screen.findByRole('button', { name: 'Continue to Gitea' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Connection failed');
+    expect(redirectTo).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Sign in again to Old', 'Sign in to Old again'],
+    ['Sign in again to YouTrack', 'Sign in to YouTrack again'],
+    ['Connect Grafana', 'Connect Grafana'],
+    ['Replace the token for Jira', 'Replace the token for Jira'],
+  ])('"%s" opens "%s"', async (action, title) => {
+    const { user } = open();
+    await row('Gitea');
+    await user.click(button(action));
+    expect(await screen.findByRole('heading', { name: title })).toBeTruthy();
+  });
+
+  it('a token is sent, told as saved and forgotten', async () => {
+    let body: unknown;
+    server.use(
+      http.put('/api/connections/grafana/pat', async ({ request }) => {
+        body = await request.json();
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = open();
+    await row('Grafana');
+    await user.click(button('Connect Grafana'));
+    await user.type(await screen.findByLabelText('Your Grafana token'), 'typed-value{Enter}');
+    await waitFor(() => expect(body).toEqual({ token: 'typed-value' }));
+    expect(await screen.findByText('Token for Grafana saved')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await user.click(button('Connect Grafana'));
+    expect(await screen.findByLabelText('Your Grafana token')).toHaveProperty('value', '');
+  });
+
+  it('a refetch that fails, or takes the service away, leaves the typed token', async () => {
+    const { user, queryClient } = open('/catalog?show=need');
+    const again = () => act(() => queryClient.invalidateQueries({ queryKey: ['connections'] }));
+    await row('Grafana');
+    await user.click(button('Connect Grafana'));
+    const token = await screen.findByLabelText('Your Grafana token');
+    await user.type(token, 'abc');
+    answerConnections = broken;
+    await again();
+    // Behind the dialog, so hidden from the accessibility tree.
+    expect(await screen.findByText('Your sign-ins may be out of date')).toBeTruthy();
+    answerConnections = json([connection('gitea', 'Gitea', 'missing')]);
+    await again();
+    await waitFor(() => expect(screen.queryByText('Your sign-ins may be out of date')).toBeNull());
+    expect(screen.queryByRole('article', { name: 'Grafana', hidden: true })).toBeNull();
+    expect(token.isConnected).toBe(true);
+    expect(token).toHaveProperty('value', 'abc');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(document.activeElement).toBe(results()));
+  });
+
+  it('the focus stays on the page when the connected service leaves the filter', async () => {
+    const refresh = held();
+    server.use(
+      http.put('/api/connections/grafana/pat', () => {
+        answerConnections = refresh.answer;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = openApp('/catalog?show=need');
+    await row('Grafana');
+    await user.click(button('Connect Grafana'));
+    await user.type(await screen.findByLabelText('Your Grafana token'), 't{Enter}');
+    await waitFor(() => expect(document.activeElement).toBe(button('Connect Grafana')));
+    refresh.send(HttpResponse.json([connection('grafana', 'Grafana', 'ready', 'pat_user')]));
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'Grafana' })).toBeNull());
+    expect(document.activeElement).toBe(results());
+    expect(screen.getByRole('main').contains(document.activeElement)).toBe(true);
+  });
+});
+
+const confirm = async () =>
+  within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Disconnect' });
+
+describe('the focus on what a refresh takes away', () => {
+  it('goes to the list from a button of a service that stays', async () => {
+    const { queryClient } = open();
+    await row('Jira');
+    button('Disconnect Jira').focus();
+    answerConnections = json([connection('jira', 'Jira', 'missing', 'pat_user')]);
+    await act(() => queryClient.invalidateQueries({ queryKey: ['connections'] }));
+    await waitFor(() => expect(screen.queryByText('Disconnect')).toBeNull());
+    expect(document.activeElement).toBe(results());
+  });
+
+  it('goes to the list from the pages of the tools of a service that goes', async () => {
+    const tools = Array.from({ length: 11 }, (_, i) => tool(`big.tool_${i + 1}`));
+    answerCatalog = json([...catalog, catalogRow('big', 'Big', tools)]);
+    const { user, queryClient } = open();
+    await row('Big');
+    await user.click(button('11 tools, Big'));
+    await user.click(button('Next'));
+    answerCatalog = json(catalog);
+    await act(() => queryClient.invalidateQueries({ queryKey: ['catalog'] }));
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'Big' })).toBeNull());
+    expect(document.activeElement).toBe(results());
+  });
+});
+
+describe('disconnecting', () => {
+  it.each(['YouTrack', 'Old'])('asks first, then disconnects %s', async (name) => {
+    const slug = name.toLowerCase();
+    let deleted = 0;
+    server.use(
+      http.delete(`/api/connections/${slug}`, () => {
+        deleted += 1;
+        answerConnections = json([connection(slug, name, 'missing')]);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = open();
+    await row(name);
+    await user.click(button(`Disconnect ${name}`));
+    const ok = await confirm();
+    expect(screen.getByText(`Disconnect ${name}?`)).toBeTruthy();
+    expect(screen.getByText('Saved credentials will be deleted.')).toBeTruthy();
+    expect(deleted).toBe(0);
+    await user.click(ok);
+    expect(await screen.findByText(`${name} disconnected`)).toBeTruthy();
+    expect(deleted).toBe(1);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(within(await row(name)).getByText('Not connected')).toBeTruthy();
+    // Its button is gone.
+    await waitFor(() => expect(document.activeElement).toBe(results()));
+  });
+
+  it('a refusal is shown in the question and forgotten with it', async () => {
+    server.use(http.delete('/api/connections/jira', () => errorResponse(500, 'internal')));
+    const { user } = open();
+    await row('Jira');
+    await user.click(button('Disconnect Jira'));
+    await user.click(await confirm());
+    const dialog = await screen.findByRole('alertdialog');
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(button('Disconnect Jira')));
+    await user.click(button('Disconnect Jira'));
+    expect(within(await screen.findByRole('alertdialog')).queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('back from the service', () => {
+  it('?connected= shows a success toast and leaves the rest of the address', async () => {
+    const { router } = open('/catalog?connected=gitea&q=git&show=need&page=1');
+    expect(await screen.findByText('Gitea connected')).toBeTruthy();
+    await waitFor(() => expect(router.state.location.search).toBe('?q=git&show=need&page=1'));
+  });
+
+  it('?connected= with an unknown server shows no toast and is cleaned', async () => {
+    const { router } = open('/catalog?connected=%3Cscript%3Eevil');
+    await row('Gitea');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(screen.queryByText(/evil/)).toBeNull();
+    expect(document.querySelector('[data-type="success"]')).toBeNull();
+  });
+
+  it('?connected= is cleaned even when the list request fails', async () => {
+    answerConnections = broken;
+    const { router } = open('/catalog?connected=gitea');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(document.querySelector('[data-type="success"]')).toBeNull();
+  });
+
+  it('?error= shows its text once and leaves the rest of the address', async () => {
+    const { router } = open('/catalog?error=denied&q=git&show=need');
+    expect((await screen.findByRole('alert')).textContent).toContain('You declined');
+    await waitFor(() => expect(router.state.location.search).toBe('?q=git&show=need'));
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it.each([
+    ['unauthenticated', 'Your session expired'],
+    ['denied', 'You declined the connection'],
+    ['invalid_state', 'The connection attempt expired'],
+    ['not_found', 'not available to you'],
+    ['invalid_auth_kind', 'does not use an OAuth connection'],
+    ['exchange_failed', 'The provider refused the connection'],
+    // The gateway, not the provider.
+    ['internal', 'Internal gateway error'],
+    ['__proto__', 'The provider refused the connection'],
+    ['constructor', 'The provider refused the connection'],
+  ])('?error=%s', async (code, text) => {
+    open(`/catalog?error=${code}`);
+    expect((await screen.findByRole('alert')).textContent).toContain(text);
+  });
+});
+
+describe('/connections', () => {
+  it('carries an error over, and nothing else', async () => {
+    const { router } = openApp('/connections?error=denied&q=zzz&show=ready&page=3');
+    expect((await screen.findByRole('alert')).textContent).toContain('You declined');
+    await row('Gitea');
+    expect(router.state.location.pathname).toBe('/catalog');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('carries a connected service over', async () => {
+    const { router } = openApp('/connections?connected=gitea');
+    expect(await screen.findByText('Gitea connected')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/catalog');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it.each([
+    ['a service to connect', [connection('gitea', 'Gitea', 'missing')], '?show=need'],
+    ['an expired sign-in', [connection('gitea', 'Gitea', 'expired')], '?show=need'],
+    ['every service ready', [connection('gitea', 'Gitea', 'ready')], ''],
+    ['no connections', [], ''],
+  ])('with %s', async (_, rows, search) => {
+    answerConnections = json(rows);
+    const { router } = openApp('/connections');
+    await row('Gitea');
+    expect(router.state.location.pathname).toBe('/catalog');
+    expect(router.state.location.search).toBe(search);
+  });
+
+  it('waits for the list, and leads to the whole list when it fails', async () => {
+    const answer = held();
+    answerConnections = answer.answer;
+    const { router } = openApp('/connections');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tools' })).toBeTruthy();
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/connections');
+    answerConnections = broken;
+    answer.send(errorResponse(500, 'internal'));
+    await row('Gitea');
+    expect(router.state.location.pathname).toBe('/catalog');
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('Back does not return to it', async () => {
+    const { router } = openApp('/nowhere');
+    await screen.findByRole('banner');
+    await act(() => router.navigate('/connections'));
+    await row('Gitea');
+    expect(router.state.location.pathname).toBe('/catalog');
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/nowhere'));
+  });
+});
+
+describe('when a request fails', () => {
+  it('without the sign-ins the services are listed without a state', async () => {
+    answerConnections = broken;
+    const { user } = open('/catalog?show=need');
+    const docs = await row('Docs');
+    expect(names()).toHaveLength(6);
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('Your sign-ins could not be loaded');
+    expect(within(docs).queryByText('Works right away')).toBeNull();
+    expect(await buttonsOf('Gitea')).toEqual(['3 tools, Gitea']);
+    // A new try keeps the list and the message until it ends.
+    const again = held();
+    answerConnections = again.answer;
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(names()).toHaveLength(6);
+    expect(screen.getByText('Your sign-ins could not be loaded')).toBeTruthy();
+    again.send(HttpResponse.json(connections));
+    await waitFor(() => expect(names()).toEqual(['Gitea', 'Old', 'Grafana']));
+    expect(screen.queryByRole('alert')).toBeNull();
+    // The button of the message had the focus.
+    expect(document.activeElement).toBe(results());
+  });
+
+  it('without the catalog the sign-ins are listed with their actions', async () => {
+    answerCatalog = broken;
+    const { user } = open();
+    await row('Gitea');
+    expect(names()).toEqual(connections.map((c) => c.name));
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('The tools could not be loaded');
+    expect(screen.queryByText('No tools')).toBeNull();
+    expect(await buttonsOf('Gitea')).toEqual(['Connect Gitea']);
+    expect(await buttonsOf('Jira')).toEqual(['Replace the token for Jira', 'Disconnect Jira']);
+    answerCatalog = json(catalog);
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: '3 tools, Gitea' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('without both it does not say that there are no services', async () => {
+    answerCatalog = broken;
+    answerConnections = broken;
+    open();
+    expect(await screen.findByText('The tools could not be loaded')).toBeTruthy();
+    expect(screen.getByText('Your sign-ins could not be loaded')).toBeTruthy();
+    expect(screen.queryByText('No services yet')).toBeNull();
+  });
+
+  it('an old failure is not shown over cached data while it is asked again', async () => {
+    const { queryClient, router } = openApp('/catalog');
+    await row('Gitea');
+    await act(() => router.navigate('/nowhere'));
+    answerCatalog = broken;
+    await act(() => queryClient.refetchQueries({ queryKey: ['catalog'], type: 'all' }));
+    expect(queryClient.getQueryState(['catalog'])?.status).toBe('error');
+    const again = held();
+    answerCatalog = again.answer;
+    await act(() => router.navigate('/catalog'));
+    await row('Gitea');
+    expect(screen.queryByRole('alert')).toBeNull();
+    again.send(errorResponse(500, 'internal'));
+    expect((await screen.findByRole('alert')).textContent).toContain('may be out of date');
+    expect(names()).toHaveLength(6);
+  });
+
+  it('sign-ins the person may no longer read do not stay', async () => {
+    const { queryClient } = open();
+    await row('Gitea');
+    answerConnections = () => errorResponse(403, 'forbidden');
+    await act(() => queryClient.invalidateQueries({ queryKey: ['connections'] }));
+    expect(await screen.findByText('Your sign-ins could not be loaded')).toBeTruthy();
+    expect(await buttonsOf('Jira')).toEqual(['1 tool, Jira']);
+  });
+});
