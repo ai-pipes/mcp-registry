@@ -16,9 +16,10 @@ import { strings } from '@/strings.ts';
 export interface ConfirmDialogProps {
   /**
    * The element that opens the dialog, e.g. `<Button variant="outline">Archive</Button>`.
-   * Omit it for a dialog opened by code (with `open`/`onOpenChange`).
+   * Omit it for a dialog opened by code (with `open`/`onOpenChange`); null while there is nothing
+   * to confirm.
    */
-  trigger?: ReactElement;
+  trigger?: ReactElement | null;
   title: string;
   description?: ReactNode;
   /** Text of the confirming button. */

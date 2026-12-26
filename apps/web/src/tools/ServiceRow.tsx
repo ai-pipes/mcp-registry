@@ -1,11 +1,11 @@
 import type { CatalogTool } from '@mcp/contracts';
 import { ChevronDownIcon } from 'lucide-react';
 import { useId, useRef, useState, type ComponentProps, type RefObject } from 'react';
+import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { ListPager, type ListPagerProps } from '@/components/ListPager.tsx';
 import { Monogram } from '@/components/Monogram.tsx';
 import { StatusLabel, type StatusLabelProps } from '@/components/StatusLabel.tsx';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { useHandOverFocus } from '@/lib/focus.ts';
 import { paginate } from '@/lib/listState.ts';
@@ -39,13 +39,6 @@ const KINDS: Record<ToolKind, ComponentProps<typeof Badge>['variant']> = {
   changes: 'warning',
   deletes: 'destructive',
 };
-
-/** A small button that may go with a change of the service: `heir` takes its focus then. */
-function RowButton({ heir, ...props }: ComponentProps<typeof Button> & { heir: Heir }) {
-  const button = useRef<HTMLButtonElement>(null);
-  useHandOverFocus(button, heir);
-  return <Button ref={button} size="sm" {...props} />;
-}
 
 function signInTexts({ name, state, authKind }: Service) {
   if (state === 'missing') return { label: c.connect, aria: c.connectAria(name) };
@@ -175,27 +168,27 @@ export function ServiceRow({
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           {state !== 'unknown' && <StatusLabel tone={STATES[state]}>{t.states[state]}</StatusLabel>}
           {service.authKind && (
-            <RowButton
+            <HandOverButton
               heir={heir}
               variant={state === 'ready' ? 'outline' : 'default'}
               aria-label={signIn.aria}
               onClick={() => onSignIn(service)}
             >
               {signIn.label}
-            </RowButton>
+            </HandOverButton>
           )}
           {(state === 'ready' || state === 'expired') && (
-            <RowButton
+            <HandOverButton
               heir={heir}
               variant="ghost"
               aria-label={c.disconnectAria(name)}
               onClick={() => onDisconnect(service)}
             >
               {c.disconnect}
-            </RowButton>
+            </HandOverButton>
           )}
           {total > 0 && (
-            <RowButton
+            <HandOverButton
               heir={heir}
               variant="ghost"
               aria-label={t.toolsAria(count, name)}
@@ -205,7 +198,7 @@ export function ServiceRow({
             >
               {count}
               <ChevronDownIcon aria-hidden className={cn(open && 'rotate-180')} />
-            </RowButton>
+            </HandOverButton>
           )}
           {service.tools && total === 0 && (
             <span className="text-[0.8125rem] text-muted-foreground">{t.noTools}</span>

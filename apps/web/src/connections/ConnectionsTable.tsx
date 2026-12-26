@@ -1,16 +1,10 @@
 import { ConnectCallbackError, type ConnectionSummary } from '@mcp/contracts';
 import type { UseQueryResult } from '@tanstack/react-query';
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type FormEvent,
-  type RefObject,
-} from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { describeError, ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,7 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useHandOverFocus } from '@/lib/focus.ts';
+import { focusAfterDialog } from '@/lib/focus.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { useDisconnect, useSavePat, useStartConnect, type ConnectionsTarget } from './mutations.ts';
@@ -87,16 +81,6 @@ function PatForm({
   );
 }
 
-/** Goes with the refresh after its own question: `heir` takes its focus then. */
-function DisconnectButton({
-  heir,
-  ...props
-}: ComponentProps<typeof Button> & { heir: RefObject<HTMLElement | null> }) {
-  const button = useRef<HTMLButtonElement>(null);
-  useHandOverFocus(button, heir);
-  return <Button size="sm" variant="outline" {...props} ref={button} />;
-}
-
 function ConnectionRow({
   connection,
   target,
@@ -109,6 +93,7 @@ function ConnectionRow({
   const start = useStartConnect(target);
   const disconnect = useDisconnect(target);
   const actions = useRef<HTMLDivElement>(null);
+  const leave = useRef<HTMLButtonElement>(null);
   const { name, status } = connection;
   const oauth = connection.authKind === 'oauth_user';
   return (
@@ -138,23 +123,30 @@ function ConnectionRow({
               <PatForm connection={connection} target={target} />
             </div>
           )}
-          {status !== 'missing' && (
-            <ConfirmDialog
-              trigger={
-                <DisconnectButton heir={actions} aria-label={t.disconnectAria(name)}>
+          {/* Always there: a refresh may take the button away while the question is closing. */}
+          <ConfirmDialog
+            trigger={
+              status === 'missing' ? null : (
+                <HandOverButton
+                  ref={leave}
+                  heir={actions}
+                  variant="outline"
+                  aria-label={t.disconnectAria(name)}
+                >
                   {t.disconnect}
-                </DisconnectButton>
-              }
-              title={t.disconnectTitle(name)}
-              description={t.disconnectDescription}
-              confirmLabel={t.disconnect}
-              destructive
-              onConfirm={async () => {
-                await disconnect.mutateAsync(connection.server);
-                notify.success(t.disconnected(name));
-              }}
-            />
-          )}
+                </HandOverButton>
+              )
+            }
+            finalFocus={() => focusAfterDialog(leave.current, actions)}
+            title={t.disconnectTitle(name)}
+            description={t.disconnectDescription}
+            confirmLabel={t.disconnect}
+            destructive
+            onConfirm={async () => {
+              await disconnect.mutateAsync(connection.server);
+              notify.success(t.disconnected(name));
+            }}
+          />
         </div>
       </TableCell>
     </TableRow>

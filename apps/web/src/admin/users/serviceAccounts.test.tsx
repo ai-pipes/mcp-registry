@@ -1,5 +1,5 @@
 import type { ConnectionSummary, TokenSummary, UserSummary } from '@mcp/contracts';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { redirectTo } from '@/lib/navigate.ts';
@@ -376,6 +376,47 @@ describe('ServiceAccountPage connections', () => {
     const row = screen.getByRole('row', { name: /Tracker/ });
     expect(within(row).getByText('Not connected')).toBeTruthy();
     expect(row.contains(document.activeElement)).toBe(true);
+  });
+
+  it('Cancel gives the focus to Disconnect, also when the click did not', async () => {
+    useBot();
+    const { user } = renderAccountPage();
+    const button = await screen.findByRole('button', { name: 'Disconnect Tracker' });
+    // Safari does not focus a button on a click; `user.click` would.
+    fireEvent.click(button);
+    const dialog = await screen.findByRole('alertdialog');
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it('a refresh faster than the closing of the question leaves the focus in the row', async () => {
+    useBot();
+    server.use(
+      http.delete('/api/users/s1/connections/tracker', () => {
+        server.use(
+          http.get('/api/users/s1/connections', () =>
+            HttpResponse.json([{ ...botConnections[1], status: 'missing' }]),
+          ),
+        );
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderAccountPage();
+    const button = await screen.findByRole('button', { name: 'Disconnect Tracker' });
+    await user.click(button);
+    const dialog = await screen.findByRole('alertdialog');
+    // The closing animation lasts until the test ends it.
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => (finish = resolve));
+    Object.defineProperty(dialog, 'getAnimations', { value: () => [{ finished }] });
+    await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
+    await waitFor(() => expect(button.isConnected).toBe(false));
+    finish();
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    const row = screen.getByRole('row', { name: /Tracker/ });
+    await waitFor(() => expect(row.contains(document.activeElement)).toBe(true));
   });
 
   it('a saved token leaves its field, a refused one stays there and in nothing else', async () => {
