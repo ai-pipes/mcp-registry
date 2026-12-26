@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
+## [Unreleased]
+
+### Added
+
+- **Light, dark or system theme.** Everyone chooses it at the bottom of the side bar; the choice stays in that browser. Until now the web UI always followed the system.
+- **The list of servers has a search, filters and pages.** Administrators filter by state, by who can use a server and by how people sign in, 20 servers a page; the address keeps the choice, so a link opens the same list. The list also shows who can use each server and tells a failed update of the tools from one that waits for an administrator's sign-in.
+
 ## [3.1.0] - 2026-12-24
 
 ### Upgrade notes

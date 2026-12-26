@@ -108,6 +108,7 @@ UPGRADING.md, "What stays stable within 3.x", is the list: environment variables
 ```sh
 make go-verify            # the server: lint, architecture, coverage gate, vet, unit and integration tests (Docker)
 pnpm verify               # web UI and contracts: format, lint, types, architecture, knip, tests, both builds
+pnpm visual               # screenshots of the web UI in a pinned browser image (Docker)
 pnpm test:e2e             # CSP check of every page in a browser; build the image first: bash scripts/e2e-image.sh
 make go-verify-onnx       # the local embedder (tag onnx); `make native-libs` first
 make compat-image && make compat   # the compatibility suite; make compat-reference once before; also make compat-image-ee
