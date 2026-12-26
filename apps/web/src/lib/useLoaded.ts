@@ -1,0 +1,39 @@
+import type { UseQueryResult } from '@tanstack/react-query';
+import { useState } from 'react';
+import { closesPage, showsError } from '@/api/queryClient.ts';
+
+/** What a page has of one of its requests. */
+export interface Loaded<T> {
+  data: T | undefined;
+  failure: Error | null;
+  loading: boolean;
+  /** Still loading, after an attempt that failed. */
+  retrying: boolean;
+  /** The "Try again" of the request's alert. */
+  retry: { onRetry: () => void; retrying: boolean; failures: number };
+}
+
+/**
+ * What a page with several requests has of one of them. A failure stays from the moment it is shown
+ * to the next success: a new attempt would otherwise take the message away, with the focus on its
+ * button.
+ */
+export function useLoaded<T>(query: UseQueryResult<T>): Loaded<T> {
+  const [failure, setFailure] = useState<Error | null>(null);
+  const next = showsError(query) ? query.error : query.isSuccess ? null : failure;
+  if (next !== failure) setFailure(next);
+  const data = closesPage(query) ? undefined : query.data;
+  const loading = data === undefined && failure === null;
+  return {
+    data,
+    failure,
+    loading,
+    // An attempt has failed and another one follows: that takes seconds.
+    retrying: loading && query.failureCount > 0,
+    retry: {
+      onRetry: () => void query.refetch(),
+      retrying: query.isFetching,
+      failures: query.errorUpdateCount,
+    },
+  };
+}

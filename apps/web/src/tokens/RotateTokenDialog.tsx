@@ -1,7 +1,7 @@
 import { CreateTokenResponse, type RotateTokenRequest, type TokenSummary } from '@mcp/contracts';
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { RotateCwIcon } from 'lucide-react';
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { api } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useReturnFocus } from '@/lib/focus.ts';
 import { strings } from '@/strings.ts';
 import { ShownToken } from './CreateTokenDialog.tsx';
 
@@ -53,11 +54,14 @@ function RotateTokenDialog({
   token,
   listKey,
   onClose,
+  fallbackFocus,
 }: {
   token: TokenSummary | null;
   listKey: QueryKey;
   onClose: () => void;
+  fallbackFocus: RefObject<HTMLElement | null> | undefined;
 }) {
+  const finalFocus = useReturnFocus(token !== null, fallbackFocus);
   const graceId = useId();
   const hintId = `${graceId}-hint`;
   const errorId = `${graceId}-error`;
@@ -101,7 +105,7 @@ function RotateTokenDialog({
 
   return (
     <Dialog open={token !== null} onOpenChange={change}>
-      <DialogContent showCloseButton={false} className="sm:max-w-xl">
+      <DialogContent showCloseButton={false} finalFocus={finalFocus} className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{rotated ? t.rotatedTitle : t.rotateTitle(token?.name ?? '')}</DialogTitle>
           {!rotated && <DialogDescription>{t.rotateDescription}</DialogDescription>}
@@ -157,12 +161,19 @@ function RotateTokenDialog({
 /**
  * Token rotation for a page that lists tokens: `actions` is the Rotate button for the rows
  * `canRotate` accepts (pass it to `TokenTable`), `dialog` the one rotation dialog to render
- * outside the table. Shared by `/tokens` and a service account's page.
+ * outside the table. Shared by `/tokens` and a service account's page. A page with a button of its
+ * own calls `rotate`; `fallbackFocus` (`tabIndex={-1}`) takes the focus when the button that opened
+ * the dialog is gone by its closing.
  */
 export function useTokenRotation(
   listKey: QueryKey,
   canRotate: (token: TokenSummary) => boolean,
-): { actions: (token: TokenSummary) => ReactNode; dialog: ReactNode } {
+  fallbackFocus?: RefObject<HTMLElement | null>,
+): {
+  actions: (token: TokenSummary) => ReactNode;
+  rotate: (token: TokenSummary) => void;
+  dialog: ReactNode;
+} {
   const [rotating, setRotating] = useState<TokenSummary | null>(null);
   return {
     actions: (token) =>
@@ -177,8 +188,14 @@ export function useTokenRotation(
           {t.rotate}
         </Button>
       ) : null,
+    rotate: setRotating,
     dialog: (
-      <RotateTokenDialog token={rotating} listKey={listKey} onClose={() => setRotating(null)} />
+      <RotateTokenDialog
+        token={rotating}
+        listKey={listKey}
+        onClose={() => setRotating(null)}
+        fallbackFocus={fallbackFocus}
+      />
     ),
   };
 }

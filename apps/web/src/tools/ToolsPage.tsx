@@ -1,8 +1,6 @@
-import type { UseQueryResult } from '@tanstack/react-query';
 import { WrenchIcon } from 'lucide-react';
 import { useRef, useState, type RefObject } from 'react';
-import { queryKeys, useCatalog, useConnections } from '@/api/queries.ts';
-import { closesPage, showsError } from '@/api/queryClient.ts';
+import { useCatalog, useConnections } from '@/api/queries.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -14,18 +12,18 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ConnectDialog, type ConnectService } from '@/connections/ConnectDialog.tsx';
 import { useConnectCallback } from '@/connections/ConnectionsTable.tsx';
-import { useDisconnect, type ConnectionsTarget } from '@/connections/mutations.ts';
+import { ownConnections, useDisconnect } from '@/connections/mutations.ts';
 import { useReturnFocus } from '@/lib/focus.ts';
 import { paginate, useListState } from '@/lib/listState.ts';
 import { notify } from '@/lib/notify.ts';
+import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { PAGE, ServiceRow } from './ServiceRow.tsx';
 import { findServices, toServices, type Service } from './services.ts';
+import { toConnect } from './signIn.ts';
 
 const t = strings.catalog;
 const c = strings.connections;
-
-const own: ConnectionsTarget = { base: '/api/connections', listKey: queryKeys.connections };
 
 const SHOW = ['ready', 'need'] as const;
 const isShow = (v: string) => SHOW.find((s) => s === v) ?? '';
@@ -49,20 +47,6 @@ function ListSkeleton() {
       <Skeleton className="h-64 w-full rounded-xl" />
     </div>
   );
-}
-
-/**
- * What the page has of one of its two requests. A failure stays from the moment it is shown to the
- * next success: a new attempt would otherwise take the message away, with the focus on its button.
- */
-function useLoaded<T>(query: UseQueryResult<T>) {
-  const [failure, setFailure] = useState<Error | null>(null);
-  const next = showsError(query) ? query.error : query.isSuccess ? null : failure;
-  if (next !== failure) setFailure(next);
-  const data = closesPage(query) ? undefined : query.data;
-  const loading = data === undefined && failure === null;
-  // An attempt has failed and another one follows: that takes seconds.
-  return { data, failure, loading, retrying: loading && query.failureCount > 0 };
 }
 
 /** The region of the results is there while they load too: it keeps the place and takes the focus. */
@@ -164,24 +148,10 @@ function ServiceList({
   );
 }
 
-/** The "Try again" of a request's alert. */
-const retry = (query: UseQueryResult) => ({
-  onRetry: () => void query.refetch(),
-  retrying: query.isFetching,
-  failures: query.errorUpdateCount,
-});
-
-/** What the sign-in dialog needs; null for a service that has no sign-in of the person's own. */
-function toConnect({ slug, name, state, authKind }: Service): ConnectService | null {
-  if (!authKind || state === 'shared' || state === 'unknown') return null;
-  return { slug, name, authKind, status: state };
-}
-
 /** `/catalog`: the services a person's agents can use, their tools, and the person's sign-ins. */
 export function ToolsPage() {
-  const catalogQuery = useCatalog();
   const connectionsQuery = useConnections();
-  const catalog = useLoaded(catalogQuery);
+  const catalog = useLoaded(useCatalog());
   const connections = useLoaded(connectionsQuery);
   const callbackError = useConnectCallback(connectionsQuery);
 
@@ -189,7 +159,7 @@ export function ToolsPage() {
   // Both dialogs keep their service: a refreshed or filtered list may no longer have it.
   const [connecting, setConnecting] = useState<ConnectService | null>(null);
   const [leaving, setLeaving] = useState({ name: '', slug: '', open: false, opening: 0 });
-  const disconnect = useDisconnect(own);
+  const disconnect = useDisconnect(ownConnections);
   const returnFocus = useReturnFocus(leaving.open, results);
 
   const services = toServices(catalog.data, connections.data);
@@ -211,7 +181,7 @@ export function ToolsPage() {
         <ListAlert
           title={catalog.data ? t.toolsStale : t.toolsFailed}
           error={catalog.failure}
-          {...retry(catalogQuery)}
+          {...catalog.retry}
           results={results}
         />
       )}
@@ -219,7 +189,7 @@ export function ToolsPage() {
         <ListAlert
           title={connections.data ? t.signInsStale : t.signInsFailed}
           error={connections.failure}
-          {...retry(connectionsQuery)}
+          {...connections.retry}
           results={results}
         />
       )}
@@ -239,7 +209,7 @@ export function ToolsPage() {
       />
       <ConnectDialog
         service={connecting}
-        target={own}
+        target={ownConnections}
         fallbackFocus={results}
         onClose={() => setConnecting(null)}
         onSaved={(name) => notify.success(c.tokenSaved(name))}

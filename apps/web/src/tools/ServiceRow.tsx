@@ -4,20 +4,15 @@ import { useId, useRef, useState, type ComponentProps, type RefObject } from 're
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { ListPager, type ListPagerProps } from '@/components/ListPager.tsx';
 import { Monogram } from '@/components/Monogram.tsx';
-import { StatusLabel, type StatusLabelProps } from '@/components/StatusLabel.tsx';
 import { Badge } from '@/components/ui/badge';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { useHandOverFocus } from '@/lib/focus.ts';
 import { paginate } from '@/lib/listState.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
-import {
-  toolKind,
-  type Found,
-  type Service,
-  type ServiceState,
-  type ToolKind,
-} from './services.ts';
+import { toolKind, type Found, type Service, type ToolKind } from './services.ts';
+import { signInTexts } from './signIn.ts';
+import { StateLabel } from './StateLabel.tsx';
 
 const t = strings.catalog;
 const c = strings.connections;
@@ -26,13 +21,6 @@ const c = strings.connections;
 export const PAGE = 10;
 
 type Heir = RefObject<HTMLElement | null>;
-
-const STATES: Record<Exclude<ServiceState, 'unknown'>, StatusLabelProps['tone']> = {
-  ready: 'success',
-  expired: 'warning',
-  missing: 'muted',
-  shared: 'success',
-};
 
 const KINDS: Record<ToolKind, ComponentProps<typeof Badge>['variant']> = {
   reads: 'outline',
@@ -54,14 +42,6 @@ const SECOND_LINE = '@max-[640px]:order-2';
  * padding is smaller, or the card would cut the focus ring.
  */
 const FLUSH = '@max-[640px]:-ml-[11px] @max-[640px]:px-2.5';
-
-function signInTexts({ name, state, authKind }: Service) {
-  if (state === 'missing') return { label: c.connect, aria: c.connectAria(name) };
-  if (state === 'ready' && authKind === 'pat_user') {
-    return { label: c.dialog.replace, aria: c.dialog.replaceTitle(name) };
-  }
-  return { label: t.signInAgain, aria: t.signInAgainAria(name) };
-}
 
 function ToolItem({ tool }: { tool: CatalogTool }) {
   const kind = toolKind(tool);
@@ -192,7 +172,7 @@ export function ServiceRow({
             !service.authKind && total > 0 && ONE_LINE,
           )}
         >
-          {state !== 'unknown' && <StatusLabel tone={STATES[state]}>{t.states[state]}</StatusLabel>}
+          <StateLabel state={state} />
           {service.authKind && (
             <HandOverButton
               heir={heir}

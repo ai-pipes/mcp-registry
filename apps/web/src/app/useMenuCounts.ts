@@ -1,6 +1,6 @@
-import { useFolders, useReviews } from '@/api/artifacts.ts';
+import { useReviews } from '@/api/artifacts.ts';
 import { useConnections } from '@/api/queries.ts';
-import { useAuth } from '@/auth/AuthProvider.tsx';
+import { useReviewRight } from '@/reviews/useReviewRight.ts';
 
 export interface MenuCounts {
   /** Services waiting for the person to connect. */
@@ -15,12 +15,8 @@ export interface MenuCounts {
  * leaves the section that an earlier answer gave.
  */
 export function useMenuCounts(): MenuCounts {
-  const { me } = useAuth();
-  const admin = me?.role === 'admin';
   const connections = useConnections();
-  // All of them, as most pages ask: one request for both.
-  const folders = useFolders('all', { enabled: !admin });
-  const showReviews = admin || (folders.data?.some((f) => f.canReview) ?? false);
+  const { mayReview: showReviews } = useReviewRight();
   const reviews = useReviews({ enabled: showReviews });
   return {
     tools: connections.isError

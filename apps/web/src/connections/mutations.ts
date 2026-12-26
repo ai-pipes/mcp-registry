@@ -1,6 +1,7 @@
 import { StartConnectResponse } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client.ts';
+import { queryKeys } from '@/api/queries.ts';
 import { redirectTo } from '@/lib/navigate.ts';
 
 /**
@@ -12,6 +13,12 @@ export interface ConnectionsTarget {
   base: string;
   listKey: readonly unknown[];
 }
+
+/** The signed-in person's own. */
+export const ownConnections: ConnectionsTarget = {
+  base: '/api/connections',
+  listKey: queryKeys.connections,
+};
 
 const serverPath = (target: ConnectionsTarget, server: string) =>
   `${target.base}/${encodeURIComponent(server)}`;
