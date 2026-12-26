@@ -350,6 +350,34 @@ describe('ServiceAccountPage connections', () => {
     await waitFor(() => expect(deleted).toBe(true));
   });
 
+  it('Disconnect ends with the answer, and the focus stays in the row', async () => {
+    useBot();
+    let send!: (rows: ConnectionSummary[]) => void;
+    const refreshed = new Promise<ConnectionSummary[]>((resolve) => (send = resolve));
+    const tracker = { server: 'tracker', name: 'Tracker', authKind: 'pat_user' } as const;
+    server.use(
+      http.delete('/api/users/s1/connections/tracker', () => {
+        server.use(
+          http.get('/api/users/s1/connections', async () => HttpResponse.json(await refreshed)),
+        );
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderAccountPage();
+    await user.click(await screen.findByRole('button', { name: 'Disconnect Tracker' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
+    expect(await screen.findByText('Tracker disconnected')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    const button = screen.getByRole('button', { name: 'Disconnect Tracker' });
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    send([{ ...tracker, status: 'missing' }]);
+    await waitFor(() => expect(button.isConnected).toBe(false));
+    const row = screen.getByRole('row', { name: /Tracker/ });
+    expect(within(row).getByText('Not connected')).toBeTruthy();
+    expect(row.contains(document.activeElement)).toBe(true);
+  });
+
   it('a saved token leaves its field, a refused one stays there and in nothing else', async () => {
     useBot();
     const PAT = '/api/users/s1/connections/tracker/pat';

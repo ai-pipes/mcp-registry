@@ -1,7 +1,7 @@
 import type { CatalogTool } from '@mcp/contracts';
 import { ChevronDownIcon } from 'lucide-react';
 import { useId, useRef, useState, type ComponentProps, type RefObject } from 'react';
-import { ListPager } from '@/components/ListPager.tsx';
+import { ListPager, type ListPagerProps } from '@/components/ListPager.tsx';
 import { Monogram } from '@/components/Monogram.tsx';
 import { StatusLabel, type StatusLabelProps } from '@/components/StatusLabel.tsx';
 import { Badge } from '@/components/ui/badge';
@@ -74,17 +74,30 @@ function ToolItem({ tool }: { tool: CatalogTool }) {
   );
 }
 
+/** The pages of a long list of tools. They go when a refresh leaves one page: `heir` has the focus. */
+function ToolPages({ heir, ...pager }: ListPagerProps & { heir: Heir }) {
+  const root = useRef<HTMLDivElement>(null);
+  useHandOverFocus(root, heir);
+  return (
+    <div ref={root} className="border-t px-4 py-3 md:px-6">
+      <ListPager {...pager} />
+    </div>
+  );
+}
+
 /** The tools under a service, a page at a time; another search starts from the first one. */
 function ToolList({
   id,
   name,
   tools,
   q,
+  heir,
 }: {
   id: string;
   name: string;
   tools: CatalogTool[];
   q: string;
+  heir: Heir;
 }) {
   const [at, setAt] = useState({ q, page: 1 });
   const { rows, ...paged } = paginate(tools, at.q === q ? at.page : 1, PAGE);
@@ -96,14 +109,13 @@ function ToolList({
         ))}
       </ul>
       {paged.pages > 1 && (
-        <div className="border-t px-4 py-3 md:px-6">
-          <ListPager
-            {...paged}
-            noun={t.toolNoun}
-            label={t.toolPages(name)}
-            onPage={(page) => setAt({ q, page })}
-          />
-        </div>
+        <ToolPages
+          {...paged}
+          heir={heir}
+          noun={t.toolNoun}
+          label={t.toolPages(name)}
+          onPage={(page) => setAt({ q, page })}
+        />
       )}
     </div>
   );
@@ -198,7 +210,7 @@ export function ServiceRow({
         </div>
       </div>
       {open && tools && total > 0 && (
-        <ToolList id={`${id}-tools`} name={name} tools={tools} q={q} />
+        <ToolList id={`${id}-tools`} name={name} tools={tools} q={q} heir={heir} />
       )}
     </article>
   );

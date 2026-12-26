@@ -72,11 +72,13 @@ export interface RenderOptions {
    * `useParams()`. Default `*` (every path). Ignored when `ui` is a routes table.
    */
   path?: string;
+  /** How many times a failed request is made again, as in the app. Default 0. */
+  retry?: number;
 }
 
 /**
  * Renders `ui` the way the app does: inside Base UI's `CSPProvider` (no inline <style>), a
- * `QueryClientProvider` (no retries, so errors
+ * `QueryClientProvider` (no retries unless `retry` asks for them, so errors
  * surface at once), a memory data router at `route` (so `useBlocker` works), with the
  * `<Toaster />`. `ui` is either one element, mounted at `path` (default `*`; pass e.g.
  * `path: '/servers/:slug'` for route params), or a routes table such as the app's `routes`.
@@ -84,10 +86,10 @@ export interface RenderOptions {
  */
 export function renderWithApp(
   ui: ReactElement | RouteObject[],
-  { route = '/', path = '*' }: RenderOptions = {},
+  { route = '/', path = '*', retry = 0 }: RenderOptions = {},
 ) {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    defaultOptions: { queries: { retry }, mutations: { retry: false } },
   });
   const user = userEvent.setup();
   const routes = Array.isArray(ui) ? ui : [{ path, element: ui }];

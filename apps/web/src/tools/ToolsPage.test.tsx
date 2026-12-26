@@ -75,7 +75,7 @@ beforeEach(() => {
   );
 });
 
-const open = (route = '/catalog') => renderWithApp(<ToolsPage />, { route });
+const open = (route = '/catalog', retry = 0) => renderWithApp(<ToolsPage />, { route, retry });
 const openApp = (route: string) => {
   signIn();
   return renderWithApp(routes, { route });
@@ -258,6 +258,30 @@ describe('search and filter', () => {
   });
 });
 
+describe('the region of the results', () => {
+  it('holds the services and their pages, not the search and the filter', async () => {
+    open();
+    await row('Gitea');
+    const region = within(results());
+    expect(region.getAllByRole('article')).toHaveLength(6);
+    expect(region.getByText('6 services')).toBeTruthy();
+    expect(region.queryByRole('searchbox')).toBeNull();
+    expect(region.queryByRole('combobox')).toBeNull();
+    expect(searchField()).toBeTruthy();
+  });
+
+  it('is the same one from the loading to the list', async () => {
+    const answer = held();
+    answerCatalog = answer.answer;
+    open();
+    const region = await screen.findByRole('region', { name: 'Results' });
+    expect(within(region).getByText('Loading…')).toBeTruthy();
+    answer.send(HttpResponse.json(catalog));
+    await row('Gitea');
+    expect(results()).toBe(region);
+  });
+});
+
 describe('signing in', () => {
   const url = 'https://gitea.example.com/login/oauth/authorize?x=1';
 
@@ -377,6 +401,20 @@ describe('the focus on what a refresh takes away', () => {
     expect(document.activeElement).toBe(results());
   });
 
+  it('goes to the list from the pages of the tools when one page is enough', async () => {
+    const tools = Array.from({ length: 11 }, (_, i) => tool(`big.tool_${i + 1}`));
+    answerCatalog = json([catalogRow('big', 'Big', tools)]);
+    const { user, queryClient } = open();
+    await row('Big');
+    await user.click(button('11 tools, Big'));
+    await user.click(button('Next'));
+    answerCatalog = json([catalogRow('big', 'Big', tools.slice(0, 10))]);
+    await act(() => queryClient.invalidateQueries({ queryKey: ['catalog'] }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Next' })).toBeNull());
+    expect(refs()).toHaveLength(10);
+    expect(document.activeElement).toBe(results());
+  });
+
   it('goes to the list from the pages of the tools of a service that goes', async () => {
     const tools = Array.from({ length: 11 }, (_, i) => tool(`big.tool_${i + 1}`));
     answerCatalog = json([...catalog, catalogRow('big', 'Big', tools)]);
@@ -413,9 +451,29 @@ describe('disconnecting', () => {
     expect(await screen.findByText(`${name} disconnected`)).toBeTruthy();
     expect(deleted).toBe(1);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(within(await row(name)).getByText('Not connected')).toBeTruthy();
+    expect(await within(await row(name)).findByText('Not connected')).toBeTruthy();
     // Its button is gone.
     await waitFor(() => expect(document.activeElement).toBe(results()));
+  });
+
+  it('ends with the answer and does not wait for the list', async () => {
+    const refresh = held();
+    server.use(
+      http.delete('/api/connections/jira', () => {
+        answerConnections = refresh.answer;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = open();
+    await row('Jira');
+    await user.click(button('Disconnect Jira'));
+    await user.click(await confirm());
+    expect(await screen.findByText('Jira disconnected')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(button('Disconnect Jira')));
+    refresh.send(HttpResponse.json([connection('jira', 'Jira', 'missing', 'pat_user')]));
+    expect(await screen.findByRole('button', { name: 'Connect Jira' })).toBeTruthy();
+    expect(document.activeElement).toBe(results());
   });
 
   it('a refusal is shown in the question and forgotten with it', async () => {
@@ -532,6 +590,67 @@ describe('/connections', () => {
     expect(router.state.location.pathname).toBe('/catalog');
     await act(() => router.navigate(-1));
     await waitFor(() => expect(router.state.location.pathname).toBe('/nowhere'));
+  });
+});
+
+const settled = (queryClient: ReturnType<typeof open>['queryClient'], key: string) =>
+  waitFor(() => expect(queryClient.getQueryState([key])?.status).toBe('success'));
+
+describe('while a failed request is made again', () => {
+  it('the services are listed without a state until the sign-ins come', async () => {
+    answerConnections = broken;
+    open('/catalog', 3);
+    await row('Gitea');
+    expect(names()).toHaveLength(6);
+    expect(await buttonsOf('Gitea')).toEqual(['3 tools, Gitea']);
+    expect(screen.queryByText('Works right away')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    answerConnections = json(connections);
+    expect(await screen.findByText('Works right away')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('the sign-ins are listed until the tools come', async () => {
+    answerCatalog = broken;
+    open('/catalog', 3);
+    await row('Gitea');
+    expect(names()).toEqual(connections.map((c) => c.name));
+    expect(await buttonsOf('Gitea')).toEqual(['Connect Gitea']);
+    expect(screen.queryByRole('alert')).toBeNull();
+    answerCatalog = json(catalog);
+    expect(await screen.findByRole('button', { name: '3 tools, Gitea' })).toBeTruthy();
+  });
+
+  it.each(['catalog', 'connections'])(
+    'an empty answer of %s is not the whole list',
+    async (key) => {
+      let failed = 0;
+      const failing = () => {
+        failed += 1;
+        return errorResponse(500, 'internal');
+      };
+      answerCatalog = key === 'catalog' ? json([]) : failing;
+      answerConnections = key === 'connections' ? json([]) : failing;
+      const { queryClient } = open('/catalog', 3);
+      await settled(queryClient, key);
+      // The second attempt: the page has long shown the first failure.
+      await waitFor(() => expect(failed).toBe(2));
+      expect(within(results()).getByText('Loading…')).toBeTruthy();
+      expect(screen.queryByText('No services yet')).toBeNull();
+    },
+  );
+
+  it.each(['catalog', 'connections'])('a slow answer after %s is waited for', async (key) => {
+    const slow = held();
+    if (key === 'catalog') answerConnections = slow.answer;
+    else answerCatalog = slow.answer;
+    const { queryClient } = open('/catalog', 3);
+    await settled(queryClient, key);
+    await act(async () => {});
+    expect(names()).toEqual([]);
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    slow.send(HttpResponse.json(key === 'catalog' ? connections : catalog));
+    expect(within(await row('Docs')).getByText('Works right away')).toBeTruthy();
   });
 });
 

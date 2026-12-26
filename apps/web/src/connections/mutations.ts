@@ -50,10 +50,11 @@ export function useSavePat(target: ConnectionsTarget) {
   });
 }
 
+/** Ends with the answer, as `useSavePat` does. */
 export function useDisconnect(target: ConnectionsTarget) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (server: string) => api.delete(serverPath(target, server)),
-    onSuccess: () => client.invalidateQueries({ queryKey: target.listKey }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: target.listKey }),
   });
 }

@@ -6,6 +6,7 @@ import { closesPage, showsError } from '@/api/queryClient.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { ListAlert } from '@/components/ListAlert.tsx';
 import { ListFilters } from '@/components/ListFilters.tsx';
 import { ListPager } from '@/components/ListPager.tsx';
 import { PageHeader } from '@/components/PageHeader.tsx';
@@ -14,7 +15,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ConnectDialog, type ConnectService } from '@/connections/ConnectDialog.tsx';
 import { useConnectCallback } from '@/connections/ConnectionsTable.tsx';
 import { useDisconnect, type ConnectionsTarget } from '@/connections/mutations.ts';
-import { useHandOverFocus, useReturnFocus } from '@/lib/focus.ts';
+import { useReturnFocus } from '@/lib/focus.ts';
 import { paginate, useListState } from '@/lib/listState.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -59,43 +60,24 @@ function useLoaded<T>(query: UseQueryResult<T>) {
   const next = showsError(query) ? query.error : query.isSuccess ? null : failure;
   if (next !== failure) setFailure(next);
   const data = closesPage(query) ? undefined : query.data;
-  return { data, failure, loading: data === undefined && failure === null };
+  const loading = data === undefined && failure === null;
+  // An attempt has failed and another one follows: that takes seconds.
+  return { data, failure, loading, retrying: loading && query.failureCount > 0 };
 }
 
-/** Above the list: the other request may have answered, and the list has what is known. */
-function LoadAlert({
-  title,
-  failure,
-  query,
-  results,
-}: {
-  title: string;
-  failure: Error;
-  query: UseQueryResult;
-  results: Results;
-}) {
-  const root = useRef<HTMLDivElement>(null);
-  useHandOverFocus(root, results);
-  return (
-    <div ref={root}>
-      <ErrorAlert
-        title={title}
-        error={failure}
-        onRetry={() => void query.refetch()}
-        retrying={query.isFetching}
-        failures={query.errorUpdateCount}
-      />
-    </div>
-  );
-}
-
+/** The region of the results is there while they load too: it keeps the place and takes the focus. */
 function ServiceList({
   services,
+  loading,
+  listed,
   results,
   onSignIn,
   onDisconnect,
 }: {
   services: Service[];
+  loading: boolean;
+  /** The catalog has answered, so no services means that there are none. */
+  listed: boolean;
   results: Results;
   onSignIn: (service: Service) => void;
   onDisconnect: (service: Service) => void;
@@ -107,58 +89,87 @@ function ServiceList({
     list.page,
     PAGE,
   );
+  let body = null;
+  if (loading) {
+    body = <ListSkeleton />;
+  } else if (rows.length > 0) {
+    body = (
+      <div className="flex flex-col gap-3">
+        {rows.map((found) => (
+          <ServiceRow
+            key={found.service.slug}
+            {...found}
+            q={q}
+            heir={results}
+            onSignIn={onSignIn}
+            onDisconnect={onDisconnect}
+          />
+        ))}
+      </div>
+    );
+  } else if (services.length > 0) {
+    body = (
+      <EmptyState
+        title={t.nothingFound}
+        description={t.nothingFoundHint}
+        action={
+          <Button
+            variant="outline"
+            onClick={() => {
+              list.clear();
+              // This button disappears: the focus stays with the list.
+              results.current?.focus();
+            }}
+          >
+            {t.clearFilters}
+          </Button>
+        }
+      />
+    );
+  } else if (listed) {
+    body = <EmptyState icon={WrenchIcon} title={t.empty} description={t.emptyHint} />;
+  }
+  const filled = !loading && services.length > 0;
   return (
     <>
-      <ListFilters
-        search={{ label: t.search, value: list.q, onChange: list.setQ }}
-        filters={[
-          {
-            name: 'show',
-            label: t.show,
-            any: t.showAll,
-            value: list.filters.show,
-            options: SHOW.map((value) => ({ value, label: t.showOnly[value] })),
-            onChange: (v) => list.setFilter('show', v),
-          },
-        ]}
-        active={list.active}
-        onClear={list.clear}
-      />
-      {rows.length > 0 ? (
-        <div className="flex flex-col gap-3">
-          {rows.map((found) => (
-            <ServiceRow
-              key={found.service.slug}
-              {...found}
-              q={q}
-              heir={results}
-              onSignIn={onSignIn}
-              onDisconnect={onDisconnect}
-            />
-          ))}
-        </div>
-      ) : (
-        <EmptyState
-          title={t.nothingFound}
-          description={t.nothingFoundHint}
-          action={
-            <Button
-              variant="outline"
-              onClick={() => {
-                list.clear();
-                // This button disappears: the focus stays with the list.
-                results.current?.focus();
-              }}
-            >
-              {t.clearFilters}
-            </Button>
-          }
+      {filled && (
+        <ListFilters
+          search={{ label: t.search, value: list.q, onChange: list.setQ }}
+          filters={[
+            {
+              name: 'show',
+              label: t.show,
+              any: t.showAll,
+              value: list.filters.show,
+              options: SHOW.map((value) => ({ value, label: t.showOnly[value] })),
+              onChange: (v) => list.setFilter('show', v),
+            },
+          ]}
+          active={list.active}
+          onClear={list.clear}
         />
       )}
-      <ListPager {...paged} noun={t.noun} onPage={list.setPage} />
+      <div
+        ref={results}
+        role="region"
+        aria-label={strings.list.results}
+        tabIndex={-1}
+        // Not a control: it only holds the place of what goes from the list.
+        className="flex flex-col gap-7 outline-none"
+      >
+        {body}
+        {filled && <ListPager {...paged} noun={t.noun} onPage={list.setPage} />}
+      </div>
     </>
   );
 }
+
+/** The "Try again" of a request's alert. */
+const retry = (query: UseQueryResult) => ({
+  onRetry: () => void query.refetch(),
+  retrying: query.isFetching,
+  failures: query.errorUpdateCount,
+});
 
 /** What the sign-in dialog needs; null for a service that has no sign-in of the person's own. */
 function toConnect({ slug, name, state, authKind }: Service): ConnectService | null {
@@ -182,54 +193,42 @@ export function ToolsPage() {
   const returnFocus = useReturnFocus(leaving.open, results);
 
   const services = toServices(catalog.data, connections.data);
-  let body = null;
-  if (catalog.loading || connections.loading) {
-    body = <ListSkeleton />;
-  } else if (services.length > 0) {
-    body = (
-      <ServiceList
-        services={services}
-        results={results}
-        onSignIn={(service) => setConnecting(toConnect(service))}
-        onDisconnect={({ name, slug }) =>
-          setLeaving(({ opening }) => ({ name, slug, open: true, opening: opening + 1 }))
-        }
-      />
-    );
-  } else if (catalog.data) {
-    body = <EmptyState icon={WrenchIcon} title={t.empty} description={t.emptyHint} />;
-  }
+  // What one request brought does not wait for the other to end its attempts. An empty answer does:
+  // the services may come with the other one.
+  const loading = [catalog, connections].some(
+    (part) => part.loading && !(part.retrying && services.length > 0),
+  );
 
   return (
     <div className="flex w-full flex-col gap-7">
       <PageHeader title={t.title} description={t.hint} />
       {callbackError !== null && <ErrorAlert title={c.errorTitle} message={callbackError} />}
       {catalog.failure && (
-        <LoadAlert
+        <ListAlert
           title={catalog.data ? t.toolsStale : t.toolsFailed}
-          failure={catalog.failure}
-          query={catalogQuery}
+          error={catalog.failure}
+          {...retry(catalogQuery)}
           results={results}
         />
       )}
       {connections.failure && (
-        <LoadAlert
+        <ListAlert
           title={connections.data ? t.signInsStale : t.signInsFailed}
-          failure={connections.failure}
-          query={connectionsQuery}
+          error={connections.failure}
+          {...retry(connectionsQuery)}
           results={results}
         />
       )}
-      <div
-        ref={results}
-        role="region"
-        aria-label={strings.list.results}
-        tabIndex={-1}
-        // Not a control: it only holds the place of what goes from the list.
-        className="flex flex-col gap-7 outline-none"
-      >
-        {body}
-      </div>
+      <ServiceList
+        services={services}
+        loading={loading}
+        listed={catalog.data !== undefined}
+        results={results}
+        onSignIn={(service) => setConnecting(toConnect(service))}
+        onDisconnect={({ name, slug }) =>
+          setLeaving(({ opening }) => ({ name, slug, open: true, opening: opening + 1 }))
+        }
+      />
       <ConnectDialog
         service={connecting}
         target={own}

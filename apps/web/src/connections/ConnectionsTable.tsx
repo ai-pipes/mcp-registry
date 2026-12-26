@@ -1,6 +1,13 @@
 import { ConnectCallbackError, type ConnectionSummary } from '@mcp/contracts';
 import type { UseQueryResult } from '@tanstack/react-query';
-import { useEffect, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type FormEvent,
+  type RefObject,
+} from 'react';
 import { useSearchParams } from 'react-router';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { describeError, ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -15,6 +22,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useHandOverFocus } from '@/lib/focus.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { useDisconnect, useSavePat, useStartConnect, type ConnectionsTarget } from './mutations.ts';
@@ -79,6 +87,16 @@ function PatForm({
   );
 }
 
+/** Goes with the refresh after its own question: `heir` takes its focus then. */
+function DisconnectButton({
+  heir,
+  ...props
+}: ComponentProps<typeof Button> & { heir: RefObject<HTMLElement | null> }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useHandOverFocus(button, heir);
+  return <Button size="sm" variant="outline" {...props} ref={button} />;
+}
+
 function ConnectionRow({
   connection,
   target,
@@ -90,6 +108,7 @@ function ConnectionRow({
 }) {
   const start = useStartConnect(target);
   const disconnect = useDisconnect(target);
+  const actions = useRef<HTMLDivElement>(null);
   const { name, status } = connection;
   const oauth = connection.authKind === 'oauth_user';
   return (
@@ -99,7 +118,11 @@ function ConnectionRow({
         <Badge variant={statusVariant(status)}>{t.status[status]}</Badge>
       </TableCell>
       <TableCell>
-        <div className="flex flex-wrap items-start justify-end gap-2">
+        <div
+          ref={actions}
+          tabIndex={-1}
+          className="flex flex-wrap items-start justify-end gap-2 outline-none"
+        >
           {oauth ? (
             <Button
               size="sm"
@@ -118,9 +141,9 @@ function ConnectionRow({
           {status !== 'missing' && (
             <ConfirmDialog
               trigger={
-                <Button size="sm" variant="outline" aria-label={t.disconnectAria(name)}>
+                <DisconnectButton heir={actions} aria-label={t.disconnectAria(name)}>
                   {t.disconnect}
-                </Button>
+                </DisconnectButton>
               }
               title={t.disconnectTitle(name)}
               description={t.disconnectDescription}

@@ -1,17 +1,11 @@
 import type { ServerView } from '@mcp/contracts';
 import { PlusIcon } from 'lucide-react';
-import {
-  Fragment,
-  useRef,
-  useState,
-  type ComponentProps,
-  type MouseEvent,
-  type RefObject,
-} from 'react';
+import { Fragment, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useServers } from '@/api/queries.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { ListAlert } from '@/components/ListAlert.tsx';
 import { ListFilters } from '@/components/ListFilters.tsx';
 import { ListPager } from '@/components/ListPager.tsx';
 import { Monogram } from '@/components/Monogram.tsx';
@@ -27,7 +21,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useHandOverFocus } from '@/lib/focus.ts';
 import { formatDateTime, formatShortDateTime } from '@/lib/format.ts';
 import { paginate, useListState } from '@/lib/listState.ts';
 import { strings } from '@/strings.ts';
@@ -176,21 +169,7 @@ function ServerTable({ servers }: { servers: ServerView[] }) {
 
 type Results = RefObject<HTMLDivElement | null>;
 
-/** Above the last list there is, when a refresh failed. Its button may go with the focus on it. */
-function StaleAlert({
-  results,
-  ...alert
-}: ComponentProps<typeof ErrorAlert> & { results: Results }) {
-  const root = useRef<HTMLDivElement>(null);
-  useHandOverFocus(root, results);
-  return (
-    <div ref={root}>
-      <ErrorAlert title={t.stale} {...alert} />
-    </div>
-  );
-}
-
-/** The region of the results is there without servers too: it takes the focus of `StaleAlert`. */
+/** The region of the results is there without servers too: it takes the focus of `ListAlert`. */
 function ServerList({ servers, results }: { servers: ServerView[]; results: Results }) {
   const empty = servers.length === 0;
   const access = audienceOptions(servers);
@@ -314,7 +293,7 @@ export function ServersPage() {
         // The empty state has the same link.
         actions={data?.length !== 0 && <AddServer />}
       />
-      {data && error && <StaleAlert error={error} results={results} {...alert} />}
+      {data && error && <ListAlert title={t.stale} error={error} results={results} {...alert} />}
       {body}
     </div>
   );
