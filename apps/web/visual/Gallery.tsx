@@ -477,7 +477,7 @@ function ListParts() {
       </Section>
       <Section title="Table, cards on a phone">
         <div className="overflow-hidden rounded-xl border bg-card">
-          <Table className="table-stacked">
+          <Table className="max-md:table-stacked">
             <TableHeader>
               <TableRow>
                 <TableHead>Server</TableHead>

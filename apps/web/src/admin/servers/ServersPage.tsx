@@ -99,7 +99,7 @@ function ServerRow({ server }: { server: ServerView }) {
         if (isRowClick(e)) void navigate(url);
       }}
     >
-      <TableCell className="whitespace-normal wrap-anywhere md:min-w-66 @min-[1100px]:min-w-72">
+      <TableCell className="whitespace-normal wrap-anywhere @min-[1060px]:min-w-66 @min-[1100px]:min-w-72">
         <div className="flex items-center gap-2.5">
           <span
             aria-hidden
@@ -124,7 +124,7 @@ function ServerRow({ server }: { server: ServerView }) {
       </TableCell>
       <TableCell
         data-label={t.phone.access}
-        className="whitespace-normal wrap-anywhere md:min-w-36"
+        className="whitespace-normal wrap-anywhere @min-[1060px]:min-w-36"
       >
         {serverAudience(server.access).map((part, i) => (
           // Moves to the next line whole; only a part longer than the column breaks inside.
@@ -152,9 +152,10 @@ function ServerRow({ server }: { server: ServerView }) {
 
 function ServerTable({ servers }: { servers: ServerView[] }) {
   return (
-    // A container: how much of a cell stays on one line depends on the room for the table.
+    // A container: the room for the table decides whether it is one or a list of cards, and how much
+    // of a cell stays on one line.
     <div className="@container overflow-hidden rounded-xl border bg-card">
-      <Table className="table-stacked">
+      <Table className="@max-[1060px]:table-stacked">
         <TableHeader>
           <TableRow>
             <TableHead>{t.columns.server}</TableHead>

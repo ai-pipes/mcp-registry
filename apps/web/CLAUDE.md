@@ -21,7 +21,7 @@ In this order; `src/admin/servers/ServersPage.tsx` is the example.
 3. Its screenshots (below): both themes at 1280 and 390, and the loading, error and empty states once.
 4. The owner approves the pictures; only then are they written and committed.
 
-A list has filters and pages: `useListState` (`src/lib/listState.ts`) keeps them in the address, `ListFilters` and `ListPager` show them, `table-stacked` turns the rows into cards on a phone. `ListPager` stays mounted when nothing is found, or the empty result is not announced.
+A list has filters and pages: `useListState` (`src/lib/listState.ts`) keeps them in the address, `ListFilters` and `ListPager` show them, `max-md:table-stacked` turns the rows into cards on a phone (a table with many columns does it by the width of its container). `ListPager` stays mounted when nothing is found, or the empty result is not announced.
 
 ## Screenshots
 
