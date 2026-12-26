@@ -18,3 +18,8 @@ export function expiringSoon(tokens: TokenSummary[], now: Date): TokenSummary[] 
       new Date(token.expiresAt).getTime() - now.getTime() <= EXPIRING_SOON_DAYS * DAY_MS,
   );
 }
+
+/** Whole days until the expiry: 0 on the last one. */
+export function daysLeft(expiresAt: string, now: Date): number {
+  return Math.floor((Date.parse(expiresAt) - now.getTime()) / DAY_MS);
+}

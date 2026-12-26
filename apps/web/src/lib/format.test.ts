@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { formatDateTime, formatShortDateTime } from './format.ts';
+import { formatDateTime, formatDay, formatShortDateTime } from './format.ts';
 
 const at = (now: string) => vi.useFakeTimers({ now: new Date(now), toFake: ['Date'] });
 
@@ -37,4 +37,9 @@ describe('formatShortDateTime', () => {
     at('2026-12-26T10:00:00Z');
     expect(formatDateTime('2026-12-25T18:12:00Z')).toBe('Dec 25, 2026, 6:12 PM');
   });
+});
+
+it('formatDay tells the day and the month where the reader is', () => {
+  vi.stubEnv('TZ', 'Asia/Tokyo');
+  expect(formatDay('2027-01-02T20:00:00Z')).toBe('Jan 3');
 });

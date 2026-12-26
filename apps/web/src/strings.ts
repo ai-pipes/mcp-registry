@@ -1,6 +1,9 @@
 import { yamlString } from '@/lib/frontMatter.ts';
 import { plural } from '@/lib/plural.ts';
 
+const inDays = (days: number) =>
+  days < 1 ? 'in less than a day' : `in ${days} ${plural(days, { one: 'day', other: 'days' })}`;
+
 /** Every user-facing string of the web UI (the UI is English-only). */
 export const strings = {
   app: {
@@ -578,6 +581,79 @@ export const strings = {
     signOutEverywhereTitle: 'Sign out everywhere?',
     signOutEverywhereDescription:
       'Every browser session of your account, this one included, ends now. API tokens keep working.',
+  },
+  /** The first page: the person's agents, their services and what waits for them. */
+  home: {
+    title: 'Home',
+    headlines: {
+      noServer: 'Add the first server',
+      noServerHint: 'No services are open to you yet. Add an MCP server and choose who may use it.',
+      addServer: 'Add a server',
+      noServices: 'No services yet',
+      noServicesHint:
+        'Your administrator has not opened any to you. They appear here as soon as that happens.',
+      firstAgent: 'Connect your first agent',
+      firstAgentHint: 'It takes about a minute.',
+      thenSignIn: 'Then sign in to the services it should use.',
+      signIn: (n: number) =>
+        `${n} ${plural(n, { one: 'service needs', other: 'services need' })} your sign-in`,
+      signInHint: (names: string) => `Until then your agents cannot use ${names}.`,
+      restWorks: 'The rest already works.',
+      ready: 'Your agents can use everything',
+      readyHint: 'Every service open to you is ready.',
+    },
+    /** "Jira", "Jira and Linear", "Jira, Linear, Sentry and 2 more". */
+    names: (names: string[]) => {
+      const last = names.length > 3 ? `${names.length - 3} more` : names.at(-1);
+      const first = names.slice(0, Math.min(3, names.length - 1));
+      return first.length === 0 ? (last ?? '') : `${first.join(', ')} and ${last}`;
+    },
+    services: 'Services your administrator opened to you',
+    serviceList: 'Your services',
+    someServices: (shown: number, total: number) => `${shown} of ${total} services.`,
+    signInFirst: 'Those that need your sign-in come first.',
+    allServices: 'All services',
+    /** In place of the services when none could be loaded. */
+    noServicesLoaded: 'No services to show',
+    agentList: 'Your agents',
+    someAgents: (shown: number, total: number) => `${shown} of ${total} agents.`,
+    allAgents: 'All agents',
+    browserSignIn: 'Browser sign-in',
+    used: (date: string) => `Used ${date}`,
+    neverUsed: 'Not used yet',
+    /** `days` are whole days, so 0 is less than one. */
+    tokenExpires: (days: number) => `Token expires ${inDays(days)}`,
+    agentsComing: 'Still loading your agents…',
+    programsFailed: 'The agents you signed in through the browser could not be loaded',
+    programsStale: 'The agents you signed in through the browser may be out of date',
+    tokensFailed: 'Your tokens could not be loaded',
+    tokensStale: 'Your tokens may be out of date',
+    skills: {
+      title: 'Skills your agents get',
+      mine: 'My skills',
+      all: (n: number) => `All ${n} skills`,
+      required: 'Required',
+      empty: 'No skills yet',
+      emptyHint: 'Add skills in the library, and your agents get them.',
+      failed: 'Your skills could not be loaded',
+      stale: 'Your skills may be out of date',
+    },
+    waiting: {
+      title: 'Waiting for you',
+      token: (name: string, days: number) => `Token “${name}” expires ${inDays(days)}`,
+      tokenHint: (date: string) => `The agent stops working on ${date}.`,
+      renew: 'Renew',
+      renewAria: (name: string) => `Renew token ${name}`,
+      review: (name: string) => `Review ${name}`,
+      reviewHint: (author: string, date: string) => `${author}, ${date}`,
+      allReviews: 'All reviews',
+      empty: 'Nothing is waiting',
+      emptyHint: 'Reviews and expiring tokens show up here.',
+      tokensComing: 'Still loading your tokens…',
+      reviewsComing: 'Still loading your reviews…',
+      reviewsFailed: 'Your reviews could not be loaded',
+      reviewsStale: 'Your reviews may be out of date',
+    },
   },
   connectAgent: {
     title: 'Connect an agent',

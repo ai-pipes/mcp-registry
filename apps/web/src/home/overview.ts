@@ -53,7 +53,7 @@ export type Headline =
   | { kind: 'loading' | 'unknown' | 'noServices' | 'firstAgent' | 'ready' }
   | { kind: 'signIn'; services: Service[] };
 
-const needsSignIn = ({ state }: Service) => state === 'missing' || state === 'expired';
+export const needsSignIn = ({ state }: Service) => state === 'missing' || state === 'expired';
 
 /** `undefined` means not known, and the headline claims nothing that rests on it. */
 export function headline({

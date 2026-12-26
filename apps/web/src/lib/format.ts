@@ -20,3 +20,8 @@ export function formatShortDateTime(iso: string): string {
     minute: '2-digit',
   }).format(date);
 }
+
+/** The day and the month, for a date near enough to need no year. */
+export function formatDay(iso: string): string {
+  return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(new Date(iso));
+}

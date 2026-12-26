@@ -43,6 +43,9 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-overlay: var(--overlay);
+  --color-diagram: var(--diagram);
+  --color-diagram-row: var(--diagram-row);
+  --color-diagram-tile: var(--diagram-tile);
   --color-destructive: var(--destructive);
   --color-destructive-muted: var(--destructive-muted);
   --color-success: var(--success);
@@ -126,6 +129,10 @@
   --sidebar-accent-foreground: var(--accent-foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
+  /* The diagram of Home, dark in both themes: what is on it has the values of `.dark` (home/Diagram.tsx). */
+  --diagram: color-mix(in oklab, var(--brand) 38%, #0f1013);
+  --diagram-row: color-mix(in oklab, var(--brand) 20%, #0f1013);
+  --diagram-tile: color-mix(in oklab, var(--brand) 44%, #0f1013);
   --diff-add: var(--success-muted);
   --diff-del: var(--destructive-muted);
 }
