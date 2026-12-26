@@ -1,4 +1,4 @@
-import type { Page, Route } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 import { SERVICES, SIGN_INS } from '../../apps/web/visual/data.ts';
 import { expect, LOOKS, overflow, test, type Api } from './page.ts';
 
@@ -140,6 +140,88 @@ for (const width of [320, 390]) {
       lines(['Connected', 'Replace the token'], ['Disconnect', '16 of 1204 tools']),
     ]);
     expect(await overflow(page, 'html, article')).toEqual([0, 0]);
+  });
+}
+
+/** How far the focus ring of a button reaches, and the room to the nearest edge that cuts it. */
+const ringAndRoom = (button: Locator) =>
+  button.evaluate((element) => {
+    const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(element);
+    const own = element.getBoundingClientRect();
+    const card = element.closest('article')!.getBoundingClientRect();
+    return {
+      ring: outlineStyle === 'none' ? 0 : parseFloat(outlineWidth) + parseFloat(outlineOffset),
+      // Inside the card's border of one pixel.
+      room: Math.min(
+        own.left - card.left - 1,
+        card.right - 1 - own.right,
+        card.bottom - 1 - own.bottom,
+      ),
+    };
+  });
+
+for (const width of [320, 390]) {
+  test(`tools: without the sign-ins the lines start at the edge at ${width}px`, async ({
+    page,
+    visual,
+  }) => {
+    const api = answer(send(SERVICES), broken);
+    await visual.open(PATH, { theme: 'light', width, api });
+    await listed(page);
+    expect(await actionLines(page)).toEqual([
+      lines(['24 tools']),
+      lines(['5 tools']),
+      lines(['4 tools']),
+      lines(['3 tools']),
+      lines(['1 tool']),
+      lines(['2 tools']),
+      lines(['1204 tools']),
+      lines(['No tools']),
+      lines(['3 tools']),
+      lines(['2 tools']),
+    ]);
+    expect(await overflow(page, 'html, article')).toEqual(Array.from({ length: 11 }, () => 0));
+  });
+
+  test(`tools: without the tools the actions stand in steady lines at ${width}px`, async ({
+    page,
+    visual,
+  }) => {
+    const api = answer(broken, send(SIGN_INS));
+    await visual.open(PATH, { theme: 'light', width, api });
+    await expect(page.getByRole('article')).toHaveCount(8);
+    expect(await actionLines(page)).toEqual([
+      lines(['Connected', 'Sign in again'], ['Disconnect']),
+      lines(['Not connected', 'Connect']),
+      lines(['Sign-in expired', 'Sign in again'], ['Disconnect']),
+      lines(['Connected', 'Replace the token'], ['Disconnect']),
+      lines(['Sign-in expired', 'Sign in again'], ['Disconnect']),
+      lines(['Not connected', 'Connect']),
+      lines(['Not connected', 'Connect']),
+      lines(['Connected', 'Sign in again'], ['Disconnect']),
+    ]);
+    expect(await overflow(page, 'html, article')).toEqual(Array.from({ length: 9 }, () => 0));
+  });
+
+  test(`tools: the card does not cut a button of the second line at ${width}px`, async ({
+    page,
+    visual,
+  }) => {
+    await visual.open(PATH, { theme: 'light', width, api: all });
+    await listed(page);
+    const gitlab = page.getByRole('article', { name: 'GitLab' });
+    // As the keyboard does: the focus ring is not drawn after a click.
+    await gitlab.getByRole('button', { name: 'Sign in again to GitLab' }).focus();
+    const checkNext = async (name: string) => {
+      await page.keyboard.press('Tab');
+      const button = gitlab.getByRole('button', { name, exact: true });
+      await expect(button).toBeFocused();
+      const { ring, room } = await ringAndRoom(button);
+      expect(ring).toBeGreaterThan(0);
+      expect(room).toBeGreaterThanOrEqual(ring);
+    };
+    await checkNext('Disconnect GitLab');
+    await checkNext('24 tools, GitLab');
   });
 }
 
