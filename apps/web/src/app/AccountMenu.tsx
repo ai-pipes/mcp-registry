@@ -5,6 +5,7 @@ import { LogOutIcon } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/api/client.ts';
 import { ThemeSwitch } from '@/app/ThemeSwitch.tsx';
+import { useOpenHere } from '@/app/useOpenHere.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -36,22 +37,20 @@ function VersionLine() {
   );
 }
 
-function SignOut() {
-  const { logout } = useAuth();
-  const [error, setError] = useState<unknown>(null);
+function SignOut({ pending, signOut }: { pending: boolean; signOut: () => Promise<void> }) {
   // An editor with unsaved changes: "Sign out" asks first, like leaving the page would.
   const unsaved = useHasUnsavedChanges();
   const [confirming, setConfirming] = useState(false);
   return (
     <>
-      {error !== null && <ErrorAlert error={error} />}
       <Button
         variant="outline"
         className="w-full"
+        disabled={pending}
+        focusableWhenDisabled
         onClick={() => {
-          setError(null);
           if (unsaved) setConfirming(true);
-          else logout().catch(setError);
+          else void signOut();
         }}
       >
         <LogOutIcon aria-hidden />
@@ -64,7 +63,7 @@ function SignOut() {
         description={strings.editor.leaveDescription}
         confirmLabel={strings.nav.logout}
         destructive
-        onConfirm={logout}
+        onConfirm={signOut}
       />
     </>
   );
@@ -72,8 +71,34 @@ function SignOut() {
 
 /** The circle with the initials and the panel under it. Not a menu: it holds a choice and texts. */
 export function AccountMenu({ me }: { me: MeResponse }) {
+  const { logout } = useAuth();
+  const [open, setOpen] = useOpenHere();
+  // Here and not in the panel, which may be closed before the server answers.
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  /** Never rejects: a refusal opens the panel and is shown there. */
+  async function signOut() {
+    setPending(true);
+    setError(null);
+    try {
+      await logout();
+    } catch (e) {
+      setError(e);
+      setOpen(true);
+    } finally {
+      setPending(false);
+    }
+  }
+
   return (
-    <Popover>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        setError(null);
+      }}
+    >
       <PopoverTrigger
         render={
           <Button
@@ -98,7 +123,8 @@ export function AccountMenu({ me }: { me: MeResponse }) {
           </span>
           <ThemeSwitch />
         </div>
-        <SignOut />
+        {error !== null && <ErrorAlert error={error} />}
+        <SignOut pending={pending} signOut={signOut} />
         <VersionLine />
         <AccountFooter />
       </PopoverContent>

@@ -1,8 +1,8 @@
-const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-
 /** What a reader takes for the first character: an emoji or a letter with its accents stays whole. */
 function firstCharacter(word: string): string {
-  const [first] = characters.segment(word);
+  // Made here and not once for the module: where a browser lacks it, only this may suffer.
+  if (!('Segmenter' in Intl) || !Intl.Segmenter) return Array.from(word)[0] ?? '';
+  const [first] = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(word);
   return first?.segment ?? '';
 }
 

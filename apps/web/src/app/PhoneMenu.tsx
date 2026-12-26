@@ -1,8 +1,9 @@
 import { MenuIcon } from 'lucide-react';
-import { useState, type MouseEvent } from 'react';
+import { useEffect, useRef, type MouseEvent, type RefObject } from 'react';
 import { Link, useLocation } from 'react-router';
 import { ModeSwitch } from '@/app/ModeSwitch.tsx';
 import { ariaCurrent, locate, SECTIONS, type Mode } from '@/app/sections.ts';
+import { useOpenHere } from '@/app/useOpenHere.ts';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils.ts';
@@ -12,18 +13,40 @@ const item =
   'flex items-center gap-2 rounded-4xl text-muted-foreground hover:text-foreground aria-[current]:bg-muted aria-[current]:font-medium aria-[current]:text-foreground';
 
 /** Below 900px: the modes, the sections and their pages at once, nothing to unfold. */
-export function PhoneMenu({ mode, admin }: { mode: Mode; admin: boolean }) {
-  const { key, pathname } = useLocation();
+export function PhoneMenu({
+  mode,
+  admin,
+  home,
+}: {
+  mode: Mode;
+  admin: boolean;
+  /** Beside the menu and always in sight: takes the focus when the menu's own button is hidden. */
+  home: RefObject<HTMLElement | null>;
+}) {
+  const { pathname } = useLocation();
   const { section: openSection, page: openPage } = locate(pathname);
-  // Open on one entry of the history: any other, also "back", closes the menu.
-  const [openAt, setOpenAt] = useState<string | null>(null);
-  const close = () => setOpenAt(null);
+  const [open, setOpen] = useOpenHere();
+  const close = () => setOpen(false);
+  // The window has grown past the menu (a tablet was turned): its button is hidden and takes no focus.
+  const outgrown = useRef(false);
+  useEffect(() => {
+    if (!open) return undefined;
+    outgrown.current = false;
+    const wide = window.matchMedia('(min-width: 900px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      if (!e.matches) return;
+      outgrown.current = true;
+      setOpen(false);
+    };
+    wide.addEventListener('change', onChange);
+    return () => wide.removeEventListener('change', onChange);
+  }, [open, setOpen]);
   // At once and not when the address changes: a page with unsaved edits asks first, over the page.
   const onLinkClick = (e: MouseEvent) => {
     if (!(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) close();
   };
   return (
-    <Sheet open={openAt === key} onOpenChange={(open) => setOpenAt(open ? key : null)}>
+    <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger
         render={
           <Button
@@ -36,7 +59,10 @@ export function PhoneMenu({ mode, admin }: { mode: Mode; admin: boolean }) {
       >
         <MenuIcon aria-hidden />
       </SheetTrigger>
-      <SheetContent className="gap-0 overflow-y-auto data-[side=right]:w-full max-sm:data-[side=right]:border-l-0">
+      <SheetContent
+        finalFocus={() => (outgrown.current ? home.current : true)}
+        className="gap-0 overflow-y-auto data-[side=right]:w-full max-sm:data-[side=right]:border-l-0"
+      >
         <SheetHeader>
           <SheetTitle>{strings.nav.menu}</SheetTitle>
         </SheetHeader>

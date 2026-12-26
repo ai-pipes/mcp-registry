@@ -1,5 +1,7 @@
+import { useRef } from 'react';
 import { Link, useLocation } from 'react-router';
 import { AccountMenu } from '@/app/AccountMenu.tsx';
+import { BrandMark } from '@/app/BrandMark.tsx';
 import { ModeSwitch } from '@/app/ModeSwitch.tsx';
 import { PhoneMenu } from '@/app/PhoneMenu.tsx';
 import { ariaCurrent, locate, MODE_HOME, SECTIONS, type Mode } from '@/app/sections.ts';
@@ -14,16 +16,18 @@ export function TopBar({ mode }: { mode: Mode }) {
   const { me } = useAuth();
   const { pathname } = useLocation();
   const open = locate(pathname).section;
+  const home = useRef<HTMLAnchorElement>(null);
   const admin = me?.role === 'admin';
   return (
     // Beside the bar the page is visible, so it takes the clicks there.
     <header data-slot="top-bar" className="pointer-events-none sticky top-3 z-40 mt-3 px-3 md:px-6">
       <div className="pointer-events-auto mx-auto flex max-w-[1180px] items-center gap-1.5 rounded-4xl border bg-card/88 p-2 pl-4 shadow-bar backdrop-blur-lg md:pl-5">
         <Link
+          ref={home}
           to={MODE_HOME[mode]}
           className="flex min-w-0 items-center gap-2.5 rounded-sm text-[1.0625rem] leading-tight font-medium tracking-[-0.02em] max-[900px]:mr-auto"
         >
-          <img src="/favicon.svg" alt="" className="size-6.5 shrink-0" />
+          <BrandMark className="size-6.5 shrink-0" />
           <span className="truncate">{strings.app.title}</span>
         </Link>
         <nav aria-label={strings.nav.label} className="mx-auto hidden gap-0.5 min-[900px]:flex">
@@ -43,7 +47,7 @@ export function TopBar({ mode }: { mode: Mode }) {
         </nav>
         {admin && <ModeSwitch mode={mode} className="hidden min-[900px]:block" />}
         {me && <AccountMenu me={me} />}
-        <PhoneMenu mode={mode} admin={admin} />
+        <PhoneMenu mode={mode} admin={admin} home={home} />
       </div>
     </header>
   );

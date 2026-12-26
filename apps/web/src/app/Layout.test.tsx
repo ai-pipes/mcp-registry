@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import type { RouteObject } from 'react-router';
@@ -166,6 +166,16 @@ describe('account panel', () => {
     expect(document.querySelectorAll('style').length).toBe(0);
   });
 
+  it('closes when the browser goes back', async () => {
+    signIn();
+    const { user, router } = renderWithApp(shell(), { route: '/catalog' });
+    await bar();
+    await act(() => router.navigate('/tokens'));
+    await openAccount(user);
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('holds the theme', async () => {
     signIn();
     const { user } = renderWithApp(shell());
@@ -217,6 +227,50 @@ describe('sign out', () => {
     expect(within(await openAccount(user)).queryByRole('alert')).toBeNull();
   });
 
+  it('a refusal that comes after the panel was closed opens it; one request at a time', async () => {
+    signIn();
+    let calls = 0;
+    const answer: { send?: () => void } = {};
+    const waiting = new Promise<void>((resolve) => {
+      answer.send = resolve;
+    });
+    server.use(
+      http.post('/api/auth/logout', async () => {
+        calls += 1;
+        await waiting;
+        return errorResponse(500, 'internal');
+      }),
+    );
+    const { user, router } = renderWithApp(shell(), { route: '/catalog' });
+    const signOut = (panel: HTMLElement) =>
+      user.click(within(panel).getByRole('button', { name: 'Sign out' }));
+    await signOut(await openAccount(user));
+    await waitFor(() => expect(calls).toBe(1));
+    // Another page closes the panel, and the request goes on.
+    await act(() => router.navigate('/tokens'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await signOut(await openAccount(user));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    answer.send?.();
+    const panel = await screen.findByRole('dialog', { name: 'Anna' });
+    expect(within(panel).getByRole('alert')).toBeTruthy();
+    expect(calls).toBe(1);
+  });
+
+  it('a refusal after the question about unsaved changes is shown in the panel too', async () => {
+    signIn();
+    countLogouts(() => errorResponse(500, 'internal'));
+    const { user } = renderWithApp(shell(<DirtyPage />));
+    const panel = await openAccount(user);
+    await user.click(within(panel).getByRole('button', { name: 'Sign out' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(await within(panel).findByRole('alert')).toBeTruthy();
+  });
+
   it('with unsaved changes asks first; Cancel keeps the session', async () => {
     signIn();
     const seen = countLogouts();
@@ -249,6 +303,31 @@ async function openMenu(user: UserEvent) {
 }
 
 describe('phone menu', () => {
+  it('closes when the window grows past it, and the focus stays in the bar', async () => {
+    signIn('admin');
+    const original = window.matchMedia;
+    const asked = new Map<string, MediaQueryList>();
+    window.matchMedia = (media) => {
+      const list = original(media);
+      asked.set(media, list);
+      return list;
+    };
+    try {
+      const { user } = renderWithApp(shell(), { route: '/admin/servers' });
+      await openMenu(user);
+      act(() => {
+        const grown = Object.assign(new Event('change'), { matches: true });
+        asked.get('(min-width: 900px)')?.dispatchEvent(grown);
+      });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole('link', { name: 'MCP Registry' })),
+      );
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it.each([
     ['work', '/catalog'],
     ['manage', '/admin/servers'],
