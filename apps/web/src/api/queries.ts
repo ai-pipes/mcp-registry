@@ -5,6 +5,7 @@ import {
   ConnectionSummary,
   KnownGroups,
   LocalGroupList,
+  OAuthGrantList,
   ServerList,
   ServerView,
   TokenSummary,
@@ -13,10 +14,12 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from './client.ts';
+import { isApiError } from './errors.ts';
 
 export const queryKeys = {
   authMethods: ['auth', 'methods'] as const,
   tokens: ['tokens'] as const,
+  grants: ['oauth', 'grants'] as const,
   connections: ['connections'] as const,
   catalog: ['catalog'] as const,
   servers: ['servers'] as const,
@@ -61,6 +64,22 @@ export const useTokens = () =>
   useQuery({
     queryKey: queryKeys.tokens,
     queryFn: () => api.get('/api/tokens', z.array(TokenSummary)),
+  });
+/**
+ * MCP clients the person allowed through the consent page. Null: with `MCP_OAUTH=off` the server has
+ * no `/api/oauth/grants` (404). That is an answer, not a failure, so it is not asked again.
+ */
+export const useGrants = () =>
+  useQuery({
+    queryKey: queryKeys.grants,
+    queryFn: async () => {
+      try {
+        return await api.get('/api/oauth/grants', OAuthGrantList);
+      } catch (error) {
+        if (isApiError(error) && error.status === 404) return null;
+        throw error;
+      }
+    },
   });
 export const useConnections = () =>
   useQuery({

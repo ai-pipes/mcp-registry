@@ -1,8 +1,7 @@
-import { OAuthGrantList } from '@mcp/contracts';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { PlugIcon } from 'lucide-react';
 import { api } from '@/api/client.ts';
-import { isApiError } from '@/api/errors.ts';
+import { queryKeys, useGrants } from '@/api/queries.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -21,7 +20,6 @@ import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.oauth.clients;
-const KEY = ['oauth', 'grants'] as const;
 
 /**
  * MCP clients the person allowed through the consent page, with a revoke button each. With
@@ -29,16 +27,13 @@ const KEY = ['oauth', 'grants'] as const;
  */
 export function ConnectedClients() {
   const client = useQueryClient();
-  const grants = useQuery({
-    queryKey: KEY,
-    queryFn: () => api.get('/api/oauth/grants', OAuthGrantList),
-  });
+  const grants = useGrants();
   const revoke = useMutation({
     mutationFn: (id: string) => api.delete(`/api/oauth/grants/${encodeURIComponent(id)}`),
-    onSuccess: () => client.invalidateQueries({ queryKey: KEY }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.grants }),
   });
 
-  if (grants.isError && isApiError(grants.error) && grants.error.status === 404) return null;
+  if (grants.data === null) return null;
   let body;
   if (grants.isError) body = <ErrorAlert error={grants.error} />;
   else if (grants.data === undefined) body = <Skeleton className="h-16 w-full" />;
