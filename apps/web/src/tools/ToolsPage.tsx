@@ -198,6 +198,10 @@ export function ToolsPage() {
   const loading = [catalog, connections].some(
     (part) => part.loading && !(part.retrying && services.length > 0),
   );
+  // What the list on the page still waits for.
+  let coming = null;
+  if (!loading && catalog.retrying) coming = t.toolsComing;
+  if (!loading && connections.retrying) coming = t.signInsComing;
 
   return (
     <div className="flex w-full flex-col gap-7">
@@ -219,6 +223,10 @@ export function ToolsPage() {
           results={results}
         />
       )}
+      {/* There before its text, or a screen reader may not tell it. Empty, it takes no room. */}
+      <p role="status" className="text-sm text-muted-foreground empty:absolute">
+        {coming}
+      </p>
       <ServiceList
         services={services}
         loading={loading}

@@ -710,6 +710,9 @@ export const strings = {
     nothingFound: 'Nothing found',
     nothingFoundHint: 'Nothing matches the search and filters.',
     clearFilters: 'Clear filters',
+    /** While a request that failed is made again. */
+    toolsComing: 'Still loading the tools…',
+    signInsComing: 'Still loading your sign-ins…',
     toolsFailed: 'The tools could not be loaded',
     toolsStale: 'This list may be out of date',
     signInsFailed: 'Your sign-ins could not be loaded',

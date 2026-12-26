@@ -152,8 +152,10 @@ export function ServiceRow({
   const id = useId();
   const root = useRef<HTMLElement>(null);
   useHandOverFocus(root, heir);
-  const [choice, setChoice] = useState({ q: '', open: false });
-  const open = choice.q === q ? choice.open : matched;
+  // Null: not opened or closed by hand. Forgotten at once: the same search may come again.
+  const [choice, setChoice] = useState<{ q: string; open: boolean | null }>({ q, open: null });
+  if (choice.q !== q) setChoice({ q, open: null });
+  const open = (choice.q === q ? choice.open : null) ?? matched;
 
   const total = service.tools?.length ?? 0;
   const count = tools && tools.length < total ? t.toolsFound(tools.length, total) : t.tools(total);

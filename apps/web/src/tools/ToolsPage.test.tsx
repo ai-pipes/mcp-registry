@@ -220,6 +220,24 @@ describe('search and filter', () => {
     expect(await screen.findByText('gitea.create_issue')).toBeTruthy();
   });
 
+  it.each(['close', 'open'])('a hand-made %s is forgotten with its search', async (way) => {
+    // A search that finds tools opens the service; one that finds the service leaves it closed.
+    const [q, name] =
+      way === 'close' ? ['create', '1 of 3 tools, Gitea'] : ['git', '3 tools, Gitea'];
+    const { user } = open(`/catalog?q=${q}`);
+    await row('Gitea');
+    const byItself = String(way === 'close');
+    expect(button(name).getAttribute('aria-expanded')).toBe(byItself);
+    await user.click(button(name));
+    expect(button(name).getAttribute('aria-expanded')).toBe(String(way === 'open'));
+    await user.clear(searchField());
+    await waitFor(() => expect(names()).toHaveLength(6));
+    expect(button('3 tools, Gitea').getAttribute('aria-expanded')).toBe('false');
+    await user.type(searchField(), q);
+    await waitFor(() => expect(names()).toEqual(['Gitea']));
+    expect(button(name).getAttribute('aria-expanded')).toBe(byItself);
+  });
+
   it('a found service stays closed', async () => {
     open('/catalog?q=gitea');
     await row('Gitea');
@@ -490,6 +508,27 @@ describe('disconnecting', () => {
     await user.click(button('Disconnect Jira'));
     expect(within(await screen.findByRole('alertdialog')).queryByRole('alert')).toBeNull();
   });
+
+  it('an error after the change was made shows the new state and stays in the question', async () => {
+    server.use(
+      http.delete('/api/connections/jira', () => {
+        answerConnections = json([connection('jira', 'Jira', 'missing', 'pat_user')]);
+        return errorResponse(500, 'internal');
+      }),
+    );
+    const { user } = open();
+    await row('Jira');
+    await user.click(button('Disconnect Jira'));
+    await user.click(await confirm());
+    const dialog = await screen.findByRole('alertdialog');
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    // Behind the question, so hidden from the accessibility tree.
+    const jira = screen.getByRole('article', { name: 'Jira', hidden: true });
+    expect(await within(jira).findByText('Not connected')).toBeTruthy();
+    expect(within(dialog).getByRole('alert')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.activeElement).toBe(results()));
+  });
 });
 
 describe('back from the service', () => {
@@ -595,6 +634,87 @@ describe('/connections', () => {
 
 const settled = (queryClient: ReturnType<typeof open>['queryClient'], key: string) =>
   waitFor(() => expect(queryClient.getQueryState([key])?.status).toBe('success'));
+
+/** The quiet lines of the page itself, not those of the list. */
+const notes = () => screen.getAllByRole('status').filter((status) => !results().contains(status));
+
+describe('what is still being loaded', () => {
+  it.each([
+    ['connections', 'Still loading your sign-ins…', 'Your sign-ins could not be loaded'],
+    ['catalog', 'Still loading the tools…', 'The tools could not be loaded'],
+  ])('%s: is told once, then gives way to the answer', async (key, text, failed) => {
+    const first = held();
+    if (key === 'catalog') answerCatalog = first.answer;
+    else answerConnections = first.answer;
+    open('/catalog', 3);
+    await screen.findByText('Loading…');
+    // There before its text, or the text may not be announced.
+    const [note, ...others] = notes();
+    expect(others).toEqual([]);
+    expect(note!.textContent).toBe('');
+    first.send(errorResponse(500, 'internal'));
+    expect(await screen.findByText(text)).toBe(note);
+    await row('Gitea');
+    expect(notes()).toEqual([note]);
+    expect(screen.queryByRole('alert')).toBeNull();
+    if (key === 'catalog') answerCatalog = json(catalog);
+    else answerConnections = json(connections);
+    await waitFor(() => expect(note!.textContent).toBe(''));
+    expect(notes()).toEqual([note]);
+    expect(screen.queryByText(failed)).toBeNull();
+  });
+
+  it('gives way to the error', async () => {
+    answerConnections = broken;
+    const { user } = open('/catalog', 1);
+    expect(await screen.findByText('Still loading your sign-ins…')).toBeTruthy();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Your sign-ins could not be loaded');
+    expect(screen.queryByText(/Still loading/)).toBeNull();
+    // Nor beside the message while it is tried again.
+    let calls = 0;
+    answerConnections = () => {
+      calls += 1;
+      return errorResponse(500, 'internal');
+    };
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(calls).toBe(2));
+    expect(screen.queryByText(/Still loading/)).toBeNull();
+  });
+
+  it('is not told when nothing has failed, however slow an answer is', async () => {
+    const slow = held();
+    answerConnections = slow.answer;
+    const told: (string | null)[] = [];
+    const watch = new MutationObserver(() => told.push(document.body.textContent));
+    watch.observe(document.body, { childList: true, characterData: true, subtree: true });
+    const { queryClient } = open('/catalog', 3);
+    await settled(queryClient, 'catalog');
+    await act(async () => {});
+    slow.send(HttpResponse.json(connections));
+    await row('Gitea');
+    watch.disconnect();
+    expect(told.length).toBeGreaterThan(0);
+    expect(told.filter((text) => text?.includes('Still loading'))).toEqual([]);
+  });
+
+  it('comes after its place also on a page opened while the request is made again', async () => {
+    signIn();
+    answerConnections = broken;
+    const { router } = renderWithApp(routes, { route: '/catalog', retry: 3 });
+    await screen.findByText('Still loading your sign-ins…');
+    await act(() => router.navigate('/nowhere'));
+    expect(screen.queryByText('Still loading your sign-ins…')).toBeNull();
+    const changed: Node[] = [];
+    const watch = new MutationObserver((records) => changed.push(...records.map((r) => r.target)));
+    watch.observe(document.body, { childList: true, characterData: true, subtree: true });
+    await act(() => router.navigate('/catalog'));
+    const note = await screen.findByText('Still loading your sign-ins…');
+    watch.disconnect();
+    // The text was put into an element that was on the page.
+    expect(changed).toContain(note);
+  });
+});
 
 describe('while a failed request is made again', () => {
   it('the services are listed without a state until the sign-ins come', async () => {
