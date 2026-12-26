@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -50,9 +51,32 @@ type tracked struct {
 // the server's default, never).
 func newTracked(t *testing.T, idle time.Duration) *tracked {
 	t.Helper()
+	tr := newTrackedUnstarted(t)
+	tr.srv.Config.IdleTimeout = idle
+	tr.srv.Start()
+	return tr
+}
+
+// newTrackedInMemory starts the fake on httptest's in-memory network, for a synctest bubble: a
+// goroutine waiting on a real socket would keep the bubble's clock from advancing. The client's
+// transport for the target is given the dialer of that network; everything else in it is the
+// product's.
+func newTrackedInMemory(t *testing.T, c *Client) (*tracked, kernel.UpstreamTarget) {
+	t.Helper()
+	tr := newTrackedUnstarted(t)
+	network, ok := tr.srv.Client().Transport.(*http.Transport) // Client starts the server
+	if !ok {
+		t.Fatal("the test server's transport is not a *http.Transport")
+	}
+	tg := target(tr.fake)
+	c.pool.transport(tg.URL).DialContext = network.DialContext
+	return tr, tg
+}
+
+func newTrackedUnstarted(t *testing.T) *tracked {
+	t.Helper()
 	tr := &tracked{fake: &fake{replies: make(chan struct{}, 1024)}, closed: map[int64]bool{}, conns: map[net.Conn]int64{}}
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(tr.serve))
-	srv.Config.IdleTimeout = idle
+	srv := httptest.NewTestServer(t, http.HandlerFunc(tr.serve)) // closed by the test's cleanup
 	srv.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
 		id := tr.opened.Add(1)
 		tr.mu.Lock()
@@ -68,8 +92,6 @@ func newTracked(t *testing.T, idle time.Duration) *tracked {
 		defer tr.mu.Unlock()
 		tr.closed[tr.conns[c]] = true
 	}
-	srv.Start()
-	t.Cleanup(srv.Close)
 	tr.srv = srv
 	return tr
 }
@@ -150,19 +172,21 @@ func TestOperationsToOneURLReuseOneConnection(t *testing.T) {
 // An SSE answer whose last chunk comes in a later packet than its event (as the Go SDK's server
 // sends tools/call) still hands its connection back: the end of the operation waits for the SDK's
 // drain of the body instead of cancelling the request under it, which made the HTTP layer close
-// the connection.
+// the connection. The clock is the bubble's, so the last chunk is always 2 ms late, within
+// drainWait, however busy the machine is.
 func TestASlowStreamEndStillReusesTheConnection(t *testing.T) {
-	tr := newTracked(t, 0)
-	tr.set(func(c *cfg) { c.sse, c.tail = true, 2*time.Millisecond })
-	c := newClient()
-	defer c.Close()
-	tg := target(tr.fake)
-	for range 5 {
-		call(t, c, tg)
-	}
-	if n := tr.opened.Load(); n != 1 {
-		t.Fatalf("%d connections opened for 5 operations, want 1", n)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c := newClient()
+		defer c.Close()
+		tr, tg := newTrackedInMemory(t, c)
+		tr.set(func(c *cfg) { c.sse, c.tail = true, 2*time.Millisecond })
+		for range 5 {
+			call(t, c, tg)
+		}
+		if n := tr.opened.Load(); n != 1 {
+			t.Fatalf("%d connections opened for 5 operations, want 1", n)
+		}
+	})
 }
 
 // The wait for a slow stream end is bounded: a body that never ends costs the operation at most
