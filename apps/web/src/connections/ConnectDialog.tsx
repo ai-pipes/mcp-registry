@@ -2,7 +2,6 @@ import type { ConnectionSummary } from '@mcp/contracts';
 import {
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -21,6 +20,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useReturnFocus } from '@/lib/focus.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { useSavePat, useStartConnect, type ConnectionsTarget } from './mutations.ts';
@@ -48,6 +48,15 @@ function SignIn({ service, target, isOpen, onClose }: ContentProps) {
   const start = useStartConnect(target, isOpen);
   // After the answer too: the browser is on its way to the service.
   const leaving = start.isPending || start.isSuccess;
+  // Back from there, the browser may show this very page again, as it was left.
+  const { reset } = start;
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) reset();
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, [reset]);
   return (
     <>
       <DialogHeader>
@@ -180,7 +189,8 @@ function TokenForm({
  *
  * It may be closed at any time. A sign-in page that is answered later is not opened; a token that
  * is already being sent is still saved, and `onSaved` is called or the refusal told in a toast.
- * `onSaved` comes after the list is refreshed and before `onClose`.
+ * `onSaved` comes with the answer, before `onClose`; the list is refreshed on its own. The button
+ * that opened the dialog may go with that refresh: the page keeps the focus then (`useHandOverFocus`).
  */
 export function ConnectDialog({
   service,
@@ -193,7 +203,7 @@ export function ConnectDialog({
   target: ConnectionsTarget;
   onClose: () => void;
   onSaved: (name: string) => void;
-  /** Takes the focus (`tabIndex={-1}`) when the button that opened the dialog is gone. */
+  /** Takes the focus (`tabIndex={-1}`) when the button that opened the dialog is gone by its closing. */
   fallbackFocus?: RefObject<HTMLElement | null>;
 }): ReactNode {
   const slug = service?.slug ?? null;
@@ -206,11 +216,7 @@ export function ConnectDialog({
     });
   }
 
-  const opener = useRef<Element | null>(null);
-  // Before the dialog takes the focus.
-  useLayoutEffect(() => {
-    if (slug !== null) opener.current = document.activeElement;
-  }, [slug]);
+  const finalFocus = useReturnFocus(slug !== null, fallbackFocus);
   // The number of the open dialog, 0 for none: an answer to an earlier one must leave it alone.
   const openNow = useRef(0);
   useEffect(() => {
@@ -219,16 +225,6 @@ export function ConnectDialog({
       openNow.current = 0;
     };
   }, [slug, shown.opening]);
-
-  function finalFocus() {
-    const from = opener.current;
-    if (from instanceof HTMLElement && from.isConnected && from !== document.body) return from;
-    const fallback = fallbackFocus?.current;
-    if (!fallback) return true;
-    // Not returned: Base UI would go on to the first button in it, which is another service's.
-    queueMicrotask(() => fallback.focus({ preventScroll: true }));
-    return false;
-  }
 
   const content = shown.service && {
     service: shown.service,

@@ -3,7 +3,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { describeError, ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -35,18 +35,21 @@ function PatForm({
   target: ConnectionsTarget;
 }) {
   const [token, setToken] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const save = useSavePat(target);
   function submit(e: FormEvent) {
     e.preventDefault();
     if (token === '') return;
+    setError(null);
     save.mutate(
       { server: connection.server, token },
       {
         onSuccess: () => {
           setToken('');
-          save.reset(); // it holds the token
           notify.success(t.tokenSaved(connection.name));
         },
+        onError: (failure) => setError(describeError(failure)),
+        onSettled: () => save.reset(), // it holds the token
       },
     );
   }
@@ -71,7 +74,7 @@ function PatForm({
           {strings.common.save}
         </Button>
       </div>
-      {save.isError && <ErrorAlert error={save.error} />}
+      {error !== null && <ErrorAlert message={error} />}
     </form>
   );
 }

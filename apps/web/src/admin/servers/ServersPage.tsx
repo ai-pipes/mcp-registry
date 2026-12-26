@@ -2,7 +2,6 @@ import type { ServerView } from '@mcp/contracts';
 import { PlusIcon } from 'lucide-react';
 import {
   Fragment,
-  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -27,6 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useHandOverFocus } from '@/lib/focus.ts';
 import { formatDateTime, formatShortDateTime } from '@/lib/format.ts';
 import { paginate, useListState } from '@/lib/listState.ts';
 import { strings } from '@/strings.ts';
@@ -186,13 +186,7 @@ function StaleAlert({
   ...alert
 }: ComponentProps<typeof ErrorAlert> & { results: Results }) {
   const root = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const node = root.current;
-    // Runs while the button is still on the page.
-    return () => {
-      if (node?.contains(document.activeElement)) results.current?.focus({ preventScroll: true });
-    };
-  }, [results]);
+  useHandOverFocus(root, results);
   return (
     <div ref={root}>
       <ErrorAlert title={t.stale} {...alert} />

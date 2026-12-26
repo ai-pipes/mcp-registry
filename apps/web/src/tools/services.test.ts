@@ -46,7 +46,7 @@ const slugs = (found: Found[]) => found.map((f) => f.service.slug);
 
 describe('toServices', () => {
   it('takes the order and the texts from the catalog and the state from the connections', () => {
-    const tools = [tool('gitlab__list')];
+    const tools = [tool('gitlab.list')];
     const services = toServices(
       [server('gitlab', { name: 'GitLab', description: 'Code', tools }), server('jira')],
       [connection('jira', 'expired', 'pat_user'), connection('gitlab', 'ready')],
@@ -125,14 +125,14 @@ describe('findServices', () => {
     expect(slugs(findServices(states, '', show))).toEqual(expected);
   });
 
-  const list = tool('gl__list_issues', { title: 'Browse tickets', description: 'Of a project' });
-  const merge = tool('gl__merge', { description: 'Accepts a merge request' });
+  const list = tool('gl.list_issues', { title: 'Browse tickets', description: 'Of a project' });
+  const merge = tool('gl.merge', { description: 'Accepts a merge request' });
   const gitlab = service('gl', 'ready', {
     name: 'GitLab',
     description: 'Source code',
     tools: [list, merge],
   });
-  const wiki = service('wiki', 'shared', { name: 'Wiki', tools: [tool('wiki__read')] });
+  const wiki = service('wiki', 'shared', { name: 'Wiki', tools: [tool('wiki.read')] });
   const all = [gitlab, wiki];
 
   it.each(['', '   '])('gives every service with all its tools for the query "%s"', (q) => {
@@ -163,6 +163,34 @@ describe('findServices', () => {
     const hub = service('hub-7', 'ready', { name: 'Hub', tools: [merge] });
     expect(findServices([hub, wiki], 'HUB-7', '')).toEqual([
       { service: hub, tools: hub.tools, matched: false },
+    ]);
+  });
+
+  it('opens a service for its slug only when the query goes on into the name of a tool', () => {
+    const issues = tool('gitlab.list_issues');
+    const project = tool('gitlab.create_project');
+    const own = tool('gitlab.gitlab_version');
+    const code = service('gitlab', 'ready', { name: 'Code', tools: [issues, project] });
+    const everything = { service: code, tools: code.tools, matched: false };
+    expect(findServices([code], 'GitLab', '')).toEqual([everything]);
+    expect(findServices([code], 'gitlab.li', '')).toEqual([
+      { service: code, tools: [issues], matched: true },
+    ]);
+    expect(findServices([code], 'list_', '')).toEqual([
+      { service: code, tools: [issues], matched: true },
+    ]);
+    // The tool's own name has it too.
+    const named = service('gitlab', 'ready', { name: 'Code', tools: [issues, own] });
+    expect(findServices([named], 'gitlab', '')).toEqual([
+      { service: named, tools: [own], matched: true },
+    ]);
+  });
+
+  it('lists only the tools that match when the text of the service matches too', () => {
+    const search = tool('gl.search', { description: 'Finds source files' });
+    const code = service('gl', 'ready', { description: 'Source code', tools: [merge, search] });
+    expect(findServices([code], 'source', '')).toEqual([
+      { service: code, tools: [search], matched: true },
     ]);
   });
 
@@ -197,6 +225,6 @@ describe('toolKind', () => {
     [{ readOnlyHint: false }, 'changes'],
     [{}, 'changes'],
   ])('reads %o as %s', (annotations, kind) => {
-    expect(toolKind(tool('a__b', { annotations }))).toBe(kind);
+    expect(toolKind(tool('a.b', { annotations }))).toBe(kind);
   });
 });

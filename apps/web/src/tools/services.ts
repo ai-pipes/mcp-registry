@@ -67,13 +67,19 @@ function has(q: string, ...fields: (string | null)[]): boolean {
   return fields.some((field) => field?.toLowerCase().includes(q));
 }
 
+/** The slug at the start of a ref is the service's text: alone it finds the service, not its tools. */
+function hasTool(q: string, slug: string, { ref, title, description }: CatalogTool): boolean {
+  const own = slug.toLowerCase().includes(q) ? ref.slice(slug.length + 1) : ref;
+  return has(q, own, title, description);
+}
+
 export function findServices(services: Service[], q: string, show: Show): Found[] {
   const query = q.trim().toLowerCase();
   const kept = show ? services.filter((s) => shownBy[show].includes(s.state)) : services;
   return kept.flatMap((service): Found[] => {
     const all = { service, tools: service.tools, matched: false };
     if (!query) return [all];
-    const hits = service.tools?.filter((t) => has(query, t.ref, t.title, t.description));
+    const hits = service.tools?.filter((t) => hasTool(query, service.slug, t));
     if (hits?.length) return [{ service, tools: hits, matched: true }];
     return has(query, service.name, service.slug, service.description) ? [all] : [];
   });

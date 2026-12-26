@@ -145,4 +145,18 @@ describe('ConnectionsPage', () => {
     expect(await screen.findByText('Token for Grafana saved')).toBeTruthy();
     expect(screen.getByLabelText('Token for Grafana')).toHaveProperty('value', '');
   });
+
+  it('a refused token is told, stays in its field and in nothing else', async () => {
+    useList();
+    server.use(http.put('/api/connections/grafana/pat', () => errorResponse(500, 'internal')));
+    const { user, queryClient } = renderWithApp(<ConnectionsPage />, { route: '/connections' });
+    await user.type(await screen.findByLabelText('Token for Grafana'), 'glsa_secret{Enter}');
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByLabelText('Token for Grafana')).toHaveProperty('value', 'glsa_secret');
+    const mutations = () => queryClient.getMutationCache().getAll();
+    await waitFor(() =>
+      expect(JSON.stringify(mutations().map((m) => m.state))).not.toContain('glsa_secret'),
+    );
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
 });

@@ -2,8 +2,9 @@ import type { ConnectionSummary } from '@mcp/contracts';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { useRef, useState } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { useHandOverFocus } from '@/lib/focus.ts';
 import { redirectTo } from '@/lib/navigate.ts';
 import { notify } from '@/lib/notify.ts';
 import { errorResponse, server } from '../../test/msw/handlers.ts';
@@ -32,6 +33,26 @@ beforeEach(() => {
   list = () => Promise.resolve(services);
 });
 
+function Row({
+  name,
+  heir,
+  onOpen,
+}: {
+  name: string;
+  heir: RefObject<HTMLElement | null>;
+  onOpen: () => void;
+}) {
+  const row = useRef<HTMLLIElement>(null);
+  useHandOverFocus(row, heir);
+  return (
+    <li ref={row}>
+      <button type="button" onClick={onOpen}>
+        {`Open ${name}`}
+      </button>
+    </li>
+  );
+}
+
 /** A list with a button for every service that is not connected, as on the page. */
 function Page() {
   const { data } = useQuery({ queryKey: target.listKey, queryFn: () => list() });
@@ -44,11 +65,7 @@ function Page() {
         {data
           ?.filter((s) => s.status !== 'ready')
           .map((s) => (
-            <li key={s.server}>
-              <button type="button" onClick={() => setOpen(s.server)}>
-                {`Open ${s.name}`}
-              </button>
-            </li>
+            <Row key={s.server} name={s.name} heir={listRef} onOpen={() => setOpen(s.server)} />
           ))}
       </ul>
       <ConnectDialog
@@ -104,6 +121,13 @@ function held(method: 'post' | 'put', path: string) {
   return { calls, answer };
 }
 
+/** The browser shows the page: as it was left (`persisted`) or loaded anew. */
+function showPage(persisted: boolean) {
+  act(() => {
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted }));
+  });
+}
+
 describe('signing in through the page of the service', () => {
   const START = '/api/connections/gitlab/start';
   const url = 'https://gitlab.example.com/oauth/authorize?x=1';
@@ -145,6 +169,19 @@ describe('signing in through the page of the service', () => {
     start.answer(HttpResponse.json({ url }));
     await waitFor(() => expect(queryClient.isMutating()).toBe(0));
     expect(redirectTo).not.toHaveBeenCalled();
+  });
+
+  it('a page the browser brings back from its memory offers the button again', async () => {
+    server.use(http.post(START, () => HttpResponse.json({ url })));
+    const { user } = await openDialog('GitLab');
+    await user.click(button('Continue to GitLab'));
+    await screen.findByRole('button', { name: 'Opening GitLab…' });
+    await waitFor(() => expect(redirectTo).toHaveBeenCalledTimes(1));
+    showPage(false);
+    expect(button('Opening GitLab…')).toBeTruthy();
+    showPage(true);
+    await user.click(await screen.findByRole('button', { name: 'Continue to GitLab' }));
+    await waitFor(() => expect(redirectTo).toHaveBeenCalledTimes(2));
   });
 });
 
@@ -245,6 +282,25 @@ describe('connecting with a personal token', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('list', { name: 'Services' })),
     );
+  });
+
+  it('does not wait for the list, and the focus stays when the button goes after closing', async () => {
+    let refreshed!: (rows: ConnectionSummary[]) => void;
+    server.use(
+      http.put(PAT, () => {
+        list = () => new Promise((resolve) => (refreshed = resolve));
+        return ok();
+      }),
+    );
+    const { user, queryClient } = await openDialog('Jira');
+    await user.type(field(), `${TOKEN}{Enter}`);
+    await closed();
+    expect(saved).toEqual(['Jira']);
+    expect(queryClient.isFetching({ queryKey: target.listKey })).toBe(1);
+    await waitFor(() => expect(document.activeElement).toBe(button('Open Jira')));
+    act(() => refreshed(services.filter((s) => s.server !== 'jira')));
+    await waitFor(() => expect(screen.queryByText('Open Jira')).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('list', { name: 'Services' }));
   });
 
   it('a failed background request leaves the dialog and the field alone', async () => {

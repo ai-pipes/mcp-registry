@@ -38,6 +38,7 @@ export function useStartConnect(target: ConnectionsTarget, wanted: () => boolean
 /**
  * Saves a personal token. A mutation holds what it was called with, here the token: `gcTime: 0`
  * drops it as soon as nothing observes it, so the caller resets it after the answer.
+ * It ends with the answer: the list is asked again on its own, however long that takes.
  */
 export function useSavePat(target: ConnectionsTarget) {
   const client = useQueryClient();
@@ -45,7 +46,7 @@ export function useSavePat(target: ConnectionsTarget) {
     mutationFn: ({ server, token }: { server: string; token: string }) =>
       api.put(`${serverPath(target, server)}/pat`, { token }),
     gcTime: 0,
-    onSuccess: () => client.invalidateQueries({ queryKey: target.listKey }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: target.listKey }),
   });
 }
 
