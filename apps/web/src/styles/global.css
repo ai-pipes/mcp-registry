@@ -298,7 +298,7 @@
 /*
  * A table as a list of cards: no heading row, and each cell names its column with `data-label`.
  * Always with a variant that says when there is no room for a table: `max-md:table-stacked`, or a
- * width of the container. The roles are set in components/ui/table.tsx, because `display` takes a
+ * width of the container. `--card-columns` puts the cells of a wide card in columns. The roles are set in components/ui/table.tsx, because `display` takes a
  * table's own ones away. A utility, not a component class: the cells' own utilities would win over
  * a class in the components layer.
  */
@@ -312,8 +312,8 @@
   }
   & tr {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.25rem;
+    grid-template-columns: repeat(var(--card-columns, 1), minmax(0, 1fr));
+    gap: 0.25rem 1.5rem;
     padding: 0.8125rem 1.125rem;
   }
   & :is(tbody, tfoot) :is(td, th) {

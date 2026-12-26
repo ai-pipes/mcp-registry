@@ -153,9 +153,9 @@ function ServerRow({ server }: { server: ServerView }) {
 function ServerTable({ servers }: { servers: ServerView[] }) {
   return (
     // A container: the room for the table decides whether it is one or a list of cards, and how much
-    // of a cell stays on one line.
+    // of a cell stays on one line. In a wide card the name and the state are side by side on top.
     <div className="@container overflow-hidden rounded-xl border bg-card">
-      <Table className="@max-[1060px]:table-stacked">
+      <Table className="@min-[640px]:[--card-columns:2] @max-[1060px]:table-stacked">
         <TableHeader>
           <TableRow>
             <TableHead>{t.columns.server}</TableHead>
