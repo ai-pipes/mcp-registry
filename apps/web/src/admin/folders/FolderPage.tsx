@@ -1,6 +1,6 @@
 import { Link, useNavigate, useParams } from 'react-router';
 import { useFolders } from '@/api/artifacts.ts';
-import { showsError } from '@/api/queryClient.ts';
+import { closesPage } from '@/api/queryClient.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -21,7 +21,7 @@ function BackLink() {
 
 function ExistingFolder({ slug }: { slug: string }) {
   const folders = useFolders('all');
-  if (showsError(folders)) return <ErrorAlert message={artifactErrorText(folders.error)} />;
+  if (closesPage(folders)) return <ErrorAlert message={artifactErrorText(folders.error)} />;
   if (folders.data === undefined) return <Skeleton className="h-48 w-full" />;
   const folder = folders.data.find((f) => f.slug === slug);
   if (!folder) return <EmptyState title={t.notFound} />;

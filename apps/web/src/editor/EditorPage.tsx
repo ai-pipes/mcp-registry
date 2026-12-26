@@ -16,8 +16,14 @@ import { strings } from '@/strings.ts';
 import { CodeEditor } from './CodeEditor.tsx';
 import { ConflictCard } from './ConflictCard.tsx';
 import { NewArtifactFields, Notice, SaveForm } from './EditorParts.tsx';
-import { draftKey, loadDraft, textFile, type Draft, type DraftFile } from './draft.ts';
-import { useEditableArtifact, useNewArtifact } from './editableArtifact.tsx';
+import { draftKey, textFile, type Draft, type DraftFile } from './draft.ts';
+import {
+  loadEditDraft,
+  NewArtifact,
+  useEditableArtifact,
+  useStartingDiff,
+  type OpenArtifactProps,
+} from './editableArtifact.tsx';
 import { FilesPanel } from './FilesPanel.tsx';
 import { filesFromPendingDiff } from './pendingFiles.ts';
 import { useArtifactSave, type Conflict } from './saveOutcome.ts';
@@ -360,63 +366,64 @@ function filesOf(view: ArtifactView & { current: NonNullable<ArtifactView['curre
   );
 }
 
-/**
- * `/skills/:slug/edit`: the stored draft (from its own base version), else the current version;
- * with nothing published (Review Focus 1) `baseVersion` 0 and the files of the pending version
- * rebuilt from its diff, or the template when there is none. "Archived" is told before "cannot
- * publish".
- */
+/** `/skills/:slug/edit`. "Archived" is told before "cannot publish". */
 function EditSkill({ slug, user }: { slug: string; user: string }) {
-  const key = draftKey(KIND, slug);
-  // A draft without a base version belongs to the "new skill" page.
-  const [draft] = useState(() => {
-    const d = loadDraft(key, user);
-    return d?.baseVersion === undefined ? null : d;
-  });
-  const { view, editable, fetching, pendingDiff, blocked, reload } = useEditableArtifact(
-    KIND,
-    slug,
-    { hasDraft: draft !== null, archivedText: t.archived },
-  );
-  const published = view?.version ?? null;
-  const base = draft?.baseVersion ?? published ?? 0;
-  // A draft from an older version: that version's manifest tells which kept files are binary.
-  const otherBase = base > 0 && base !== published;
-  const baseQuery = useVersion(KIND, slug, base, { enabled: editable && otherBase });
+  const { view, blocked, ...rest } = useEditableArtifact(KIND, slug, t.archived);
+  if (blocked !== null || view === undefined) return blocked;
+  return <OpenSkill slug={slug} user={user} view={view} {...rest} />;
+}
 
-  const [initial, setInitial] = useState<Draft | null>(draft);
+/**
+ * Starts the editor from the stored draft (from its own base version), else the current version;
+ * with nothing published (Review Focus 1) `baseVersion` 0 and the files of the pending version
+ * rebuilt from its diff, or the template when there is none. What it reads for that no longer
+ * matters once the editor is open.
+ */
+function OpenSkill({ slug, user, view, fetching, reload }: OpenArtifactProps) {
+  const [draft] = useState(() => loadEditDraft(KIND, slug, user));
+  const [start, setStart] = useState<Pick<EditorProps, 'initial' | 'baseFiles'> | null>(null);
+  // A draft from an older version: that version's manifest tells which kept files are binary.
+  const draftBase = draft?.baseVersion ?? 0;
+  const otherBase = draftBase > 0 && draftBase !== view.version;
+  const base = useVersion(KIND, slug, draftBase, { enabled: start === null && otherBase });
+  const pendingDiff = useStartingDiff(view, { enabled: start === null && draft === null });
+
   useEffect(() => {
+    if (start) return;
+    if (draft) {
+      const manifest = otherBase ? base.data?.files : view.current?.files;
+      const baseFiles = draftBase > 0 ? manifest : [];
+      if (baseFiles) setStart({ initial: draft, baseFiles });
+      return;
+    }
     // Cached data may be stale (e.g. from the skill page): wait for the refetch, or the first save
     // would start from an old version and hit a spurious conflict.
-    if (initial || !view || fetching) return;
+    if (fetching) return;
+    const empty = { user, slug, message: '', reupload: [] };
     if (view.current !== null && view.version !== null) {
-      setInitial({
-        user,
-        slug,
-        baseVersion: view.version,
-        message: '',
-        files: filesOf({ ...view, current: view.current }),
-        reupload: [],
+      const files = filesOf({ ...view, current: view.current });
+      setStart({
+        initial: { ...empty, baseVersion: view.version, files },
+        baseFiles: view.current.files,
       });
     } else if (view.pending === null) {
       const files = [textFile(ENTRY, t.template(slug))];
-      setInitial({ user, slug, baseVersion: 0, message: '', files, reupload: [] });
-    } else if (pendingDiff) {
-      const { files, reupload } = filesFromPendingDiff(pendingDiff);
-      setInitial({ user, slug, baseVersion: 0, message: '', files, reupload });
+      setStart({ initial: { ...empty, baseVersion: 0, files }, baseFiles: [] });
+    } else if (pendingDiff.data) {
+      const pending = filesFromPendingDiff(pendingDiff.data);
+      setStart({ initial: { ...empty, baseVersion: 0, ...pending }, baseFiles: [] });
     }
-  }, [initial, view, fetching, pendingDiff, slug, user]);
+  }, [start, draft, draftBase, otherBase, base.data, view, fetching, pendingDiff.data, slug, user]);
 
-  if (blocked !== null || view === undefined) return blocked;
-  if (baseQuery.isError) return <ErrorAlert message={artifactErrorText(baseQuery.error)} />;
-  const baseFiles = otherBase ? baseQuery.data?.files : base > 0 ? view.current?.files : [];
-  if (!initial || baseFiles === undefined) return <Skeleton className="h-64 w-full" />;
-
+  if (start === null) {
+    const error = base.error ?? pendingDiff.error;
+    if (error !== null) return <ErrorAlert message={artifactErrorText(error)} />;
+    return <Skeleton className="h-64 w-full" />;
+  }
   return (
     <SkillEditor
       slug={slug}
-      initial={initial}
-      baseFiles={baseFiles}
+      {...start}
       restored={draft !== null}
       replacesPending={view.pending !== null}
       reload={reload}
@@ -424,18 +431,12 @@ function EditSkill({ slug, user }: { slug: string; user: string }) {
   );
 }
 
-/** `/skills/new`: the stored draft, or the `SKILL.md` template in `general` (else the first folder). */
+/** `/skills/new`: the stored draft, or the `SKILL.md` template. */
 function NewSkill({ user }: { user: string }) {
-  const start = useNewArtifact(KIND, user, () => [textFile(ENTRY, t.template(''))]);
-  if (start.blocked !== null) return start.blocked;
   return (
-    <SkillEditor
-      slug={undefined}
-      initial={start.initial}
-      baseFiles={[]}
-      restored={start.restored}
-      folders={start.folders}
-    />
+    <NewArtifact kind={KIND} user={user} files={() => [textFile(ENTRY, t.template(''))]}>
+      {(start) => <SkillEditor slug={undefined} baseFiles={[]} {...start} />}
+    </NewArtifact>
   );
 }
 

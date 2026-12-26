@@ -1,7 +1,7 @@
 import type { ArtifactKind, ArtifactView, FolderView } from '@mcp/contracts';
-import { useState, type ReactElement, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useArtifact, useDiff, useFolders } from '@/api/artifacts.ts';
-import { showsError } from '@/api/queryClient.ts';
+import { closesPage } from '@/api/queryClient.ts';
 import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { kindText } from '@/artifacts/kinds.ts';
@@ -13,40 +13,30 @@ import { strings } from '@/strings.ts';
 import { draftKey, loadDraft, type Draft, type DraftFile } from './draft.ts';
 
 /**
- * The artifact an edit page works on, and what stands in for the editor until it can open:
- * not found (hidden and missing alike), a failed read, loading, archived (the artifact or its
- * folder; told before "cannot publish"), no publish right. With nothing published, no stored
- * draft and a pending version (Review Focus 1), the pending version's diff from 0 is read too:
- * the editor rebuilds its files from it.
+ * The artifact an edit page works on, and what stands in for the editor until it can open, or once
+ * it may no longer be open: not found (hidden and missing alike), a failed read, loading, archived
+ * (the artifact or its folder; told before "cannot publish"), no publish right.
+ *
+ * An editor that `blocked` replaces stores its draft as it goes. So the component that reads the
+ * draft is mounted only while nothing is blocked: opened again, it starts from what was typed.
  */
-export function useEditableArtifact(
-  kind: ArtifactKind,
-  slug: string,
-  { hasDraft, archivedText }: { hasDraft: boolean; archivedText: string },
-) {
+export function useEditableArtifact(kind: ArtifactKind, slug: string, archivedText: string) {
   const artifact = useArtifact(kind, slug);
   const folders = useFolders('all');
   const view = artifact.data;
   const rights = useFolderRights(view?.folder.slug);
   const archived =
     view?.status === 'archived' || (rights.folder !== undefined && !rights.folderActive);
-  const editable = view !== undefined && !archived && rights.canPublish;
-  const fromPending = !hasDraft && view?.version === null && view.pending !== null;
-  // Keyed by the pending version: the diff of one it replaced never stands in from the cache.
-  const pendingDiff = useDiff(kind, slug, 0, 'pending', {
-    enabled: editable && fromPending,
-    pendingId: view?.pending?.id,
-  });
 
   let blocked: ReactNode = null;
-  if (artifact.isError) {
+  if (closesPage(artifact)) {
     blocked =
       isApiError(artifact.error) && artifact.error.status === 404 ? (
         <EmptyState title={kindText(kind).notFound} />
       ) : (
         <ErrorAlert message={artifactErrorText(artifact.error)} />
       );
-  } else if (showsError(folders)) {
+  } else if (closesPage(folders)) {
     blocked = <ErrorAlert message={artifactErrorText(folders.error)} />;
   } else if (view === undefined || folders.data === undefined) {
     blocked = <Skeleton className="h-64 w-full" />;
@@ -54,60 +44,102 @@ export function useEditableArtifact(
     blocked = <EmptyState title={archivedText} />;
   } else if (!rights.canPublish) {
     blocked = <EmptyState title={strings.editor.cannotPublish} />;
-  } else if (pendingDiff.isError) {
-    blocked = <ErrorAlert message={artifactErrorText(pendingDiff.error)} />;
   }
 
   async function reload(): Promise<ArtifactView> {
     const result = await artifact.refetch();
-    if (result.data === undefined) throw result.error;
+    // A failed refetch still carries the cached version, which is not the latest.
+    if (result.isError || result.data === undefined) throw result.error;
     return result.data;
   }
 
   return {
     view,
-    editable,
     /** Cached data may be stale (e.g. from the artifact page): wait for the refetch before starting. */
     fetching: artifact.isFetching,
-    pendingDiff: pendingDiff.data,
     blocked,
     reload,
   };
 }
 
+/** What `useEditableArtifact` gives to the component that opens the editor. */
+export interface OpenArtifactProps {
+  slug: string;
+  user: string;
+  view: ArtifactView;
+  fetching: boolean;
+  reload: () => Promise<ArtifactView>;
+}
+
+/** The stored draft of an edit page; one without a base version belongs to the "new" page. */
+export function loadEditDraft(kind: ArtifactKind, slug: string, user: string) {
+  const draft = loadDraft(draftKey(kind, slug), user);
+  return draft?.baseVersion === undefined ? null : { ...draft, baseVersion: draft.baseVersion };
+}
+
 /**
- * The start of a "new" page: the stored draft (in a folder the caller may still publish into),
- * else `files` in `general` (else the first folder the caller can publish into). `blocked` stands
- * in for the editor while folders load, fail, or none can be published into.
+ * With nothing published and a pending version (Review Focus 1), that version's diff from 0: the
+ * editor rebuilds its files from it. Read only to start an editor (`enabled`).
  */
-export function useNewArtifact(
-  kind: ArtifactKind,
-  user: string,
-  files: () => DraftFile[],
-):
-  | { blocked: ReactElement }
-  | { blocked: null; initial: Draft; restored: boolean; folders: FolderView[] } {
-  const [draft] = useState(() => {
-    const d = loadDraft(draftKey(kind), user);
-    return d?.baseVersion === undefined ? d : null;
+export const useStartingDiff = (view: ArtifactView, { enabled }: { enabled: boolean }) =>
+  // Keyed by the pending version: the diff of one it replaced never stands in from the cache.
+  useDiff(view.kind, view.slug, 0, 'pending', {
+    enabled: enabled && view.version === null && view.pending !== null,
+    pendingId: view.pending?.id,
   });
+
+interface NewArtifactProps {
+  kind: ArtifactKind;
+  user: string;
+  /** The files of a page without a draft. */
+  files: () => DraftFile[];
+  children: (start: NewArtifactStart) => ReactNode;
+}
+
+interface NewArtifactStart {
+  initial: Draft;
+  restored: boolean;
+  /** The folders the caller can publish into. */
+  folders: FolderView[];
+}
+
+/**
+ * A "new" page: the editor (`children`), starting from the stored draft (in a folder the caller
+ * may still publish into), else from `files` in `general` (else the first folder the caller can
+ * publish into). While folders load, were refused, or none can be published into, that is shown.
+ */
+export function NewArtifact(props: NewArtifactProps) {
   const folders = useFolders('all');
   const publishable = usePublishableFolders();
   const fallback = publishable.find((f) => f.slug === 'general') ?? publishable[0];
 
-  if (showsError(folders))
-    return { blocked: <ErrorAlert message={artifactErrorText(folders.error)} /> };
-  if (folders.data === undefined) return { blocked: <Skeleton className="h-64 w-full" /> };
+  if (closesPage(folders)) return <ErrorAlert message={artifactErrorText(folders.error)} />;
+  if (folders.data === undefined) return <Skeleton className="h-64 w-full" />;
   if (fallback === undefined) {
-    return {
-      blocked: (
-        <EmptyState title={strings.editor.noFolders} description={strings.editor.noFoldersHint} />
-      ),
-    };
+    return (
+      <EmptyState title={strings.editor.noFolders} description={strings.editor.noFoldersHint} />
+    );
   }
-  const folder = publishable.some((f) => f.slug === draft?.folder) ? draft?.folder : undefined;
-  const initial: Draft = draft
-    ? { ...draft, folder: folder ?? fallback.slug }
-    : { user, slug: '', folder: fallback.slug, message: '', files: files(), reupload: [] };
-  return { blocked: null, initial, restored: draft !== null, folders: publishable };
+  return <OpenNewArtifact {...props} folders={publishable} fallback={fallback.slug} />;
+}
+
+/** Mounted with the editor, so the draft is read each time the editor opens. */
+function OpenNewArtifact({
+  kind,
+  user,
+  files,
+  children,
+  folders,
+  fallback,
+}: NewArtifactProps & { folders: FolderView[]; fallback: string }) {
+  const [start] = useState(() => {
+    const draft = loadDraft(draftKey(kind), user);
+    if (draft === null || draft.baseVersion !== undefined) {
+      const initial = { user, slug: '', folder: fallback, message: '', files: files() };
+      return { initial: { ...initial, reupload: [] }, restored: false };
+    }
+    const known = folders.some((f) => f.slug === draft.folder);
+    return { initial: known ? draft : { ...draft, folder: fallback }, restored: true };
+  });
+  return children({ ...start, folders });
 }

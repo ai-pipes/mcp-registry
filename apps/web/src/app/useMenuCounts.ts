@@ -10,15 +10,17 @@ export interface MenuCounts {
   showReviews: boolean;
 }
 
-/** The numbers beside the sections and whether Reviews is one of them. A failure shows nothing. */
+/**
+ * The numbers beside the sections and whether Reviews is one of them. A failure shows no number, but
+ * leaves the section that an earlier answer gave.
+ */
 export function useMenuCounts(): MenuCounts {
   const { me } = useAuth();
   const admin = me?.role === 'admin';
   const connections = useConnections();
   // All of them, as most pages ask: one request for both.
   const folders = useFolders('all', { enabled: !admin });
-  const showReviews =
-    admin || (!folders.isError && (folders.data?.some((f) => f.canReview) ?? false));
+  const showReviews = admin || (folders.data?.some((f) => f.canReview) ?? false);
   const reviews = useReviews({ enabled: showReviews });
   return {
     tools: connections.isError

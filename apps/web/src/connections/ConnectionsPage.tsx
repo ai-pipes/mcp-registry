@@ -1,7 +1,7 @@
 import { PlugIcon } from 'lucide-react';
 import { useState } from 'react';
 import { queryKeys, useConnections } from '@/api/queries.ts';
-import { showsError } from '@/api/queryClient.ts';
+import { closesPage, showsError } from '@/api/queryClient.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -22,8 +22,9 @@ export function ConnectionsPage() {
   const [failure, setFailure] = useState<unknown>(null);
   const callbackError = useConnectCallback(connections);
 
+  const closed = closesPage(connections);
   let body;
-  if (showsError(connections)) body = <ErrorAlert error={connections.error} />;
+  if (closed) body = <ErrorAlert error={connections.error} />;
   else if (connections.data === undefined) body = <Skeleton className="h-32 w-full" />;
   else if (connections.data.length === 0) {
     body = <EmptyState icon={PlugIcon} title={t.empty} description={t.emptyHint} />;
@@ -37,6 +38,8 @@ export function ConnectionsPage() {
       <p className="text-sm text-muted-foreground">{t.hint}</p>
       {callbackError !== null && <ErrorAlert title={t.errorTitle} message={callbackError} />}
       {failure !== null && <ErrorAlert title={t.errorTitle} error={failure} />}
+      {/* Above the list, not in its place: a token may be typed there. */}
+      {!closed && showsError(connections) && <ErrorAlert error={connections.error} />}
       {body}
     </div>
   );

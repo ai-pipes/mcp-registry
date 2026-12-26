@@ -5,7 +5,8 @@ import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vite-plus/test';
 import { errorResponse, server } from '../../test/msw/handlers.ts';
 import { api } from './client.ts';
-import { createQueryClient, showsError } from './queryClient.ts';
+import { ApiError } from './errors.ts';
+import { closesPage, createQueryClient, showsError } from './queryClient.ts';
 import { z } from 'zod';
 
 function countingHandler(status: number, code: string) {
@@ -61,5 +62,20 @@ describe('showsError', () => {
     ['a failure that stayed', true, [], false, true],
   ])('%s', (_, isError, data, isFetching, shown) => {
     expect(showsError({ isError, data, isFetching })).toBe(shown);
+  });
+});
+
+const failed = (status: number) => new ApiError(status, 'code', 'text');
+
+describe('closesPage', () => {
+  it.each([
+    ['no failure', false, null, [], false],
+    ['a failure with nothing to show', true, failed(500), undefined, true],
+    ['a failed refetch', true, failed(500), [], false],
+    ['no network', true, failed(0), [], false],
+    ['a refetch that forbids the data', true, failed(403), [], true],
+    ['a refetch that no longer finds the data', true, failed(404), [], true],
+  ])('%s', (_, isError, error, data, closes) => {
+    expect(closesPage({ isError, error, data })).toBe(closes);
   });
 });

@@ -80,6 +80,8 @@ const noLink = async (name: RegExp) =>
 const reviewer = () =>
   HttpResponse.json([folderView(), folderView({ slug: 'ops', canReview: true })]);
 
+const twoWaiting = (): Response => HttpResponse.json(waiting(2));
+
 const broken = () => errorResponse(500, 'internal');
 const expired = () => errorResponse(401, 'unauthenticated');
 
@@ -259,6 +261,26 @@ describe('who sees Reviews', () => {
     expect(seen.reviews).toBe(0);
   });
 
+  it('a refetch of the folders that fails leaves it, and the focus on it', async () => {
+    signIn();
+    let folders: () => Response = reviewer;
+    let reviews = twoWaiting;
+    serveMenu({ folders: () => folders(), reviews: () => reviews() });
+    const { queryClient } = renderWithApp(shell(), { route: '/catalog' });
+    const item = await link('Reviews, 2 waiting');
+    item.focus();
+    folders = broken;
+    await act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
+    expect(queryClient.getQueryState(['folders', 'all'])?.status).toBe('error');
+    expect(await link('Reviews, 2 waiting')).toBe(item);
+    expect(document.activeElement).toBe(item);
+    // Its number goes only with a failure of the queue itself.
+    reviews = broken;
+    await act(() => queryClient.invalidateQueries({ queryKey: ['reviews'] }));
+    expect((await link('Reviews')).textContent).toBe('Reviews');
+    expect(document.activeElement).toBe(item);
+  });
+
   it('an administrator sees it without any folder', async () => {
     signIn('admin');
     const seen = serveMenu({ folders: () => errorResponse(500, 'internal') });
@@ -351,7 +373,7 @@ describe('an old failure of a shared query', () => {
     const next = held();
     answer = () => next.response;
     await act(() => app.router.navigate(route));
-    return next;
+    return { ...next, settled: () => app.queryClient.isFetching({ queryKey: key }) === 0 };
   }
 
   it.each(pages)('is not shown on $page while it asks again', async (page) => {
@@ -361,30 +383,49 @@ describe('an old failure of a shared query', () => {
     next.send(HttpResponse.json(page.data()));
   });
 
-  it.each(pages)('gives way to the failure of the request of $page itself', async (page) => {
-    const next = await openAfterFailure(page);
-    await page.shown();
-    next.send(errorResponse(500, 'internal'));
-    expect(await screen.findByRole('alert')).toBeTruthy();
-  });
+  const isList = ({ url }: (typeof pages)[number]) => url !== '/api/folders';
 
-  it('is not shown on the page of a folder while it asks again', async () => {
+  it.each(pages.filter(isList))(
+    'gives way to the failure of the request of $page itself',
+    async (page) => {
+      const next = await openAfterFailure(page);
+      await page.shown();
+      next.send(errorResponse(500, 'internal'));
+      expect(await screen.findByRole('alert')).toBeTruthy();
+    },
+  );
+
+  it.each(pages.filter((page) => !isList(page)))(
+    'nor does the failure of the request of $page itself close it',
+    async (page) => {
+      const next = await openAfterFailure(page);
+      const shown = await page.shown();
+      next.send(errorResponse(500, 'internal'));
+      await waitFor(() => expect(next.settled()).toBe(true));
+      expect(shown.isConnected).toBe(true);
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
+
+  it('is never shown on the page of a folder that is known', async () => {
     signIn('admin');
     let answer: () => Response | Promise<Response> = oneFolder;
     server.use(http.get('/api/folders', () => answer()));
     const { router, queryClient } = renderWithApp(routes, { route: '/admin/folders/general' });
-    await folderHeading();
+    const heading = await folderHeading();
     answer = broken;
     await act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
-    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(queryClient.getQueryState(['folders', 'all'])?.status).toBe('error');
+    expect(heading.isConnected).toBe(true);
     await act(() => router.navigate('/nowhere'));
 
     const next = held();
     answer = () => next.response;
     await act(() => router.navigate('/admin/folders/general'));
-    expect(await folderHeading()).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
+    const again = await folderHeading();
     next.send(errorResponse(500, 'internal'));
-    expect(await screen.findByRole('alert')).toBeTruthy();
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['folders'] })).toBe(0));
+    expect(again.isConnected).toBe(true);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

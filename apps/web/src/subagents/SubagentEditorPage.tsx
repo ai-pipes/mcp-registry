@@ -1,8 +1,10 @@
 import type { ArtifactView, FolderView } from '@mcp/contracts';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
+import { artifactErrorText } from '@/artifacts/errors.ts';
 import { ENTRY_FILE } from '@/artifacts/kinds.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
+import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import {
@@ -17,15 +19,14 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { CodeEditor } from '@/editor/CodeEditor.tsx';
 import { ConflictCard } from '@/editor/ConflictCard.tsx';
+import { clearDraft, draftKey, textFile, type Draft, type DraftFile } from '@/editor/draft.ts';
 import {
-  clearDraft,
-  draftKey,
-  loadDraft,
-  textFile,
-  type Draft,
-  type DraftFile,
-} from '@/editor/draft.ts';
-import { useEditableArtifact, useNewArtifact } from '@/editor/editableArtifact.tsx';
+  loadEditDraft,
+  NewArtifact,
+  useEditableArtifact,
+  useStartingDiff,
+  type OpenArtifactProps,
+} from '@/editor/editableArtifact.tsx';
 import { NewArtifactFields, Notice, SaveForm } from '@/editor/EditorParts.tsx';
 import { filesFromPendingDiff } from '@/editor/pendingFiles.ts';
 import { useArtifactSave, type Conflict } from '@/editor/saveOutcome.ts';
@@ -338,74 +339,71 @@ function SubagentEditor({
   );
 }
 
-/**
- * `/subagents/:slug/edit`: the stored draft (from its own base version), else the current
- * `SUBAGENT.md`; with nothing published (Review Focus 1) `baseVersion` 0 and the text of the
- * pending version rebuilt from its diff, or a new form when there is none.
- */
+/** `/subagents/:slug/edit`. */
 function EditSubagent({ slug, user }: { slug: string; user: string }) {
-  const key = draftKey(KIND, slug);
-  // A draft without a base version belongs to the "new subagent" page.
-  const [draft, setDraft] = useState(() => {
-    const d = loadDraft(key, user);
-    return d?.baseVersion === undefined ? null : d;
-  });
-  const { view, fetching, pendingDiff, blocked, reload } = useEditableArtifact(KIND, slug, {
-    hasDraft: draft !== null,
-    archivedText: t.archived,
-  });
-  const [initial, setInitial] = useState<Draft | null>(draft);
-  // Bumped by "Reload" after a conflict: a fresh editor on the latest version.
-  const [generation, setGeneration] = useState(0);
+  const { view, blocked, ...rest } = useEditableArtifact(KIND, slug, t.archived);
+  if (blocked !== null || view === undefined) return blocked;
+  return <OpenSubagent slug={slug} user={user} view={view} {...rest} />;
+}
+
+/**
+ * Starts the editor from the stored draft (from its own base version), else the current
+ * `SUBAGENT.md`; with nothing published (Review Focus 1) `baseVersion` 0 and the text of the
+ * pending version rebuilt from its diff, or a new form when there is none. The diff no longer
+ * matters once the editor is open.
+ */
+function OpenSubagent({ slug, user, view, fetching, reload }: OpenArtifactProps) {
+  const [draft, setDraft] = useState<Draft | null>(() => loadEditDraft(KIND, slug, user));
+  const [initial, setInitial] = useState(draft);
+  const pendingDiff = useStartingDiff(view, { enabled: initial === null });
 
   useEffect(() => {
     // Cached data may be stale (e.g. from the subagent page): wait for the refetch, or the first
     // save would start from an old version and hit a spurious conflict.
-    if (initial || !view || fetching) return;
+    if (initial || fetching) return;
     if (view.version !== null && view.entry !== null) {
       setInitial(draftOf(user, slug, view.version, view.entry.content));
     } else if (view.pending === null) {
       setInitial(draftOf(user, slug, 0, serializeSubagentForm(emptySubagentForm(slug))));
-    } else if (pendingDiff) {
-      const pending = filesFromPendingDiff(pendingDiff).files.find((f) => f.path === ENTRY);
+    } else if (pendingDiff.data) {
+      const pending = filesFromPendingDiff(pendingDiff.data).files.find((f) => f.path === ENTRY);
       const text = pending?.text ?? serializeSubagentForm(emptySubagentForm(slug));
       setInitial(draftOf(user, slug, 0, text));
     }
-  }, [initial, view, fetching, pendingDiff, slug, user]);
+  }, [initial, view, fetching, pendingDiff.data, slug, user]);
 
-  if (blocked !== null || view === undefined) return blocked;
-  if (!initial) return <Skeleton className="h-64 w-full" />;
-
+  if (initial === null) {
+    if (pendingDiff.error !== null) {
+      return <ErrorAlert message={artifactErrorText(pendingDiff.error)} />;
+    }
+    return <Skeleton className="h-64 w-full" />;
+  }
   return (
     <SubagentEditor
-      key={generation}
       slug={slug}
       initial={initial}
-      restored={draft !== null && generation === 0}
+      restored={draft !== null}
       replacesPending={view.pending !== null}
       reload={reload}
+      // After a conflict: closes this editor, and the effect opens one on the latest version.
       onReload={() => {
         setDraft(null);
         setInitial(null);
-        setGeneration((g) => g + 1);
       }}
     />
   );
 }
 
-/** `/subagents/new`: the stored draft, or a new form in `general` (else the first folder). */
+/** `/subagents/new`: the stored draft, or a new form. */
 function NewSubagent({ user }: { user: string }) {
-  const start = useNewArtifact(KIND, user, () => [
-    entryFile(serializeSubagentForm(emptySubagentForm(''))),
-  ]);
-  if (start.blocked !== null) return start.blocked;
   return (
-    <SubagentEditor
-      slug={undefined}
-      initial={start.initial}
-      restored={start.restored}
-      folders={start.folders}
-    />
+    <NewArtifact
+      kind={KIND}
+      user={user}
+      files={() => [entryFile(serializeSubagentForm(emptySubagentForm('')))]}
+    >
+      {(start) => <SubagentEditor slug={undefined} {...start} />}
+    </NewArtifact>
   );
 }
 

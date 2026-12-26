@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it, onTestFinished } from 'vite-plus/test';
 import { folderView } from '../../../test/fixtures.ts';
@@ -177,6 +177,33 @@ describe('FolderPage', () => {
     expect(await screen.findByText('Folder saved')).toBeTruthy();
     expect(body).toEqual({ name: 'Operations', description: 'Run books' });
     expect(router.state.location.pathname).toBe('/admin/folders/ops');
+  });
+
+  it('a failed refetch of the folders keeps what was typed', async () => {
+    signIn('admin');
+    server.use(foldersHandler([folderView(), ops]));
+    const { user, queryClient } = renderWithApp(routes, { route: '/admin/folders/ops' });
+    const again = () => act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
+    const name = await screen.findByLabelText('Name');
+    await user.type(name, ' and more');
+    server.use(http.get('/api/folders', () => errorResponse(500, 'internal')));
+    await again();
+    expect(queryClient.getQueryState(['folders', 'all'])?.status).toBe('error');
+    server.use(foldersHandler([folderView(), ops]));
+    await again();
+    expect(name.isConnected).toBe(true);
+    expect(name).toHaveProperty('value', 'Ops and more');
+  });
+
+  it('a refetch that refuses the folders closes the form', async () => {
+    signIn('admin');
+    server.use(foldersHandler([folderView(), ops]));
+    const { queryClient } = renderWithApp(routes, { route: '/admin/folders/ops' });
+    await screen.findByLabelText('Name');
+    server.use(http.get('/api/folders', () => errorResponse(403, 'forbidden')));
+    await act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByLabelText('Name')).toBeNull();
   });
 
   it('a folder that is not there is "Folder not found"', async () => {

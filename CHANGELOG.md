@@ -10,6 +10,10 @@ All notable changes to this project are documented in this file. The format foll
 - **Light, dark or system theme.** Everyone chooses it in the panel under their name; the choice stays in that browser. Until now the web UI always followed the system.
 - **The list of servers has a search, filters and pages.** Administrators filter by state, by who can use a server and by how people sign in, 20 servers a page; the address keeps the choice, so a link opens the same list. The list also shows who can use each server and tells a failed update of the tools from one that waits for an administrator's sign-in.
 
+### Fixed
+
+- **A failed background request no longer loses typed text.** The editors of skills and subagents, the page of a team folder and the token field under Connections stay open when the server does not answer for a while; before, the text could be gone or replaced by an older one.
+
 ## [3.1.0] - 2026-12-24
 
 ### Upgrade notes

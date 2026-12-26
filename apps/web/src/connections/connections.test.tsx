@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { redirectTo } from '@/lib/navigate.ts';
@@ -99,6 +99,22 @@ describe('ConnectionsPage', () => {
       route: '/connections?connected=gitea',
     });
     await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('a failed refetch is told and keeps a typed token', async () => {
+    useList();
+    const { user, queryClient } = renderWithApp(<ConnectionsPage />, { route: '/connections' });
+    const again = () => act(() => queryClient.invalidateQueries({ queryKey: ['connections'] }));
+    const token = await screen.findByLabelText('Token for Grafana');
+    await user.type(token, 'abc');
+    server.use(http.get('/api/connections', () => errorResponse(500, 'internal')));
+    await again();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    useList();
+    await again();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(token.isConnected).toBe(true);
+    expect(token).toHaveProperty('value', 'abc');
   });
 
   it('a start failure goes to an ErrorAlert', async () => {
