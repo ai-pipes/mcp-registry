@@ -29,7 +29,6 @@ import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { useHasUnsavedChanges } from '@/lib/unsavedChanges.ts';
 import { cn } from '@/lib/utils.ts';
-import { useTheme } from '@/lib/theme.ts';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { strings } from '@/strings.ts';
@@ -157,7 +156,6 @@ function Sidebar() {
  */
 export function Layout() {
   const [menuOpen, setMenuOpen] = useState(false);
-  useTheme();
   return (
     <div className="flex min-h-svh">
       <aside className="hidden w-60 shrink-0 border-r md:block">

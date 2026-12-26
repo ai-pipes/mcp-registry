@@ -53,8 +53,8 @@ test('a server made in the form shows its synced tools on its page and in the ca
   await expect(tools.getByRole('row', { name: /beta/ })).toBeVisible();
   await expect(page.getByText(strings.servers.syncErrorTitle)).toHaveCount(0);
 
-  // The list of servers: the new one with 2 tools.
-  await page.goto(`${base}/admin/servers`);
+  // The list of servers: the new one with 2 tools. Searched for: the list has pages.
+  await page.goto(`${base}/admin/servers?q=${slug}`);
   await shellReady(page);
   const row = page.getByRole('row', { name: new RegExp(formName) });
   await expect(row.getByText(strings.servers.list.signIn.none)).toBeVisible();

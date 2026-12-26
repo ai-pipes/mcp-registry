@@ -38,10 +38,10 @@ WEB_PID=""
 
 cleanup() {
   local code=$?
-  trap - EXIT
   # A second Ctrl-C must not leave the container behind. Ignoring it here is not enough: the docker
   # CLI handles SIGINT itself, so it runs in a process group the terminal does not signal.
   trap '' INT TERM
+  trap - EXIT
   if [ -n "$WEB_PID" ]; then kill -- "-$WEB_PID" 2>/dev/null || true; fi
   set -m
   docker rm -f "$CONTAINER" </dev/null >/dev/null 2>&1 &

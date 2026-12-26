@@ -103,6 +103,18 @@ describe('sign out', () => {
   });
 });
 
+describe('theme switch', () => {
+  it('is in the side bar and in the menu of a phone', async () => {
+    signedIn();
+    const { user } = renderWithApp(shellWithDirtyPage, { route: '/edit' });
+    const sideBar = await screen.findByRole('complementary');
+    expect(within(sideBar).getByRole('combobox', { name: 'Theme' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Open menu' }));
+    const menu = await screen.findByRole('dialog', { name: 'Navigation' });
+    expect(within(menu).getByRole('combobox', { name: 'Theme' })).toBeTruthy();
+  });
+});
+
 describe('scroll position', () => {
   it('a navigation to a new route starts at the top of the window', async () => {
     signedIn();

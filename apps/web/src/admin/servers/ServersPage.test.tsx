@@ -240,6 +240,23 @@ describe('ServersPage', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  // A screen reader announces a change of a live region, not one that appears with its text.
+  it('announces the number of results in one place, also when there are none', async () => {
+    answer(many);
+    const { user } = mount();
+    await screen.findByText('1–20 of 24');
+    const status = screen.getByRole('status');
+    const search = screen.getByRole('searchbox', { name: 'Find a server' });
+    await user.type(search, 'zzz');
+    await screen.findByRole('heading', { name: 'Nothing found' });
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status.textContent).toBe('0 servers');
+    await user.clear(search);
+    await screen.findByRole('table');
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status.textContent).toBe('1–20 of 24');
+  });
+
   it('invites to add the first server, without filters', async () => {
     answer([]);
     mount();

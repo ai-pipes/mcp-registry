@@ -697,7 +697,8 @@ export const strings = {
         none: 'No sign-in',
       },
       everyone: 'Everyone',
-      people: (n: number) => `${n} ${plural(n, { one: 'person', other: 'people' })}`,
+      /** The number and its word stay on one line. */
+      people: (n: number) => `${n}\u00a0${plural(n, { one: 'person', other: 'people' })}`,
       /** Before the time of an attempt that failed. */
       tried: 'Tried',
       never: 'Never',

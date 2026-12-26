@@ -62,7 +62,8 @@ export function useListState<F extends string>(
     edit: (params: URLSearchParams) => void,
     options: { replace: boolean; preventScrollReset: boolean },
   ) {
-    // Another page is on its way: the change would land in its address.
+    // Another page is on its way: the change would land in its address. The router's own pathname
+    // has the `basename`, `useLocation` does not: with one set, this would stop every change.
     if (router && router.state.location.pathname !== location.pathname) return;
     const params = new URLSearchParams(latest.current);
     const before = params.toString();

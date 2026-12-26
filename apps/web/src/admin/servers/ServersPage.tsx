@@ -211,10 +211,7 @@ function ServerList({ servers }: { servers: ServerView[] }) {
       />
       <div ref={results} tabIndex={-1} className="flex flex-col gap-7">
         {rows.length > 0 ? (
-          <>
-            <ServerTable servers={rows} />
-            <ListPager {...paged} noun={t.noun} onPage={list.setPage} />
-          </>
+          <ServerTable servers={rows} />
         ) : (
           <EmptyState
             title={t.nothingFound}
@@ -233,6 +230,7 @@ function ServerList({ servers }: { servers: ServerView[] }) {
             }
           />
         )}
+        <ListPager {...paged} noun={t.noun} onPage={list.setPage} />
       </div>
     </>
   );

@@ -298,7 +298,7 @@
 @utility table-stacked {
   @variant max-md {
     &,
-    & tbody {
+    & :is(tbody, tfoot) {
       display: block;
     }
     & thead {
@@ -310,13 +310,13 @@
       gap: 0.25rem;
       padding: 0.8125rem 1.125rem;
     }
-    & tbody :is(td, th) {
+    & :is(tbody, tfoot) :is(td, th) {
       padding: 0;
       text-align: left;
       white-space: normal;
       overflow-wrap: anywhere;
     }
-    & tbody :is(td, th)[data-label]::before {
+    & :is(tbody, tfoot) :is(td, th)[data-label]::before {
       content: attr(data-label) ' ';
       color: var(--muted-foreground);
       font-size: 0.8125rem;

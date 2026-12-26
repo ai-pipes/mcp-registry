@@ -8,7 +8,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { forgetRequest, takeRequest } from '@/oauth/pendingRequest.ts';
-import { useTheme } from '@/lib/theme.ts';
 import { strings } from '@/strings.ts';
 import { reloadSession, useAuth } from './AuthProvider.tsx';
 
@@ -190,7 +189,6 @@ function ConfirmCard({
   onConfirm?: () => void;
   onCancel: () => void;
 }) {
-  useTheme();
   const safe = useRef<HTMLButtonElement>(null);
   // The safe choice gets the focus, so a stray Enter cannot sign anyone in.
   useEffect(() => {

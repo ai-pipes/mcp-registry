@@ -27,8 +27,19 @@ import { ConsentPage } from '@/oauth/ConsentPage.tsx';
 import { OAuthErrorPage } from '@/oauth/OAuthErrorPage.tsx';
 import { SubagentEditorPage } from '@/subagents/SubagentEditorPage.tsx';
 import { TokensPage } from '@/tokens/TokensPage.tsx';
+import { useTheme } from '@/lib/theme.ts';
 import { strings } from '@/strings.ts';
 import { Layout } from './Layout.tsx';
+
+/** Around every page, with a session or without: one place keeps an open page in step with the theme. */
+function Root() {
+  useTheme();
+  return (
+    <AuthProvider>
+      <LinkLogin />
+    </AuthProvider>
+  );
+}
 
 /**
  * `/` → `/catalog`. Everything sits behind `RequireAuth` (a signed-out visitor sees the login
@@ -37,11 +48,7 @@ import { Layout } from './Layout.tsx';
  */
 export const routes: RouteObject[] = [
   {
-    element: (
-      <AuthProvider>
-        <LinkLogin />
-      </AuthProvider>
-    ),
+    element: <Root />,
     children: [
       // `/login#link=<code>` is handled by LinkLogin; without a fragment there is nothing to do here.
       { path: 'login', element: <Navigate to="/catalog" replace /> },

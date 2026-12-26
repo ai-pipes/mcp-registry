@@ -44,8 +44,8 @@ describe('serverAudience', () => {
   it.each([
     ['Everyone', { kind: 'all' }],
     ['a, b', groups(['a', 'b'])],
-    ['a, 2 people', groups(['a'], [ANNA, OLEG])],
-    ['1 person', groups([], [ANNA])],
+    ['a, 2\u00a0people', groups(['a'], [ANNA, OLEG])],
+    ['1\u00a0person', groups([], [ANNA])],
   ] satisfies [string, ServerView['access']][])('is %s', (text, access) => {
     expect(serverAudience(access)).toBe(text);
   });

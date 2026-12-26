@@ -41,6 +41,13 @@ describe('ListPager', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('says that there is nothing, but only to a screen reader', () => {
+    renderPager(0);
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe('0 servers');
+    expect(status.closest('.sr-only')).toBeTruthy();
+  });
+
   it('turns pages, and the focus stays on a button that goes off', async () => {
     const { user, onPage } = renderPager(34);
     expect(screen.getByRole('status').textContent).toBe('1–20 of 34');

@@ -9,10 +9,14 @@ export interface ListPagerProps extends Omit<Paged<unknown>, 'rows'> {
   onPage: (n: number) => void;
 }
 
-/** Under a list: how many rows there are, and the pages when they do not fit on one. */
+/**
+ * Under a list: how many rows there are, and the pages when they do not fit on one. Keep it
+ * mounted, in the same place, when nothing is found: a screen reader announces a change of its
+ * status, not a status that comes or goes. Without rows only a screen reader gets it.
+ */
 export function ListPager({ page, pages, from, to, total, noun, onPage }: ListPagerProps) {
   return (
-    <div className="flex min-h-8.5 flex-wrap items-center gap-2.5">
+    <div className={total === 0 ? 'sr-only' : 'flex min-h-8.5 flex-wrap items-center gap-2.5'}>
       <span role="status" className="flex-1 text-[0.8125rem] text-muted-foreground">
         {pages > 1 ? strings.list.range(from, to, total) : strings.list.count(total, noun(total))}
       </span>

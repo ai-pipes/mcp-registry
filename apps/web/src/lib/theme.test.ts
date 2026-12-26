@@ -97,6 +97,21 @@ describe('theme', () => {
     expect(isDark()).toBe(true);
   });
 
+  it('a choice in another tab replaces one that storage refused to keep', () => {
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    const { result } = renderHook(useTheme);
+    act(() => setThemeChoice('dark'));
+    refuse.mockRestore();
+
+    localStorage.setItem(THEME_KEY, 'light');
+    expect(result.current.choice).toBe('dark');
+    storageEvent(THEME_KEY);
+    expect(result.current).toEqual({ choice: 'light', theme: 'light' });
+    expect(isDark()).toBe(false);
+  });
+
   it('picks up a change made in another tab', () => {
     const { result } = renderHook(useTheme);
     localStorage.setItem(THEME_KEY, 'dark');

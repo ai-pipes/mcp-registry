@@ -31,6 +31,8 @@ test('a bad slug and a bad header name are shown under their own fields and crea
   );
   const base = stacks.plain.baseURL;
   const upstream = await control.registerServer('plain', 'none');
+  const suffix = Math.random().toString(36).slice(2, 8);
+  const formName = `Never Created ${suffix}`; // unique, so the flow can be repeated on one stack
   const admin = await newPerson('plain', 'Form Breaker', true);
   await signInWith(page, admin.link);
   await page.goto(`${base}/admin/servers/new`);
@@ -46,7 +48,7 @@ test('a bad slug and a bad header name are shown under their own fields and crea
   };
 
   await slug.fill('Bad Slug!');
-  await page.getByLabel(f.name, { exact: true }).fill('Never Created');
+  await page.getByLabel(f.name, { exact: true }).fill(formName);
   await page.getByLabel(f.url, { exact: true }).fill(upstream.url);
   await page.getByRole('radio', { name: strings.servers.authKind.shared_secret }).click();
   await page.getByLabel(f.sharedSecret).fill('a-secret-value');
@@ -61,7 +63,7 @@ test('a bad slug and a bad header name are shown under their own fields and crea
   await expect(page.getByText(strings.servers.created)).toHaveCount(0);
 
   // A good slug and a bad header name: now the error is under the header field.
-  await slug.fill(`never-${Math.random().toString(36).slice(2, 8)}`);
+  await slug.fill(`never-${suffix}`);
   await header.fill('Bad Header!');
   await page.getByRole('button', { name: strings.common.save }).click();
   await expect(header).toHaveAttribute('aria-invalid', 'true');
@@ -76,8 +78,9 @@ test('a bad slug and a bad header name are shown under their own fields and crea
   await expect(page.getByText(strings.servers.created)).toBeVisible();
   // The page of the new server shows its name once the server's answer is in; wait for that before
   // navigating on, so the answer is consumed (a navigation drops an unfinished body).
-  await expect(page.getByRole('heading', { level: 1, name: /Never Created/ })).toBeVisible();
-  await page.goto(`${base}/admin/servers`);
+  await expect(page.getByRole('heading', { level: 1, name: new RegExp(formName) })).toBeVisible();
+  // Searched for: the list has pages.
+  await page.goto(`${base}/admin/servers?q=${encodeURIComponent(formName)}`);
   await shellReady(page);
-  await expect(page.getByRole('row', { name: /Never Created/ })).toHaveCount(1);
+  await expect(page.getByRole('row', { name: new RegExp(formName) })).toHaveCount(1);
 });
