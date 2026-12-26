@@ -1,9 +1,9 @@
-import { isValidElement } from 'react';
-import type { RouteObject } from 'react-router';
+import { createElement, isValidElement } from 'react';
+import { Navigate, type RouteObject } from 'react-router';
 import { describe, expect, it } from 'vite-plus/test';
 import { Layout } from './Layout.tsx';
 import { routes } from './routes.tsx';
-import { locate, MODE_HOME, SECTIONS, type Mode, type SectionId } from './sections.ts';
+import { ariaCurrent, locate, MODE_HOME, SECTIONS, type Mode, type SectionId } from './sections.ts';
 
 /** Address, mode, section and the link of the page that is highlighted. */
 const ADDRESSES: [string, Mode, SectionId | undefined, string | undefined][] = [
@@ -43,15 +43,22 @@ const ADDRESSES: [string, Mode, SectionId | undefined, string | undefined][] = [
   ['/adminx', 'work', undefined, undefined],
   ['/admin', 'manage', undefined, undefined],
   ['/admin/nope', 'manage', undefined, undefined],
+  // The router ignores case and a slash at the end.
+  ['/catalog/', 'work', 'tools', '/catalog'],
+  ['/Admin/Servers', 'manage', 'servers', '/admin/servers'],
+  ['/ADMIN', 'manage', undefined, undefined],
 ];
 
-/** Full paths of the pages drawn inside the `Layout`, read from the real route tree. */
+const isElementOf = (route: RouteObject, type: unknown) =>
+  isValidElement(route.element) && route.element.type === type;
+
+/** Full paths of the pages drawn inside the `Layout`; an index route is one unless it redirects. */
 function pagesUnderLayout(tree: RouteObject[], base = '', inside = false): string[] {
   return tree.flatMap((route) => {
     const path = route.path ? `${base}/${route.path}` : base;
-    const framed = inside || (isValidElement(route.element) && route.element.type === Layout);
+    const framed = inside || isElementOf(route, Layout);
     if (route.children) return pagesUnderLayout(route.children, path, framed);
-    return framed && !route.index && route.path !== '*' ? [path] : [];
+    return framed && !isElementOf(route, Navigate) && route.path !== '*' ? [path || '/'] : [];
   });
 }
 
@@ -67,6 +74,37 @@ describe('locate', () => {
     expect(pages).toContain('/catalog');
     expect(pages).toContain('/admin/audit');
     expect(pages.filter((path) => !locate(path).section)).toEqual([]);
+  });
+});
+
+describe('pagesUnderLayout', () => {
+  it('counts an index page, but not a redirect or a page outside', () => {
+    const tree: RouteObject[] = [
+      { path: 'login', element: createElement('p') },
+      {
+        element: createElement(Layout),
+        children: [
+          { index: true, element: createElement(Navigate, { to: '/a' }) },
+          { path: 'a', children: [{ index: true, element: createElement('p') }] },
+        ],
+      },
+    ];
+    expect(pagesUnderLayout(tree)).toEqual(['/a']);
+  });
+});
+
+describe('ariaCurrent', () => {
+  it.each([
+    ['/admin/users', '/admin/users', 'page'],
+    ['/Admin/Users/', '/admin/users', 'page'],
+    ['/admin/service-accounts/1', '/admin/users', 'true'],
+    ['/skills/pdf', '/skills', 'true'],
+  ])('%s, a link to %s: %s', (pathname, to, current) => {
+    expect(ariaCurrent(pathname, to, true)).toBe(current);
+  });
+
+  it('says nothing about a link that is not highlighted', () => {
+    expect(ariaCurrent('/catalog', '/connections', false)).toBeUndefined();
   });
 });
 

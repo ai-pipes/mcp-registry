@@ -40,7 +40,7 @@ export interface Section {
   label: string;
   icon: LucideIcon;
   /** The first page is where the section leads. */
-  pages: readonly SectionPage[];
+  pages: readonly [SectionPage, ...SectionPage[]];
 }
 
 /** A page that owns its own address and everything below it, plus `more`. */
@@ -121,15 +121,31 @@ export const SECTIONS: readonly Section[] = [
 /** The page each mode opens on. */
 export const MODE_HOME: Record<Mode, string> = { work: '/catalog', manage: '/admin/servers' };
 
+/** The address as the router compares it: in any case, with or without a slash at the end. */
+function normalize(pathname: string): string {
+  return pathname.toLowerCase().replace(/\/+$/, '');
+}
+
 function isWithin(pathname: string, beginning: string): boolean {
   return pathname === beginning || pathname.startsWith(`${beginning}/`);
 }
 
 /** The mode, section and page of an address; an unknown one has a mode only. */
-export function locate(pathname: string): { mode: Mode; section?: Section; page?: SectionPage } {
+export function locate(address: string): { mode: Mode; section?: Section; page?: SectionPage } {
+  const pathname = normalize(address);
   for (const section of SECTIONS) {
     const found = section.pages.find((p) => p.under.some((u) => isWithin(pathname, u)));
     if (found) return { mode: section.mode, section, page: found };
   }
   return { mode: isWithin(pathname, '/admin') ? 'manage' : 'work' };
+}
+
+/** `aria-current` of a highlighted link: `page` only when it leads to the very address that is open. */
+export function ariaCurrent(
+  pathname: string,
+  to: string,
+  highlighted: boolean,
+): 'page' | 'true' | undefined {
+  if (!highlighted) return undefined;
+  return normalize(pathname) === to ? 'page' : 'true';
 }
