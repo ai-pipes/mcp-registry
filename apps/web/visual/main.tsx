@@ -1,14 +1,15 @@
 // The entry of the screenshot checks: the providers of src/main.tsx around single pages, without
-// the app's menu, sign-in or server. Never part of a product build.
+// the app's menu, sign-in or server; under /shell the app itself. Never part of a product build.
 // Must stay first, as in src/main.tsx: turns Zod JIT off before @mcp/contracts creates its schemas.
 import '@/zod-config.ts';
 import { CSPProvider } from '@base-ui/react/csp-provider';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBrowserRouter, Outlet, RouterProvider } from 'react-router';
+import { createBrowserRouter, Outlet, RouterProvider, type RouteObject } from 'react-router';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
 import { createQueryClient } from '@/api/queryClient.ts';
+import { routes } from '@/app/routes.tsx';
 import { Toaster } from '@/components/Toaster.tsx';
 import { applyTheme } from '@/lib/theme.ts';
 import { Gallery } from './Gallery.tsx';
@@ -20,8 +21,10 @@ if (!root) throw new Error('#root is missing in index.html');
 
 applyTheme();
 
+const SHELL = '/shell';
+
 // A page is added under its real path.
-const router = createBrowserRouter([
+const pages: RouteObject[] = [
   {
     element: (
       <div className="mx-auto max-w-[1180px] px-6 py-10 max-md:px-4">
@@ -35,7 +38,12 @@ const router = createBrowserRouter([
   },
   // Framed by the gallery: one open popup in a window of its own.
   { path: '/gallery/open/:name', element: <OpenPopup /> },
-]);
+];
+
+// The app reads its addresses without the prefix, so its menu is the real one: /shell/skills.
+const router = window.location.pathname.startsWith(`${SHELL}/`)
+  ? createBrowserRouter(routes, { basename: SHELL })
+  : createBrowserRouter(pages);
 
 const queryClient = createQueryClient();
 

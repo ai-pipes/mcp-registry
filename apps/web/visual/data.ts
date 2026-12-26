@@ -1,7 +1,13 @@
 // The API answers of the pages in the screenshot checks. The specs in e2e/visual send them, so
 // every date is fixed and nothing here depends on the day of the run.
-import { SYNC_NEEDS_CONNECTION, type ServerView } from '@mcp/contracts';
-import { serverView } from '../test/fixtures.ts';
+import {
+  SYNC_NEEDS_CONNECTION,
+  type ConnectionSummary,
+  type MeResponse,
+  type ReviewItem,
+  type ServerView,
+} from '@mcp/contracts';
+import { artifactSummary, folderView, reviewItem, serverView } from '../test/fixtures.ts';
 
 const UPDATED = '2026-12-25T18:12:00Z';
 const TRIED = '2026-12-23T21:40:00Z';
@@ -82,4 +88,46 @@ export const SERVERS: ServerView[] = [
   working('HubSpot', OWN_ACCOUNT, 17, { access: groups('sales') }),
   working('Zendesk', OWN_ACCOUNT, 13, { access: groups('support') }),
   working('Miro', OWN_ACCOUNT, 10),
+];
+
+export const ADMIN: MeResponse = {
+  userId: 'u1',
+  name: 'Anna Petrova',
+  role: 'admin',
+  groups: ['mcp-admins'],
+};
+export const MEMBER: MeResponse = {
+  userId: 'u2',
+  name: 'Daniel Okafor',
+  role: 'member',
+  groups: ['developers'],
+};
+
+/** Services of a person, `waiting` of them not connected. */
+export const connections = (waiting: number): ConnectionSummary[] =>
+  Array.from({ length: waiting + 1 }, (_, i) => ({
+    server: `service-${i}`,
+    name: `Service ${i}`,
+    authKind: 'oauth_user',
+    status: i < waiting ? 'missing' : 'ready',
+  }));
+
+export const reviews = (count: number): ReviewItem[] =>
+  Array.from({ length: count }, (_, i) =>
+    reviewItem({ artifact: artifactSummary({ slug: `skill-${i}`, hasPending: true }) }),
+  );
+
+const PLATFORM = { slug: 'platform', name: 'Platform' };
+/** Folders the person may publish to and does not review. */
+export const FOLDERS = [folderView(), folderView({ ...PLATFORM, description: 'Infrastructure' })];
+
+const skill = (name: string, description: string, version: number, rest = {}) =>
+  artifactSummary({ slug: name, name, description, version, ...rest });
+export const SKILLS = [
+  skill('deploy-docker', 'Builds an image, rolls it out and checks that it answers', 4),
+  skill('incident-report', 'Writes a report of an incident from the logs and the chat', 2),
+  skill('postgres-migrations', 'Plans a migration that the previous version survives', 7, {
+    folder: PLATFORM,
+  }),
+  skill('release-notes', 'Turns the merged changes into notes for the people who upgrade', 1),
 ];
