@@ -23,6 +23,11 @@ export const server = setupServer(
   // page must not ask (AccessPanel.test.tsx).
   http.get('/api/artifacts/:kind/:slug/access', () => HttpResponse.json(artifactAccess())),
   http.get('/api/users', () => HttpResponse.json([])),
+  // The menu's numbers and who sees Reviews, asked on every page under the shell: nothing waits
+  // and no folder to review. Tests about them override.
+  http.get('/api/connections', () => HttpResponse.json([])),
+  http.get('/api/reviews', () => HttpResponse.json([])),
+  http.get('/api/folders', () => HttpResponse.json([])),
 );
 
 /** Stubs `GET /api/auth/me` as a signed-in user (member by default). */

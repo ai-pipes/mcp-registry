@@ -188,8 +188,14 @@ describe('FolderPage', () => {
 
   it('a member opening /admin/folders/new sees Access denied', async () => {
     signIn('member');
-    renderWithApp(routes, { route: '/admin/folders/new' }); // no handlers: no request may go out
+    const asked: string[] = [];
+    server.events.on('request:start', ({ request }) => asked.push(new URL(request.url).pathname));
+    const { queryClient } = renderWithApp(routes, { route: '/admin/folders/new' });
     expect(await screen.findByText('Access denied')).toBeTruthy();
     expect(screen.queryByLabelText('Slug')).toBeNull();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    server.events.removeAllListeners();
+    // Only what the shell asks for any member: nothing of the admin page.
+    expect(asked.toSorted()).toEqual(['/api/auth/me', '/api/connections', '/api/folders']);
   });
 });

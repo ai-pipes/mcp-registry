@@ -69,6 +69,8 @@ export const strings = {
     people: 'People',
     teamSkills: 'Team skills',
     activity: 'Activity',
+    toConnect: (section: string, count: string) => `${section}, ${count} to connect`,
+    waiting: (section: string, count: string) => `${section}, ${count} waiting`,
   },
   artifacts: {
     submittedForReview: 'Submitted for review',

@@ -69,7 +69,8 @@ describe('FoldersPage', () => {
     expect(screen.queryByRole('link', { name: 'New folder' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
-    expect(new Set(seen)).toEqual(new Set(['?status=active']));
+    // `?status=all` is the menu's: it looks for a folder the person reviews.
+    expect(new Set(seen)).toEqual(new Set(['?status=active', '?status=all']));
   });
 
   it('the status filter asks for archived folders', async () => {

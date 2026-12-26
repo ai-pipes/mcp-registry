@@ -1,8 +1,10 @@
 import { MenuIcon } from 'lucide-react';
 import { useEffect, useRef, type MouseEvent, type RefObject } from 'react';
 import { Link, useLocation } from 'react-router';
+import { CountBadge, sectionCount, sectionsOf } from '@/app/menuSections.tsx';
 import { ModeSwitch } from '@/app/ModeSwitch.tsx';
-import { ariaCurrent, locate, SECTIONS, type Mode } from '@/app/sections.ts';
+import { ariaCurrent, locate, type Mode } from '@/app/sections.ts';
+import type { MenuCounts } from '@/app/useMenuCounts.ts';
 import { useOpenHere } from '@/app/useOpenHere.ts';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
@@ -16,10 +18,12 @@ const item =
 export function PhoneMenu({
   mode,
   admin,
+  counts,
   home,
 }: {
   mode: Mode;
   admin: boolean;
+  counts: MenuCounts;
   /** Beside the menu and always in sight: takes the focus when the menu's own button is hidden. */
   home: RefObject<HTMLElement | null>;
 }) {
@@ -68,18 +72,21 @@ export function PhoneMenu({
         </SheetHeader>
         {admin && <ModeSwitch mode={mode} onNavigate={close} className="px-[26px] pb-5" />}
         <nav aria-label={strings.nav.label} className="flex flex-col gap-1.5 px-[26px] pb-[26px]">
-          {SECTIONS.filter((s) => s.mode === mode).map((section) => {
+          {sectionsOf(mode, counts).map((section) => {
             const [first] = section.pages;
+            const count = sectionCount(section, counts);
             return (
               <div key={section.id} className="flex flex-col gap-1">
                 <Link
                   to={first.to}
                   onClick={onLinkClick}
+                  aria-label={count?.name}
                   aria-current={ariaCurrent(pathname, first.to, section === openSection)}
                   className={cn(item, 'px-3.5 py-3 text-[1.0625rem]')}
                 >
                   <section.icon aria-hidden className="size-4.5 shrink-0" />
                   {section.label}
+                  {count && <CountBadge text={count.text} />}
                 </Link>
                 {section.pages.length > 1 &&
                   section.pages.map((page) => (

@@ -2,8 +2,8 @@ import { screen, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
-import { artifactSummary, reviewItem, versionView } from '../../test/fixtures.ts';
-import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
+import { artifactSummary, folderView, reviewItem, versionView } from '../../test/fixtures.ts';
+import { errorResponse, foldersHandler, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
 describe('ReviewsPage', () => {
@@ -66,9 +66,13 @@ describe('ReviewsPage', () => {
 
   it('the menu offers Reviews between Library and My agents', async () => {
     signIn('member', 'u2');
-    server.use(http.get('/api/reviews', () => HttpResponse.json([])));
+    server.use(
+      foldersHandler([folderView({ canReview: true })]),
+      http.get('/api/reviews', () => HttpResponse.json([])),
+    );
     renderWithApp(routes, { route: '/reviews' });
     await screen.findByText('Nothing is waiting for your review');
+    await screen.findByRole('link', { name: 'Reviews' });
     const nav = within(screen.getAllByRole('navigation', { name: 'Navigation' })[0]!);
     const names = nav.getAllByRole('link').map((l) => l.textContent);
     expect(names.indexOf('Reviews')).toBe(names.indexOf('Library') + 1);
