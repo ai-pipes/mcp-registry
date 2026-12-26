@@ -19,8 +19,14 @@ export default defineConfig({
   reporter: 'list',
   expect: {
     timeout: 120_000,
-    // threshold: the default (0.2) lets a clearly different theme colour pass.
-    toHaveScreenshot: { animations: 'disabled', caret: 'hide', maxDiffPixels: 0, threshold: 0 },
+    // threshold: the default (0.2) lets a clearly different theme colour pass. 0.005 forgives one step
+    // of grey out of 255 and no more: processors round the edges of round corners that differently.
+    toHaveScreenshot: {
+      animations: 'disabled',
+      caret: 'hide',
+      maxDiffPixels: 0,
+      threshold: 0.005,
+    },
   },
   use: {
     ...devices['Desktop Chrome'],
