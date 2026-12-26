@@ -7,12 +7,13 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - **A new menu at the top instead of the side bar.** Everyday pages are under "My work"; administrators switch to "Manage" for servers, people, team skills and activity. Numbers show how many services wait for you to connect and how many changes wait for your review; your name opens a panel with the theme, the version and "Sign out". Every page keeps its address.
+- **One page for tools and sign-ins.** "Tools" takes the place of Catalog and Connections: each service shows whether your agents can use it, a button to connect, sign in again or disconnect, and its tools with what each may do (only reads, may make changes, can delete data). You can search for a tool or a service and show only the services that are ready or only those that need your sign-in. Connecting first explains what will happen; a personal token is typed in a window of its own. Old links to `/connections` still work and lead to the new page.
 - **Light, dark or system theme.** Everyone chooses it in the panel under their name; the choice stays in that browser. Until now the web UI always followed the system.
 - **The list of servers has a search, filters and pages.** Administrators filter by state, by who can use a server and by how people sign in, 20 servers a page; the address keeps the choice, so a link opens the same list. The list also shows who can use each server and tells a failed update of the tools from one that waits for an administrator's sign-in.
 
 ### Fixed
 
-- **A failed background request no longer loses typed text.** The editors of skills and subagents, the page of a team folder and the token field under Connections stay open when the server does not answer for a while; before, the text could be gone or replaced by an older one.
+- **A failed background request no longer loses typed text.** The editors of skills and subagents, the page of a team folder and the field for a personal token stay open when the server does not answer for a while; before, the text could be gone or replaced by an older one.
 
 ## [3.1.0] - 2026-12-24
 

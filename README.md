@@ -164,7 +164,7 @@ The example uses [DeepWiki](https://deepwiki.com), a public MCP server for quest
 
    Leave the call timeout and the daily limit as they are, and press **Save**.
 
-3. The gateway creates the server and reads its tools at once. The server page lists them, and **My work > Tools > Catalog** shows the same three as of writing: `deepwiki.ask_wiki_question`, `deepwiki.read_wiki_contents` and `deepwiki.read_wiki_structure`. If no tools appear, the server page shows the **Last sync error**; fix the cause (for example the URL) and press **Sync now**. The gateway then re-reads this server's tool list on its sync schedule (every 6 hours by default) until the server is disabled.
+3. The gateway creates the server and reads its tools at once. The server page lists them, and **My work > Tools** shows them too when you press **3 tools**; as of writing they are `deepwiki.ask_wiki_question`, `deepwiki.read_wiki_contents` and `deepwiki.read_wiki_structure`. If no tools appear, the server page shows the **Last sync error**; fix the cause (for example the URL) and press **Sync now**. The gateway then re-reads this server's tool list on its sync schedule (every 6 hours by default) until the server is disabled.
 
 ![The form for a new server filled in with the DeepWiki values](.github/assets/server-form.png)
 

@@ -126,12 +126,12 @@ Upstreams must speak **Streamable HTTP**. Each server has a `slug` (kebab-case, 
 | --------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `none`          | No header is sent.                                                                                                |
 | `shared_secret` | One secret for the server, set by an admin, sent by the gateway for everyone.                                     |
-| `pat_user`      | Each person stores their own personal access token in **My work > Tools > Connections**.                          |
+| `pat_user`      | Each person stores their own personal access token in **My work > Tools**.                                        |
 | `oauth_user`    | Each person connects their account via OAuth 2.0 (Authorization Code + PKCE); tokens are refreshed automatically. |
 
 For all modes except `none` you set a header name and a template containing `{secret}`, e.g. `Authorization` / `Bearer {secret}`. Names the HTTP layer or a proxy owns are refused (`Host`, `Cookie`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `TE`, `Trailer`, `Keep-Alive`, `X-Request-Id`, `Proxy-*`, `X-Forwarded-*`); a server saved with one before 2.1.0 keeps it. Secrets in the form are write-only. Changing the address a secret is sent to clears the stored secret, so it is never sent anywhere new: the URL of a `shared_secret` server, or the token URL, revoke URL or client ID of an OAuth server (changing the mode does too). The form warns before saving; enter the secret again.
 
-**Order matters:** add the server, then connect your own account in **My work > Tools > Connections**, then press **Sync**. For `oauth_user` and `pat_user` servers the first sync right after creation reports that an admin connection is needed; that is expected. Scheduled syncs use the connection of the last admin who synced the server successfully; if that person loses the admin role, another admin with a connection must press Sync once.
+**Order matters:** add the server, then connect your own account in **My work > Tools**, then press **Sync**. For `oauth_user` and `pat_user` servers the first sync right after creation reports that an admin connection is needed; that is expected. Scheduled syncs use the connection of the last admin who synced the server successfully; if that person loses the admin role, another admin with a connection must press Sync once.
 
 An OAuth provider may be on any site. Register the callback URL the server form shows, `https://<host>/api/connections/callback` (the origin of `PUBLIC_URL`), as the redirect URI of an OAuth application there; the gateway authenticates at the token endpoint with the client ID and secret in HTTP Basic.
 
@@ -273,7 +273,7 @@ Then add the server in the gateway:
 | Header / template | `Authorization` / `Bearer {secret}` |
 | Secret            | the value of `GRAFANA_MCP_KEY`      |
 
-**A personal key for each person.** This server also accepts a Grafana token with each request. Remove `GRAFANA_SERVICE_ACCOUNT_TOKEN` and `MCP_GRAFANA_SERVER_TOKEN`, add `'--require-user-credentials'` to `command`, and choose auth mode `pat_user` with header `X-Grafana-Service-Account-Token` and template `{secret}`. Each person then stores their own token in **My work > Tools > Connections**, and Grafana applies that token's rights. In this mode the server asks for no key of the gateway's, so its private network is the only thing that keeps others out.
+**A personal key for each person.** This server also accepts a Grafana token with each request. Remove `GRAFANA_SERVICE_ACCOUNT_TOKEN` and `MCP_GRAFANA_SERVER_TOKEN`, add `'--require-user-credentials'` to `command`, and choose auth mode `pat_user` with header `X-Grafana-Service-Account-Token` and template `{secret}`. Each person then stores their own token in **My work > Tools**, and Grafana applies that token's rights. In this mode the server asks for no key of the gateway's, so its private network is the only thing that keeps others out.
 
 ### Otherwise: a bridge beside the program
 
