@@ -43,6 +43,7 @@ package harness
 //	GET    /api/servers/:slug/tools          200 AdminToolList
 //	PUT    /api/servers/:slug/tools/:name/hidden  204 no body
 //	GET    /api/calls                        200 CallList
+//	GET    /api/usage                        200 UsageResponse
 //	GET    /api/audit                        200 AuditList
 //	GET    /healthz                          200 text/plain "ok" (503 "fail"), not JSON
 

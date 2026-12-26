@@ -22,8 +22,9 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds eight deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
-// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers and connect-any-site.
+// The registry holds ten deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers, tool-access,
+// connect-any-site and own-calls.
 // The earlier ones are the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
@@ -54,7 +55,7 @@ var AllDeviations = []DeviationInfo{
 	},
 	{
 		ID:          DevMigrations26,
-		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
+		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql, 0031_calls_by_user.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql, 0031_calls_by_user.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
 	},
 	{
 		ID:          DevEEDowngradeGuard,
@@ -84,6 +85,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevConnectAnySite,
 		Description: "GET /api/connections/callback without a session (a browser coming back from a provider on another site holds back the SameSite=Strict cookie): the reference answers 302 /connections?error=unauthenticated at once -> the image under test answers 200 with a page that opens the callback once more with the same state and code and resumed=1, spending nothing; a callback with resumed still without a session gets the reference's 302",
 	},
+	{
+		ID:          DevOwnCalls,
+		Description: "the summary of a person's own calls: the reference has no GET /api/usage (404) -> the image under test answers everyone with a session, for their own calls only: whether there is any record, the calls and failures of the last seven days of the time zone tz (required, else 422) and the same by server",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -92,7 +97,7 @@ const (
 	// DevEEDowngradeGuard is the deviation of the downgrade guard: the core refuses active enterprise restrictions.
 	DevEEDowngradeGuard Deviation = "ee-downgrade-guard"
 	// DevMigrations26: this tree adds the migrations 0020_replicas.sql, 0021_directory.sql,
-	// 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql and 0030_tool_access.sql, which 2.4.0 lacks. The
+	// 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql and 0031_calls_by_user.sql, which 2.4.0 lacks. The
 	// image under test applies exactly them to a database the reference left (upgrade, forward hand-over), and the
 	// reference refuses a database the image under test migrated (exit 1, one fatal record): going back
 	// means restoring the dump taken before the upgrade.
@@ -131,6 +136,10 @@ const (
 	// with the gateway's own page, whose navigation brings the cookie. Judged by
 	// TestConnectionsConnectCallbackRefusals.
 	DevConnectAnySite Deviation = "connect-any-site"
+	// DevOwnCalls: owner decision of 2026-12-26: a person sees a summary of the calls of their own
+	// agents (GET /api/usage); the call log itself stays for administrators. Judged by
+	// TestGatewayOwnCalls.
+	DevOwnCalls Deviation = "own-calls"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.
