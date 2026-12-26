@@ -124,7 +124,8 @@ function Content({
         <DialogDescription>{t.hint}</DialogDescription>
       </DialogHeader>
       <fieldset ref={agents} className="flex flex-col gap-3">
-        <legend id={agentsId} className="mb-1 text-sm font-medium">
+        {/* The distance of a label to its field: the gap of the fieldset does not count for it. */}
+        <legend id={agentsId} className="mb-1.5 text-sm font-medium">
           {t.agent}
         </legend>
         <RadioGroup aria-labelledby={agentsId} value={agent} onValueChange={setAgent}>
