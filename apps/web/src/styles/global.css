@@ -310,13 +310,13 @@
       gap: 0.25rem;
       padding: 0.8125rem 1.125rem;
     }
-    & td {
+    & tbody :is(td, th) {
       padding: 0;
       text-align: left;
       white-space: normal;
       overflow-wrap: anywhere;
     }
-    & td[data-label]::before {
+    & tbody :is(td, th)[data-label]::before {
       content: attr(data-label) ' ';
       color: var(--muted-foreground);
       font-size: 0.8125rem;

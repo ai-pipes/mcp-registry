@@ -110,6 +110,26 @@ describe('useListState', () => {
     );
   });
 
+  it('clears a search the router has not applied yet', () => {
+    const { address } = renderList('?other=1');
+    act(() => {
+      fireEvent.change(field(), { target: { value: 'git' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    });
+    expect(field().value).toBe('');
+    expect(address()).toBe('?other=1');
+    expect(state()).toEqual(['', { state: '', auth: '' }, 1, false]);
+  });
+
+  it('leaves the address alone once the router has gone to another page', () => {
+    const { router } = renderList();
+    act(() => {
+      void router.navigate('/other');
+      fireEvent.change(field(), { target: { value: 'git' } });
+    });
+    expect(router.state.location).toMatchObject({ pathname: '/other', search: '' });
+  });
+
   it('leaves the caret in the middle of a word', async () => {
     const { user, address } = renderList('?q=gilab');
     await user.type(field(), 't', { initialSelectionStart: 2, initialSelectionEnd: 2 });
@@ -131,6 +151,21 @@ describe('useListState', () => {
     await back();
     expect(address()).toBe('?state=working&q=git');
     expect(state()).toEqual(['git', { state: 'working', auth: '' }, 1, true]);
+  });
+
+  it('goes forward again', async () => {
+    const { user, router, click, address, back } = renderList();
+    await user.type(field(), 'git');
+    await click('Clear');
+    await click('failed');
+    await back();
+    await back();
+    expect(field().value).toBe('git');
+    await act(() => router.navigate(1));
+    expect(field().value).toBe('');
+    await act(() => router.navigate(1));
+    expect(address()).toBe('?state=failed');
+    expect(state()).toEqual(['', { state: 'failed', auth: '' }, 1, true]);
   });
 
   it('does not add to the history when nothing changes', async () => {

@@ -22,6 +22,7 @@ export const strings = {
   },
   /** Filters and pages of every list. */
   list: {
+    filters: 'Search and filters',
     clear: 'Clear',
     pages: 'Pages',
     range: (from: number, to: number, total: number) => `${from}–${to} of ${total}`,

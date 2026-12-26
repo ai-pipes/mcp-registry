@@ -65,7 +65,10 @@ describe('ListFilters', () => {
     const { user, onClear, unmount } = renderFilters({ active: true });
     await user.click(screen.getByRole('button', { name: 'Clear' }));
     expect(onClear).toHaveBeenCalledOnce();
-    // The button goes away with the filters, so the focus must not stay on it.
+    // The button goes away with the filters, so the focus must not stay on it; in the search field
+    // it would open the keyboard of a phone.
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Search and filters' }));
+    await user.tab();
     expect(document.activeElement).toBe(screen.getByRole('searchbox'));
     unmount();
     renderFilters();

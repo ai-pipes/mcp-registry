@@ -1,9 +1,10 @@
-import { startTransition, useLayoutEffect, useOptimistic, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { startTransition, use, useLayoutEffect, useOptimistic, useRef } from 'react';
+import { UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router';
 
 export const PAGE_SIZE = 20;
 
 export interface ListState<F extends string> {
+  /** As typed, for the field. Trim it to filter by it: only spaces are no search (`active`). */
   q: string;
   /** An empty string means any. */
   filters: Record<F, string>;
@@ -45,6 +46,8 @@ export function useListState<F extends string>(
 ): ListState<F> {
   const location = useLocation();
   const navigate = useNavigate();
+  // The only way to the router's own location, which is ahead of the rendered one.
+  const router = use(UNSAFE_DataRouterContext)?.router;
   // The router applies a change in a transition, too late for a controlled field: it would lose
   // letters and move the caret. So our own changes show at once, until the address has caught up;
   // everything else (Back, a link) comes from the address.
@@ -59,6 +62,8 @@ export function useListState<F extends string>(
     edit: (params: URLSearchParams) => void,
     options: { replace: boolean; preventScrollReset: boolean },
   ) {
+    // Another page is on its way: the change would land in its address.
+    if (router && router.state.location.pathname !== location.pathname) return;
     const params = new URLSearchParams(latest.current);
     const before = params.toString();
     edit(params);

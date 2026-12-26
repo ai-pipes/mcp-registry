@@ -28,11 +28,16 @@ export interface ListFiltersProps {
 
 /** The search and the filters above a list. The values come from `useListState`. */
 export function ListFilters({ search, filters, active, onClear }: ListFiltersProps) {
-  const searchField = useRef<HTMLInputElement>(null);
+  const group = useRef<HTMLDivElement>(null);
   return (
-    <div className="flex flex-wrap items-center gap-2.5">
+    <div
+      ref={group}
+      role="group"
+      aria-label={strings.list.filters}
+      tabIndex={-1}
+      className="flex flex-wrap items-center gap-2.5"
+    >
       <Input
-        ref={searchField}
         type="search"
         aria-label={search.label}
         placeholder={search.label}
@@ -70,8 +75,9 @@ export function ListFilters({ search, filters, active, onClear }: ListFiltersPro
           variant="ghost"
           onClick={() => {
             onClear();
-            // This button disappears: keep the keyboard in the filters.
-            searchField.current?.focus();
+            // This button disappears: the focus stays here. Not in the search field: on a phone that
+            // would open the keyboard.
+            group.current?.focus();
           }}
         >
           <XIcon aria-hidden />

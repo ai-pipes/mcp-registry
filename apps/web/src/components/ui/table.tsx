@@ -71,12 +71,12 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   )
 }
 
-// changed: the look of the design
+// changed: the look of the design; the role follows `scope`
 function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   return (
     <th
       data-slot="table-head"
-      role="columnheader"
+      role={props.scope === "row" ? "rowheader" : "columnheader"}
       className={cn(
         "px-6 py-[13px] text-left align-middle text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground [&:has([role=checkbox])]:pr-0",
         className
