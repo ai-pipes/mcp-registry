@@ -1,5 +1,6 @@
 import { useId, type ReactNode, type RefObject } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useHandOverFocus } from '@/lib/focus.ts';
 import { strings } from '@/strings.ts';
 
 /** The inside of a row, also of one that is a link: the panel would cut the focus ring of that. */
@@ -11,22 +12,26 @@ export function Panel({
   title,
   action,
   ref,
+  heir,
   children,
 }: {
   title: string;
   action?: ReactNode;
   /** Takes the focus of what goes from the panel. */
   ref: RefObject<HTMLElement | null>;
+  /** Takes the focus when the panel itself goes. */
+  heir: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
   const id = useId();
+  useHandOverFocus(ref, heir);
   return (
     <section
       ref={ref}
       aria-labelledby={id}
       tabIndex={-1}
       // Not a control: it only holds the place of what goes from the list.
-      className="min-w-0 overflow-hidden rounded-xl border bg-card outline-none"
+      className="min-w-0 only:col-span-full overflow-hidden rounded-xl border bg-card outline-none"
     >
       <div className="flex min-h-18 flex-wrap items-center justify-between gap-x-3.5 gap-y-2 px-4 py-4 md:px-6">
         <h2 id={id} className="text-lg leading-[1.3] font-semibold tracking-[-0.02em]">

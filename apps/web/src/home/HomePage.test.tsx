@@ -172,6 +172,7 @@ const open = ({
   );
 };
 
+const DIAGRAM = 'Services your administrator opened to you';
 const title = (name: string) => screen.findByRole('heading', { level: 1, name });
 const button = (name: string) => screen.getByRole('button', { name });
 const list = (name: string) => screen.findByRole('list', { name });
@@ -185,7 +186,7 @@ const agent = async (name: string) =>
     .findByText(name, { selector: '[title]' })
     .then((e) => e.closest('li')!);
 const region = (name: string) => screen.findByRole('region', { name });
-const diagram = () => region('Services your administrator opened to you');
+const diagram = () => region(DIAGRAM);
 const waiting = () => region('Waiting for you');
 const skills = () => region('Skills your agents get');
 const refresh = (app: ReturnType<typeof open>, ...queryKey: string[]) =>
@@ -269,7 +270,7 @@ describe('the headline', () => {
     await title('Add the first server');
     const link = screen.getByRole('link', { name: 'Add a server' });
     expect(link.getAttribute('href')).toBe('/admin/servers/new');
-    expect(screen.queryByRole('region', { name: 'Waiting for you' })).toBeNull();
+    expect(screen.queryByRole('region', { name: DIAGRAM })).toBeNull();
   });
 
   it('a member without services is told to wait', async () => {
@@ -279,6 +280,19 @@ describe('the headline', () => {
     expect(screen.getByText(/Your administrator has not opened any to you/)).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Add a server' })).toBeNull();
   });
+
+  it.each(['grants', 'tokens'] as const)(
+    'an empty list of agents with stale %s does not ask for the first one',
+    async (name) => {
+      serve({ grants: [] });
+      const app = open();
+      await title('Connect your first agent');
+      answers[name] = broken;
+      await refresh(app);
+      await title('Home');
+      expect(screen.queryByText(/It takes about a minute/)).toBeNull();
+    },
+  );
 
   it.each(['catalog', 'connections', 'grants', 'tokens'] as const)(
     'claims nothing without %s',
@@ -292,6 +306,72 @@ describe('the headline', () => {
       expect(heading.parentElement!.textContent).toBe('Home');
     },
   );
+});
+
+/** Which of the two panels under the diagram are there. */
+const panels = () =>
+  ['Skills your agents get', 'Waiting for you'].filter((name) =>
+    screen.queryByRole('region', { name }),
+  );
+
+describe('without services', () => {
+  const none = { catalog: [], connections: [], skills: [], tokens: [], reviews: [] };
+
+  it('the header is alone while nothing else is there', async () => {
+    const slow = held();
+    serve(none);
+    answers.skills = slow.answer;
+    const app = open({ role: 'admin' });
+    await title('Add the first server');
+    expect(panels()).toEqual([]);
+    slow.send(HttpResponse.json([]));
+    await settled(app);
+    expect(panels()).toEqual([]);
+  });
+
+  it('the focus on "Add a server" stays on the page when a service comes', async () => {
+    serve(none);
+    const app = open({ role: 'admin' });
+    await title('Add the first server');
+    const link = screen.getByRole('link', { name: 'Add a server' });
+    link.focus();
+    serve({ catalog: [row('Docs')] });
+    await refresh(app);
+    await waitFor(() => expect(link.isConnected).toBe(false));
+    expect(screen.getByRole('main').contains(document.activeElement)).toBe(true);
+  });
+
+  it.each([
+    ['skills', { skills: [skillSetEntry()] }, 'Skills your agents get'],
+    ['a token', { tokens: [token('ci', { expiresAt: inDays(9) })] }, 'Waiting for you'],
+    ['a review', { reviews: [review(1)] }, 'Waiting for you'],
+  ])('%s: only its part is there', async (_, data, name) => {
+    serve({ ...none, ...data });
+    const app = open({ role: 'admin' });
+    await title('Add the first server');
+    await region(name);
+    await settled(app);
+    expect(panels()).toEqual([name]);
+  });
+
+  it.each([
+    ['skills', 'Skills your agents get'],
+    ['tokens', 'Waiting for you'],
+    ['reviews', 'Waiting for you'],
+  ] as const)('%s: a failure is told, and its part goes with it', async (name, part) => {
+    serve(none);
+    const good = answers[name];
+    answers[name] = broken;
+    const app = open({ role: 'admin' });
+    const panel = within(await region(part));
+    await title('Add the first server');
+    await settled(app);
+    expect(panels()).toEqual([part]);
+    answers[name] = good;
+    await app.user.click(panel.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(panels()).toEqual([]));
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Home' }));
+  });
 });
 
 describe('the services', () => {
@@ -377,6 +457,31 @@ describe('the services', () => {
       const link = screen.getByRole('link', { name: 'All services' });
       expect(link.getAttribute('href')).toBe('/catalog');
     }
+  });
+
+  it.each([1, 7])('a service just connected stays among the six: %i more wait', async (n) => {
+    const others = Array.from({ length: 8 }, (_, i) => `S${i}`);
+    const waitingOnes = others.slice(0, n).map((x) => connection(x, 'missing'));
+    serve({
+      catalog: [...others, 'Zed'].map((x) => row(x)),
+      connections: [connection('Zed', 'missing', 'pat_user'), ...waitingOnes],
+    });
+    // With seven others that wait it is not among the first six: here it comes first.
+    if (n === 7) serve({ catalog: ['Zed', ...others].map((x) => row(x)) });
+    server.use(
+      http.put('/api/connections/zed/pat', () => {
+        serve({ connections: [connection('Zed', 'ready', 'pat_user'), ...waitingOnes] });
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = open();
+    await service('Zed');
+    await user.click(button('Connect Zed'));
+    await user.type(await screen.findByLabelText('Your Zed token'), 't{Enter}');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Connect Zed' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect((await service('Zed')).textContent).toContain('Connected');
+    expect(await items('Your services')).toHaveLength(6);
   });
 
   it('the whole of a long name is there', async () => {
@@ -548,6 +653,32 @@ describe('what waits for the person', () => {
     expect(screen.getByText('Nothing is waiting')).toBeTruthy();
   });
 
+  it('a token replaced by a newer one is neither an agent nor a reminder', async () => {
+    const old = token('ci', { expiresAt: inDays(9) });
+    serve({ tokens: [old] });
+    server.use(
+      http.post('/api/tokens/ci/rotate', () => {
+        const next = token('ci', { id: 'n', createdAt: '2026-11-01T10:00:00Z' });
+        serve({ tokens: [next, { ...old, expiresAt: inDays(1) }] });
+        return HttpResponse.json(
+          { id: 'n', prefix: 'sk_n', token: 'sk_new', expiresAt: inDays(90) },
+          { status: 201 },
+        );
+      }),
+    );
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Renew token ci' }));
+    await user.click(await screen.findByRole('button', { name: 'Rotate' }));
+    await screen.findByLabelText('Token');
+    await waitFor(() => expect(screen.queryByText(/^Token “ci” expires/)).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(await screen.findByText('Nothing is waiting')).toBeTruthy();
+    expect((await agent('ci')).textContent).toContain('Not used yet');
+    await waitFor(() =>
+      expect(screen.getByRole('main').contains(document.activeElement)).toBe(true),
+    );
+  });
+
   it('the one-time token stays when the last service goes', async () => {
     serve({ tokens: [token('ci', { expiresAt: inDays(9) })] });
     server.use(
@@ -715,6 +846,52 @@ describe('when a request fails', () => {
     expect(screen.queryByText('No services yet')).toBeNull();
   });
 
+  it('an empty skill set that may be out of date does not say that there are none', async () => {
+    serve({ skills: [] });
+    const app = open();
+    await screen.findByText('No skills yet');
+    answers.skills = broken;
+    await refresh(app);
+    expect(await screen.findByText('Your skills may be out of date')).toBeTruthy();
+    expect(screen.queryByText('No skills yet')).toBeNull();
+  });
+
+  it.each(['tokens', 'folders', 'reviews'] as const)(
+    'nothing is said to wait with stale %s',
+    async (name) => {
+      serve({ folders: [folderView({ canReview: true })] });
+      const app = open();
+      await screen.findByText('Nothing is waiting');
+      answers[name] = broken;
+      await refresh(app);
+      expect(await within(await waiting()).findByRole('alert')).toBeTruthy();
+      expect(screen.queryByText('Nothing is waiting')).toBeNull();
+    },
+  );
+
+  it.each([
+    ['shown', [review(1)], 'Your reviews may be out of date'],
+    ['none', [], 'Your reviews could not be loaded'],
+  ])('folders and reviews that both failed are asked together: %s', async (_, reviews, text) => {
+    serve({ folders: [folderView({ canReview: true })], reviews });
+    const app = open();
+    await waitFor(() => expect(asked).toContain('reviews'));
+    await settled(app);
+    const { folders: goodFolders, reviews: goodReviews } = answers;
+    answers.folders = broken;
+    answers.reviews = broken;
+    await refresh(app);
+    const panel = within(await waiting());
+    expect(await panel.findByText(text)).toBeTruthy();
+    expect(panel.getAllByRole('alert')).toHaveLength(1);
+    answers.folders = goodFolders;
+    answers.reviews = goodReviews;
+    asked = [];
+    await app.user.click(panel.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(panel.queryByRole('alert')).toBeNull());
+    expect(asked.toSorted()).toEqual(['folders', 'reviews']);
+  });
+
   it.each([
     ['catalog', 500, 'This list may be out of date'],
     ['connections', 500, 'Your sign-ins may be out of date'],
@@ -795,6 +972,34 @@ it('the focus stays on the page when its parts go with the last service', async 
   await refresh(app);
   await title('No services yet');
   expect(screen.getByRole('main').contains(document.activeElement)).toBe(true);
+});
+
+it.each<[string, string | RegExp, Partial<Data>, () => Promise<HTMLElement>]>([
+  ['a review', /^Review skill-1/, { reviews: [] }, waiting],
+  ['the way to all reviews', 'All reviews', { reviews: [] }, waiting],
+  ['a skill', /^deploy-docker/, { skills: [] }, skills],
+  [
+    'the tools of a service',
+    '5 tools, Jira',
+    { connections: [connection('Jira', 'expired')] },
+    diagram,
+  ],
+  ['the way to all services', 'All services', { catalog: [row('Jira')] }, diagram],
+  ['the way to all agents', 'All agents', { tokens: [] }, diagram],
+])('the focus on %s that goes stays in its part', async (_, name, next, part) => {
+  serve({
+    catalog: [row('Jira', 5), ...[1, 2, 3, 4, 5, 6].map((n) => row(`S${n}`))],
+    reviews: [1, 2, 3, 4, 5, 6].map((n) => review(n)),
+    tokens: [1, 2, 3, 4, 5, 6].map((n) => token(`t${n}`)),
+  });
+  const app = open({ role: 'admin' });
+  const link = await screen.findByRole('link', { name });
+  await settled(app);
+  link.focus();
+  serve(next);
+  await refresh(app);
+  await waitFor(() => expect(link.isConnected).toBe(false));
+  expect(document.activeElement).toBe(await part());
 });
 
 it('the lines are hidden from everyone who does not see them', async () => {

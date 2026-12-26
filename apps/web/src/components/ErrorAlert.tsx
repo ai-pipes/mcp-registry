@@ -1,5 +1,5 @@
 import { RefreshCwIcon, TriangleAlertIcon } from 'lucide-react';
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useId, type ReactNode } from 'react';
 import { isApiError } from '@/api/errors.ts';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -55,6 +55,7 @@ export function ErrorAlert({
   failures,
   className,
 }: ErrorAlertProps) {
+  const titleId = useId();
   return (
     <Alert
       variant="destructive"
@@ -63,7 +64,7 @@ export function ErrorAlert({
       <TriangleAlertIcon aria-hidden />
       {/* Not the whole alert: its button may have the focus. */}
       <Fragment key={failures}>
-        <AlertTitle>{title ?? strings.errors.title}</AlertTitle>
+        <AlertTitle id={titleId}>{title ?? strings.errors.title}</AlertTitle>
         <AlertDescription>{message ?? describeError(error)}</AlertDescription>
       </Fragment>
       {onRetry && (
@@ -72,6 +73,8 @@ export function ErrorAlert({
           size="sm"
           // Beside the text; on a phone under it.
           className="col-start-2 mt-2 justify-self-start md:col-start-3 md:row-span-2 md:row-start-1 md:mt-0 md:self-center"
+          // A page may have several of these buttons.
+          aria-describedby={titleId}
           disabled={retrying}
           focusableWhenDisabled
           onClick={onRetry}

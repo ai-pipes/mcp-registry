@@ -100,7 +100,7 @@ function TokenForm({
   isOpen,
   onClose,
   onSaved,
-}: ContentProps & { onSaved: (name: string) => void }) {
+}: ContentProps & { onSaved: (name: string, slug: string) => void }) {
   const { slug, name, status = 'missing' } = service;
   const texts = tokenTexts[status];
   const id = useId();
@@ -132,7 +132,7 @@ function TokenForm({
     } finally {
       save.reset(); // it holds the token
     }
-    onSaved(name);
+    onSaved(name, slug);
     if (isOpen()) onClose();
   }
 
@@ -202,7 +202,7 @@ export function ConnectDialog({
   service: ConnectService | null;
   target: ConnectionsTarget;
   onClose: () => void;
-  onSaved: (name: string) => void;
+  onSaved: (name: string, slug: string) => void;
   /** Takes the focus (`tabIndex={-1}`) when the button that opened the dialog is gone by its closing. */
   fallbackFocus?: RefObject<HTMLElement | null>;
 }): ReactNode {

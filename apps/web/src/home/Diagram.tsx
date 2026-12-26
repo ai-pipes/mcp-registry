@@ -1,8 +1,8 @@
 import { BotIcon, PlusIcon } from 'lucide-react';
 import type { ReactNode, RefObject } from 'react';
-import { Link } from 'react-router';
 import { BrandMark } from '@/app/BrandMark.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
+import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { Monogram } from '@/components/Monogram.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { VisibleText } from '@/components/VisibleText.tsx';
@@ -145,13 +145,14 @@ function ServiceItem({
   } else if (tools) {
     const count = strings.catalog.tools(tools.length);
     end = (
-      <Link
+      <HandOverLink
+        heir={heir}
         to="/catalog"
         aria-label={strings.catalog.toolsAria(count, name)}
         className="shrink-0 rounded-sm text-[0.8125rem] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
       >
         {count}
-      </Link>
+      </HandOverLink>
     );
   }
   return (

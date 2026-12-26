@@ -46,3 +46,16 @@ describe('ErrorAlert', () => {
     expect(retryButton()).toBe(button);
   });
 });
+
+it('"Try again" is described by the title of its own alert', () => {
+  renderWithApp(
+    <>
+      <ErrorAlert title="No tokens" onRetry={() => {}} />
+      <ErrorAlert title="No reviews" onRetry={() => {}} />
+    </>,
+  );
+  const buttons = screen.getAllByRole('button', { name: 'Try again' });
+  expect(
+    buttons.map((b) => document.getElementById(b.getAttribute('aria-describedby') ?? '')),
+  ).toEqual([screen.getByText('No tokens'), screen.getByText('No reviews')]);
+});

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import type { TokenSummary } from '@mcp/contracts';
 import { server } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
-import { expiringSoon } from './lifetime.ts';
+import { expiringSoon, newestByName } from './lifetime.ts';
 import { TokensPage } from './TokensPage.tsx';
 
 async function openDialog() {
@@ -120,6 +120,25 @@ describe('TokensPage', () => {
       };
     }
     const inDays = (days: number) => new Date(now.getTime() + days * day).toISOString();
+
+    it('newestByName keeps the newest live token of each name, with the last use of them all', () => {
+      const list = [
+        token('old', { name: 'ci', lastUsedAt: '2026-11-05T00:00:00Z' }),
+        token('new', { name: 'ci', createdAt: '2026-11-04T00:00:00Z' }),
+        token('dead', {
+          name: 'ci',
+          createdAt: '2026-11-06T00:00:00Z',
+          lastUsedAt: '2026-11-07T00:00:00Z',
+          revokedAt: '2026-11-08T00:00:00Z',
+        }),
+        token('other', { name: 'laptop' }),
+      ];
+      const kept = newestByName(list, new Date('2026-11-10T00:00:00Z'));
+      expect(kept.map((x) => [x.id, x.lastUsedAt])).toEqual([
+        ['new', '2026-11-05T00:00:00Z'],
+        ['other', null],
+      ]);
+    });
 
     it('expiringSoon keeps live tokens that expire within 14 days', () => {
       const list = [

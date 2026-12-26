@@ -5,9 +5,33 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Tokens within this many days of their expiry are called out on the pages. */
 const EXPIRING_SOON_DAYS = 14;
 
+function later(a: string | null, b: string | null): string | null {
+  if (a === null || b === null) return a ?? b;
+  return Date.parse(a) > Date.parse(b) ? a : b;
+}
+
 /** A token that still works: not revoked and not expired. */
 export function isLive(token: TokenSummary, now: Date): boolean {
   return token.revokedAt === null && new Date(token.expiresAt).getTime() > now.getTime();
+}
+
+/**
+ * The newest live token of each name, with the last use of all live ones of that name. A rotation
+ * leaves the replaced token alive for a while: it is the same agent, and needs no renewal.
+ */
+export function newestByName(tokens: TokenSummary[], now: Date): TokenSummary[] {
+  const newest = new Map<string, TokenSummary>();
+  for (const token of tokens.filter((t) => isLive(t, now))) {
+    const other = newest.get(token.name);
+    if (!other) {
+      newest.set(token.name, token);
+      continue;
+    }
+    const kept = Date.parse(token.createdAt) > Date.parse(other.createdAt) ? token : other;
+    const lastUsedAt = later(token.lastUsedAt, other.lastUsedAt);
+    newest.set(token.name, { ...kept, lastUsedAt });
+  }
+  return [...newest.values()];
 }
 
 /** Live tokens (not revoked, not expired) that expire within 14 days. */

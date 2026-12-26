@@ -1,8 +1,8 @@
 import { PlusIcon } from 'lucide-react';
 import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Link } from 'react-router';
 import { queryKeys, useCatalog, useConnections, useGrants, useTokens } from '@/api/queries.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
+import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { PageHeader, type PageHeaderProps } from '@/components/PageHeader.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { ConnectDialog, type ConnectService } from '@/connections/ConnectDialog.tsx';
@@ -26,8 +26,14 @@ const t = strings.home;
 const h = t.headlines;
 
 const AGENTS = 5;
+const SERVICES = 6;
 
-function headerTexts(now: Headline, services: Service[], admin: boolean): PageHeaderProps {
+function headerTexts(
+  now: Headline,
+  services: Service[],
+  admin: boolean,
+  heir: RefObject<HTMLElement | null>,
+): PageHeaderProps {
   switch (now.kind) {
     case 'noServices':
       if (!admin) return { title: h.noServices, description: h.noServicesHint };
@@ -35,10 +41,10 @@ function headerTexts(now: Headline, services: Service[], admin: boolean): PageHe
         title: h.noServer,
         description: h.noServerHint,
         actions: (
-          <Link to="/admin/servers/new" className={buttonVariants()}>
+          <HandOverLink heir={heir} to="/admin/servers/new" className={buttonVariants()}>
             <PlusIcon aria-hidden />
             {h.addServer}
-          </Link>
+          </HandOverLink>
         ),
       };
     case 'firstAgent':
@@ -65,28 +71,57 @@ function headerTexts(now: Headline, services: Service[], admin: boolean): PageHe
   }
 }
 
-/** All parts of the page under its headline. They go together, when the last service does. */
-function Parts({ heir, children }: { heir: RefObject<HTMLElement | null>; children: ReactNode }) {
-  const root = useRef<HTMLDivElement>(null);
-  useHandOverFocus(root, heir);
+/** The part with the diagram. It goes when the last service does. */
+function Picture({
+  ref,
+  heir,
+  children,
+}: {
+  /** Takes the focus of what goes from the part. */
+  ref: RefObject<HTMLElement | null>;
+  /** Takes the focus when the part itself goes. */
+  heir: RefObject<HTMLElement | null>;
+  children: ReactNode;
+}) {
+  const id = useId();
+  useHandOverFocus(ref, heir);
   return (
-    <div ref={root} className="@container flex flex-col gap-7">
+    <section
+      ref={ref}
+      aria-labelledby={id}
+      tabIndex={-1}
+      className="flex flex-col gap-4 outline-none"
+    >
+      <h2 id={id} className="text-lg leading-[1.3] font-semibold tracking-[-0.02em]">
+        {t.services}
+      </h2>
       {children}
-    </div>
+    </section>
   );
 }
 
 /** The way to the whole of a list that is shown in part. */
-function Rest({ text, to, label }: { text: string | null; to: string; label: string }) {
+function Rest({
+  text,
+  to,
+  label,
+  heir,
+}: {
+  text: string | null;
+  to: string;
+  label: string;
+  heir: RefObject<HTMLElement | null>;
+}) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3.5 gap-y-2">
       {text !== null && <p className="text-[0.8125rem] text-muted-foreground">{text}</p>}
-      <Link
+      <HandOverLink
+        heir={heir}
         to={to}
         className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'sm:ml-auto')}
       >
         {label}
-      </Link>
+      </HandOverLink>
     </div>
   );
 }
@@ -106,15 +141,16 @@ export function HomePage() {
 
   const page = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLElement>(null);
-  const pictureId = useId();
   // The dialogs are outside of the parts, which may go while one is open. They keep what they are about.
   const [connecting, setConnecting] = useState<ConnectService | null>(null);
+  /** The last service a token was saved for: it stays in sight. */
+  const [saved, setSaved] = useState<string>();
   const [addingAgent, setAddingAgent] = useState(false);
   const rotation = useTokenRotation(queryKeys.tokens, () => true, page);
 
   const services = toServices(catalog.data, connections.data);
   const servicesLoading = isLoading([catalog, connections], services.length);
-  // An empty list that may be out of date does not say that there are none.
+  // Here and for the agents: an empty list that may be out of date does not say that there are none.
   const servicesKnown =
     catalog.data !== undefined &&
     connections.data !== undefined &&
@@ -122,7 +158,10 @@ export function HomePage() {
 
   const agents = toAgents(grants.data ?? undefined, tokens.data, now);
   const agentsLoading = isLoading([grants, tokens], agents.length);
-  const agentsKnown = grants.data !== undefined && tokens.data !== undefined;
+  const agentsKnown =
+    grants.data !== undefined &&
+    tokens.data !== undefined &&
+    (agents.length > 0 || (grants.failure ?? tokens.failure) === null);
 
   const claim = headline({
     services: servicesKnown ? services : undefined,
@@ -135,7 +174,7 @@ export function HomePage() {
   if (!servicesLoading && connections.retrying) coming.push(strings.catalog.signInsComing);
   if (!agentsLoading && (grants.retrying || tokens.retrying)) coming.push(t.agentsComing);
 
-  const shownServices = pickServices(services);
+  const shownServices = pickServices(services, SERVICES, saved);
   const shownAgents = agents.slice(0, AGENTS);
   let someServices = null;
   if (servicesKnown) {
@@ -152,18 +191,10 @@ export function HomePage() {
       // Not a control: it only takes the focus of what goes from the page.
       className="flex w-full flex-col gap-7 outline-none"
     >
-      <PageHeader {...headerTexts(claim, services, me?.role === 'admin')} />
-      {claim.kind !== 'noServices' && (
-        <Parts heir={page}>
-          <section
-            ref={picture}
-            aria-labelledby={pictureId}
-            tabIndex={-1}
-            className="flex flex-col gap-4 outline-none"
-          >
-            <h2 id={pictureId} className="text-lg leading-[1.3] font-semibold tracking-[-0.02em]">
-              {t.services}
-            </h2>
+      <PageHeader {...headerTexts(claim, services, me?.role === 'admin', page)} />
+      <div className="@container flex flex-col gap-7">
+        {claim.kind !== 'noServices' && (
+          <Picture ref={picture} heir={page}>
             <PartAlert
               part={catalog}
               failed={strings.catalog.toolsFailed}
@@ -201,25 +232,36 @@ export function HomePage() {
               <Rest
                 text={agentsKnown ? t.someAgents(AGENTS, agents.length) : null}
                 to="/tokens"
+                heir={picture}
                 label={t.allAgents}
               />
             )}
             {!servicesLoading && services.length > shownServices.length && (
-              <Rest text={someServices} to="/catalog" label={t.allServices} />
+              <Rest text={someServices} heir={picture} to="/catalog" label={t.allServices} />
             )}
-          </section>
-          <div className="grid gap-4 @min-[760px]:grid-cols-2">
-            <AgentSkills />
-            <Waiting tokens={tokens} now={now} onRenew={rotation.rotate} />
-          </div>
-        </Parts>
-      )}
+          </Picture>
+        )}
+        {/* Without services the page is its headline, and here only what there is to tell. */}
+        <div className="grid gap-4 empty:hidden @min-[760px]:grid-cols-2">
+          <AgentSkills quiet={claim.kind === 'noServices'} page={page} />
+          <Waiting
+            tokens={tokens}
+            now={now}
+            onRenew={rotation.rotate}
+            quiet={claim.kind === 'noServices'}
+            page={page}
+          />
+        </div>
+      </div>
       <ConnectDialog
         service={connecting}
         target={ownConnections}
         fallbackFocus={page}
         onClose={() => setConnecting(null)}
-        onSaved={(name) => notify.success(strings.connections.tokenSaved(name))}
+        onSaved={(name, slug) => {
+          setSaved(slug);
+          notify.success(strings.connections.tokenSaved(name));
+        }}
       />
       <ConnectAgentDialog
         open={addingAgent}
