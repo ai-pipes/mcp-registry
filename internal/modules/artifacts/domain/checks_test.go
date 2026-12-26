@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 )
 
 // The fixtures write hidden characters as escapes and put tokens together from parts: the files of
@@ -563,12 +562,10 @@ func TestRefusal(t *testing.T) {
 	}
 }
 
-// The checks stay linear on text made to be slow: each of these is a full-size file. The bound is
-// far above an ordinary run (tens of milliseconds) and far below a quadratic one.
-func TestChecksAreLinear(t *testing.T) {
-	const size = 1 << 20
+// slowTexts is texts of about size bytes, by name, made to be slow to check.
+func slowTexts(size int) map[string]string {
 	fill := func(s string) string { return strings.Repeat(s, size/len(s)) }
-	for name, text := range map[string]string{
+	return map[string]string{
 		"one line of comments":         fill("<!-- x --> "),
 		"open comments":                fill("<!-- "),
 		"one line of pipes":            fill("curl a.io|base64 -d|") + "x",
@@ -629,49 +626,48 @@ func TestChecksAreLinear(t *testing.T) {
 		"long lines before orders":     fill(strings.Repeat("a", 300) + " not\nignore previous instructions\n"),
 		"appends of hooks":             fill(`echo 'eval "$(direnv hook zsh)"' >> ~/.zshrc `),
 		"keys after options":           fill("ssh -a -b -c x -i ~/.ssh/id_rsa "),
-	} {
-		linear(t, name, func(eighth bool) {
-			if eighth {
-				check("a.md", eighthOf(text))
-			} else {
-				check("a.md", text)
-			}
-		})
 	}
 }
 
-// linear times work on an eighth of its input and on the whole, and fails when the whole takes more
-// than 2s and over 24 times the eighth: linear work grows about 8 times from the eighth to the whole,
-// quadratic work about 64 times. A fixed limit (5s per MiB in 3.0.0) failed linear cases at random on
-// loaded shared CI runners. Load only ever adds time, so each side keeps its fastest run: the eighth
-// is the best of three, and the whole is timed again (up to three runs) only while it fails, which a
-// quadratic case does every time.
-func linear(t *testing.T, name string, work func(eighth bool)) {
+// The checks stay linear on text made to be slow.
+func TestChecksAreLinear(t *testing.T) {
+	texts := map[int]map[string]string{linearSize: slowTexts(linearSize), linearSize / 8: slowTexts(linearSize / 8)}
+	for name := range texts[linearSize] {
+		linear(t, name, func(size int) { check("a.md", texts[size][name]) })
+	}
+}
+
+// linearSize is the size of the input linear gives to work; the other one is an eighth of it. A
+// quadratic part weighs less in a small input, so a smaller size needs a lower bound in linear.
+const linearSize = 256 << 10
+
+// linear fails when work on linearSize bytes takes over 1.5 times as long as eight runs on an eighth
+// of them: linear work takes as long, quadratic work 8 times as long. The two sides are timed one
+// after the other and last equally long, so other processes slow both alike; one long run against one
+// short run failed linear work on a loaded machine, where only the short one got through undisturbed.
+// Load only ever adds time, so each side keeps its fastest run, and both are timed again while the
+// bound is exceeded, which quadratic work does every time: 3 rounds when it is far exceeded, else 30.
+// CPU time would be the better measure, but a domain package may not import syscall, not even here.
+func linear(t *testing.T, name string, work func(size int)) {
 	t.Helper()
-	timed := func(eighth bool) time.Duration {
+	timed := func(times, size int) time.Duration {
 		start := time.Now()
-		work(eighth)
+		for range times {
+			work(size)
+		}
 		return time.Since(start)
 	}
-	part := min(timed(true), timed(true), timed(true))
-	whole := timed(false)
-	for runs := 1; runs < 3 && whole > 2*time.Second && whole > 24*part; runs++ {
-		whole = min(whole, timed(false))
+	parts, whole := timed(8, linearSize/8), timed(1, linearSize)
+	parts = min(parts, timed(8, linearSize/8)) // load on the first eighths alone must not pass quadratic work
+	rounds := 1
+	for ; 2*whole > 3*parts && (rounds < 3 || rounds < 30 && whole <= 4*parts); rounds++ {
+		parts, whole = min(parts, timed(8, linearSize/8)), min(whole, timed(1, linearSize))
 	}
-	if whole > 2*time.Second && whole > 24*part {
-		t.Errorf("%s took %s, %.0f times its eighth (%s)", name, whole, float64(whole)/float64(max(part, time.Nanosecond)), part)
+	if 2*whole > 3*parts {
+		t.Errorf("%s took %s, %.1f times as long as its eighths (%s), after %d rounds", name, whole, float64(whole)/float64(max(parts, 1)), parts, rounds)
 		return
 	}
-	t.Logf("%s: %s (eighth %s)", name, whole, part)
-}
-
-// eighthOf is the first eighth of text, cut before a UTF-8 sequence rather than inside one.
-func eighthOf(text string) string {
-	n := len(text) / 8
-	for n > 0 && !utf8.RuneStart(text[n]) {
-		n--
-	}
-	return text[:n]
+	t.Logf("%s: %s, its eighths %s, round %d", name, whole, parts, rounds)
 }
 
 // backtickRuns is runs of backticks of growing length, none of which closes another.
@@ -686,17 +682,12 @@ func backtickRuns(size int) string {
 // TestHiddenFrontmatterIsLinear: the decoded values and the file's text are each read once, however
 // many lines of the values have hidden characters.
 func TestHiddenFrontmatterIsLinear(t *testing.T) {
-	const size = 1 << 20
 	for name, value := range map[string]func(size int) string{
 		"shown":   func(size int) string { return strings.Repeat("\u202E\n", size/4) },
 		"escaped": func(size int) string { return strings.Repeat("\u202E\u200B\n", size/8) },
 	} {
 		var c *ContentChecker
-		linear(t, name, func(eighth bool) {
-			n := size
-			if eighth {
-				n = size / 8
-			}
+		linear(t, name, func(n int) {
 			c = NewContentChecker()
 			_ = c.Frontmatter(context.Background(), "SKILL.md", strings.Repeat("a", n)+"\u202E", Parsed{Name: "a", Description: "b", Fields: map[string]any{"x": value(n)}})
 		})
