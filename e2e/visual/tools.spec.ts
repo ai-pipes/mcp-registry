@@ -75,12 +75,88 @@ for (const { name, search = '', api, shows } of STATES) {
   });
 }
 
-for (const width of [390, 768, 900]) {
+for (const width of [320, 390, 768, 900]) {
   test(`tools: nothing scrolls sideways at ${width}px`, async ({ page, visual }) => {
     await visual.open(PATH, { theme: 'light', width, api: all });
     await listed(page);
     await openTools(page);
     // A card cuts what is too wide for it, so the page alone would not tell.
     expect(await overflow(page, 'html, article')).toEqual(Array.from({ length: 11 }, () => 0));
+  });
+}
+
+/**
+ * What stands under the name of each service, line by line, and how far from the left edge of the
+ * card's text (the monogram's) each line starts: at its icon or its first letter, not at a button.
+ */
+const actionLines = (page: Page) =>
+  page.locator('article > div:first-child').evaluateAll((heads) =>
+    heads.map((head) => {
+      const edge = head.querySelector('[aria-hidden]')!.getBoundingClientRect().left;
+      const lines: { middle: number; labels: string[]; indent: number }[] = [];
+      for (const item of head.lastElementChild!.children) {
+        const { top, bottom } = item.getBoundingClientRect();
+        const middle = (top + bottom) / 2;
+        const line = lines.at(-1);
+        if (line && Math.abs(line.middle - middle) < 2) {
+          line.labels.push(item.textContent);
+          continue;
+        }
+        const label = document.createRange();
+        label.selectNodeContents(item);
+        const indent = Math.round(label.getBoundingClientRect().left - edge);
+        lines.push({ middle, labels: [item.textContent], indent });
+      }
+      return lines.map(({ labels, indent }) => ({ labels, indent }));
+    }),
+  );
+const lines = (...groups: string[][]) => groups.map((labels) => ({ labels, indent: 0 }));
+
+for (const width of [320, 390]) {
+  test(`tools: the actions stand in steady lines at ${width}px`, async ({ page, visual }) => {
+    await visual.open(PATH, { theme: 'light', width, api: all });
+    await listed(page);
+    expect(await actionLines(page)).toEqual([
+      lines(['Connected', 'Sign in again'], ['Disconnect', '24 tools']),
+      lines(['Not connected', 'Connect'], ['5 tools']),
+      lines(['Sign-in expired', 'Sign in again'], ['Disconnect', '4 tools']),
+      lines(['Works right away', '3 tools']),
+      lines(['Connected', 'Replace the token'], ['Disconnect', '1 tool']),
+      lines(['Sign-in expired', 'Sign in again'], ['Disconnect', '2 tools']),
+      lines(['Not connected', 'Connect'], ['1204 tools']),
+      lines(['Works right away', 'No tools']),
+      lines(['Not connected', 'Connect'], ['3 tools']),
+      lines(['Works right away', '2 tools']),
+    ]);
+  });
+
+  test(`tools: the longest labels keep to two lines at ${width}px`, async ({ page, visual }) => {
+    const own = SIGN_INS.find((s) => s.server.startsWith('customer-support'));
+    const ready = { ...own, authKind: 'pat_user', status: 'ready' };
+    const api = answer(send(SERVICES), send([ready]));
+    await visual.open(`${PATH}?q=section_12`, { theme: 'light', width, api });
+    await expect(page.getByText('16 of 1204 tools')).toBeVisible();
+    expect(await actionLines(page)).toEqual([
+      lines(['Connected', 'Replace the token'], ['Disconnect', '16 of 1204 tools']),
+    ]);
+    expect(await overflow(page, 'html, article')).toEqual([0, 0]);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test(`tools: the monogram stands at the top at ${width}px`, async ({ page, visual }) => {
+    await visual.open(PATH, { theme: 'light', width, api: all });
+    await listed(page);
+    const tops = await page
+      .locator('article')
+      .evaluateAll((cards) =>
+        cards.map(
+          (card) =>
+            card.querySelector('[aria-hidden]')!.getBoundingClientRect().top -
+            card.getBoundingClientRect().top,
+        ),
+      );
+    // The border and the padding of the card.
+    expect(tops).toEqual(tops.map(() => 15));
   });
 }

@@ -40,6 +40,21 @@ const KINDS: Record<ToolKind, ComponentProps<typeof Badge>['variant']> = {
   deletes: 'destructive',
 };
 
+/**
+ * In a narrow card the actions stand under the name in two lines: the state and the sign-in, then
+ * the rest. This breaks the line without an element of its own; its height is the gap, twice.
+ */
+const TWO_LINES =
+  "@max-[640px]:gap-y-1 @max-[640px]:after:order-1 @max-[640px]:after:basis-full @max-[640px]:after:content-[''] @max-[320px]:gap-x-3";
+/** A state and the number of tools alone share a line: the open button keeps off the state. */
+const ONE_LINE = '@max-[640px]:gap-x-6';
+const SECOND_LINE = '@max-[640px]:order-2';
+/**
+ * A button without a border of its own starts a line there with its label, not with its edge. The
+ * padding is smaller, or the card would cut the focus ring.
+ */
+const FLUSH = '@max-[640px]:-ml-[11px] @max-[640px]:px-2.5';
+
 function signInTexts({ name, state, authKind }: Service) {
   if (state === 'missing') return { label: c.connect, aria: c.connectAria(name) };
   if (state === 'ready' && authKind === 'pat_user') {
@@ -143,16 +158,19 @@ export function ServiceRow({
   const total = service.tools?.length ?? 0;
   const count = tools && tools.length < total ? t.toolsFound(tools.length, total) : t.tools(total);
   const signIn = signInTexts(service);
+  const canLeave = state === 'ready' || state === 'expired';
+  const twoLines = service.authKind && (canLeave || service.tools);
   return (
     <article
       ref={root}
       aria-labelledby={`${id}-name`}
-      className="overflow-hidden rounded-xl border bg-card"
+      className="@container overflow-hidden rounded-xl border bg-card"
     >
-      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-3 px-4 py-3.5 md:px-6">
-        <div className="flex min-w-0 flex-[1_1_260px] items-center gap-3.5">
+      <div className="flex flex-wrap items-start gap-x-3.5 gap-y-3 px-4 py-3.5 md:px-6">
+        <div className="flex min-w-0 flex-[1_1_260px] items-start gap-3.5 @max-[640px]:basis-full">
           <Monogram name={name} />
-          <div className="min-w-0 wrap-anywhere">
+          {/* As high as the monogram: a name alone stands at its middle. */}
+          <div className="flex min-h-9 min-w-0 flex-col justify-center wrap-anywhere">
             <div className="flex flex-wrap items-baseline gap-x-2">
               <h2
                 id={`${id}-name`}
@@ -165,22 +183,30 @@ export function ServiceRow({
             {description && <p className="text-[0.8125rem] text-muted-foreground">{description}</p>}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
+        <div
+          className={cn(
+            'flex min-h-9 flex-wrap items-center gap-x-3.5 gap-y-2 @max-[640px]:min-h-0 @max-[640px]:basis-full',
+            twoLines && TWO_LINES,
+            !service.authKind && total > 0 && ONE_LINE,
+          )}
+        >
           {state !== 'unknown' && <StatusLabel tone={STATES[state]}>{t.states[state]}</StatusLabel>}
           {service.authKind && (
             <HandOverButton
               heir={heir}
               variant={state === 'ready' ? 'outline' : 'default'}
+              className="@max-[320px]:px-2"
               aria-label={signIn.aria}
               onClick={() => onSignIn(service)}
             >
               {signIn.label}
             </HandOverButton>
           )}
-          {(state === 'ready' || state === 'expired') && (
+          {canLeave && (
             <HandOverButton
               heir={heir}
               variant="ghost"
+              className={cn(SECOND_LINE, FLUSH)}
               aria-label={c.disconnectAria(name)}
               onClick={() => onDisconnect(service)}
             >
@@ -191,6 +217,7 @@ export function ServiceRow({
             <HandOverButton
               heir={heir}
               variant="ghost"
+              className={cn(SECOND_LINE, FLUSH)}
               aria-label={t.toolsAria(count, name)}
               aria-expanded={open}
               aria-controls={open ? `${id}-tools` : undefined}
@@ -201,7 +228,9 @@ export function ServiceRow({
             </HandOverButton>
           )}
           {service.tools && total === 0 && (
-            <span className="text-[0.8125rem] text-muted-foreground">{t.noTools}</span>
+            <span className={cn(SECOND_LINE, 'text-[0.8125rem] text-muted-foreground')}>
+              {t.noTools}
+            </span>
           )}
         </div>
       </div>
