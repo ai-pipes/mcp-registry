@@ -172,7 +172,7 @@ The example uses [DeepWiki](https://deepwiki.com), a public MCP server for quest
 
 ## Connect an agent
 
-1. Open **My work > Home** and press **Connect an agent**. Leave **Claude Code** chosen, press **My agent has no browser, use a token**, give the token a name such as `laptop`, press **Create** and copy the command from the dialog. The token is shown once.
+1. Open **My work > Home**. Until an agent of yours has made its first call, a short guide is there and connecting the agent is its first step; after that, press **Connect an agent**. Leave **Claude Code** chosen, press **My agent has no browser, use a token**, give the token a name such as `laptop`, press **Create** and copy the command. The token is shown once.
 2. Run the command. It registers the gateway in Claude Code:
 
    ```sh
@@ -184,11 +184,11 @@ The example uses [DeepWiki](https://deepwiki.com), a public MCP server for quest
 
 ![The new token dialog: the token field and the start of the claude mcp add command, with the token replaced by a placeholder](.github/assets/connect-agent.png)
 
-For Codex, choose **Codex** in the dialog: it shows two commands, one that puts the token in the variable `MCP_REGISTRY_TOKEN` and one that registers the gateway. Codex reads the variable at every start, so keep it, for example in your shell profile.
+For Codex, choose **Codex** in the same place: it shows two commands, one that puts the token in the variable `MCP_REGISTRY_TOKEN` and one that registers the gateway. Codex reads the variable at every start, so keep it, for example in your shell profile.
 
-Other MCP clients work the same way: the endpoint is `<your URL>/mcp` and the token goes in an `Authorization: Bearer` header. Choose **Cursor** or **Another agent** in the dialog: it shows the address, and once you have created a token there, the header too. A client that supports MCP's OAuth sign-in, such as Claude Code or Codex, needs no token at all: register the address without it, as the dialog first suggests, and the client opens the gateway's sign-in and consent page in your browser (see [Sign in from an MCP client](MCP.md#sign-in-from-an-mcp-client-oauth)). The agent sees seven tools, whatever the catalog holds: `list_servers`, `search_tools`, `describe_tool`, `call_tool`, `search_skills`, `list_folders` and `get_skill` (see [How it works](#how-it-works)).
+Other MCP clients work the same way: the endpoint is `<your URL>/mcp` and the token goes in an `Authorization: Bearer` header. Choose **Cursor** or **Another agent** for them: Home shows the address, and once you have created a token there, the header too. A client that supports MCP's OAuth sign-in, such as Claude Code or Codex, needs no token at all: register the address without it, as Home first suggests, and the client opens the gateway's sign-in and consent page in your browser (see [Sign in from an MCP client](MCP.md#sign-in-from-an-mcp-client-oauth)). The agent sees seven tools, whatever the catalog holds: `list_servers`, `search_tools`, `describe_tool`, `call_tool`, `search_skills`, `list_folders` and `get_skill` (see [How it works](#how-it-works)).
 
-Now ask the agent something that needs the server:
+Now ask the agent something that needs the server (the guide on Home suggests a question too, and shows when the first call has arrived):
 
 > Using the gateway, ask DeepWiki how routing works in the `honojs/hono` repository.
 
