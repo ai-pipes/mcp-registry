@@ -83,6 +83,16 @@ describe('the filters of the call log in the address', () => {
     expect(shown('Outcome')).toBe('All');
   });
 
+  it('the value of "All" typed as a server means any', async () => {
+    const seen = serveCalls(() => HttpResponse.json([]));
+    const { user } = renderWithApp(<CallsPage />, { route: '/admin/calls?server=__all__' });
+    expect(await screen.findByText('tool_1')).toBeTruthy();
+    expect(seen).toEqual([{ server: null, outcome: null }]);
+    expect(shown('Server')).toBe('All');
+    await user.click(filter('Server'));
+    expect(await screen.findAllByRole('option')).toHaveLength(1);
+  });
+
   it('an unknown outcome means any', async () => {
     const seen = serveCalls(() => HttpResponse.json([]));
     renderWithApp(<CallsPage />, { route: '/admin/calls?outcome=nonsense' });

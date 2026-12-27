@@ -73,7 +73,8 @@ function FilterSelect({
  */
 export function CallsPage() {
   const [params, setParams] = useSearchParams();
-  const server = params.get('server') ?? '';
+  const asked = params.get('server') ?? '';
+  const server = asked === ALL ? '' : asked;
   const outcome = CallOutcome.safeParse(params.get('outcome')).data ?? '';
   const setFilter = (name: 'server' | 'outcome', value: string) => {
     const next = new URLSearchParams(params);

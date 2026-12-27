@@ -71,18 +71,8 @@ func (f auditFilter) sql(limit int) (string, []any) {
 	limitArg := "$" + strconv.Itoa(len(args))
 	from := "platform.audit_log"
 	if len(f.actions) > 0 {
-		// The newest of each action, then of them all. The equality is written as a range, or the
-		// planner may walk the primary key from the newest record and pass all the others on its way
-		// to a rare action: only (action, id) has the order asked for here.
 		args = append(args, f.actions)
-		where = append([]string{"action >= wanted.code", "action <= wanted.code"}, where...)
-		from = `unnest($` + strconv.Itoa(len(args)) + `::text[]) wanted(code)
-		cross join lateral (
-			select * from platform.audit_log
-			where ` + strings.Join(where, " and ") + `
-			order by action desc, audit_log.id desc
-			limit ` + limitArg + `
-		) audit_log`
+		from = newestOfEach("$"+strconv.Itoa(len(args)), where, limitArg)
 		where = nil
 	}
 	q := `select id::text as id, at, actor_id::text, action, target, meta::text, host(ip), request_id, via
@@ -94,6 +84,21 @@ func (f auditFilter) sql(limit int) (string, []any) {
 	// (the 1.0.1 fix).
 	q += "\n\t\torder by audit_log.id desc\n\t\tlimit " + limitArg
 	return q, args
+}
+
+// newestOfEach is the source of the filter by several actions: the newest records of each, limit of
+// them, that meet the conditions. The equality is written as a range, or the planner may walk the
+// primary key from the newest record and pass all the others on its way to a rare action: only
+// (action, id) has the order asked for here.
+func newestOfEach(actionsArg string, where []string, limitArg string) string {
+	conds := append([]string{"action >= wanted.code", "action <= wanted.code"}, where...)
+	return `unnest(` + actionsArg + `::text[]) wanted(code)
+		cross join lateral (
+			select * from platform.audit_log
+			where ` + strings.Join(conds, " and ") + `
+			order by action desc, audit_log.id desc
+			limit ` + limitArg + `
+		) audit_log`
 }
 
 // parseAuditActions returns the distinct codes of the comma-separated list. Which actions exist is not

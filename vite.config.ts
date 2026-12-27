@@ -51,7 +51,7 @@ export default defineConfig({
     projects: [
       {
         // The architecture rules of .dependency-cruiser.cjs against their fixtures, and the tests of
-        // the REST contracts (none today), in Node.
+        // the REST contracts, in Node.
         extends: true,
         test: {
           name: 'arch',
