@@ -131,7 +131,7 @@ class Control {
     });
   }
 
-  /** The upstream of a registered server answers nothing from now on: it is up only for its proxy. */
+  /** The upstream of a registered server answers 503 to everything from now on. */
   async stopUpstream(slug: string): Promise<void> {
     await this.call('POST', '/upstream/stop', { slug });
   }
