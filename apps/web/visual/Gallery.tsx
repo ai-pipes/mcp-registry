@@ -8,6 +8,10 @@ import {
   XIcon,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { FilterCombobox } from '@/admin/log/FilterCombobox.tsx';
+import { LogPager } from '@/admin/log/LogPager.tsx';
+import type { TimeChoice } from '@/admin/log/logTime.ts';
+import { TimeFilter } from '@/admin/log/TimeFilter.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { ListFilters } from '@/components/ListFilters.tsx';
@@ -442,6 +446,22 @@ function Pager({ total, page }: { total: number; page: number }) {
   return <ListPager {...paged} noun={servers} onPage={ignore} />;
 }
 
+/** The filters of a log: who with a search, and the time, the second one with its dates. */
+function LogFilters({ who = '', time }: { who?: string; time: TimeChoice }) {
+  return (
+    <ListFilters filters={[]} active={who !== ''} onClear={ignore}>
+      <FilterCombobox
+        label="Who"
+        any="Anyone"
+        value={who}
+        options={[{ value: 'anna', label: 'Anna Kovaleva' }]}
+        onChange={ignore}
+      />
+      <TimeFilter value={time} onChange={ignore} />
+    </ListFilters>
+  );
+}
+
 function ListParts() {
   return (
     <>
@@ -474,6 +494,18 @@ function ListParts() {
         <Pager total={6} page={1} />
         <Pager total={34} page={1} />
         <Pager total={34} page={2} />
+      </Section>
+      <Section title="Log filters">
+        <LogFilters time={{ time: '', from: '', to: '' }} />
+        <LogFilters
+          who="anna"
+          time={{ time: 'dates', from: '2026-12-24T09:00:00Z', to: '2026-12-24T18:00:59.999Z' }}
+        />
+      </Section>
+      <Section title="Log pager">
+        <LogPager page={1} count={18} hasOlder={false} onNewer={ignore} onOlder={ignore} />
+        <LogPager page={1} count={50} hasOlder onNewer={ignore} onOlder={ignore} />
+        <LogPager page={2} count={7} hasOlder={false} onNewer={ignore} onOlder={ignore} />
       </Section>
       <Section title="Table, cards on a phone">
         <div className="overflow-hidden rounded-xl border bg-card">

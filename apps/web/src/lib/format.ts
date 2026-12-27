@@ -19,6 +19,20 @@ export function formatShortDateTime(iso: string): string {
   }).format(date);
 }
 
+/** For a log: as `formatShortDateTime`, with the seconds. */
+export function formatLogTime(iso: string): string {
+  const date = new Date(iso);
+  const thisYear = date.getFullYear() === new Date().getFullYear();
+  return new Intl.DateTimeFormat(LOCALE, {
+    ...(!thisYear && { year: 'numeric' }),
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(date);
+}
+
 /** The day and the month, for a date near enough to need no year. */
 export function formatDay(iso: string): string {
   return new Intl.DateTimeFormat(LOCALE, { month: 'short', day: 'numeric' }).format(new Date(iso));

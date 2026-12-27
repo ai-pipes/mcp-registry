@@ -1,6 +1,6 @@
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import type { Loaded } from '@/lib/useLoaded.ts';
+import type { Loaded } from './useLoaded.ts';
 
 /**
  * Whether what an answer names and `list` does not have is gone. It may as well be new when the list

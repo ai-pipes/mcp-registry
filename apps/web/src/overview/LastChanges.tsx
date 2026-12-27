@@ -7,11 +7,11 @@ import { PartAlert } from '@/components/PartAlert.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatShortDateTime } from '@/lib/format.ts';
+import { useGone } from '@/lib/useGone.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { changeText } from './changes.ts';
-import { useGone } from './useGone.ts';
 
 const t = strings.overview.changes;
 

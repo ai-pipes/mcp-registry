@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { formatDateTime, formatDay, formatShortDateTime, formatWeekday } from './format.ts';
+import {
+  formatDateTime,
+  formatDay,
+  formatLogTime,
+  formatShortDateTime,
+  formatWeekday,
+} from './format.ts';
 
 const at = (now: string) => vi.useFakeTimers({ now: new Date(now), toFake: ['Date'] });
 
@@ -36,6 +42,17 @@ describe('formatShortDateTime', () => {
     vi.stubEnv('TZ', 'UTC');
     at('2026-12-26T10:00:00Z');
     expect(formatDateTime('2026-12-25T18:12:00Z')).toBe('Dec 25, 2026, 6:12 PM');
+  });
+});
+
+describe('formatLogTime', () => {
+  it.each([
+    ['this year', '2026-12-25T09:14:22Z', 'Dec 25, 9:14:22 AM'],
+    ['another year', '2025-12-25T21:04:02Z', 'Dec 25, 2025, 9:04:02 PM'],
+  ])('has the seconds, %s', (_, iso, text) => {
+    vi.stubEnv('TZ', 'UTC');
+    at('2026-12-26T10:00:00Z');
+    expect(formatLogTime(iso)).toBe(text);
   });
 });
 

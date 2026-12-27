@@ -24,6 +24,8 @@ function setup() {
       wrapper,
     });
   return {
+    client,
+    wrapper,
     open,
     answer: (value: string | null) => act(async () => resolve(value)),
     fail: () => act(async () => reject(new ApiError(500, 'internal', 'x'))),
@@ -57,5 +59,21 @@ describe('what is known of a request', () => {
     expect(second.result.current).toMatchObject({ data: 'old', failure: null, known: undefined });
     await answer('new');
     await waitFor(() => expect(second.result.current.known).toBe('new'));
+  });
+
+  it('a failure is not told of another subject', async () => {
+    const { client, wrapper } = setup();
+    let fail = true;
+    const queryFn = () =>
+      fail ? Promise.reject(new ApiError(500, 'internal', 'x')) : new Promise<string>(() => {});
+    const { result, rerender } = renderHook(
+      ({ page }) =>
+        useLoaded(useQuery({ queryKey: ['of', page], queryFn, retry: false }, client), page),
+      { wrapper, initialProps: { page: 'a' } },
+    );
+    await waitFor(() => expect(result.current.failure).not.toBeNull());
+    fail = false;
+    rerender({ page: 'b' });
+    expect(result.current).toMatchObject({ failure: null, loading: true });
   });
 });

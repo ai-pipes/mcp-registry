@@ -74,4 +74,17 @@ describe('ListFilters', () => {
     renderFilters();
     expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
   });
+
+  it('needs no search, and takes other filters before Clear', async () => {
+    const { user } = renderWithApp(
+      <ListFilters filters={[]} active onClear={vi.fn()}>
+        <button type="button">Dates</button>
+      </ListFilters>,
+    );
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    const buttons = within(screen.getByRole('group')).getAllByRole('button');
+    expect(buttons.map((b) => b.textContent)).toEqual(['Dates', 'Clear']);
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Search and filters' }));
+  });
 });

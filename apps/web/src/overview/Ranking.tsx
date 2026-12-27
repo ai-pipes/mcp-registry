@@ -9,10 +9,10 @@ import { buttonVariants } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatCount } from '@/lib/count.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
+import { useGone } from '@/lib/useGone.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
-import { useGone } from './useGone.ts';
 
 const t = strings.overview.ranking;
 

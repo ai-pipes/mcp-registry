@@ -54,6 +54,23 @@ export const strings = {
     previous: 'Previous',
     next: 'Next',
   },
+  /** What the logs share: the call log and the audit. */
+  log: {
+    time: 'Time',
+    anyTime: 'Any time',
+    last24Hours: 'Last 24 hours',
+    last7Days: 'Last 7 days',
+    chooseDates: 'Choose dates',
+    from: 'From',
+    to: 'To',
+    toBeforeFrom: 'Must not be before From',
+    newer: 'Newer',
+    older: 'Older',
+    page: (n: number) => `Page ${n}`,
+    records: (n: number) => `${n} ${plural(n, { one: 'record', other: 'records' })}`,
+    search: 'Search',
+    nothingFound: 'Nothing found',
+  },
   /** The calls of seven days: one person's on Home, everybody's on Overview. */
   week: {
     title: 'Last 7 days',
