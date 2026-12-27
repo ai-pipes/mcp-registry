@@ -9,6 +9,7 @@ import {
   ServerList,
   ServerView,
   TokenSummary,
+  UsageResponse,
   UserSummary,
 } from '@mcp/contracts';
 import { useQuery } from '@tanstack/react-query';
@@ -22,6 +23,7 @@ export const queryKeys = {
   grants: ['oauth', 'grants'] as const,
   connections: ['connections'] as const,
   catalog: ['catalog'] as const,
+  usage: (zone: string) => ['usage', zone] as const,
   servers: ['servers'] as const,
   server: (slug: string) => ['servers', slug] as const,
   tools: (slug: string) => ['servers', slug, 'tools'] as const,
@@ -67,7 +69,8 @@ export const useTokens = () =>
   });
 /**
  * MCP clients the person allowed through the consent page. Null: with `MCP_OAUTH=off` the server has
- * no `/api/oauth/grants` (404). That is an answer, not a failure, so it is not asked again.
+ * no `/api/oauth/grants` (404). That is an answer, not a failure, and it stays fresh: no page asks
+ * again while the cache holds it.
  */
 export const useGrants = () =>
   useQuery({
@@ -80,6 +83,7 @@ export const useGrants = () =>
         throw error;
       }
     },
+    staleTime: ({ state }) => (state.data === null ? Infinity : 0),
   });
 export const useConnections = () =>
   useQuery({
@@ -91,6 +95,18 @@ export const useCatalog = () =>
     queryKey: queryKeys.catalog,
     queryFn: () => api.get('/api/catalog', CatalogResponse),
   });
+/**
+ * The person's own calls of the last seven days, in the days of the browser's time zone. `poll` asks
+ * again every 5 s while the tab is visible, also after a failure.
+ */
+export const useUsage = ({ poll = false }: { poll?: boolean } = {}) => {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return useQuery({
+    queryKey: queryKeys.usage(zone),
+    queryFn: () => api.get(`/api/usage?tz=${encodeURIComponent(zone)}`, UsageResponse),
+    refetchInterval: poll && 5_000,
+  });
+};
 export const useServers = () =>
   useQuery({ queryKey: queryKeys.servers, queryFn: () => api.get('/api/servers', ServerList) });
 export const useServer = (slug: string) =>

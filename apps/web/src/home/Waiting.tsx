@@ -1,19 +1,18 @@
 import type { ReviewItem, TokenSummary } from '@mcp/contracts';
 import { ChevronRightIcon, ClipboardCheckIcon, TriangleAlertIcon } from 'lucide-react';
 import { useRef, type RefObject } from 'react';
-import { useReviews } from '@/api/artifacts.ts';
 import { reviewUrl } from '@/artifacts/kinds.ts';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { formatDay, formatShortDateTime } from '@/lib/format.ts';
-import { useLoaded, type Loaded } from '@/lib/useLoaded.ts';
+import type { Loaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
-import { useReviewRight } from '@/reviews/useReviewRight.ts';
 import { strings } from '@/strings.ts';
 import { daysLeft, expiringSoon, newestByName } from '@/tokens/lifetime.ts';
 import { Panel, PANEL_ROW, PanelEmpty, PanelLoading } from './Panel.tsx';
 import { PartAlert } from './PartAlert.tsx';
+import { useWaitingReviews } from './useWaitingReviews.ts';
 
 const t = strings.home.waiting;
 
@@ -77,34 +76,6 @@ function Review({
       </HandOverLink>
     </li>
   );
-}
-
-/**
- * The reviews that wait for the person, for as long as it is known that they review. The two
- * requests behind them are one thing to the person: they fail and are tried again together.
- */
-function useWaitingReviews(): Loaded<ReviewItem[]> {
-  const { admin, folders, mayReview } = useReviewRight();
-  const right = useLoaded(folders);
-  const reviewer = mayReview && (admin || right.data !== undefined);
-  const reviews = useLoaded(useReviews({ enabled: reviewer }));
-  const parts = [...(admin ? [] : [right]), ...(reviewer ? [reviews] : [])];
-  const failed = parts.filter((part) => part.failure);
-  const loading = parts.some((part) => part.loading);
-  return {
-    // Not a reviewer: known to be none.
-    data: reviewer ? reviews.data : loading || right.failure ? undefined : [],
-    failure: failed[0]?.failure ?? null,
-    loading,
-    retrying: loading && parts.every((part) => !part.loading || part.retrying),
-    retry: {
-      onRetry: () => {
-        for (const part of failed) part.retry.onRetry();
-      },
-      retrying: failed.some((part) => part.retry.retrying),
-      failures: failed.reduce((sum, part) => sum + part.retry.failures, 0),
-    },
-  };
 }
 
 /** What only the person can do: renew a token that expires soon, review a change. */

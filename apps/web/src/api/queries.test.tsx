@@ -1,0 +1,149 @@
+import type { UsageResponse } from '@mcp/contracts';
+import { focusManager, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import type { ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { errorResponse, server } from '../../test/msw/handlers.ts';
+import { queryKeys, useGrants, useUsage } from './queries.ts';
+import { createQueryClient } from './queryClient.ts';
+
+/** The app's client, without the wait before a retry. */
+function setup() {
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return { client, wrapper };
+}
+
+function countingHandler(path: string, answer: () => Response) {
+  const asked: string[] = [];
+  server.use(
+    http.get(path, ({ request }) => {
+      asked.push(request.url);
+      return answer();
+    }),
+  );
+  return asked;
+}
+
+const visit = ({ wrapper }: ReturnType<typeof setup>) => renderHook(() => useGrants(), { wrapper });
+
+describe('useGrants', () => {
+  it('with sign-in through the browser off (404) answers null and is not asked at the next visit', async () => {
+    const asked = countingHandler('/api/oauth/grants', () => errorResponse(404, 'not_found'));
+    const app = setup();
+    const first = visit(app);
+    await waitFor(() => expect(first.result.current.isSuccess).toBe(true));
+    expect(first.result.current.data).toBeNull();
+    first.unmount();
+
+    const second = visit(app);
+    expect(second.result.current.data).toBeNull();
+    expect(second.result.current.isFetching).toBe(false);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('a list is asked again at the next visit', async () => {
+    const asked = countingHandler('/api/oauth/grants', () => HttpResponse.json([]));
+    const app = setup();
+    const first = visit(app);
+    await waitFor(() => expect(first.result.current.isSuccess).toBe(true));
+    first.unmount();
+    visit(app);
+    await waitFor(() => expect(asked).toHaveLength(2));
+  });
+
+  it("another error fails after the app's retries, and is asked again at the next visit", async () => {
+    const asked = countingHandler('/api/oauth/grants', () => errorResponse(500, 'internal'));
+    const app = setup();
+    const first = visit(app);
+    await waitFor(() => expect(first.result.current.isError).toBe(true));
+    expect(asked).toHaveLength(4);
+    first.unmount();
+    visit(app);
+    await waitFor(() => expect(asked).toHaveLength(8));
+  });
+});
+
+const inZone = (timeZone: string) => {
+  const options = { ...new Intl.DateTimeFormat().resolvedOptions(), timeZone };
+  vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue(options);
+};
+
+const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+describe('useUsage', () => {
+  const USAGE: UsageResponse = {
+    hasCalls: false,
+    days: Array.from({ length: 7 }, (_, i) => ({ day: `2026-12-0${i + 1}`, calls: 0, failed: 0 })),
+    servers: [],
+  };
+
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("asks for the days of the browser's zone and keeps them apart from another zone's", async () => {
+    inZone('Europe/Belgrade');
+    const asked = countingHandler('/api/usage', () => HttpResponse.json(USAGE));
+    const { client, wrapper } = setup();
+    const { result, rerender } = renderHook(() => useUsage(), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual(USAGE));
+
+    vi.restoreAllMocks();
+    inZone('America/New_York');
+    rerender();
+    expect(result.current.data).toBeUndefined();
+    await waitFor(() => expect(result.current.data).toEqual(USAGE));
+    expect(asked.map((url) => new URL(url).searchParams.get('tz'))).toEqual([
+      'Europe/Belgrade',
+      'America/New_York',
+    ]);
+    expect(client.getQueryData(queryKeys.usage('Europe/Belgrade'))).toEqual(USAGE);
+  });
+
+  it('asks once unless told to poll', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const asked = countingHandler('/api/usage', () => HttpResponse.json(USAGE));
+    const { result } = renderHook(() => useUsage(), { wrapper: setup().wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await pass(20_000);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('polls every 5 s, only while the tab is visible', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const asked = countingHandler('/api/usage', () => HttpResponse.json(USAGE));
+    const { result } = renderHook(() => useUsage({ poll: true }), { wrapper: setup().wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await pass(4_000);
+    expect(asked).toHaveLength(1);
+    await pass(1_500);
+    await waitFor(() => expect(asked).toHaveLength(2));
+
+    act(() => focusManager.setFocused(false));
+    await pass(20_000);
+    expect(asked).toHaveLength(2);
+
+    act(() => focusManager.setFocused(true));
+    await waitFor(() => expect(asked.length).toBeGreaterThan(2));
+  });
+
+  it('goes on polling after an error', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let failing = true;
+    countingHandler('/api/usage', () =>
+      failing ? errorResponse(422, 'validation') : HttpResponse.json(USAGE),
+    );
+    const { result } = renderHook(() => useUsage({ poll: true }), { wrapper: setup().wrapper });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    failing = false;
+    await pass(5_500);
+    await waitFor(() => expect(result.current.data).toEqual(USAGE));
+  });
+});

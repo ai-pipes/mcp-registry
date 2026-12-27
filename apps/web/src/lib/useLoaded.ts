@@ -5,6 +5,11 @@ import { closesPage, showsError } from '@/api/queryClient.ts';
 /** What a page has of one of its requests. */
 export interface Loaded<T> {
   data: T | undefined;
+  /**
+   * The data when the last request succeeded. What a page claims rests on this, not on `data`, which
+   * may be out of date.
+   */
+  known: T | undefined;
   failure: Error | null;
   loading: boolean;
   /** Still loading, after an attempt that failed. */
@@ -26,6 +31,7 @@ export function useLoaded<T>(query: UseQueryResult<T>): Loaded<T> {
   const loading = data === undefined && failure === null;
   return {
     data,
+    known: query.isSuccess ? query.data : undefined,
     failure,
     loading,
     // An attempt has failed and another one follows: that takes seconds.
