@@ -8,6 +8,9 @@
       },
       "type": "array"
     },
+    "mcpUrl": {
+      "type": "string"
+    },
     "name": {
       "type": "string"
     },

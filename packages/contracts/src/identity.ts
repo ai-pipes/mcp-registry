@@ -8,6 +8,11 @@ export const MeResponse = z.object({
   name: z.string(),
   role: Role,
   groups: z.array(z.string()),
+  /**
+   * The address agents connect to, `<PUBLIC_URL>/mcp`. Optional only because older servers (the
+   * compatibility reference, a replica during a rolling update) do not send it; this server always does.
+   */
+  mcpUrl: z.string().optional(),
 });
 export type MeResponse = z.infer<typeof MeResponse>;
 

@@ -16,6 +16,8 @@ type meResponse struct {
 	Name   string   `json:"name"`
 	Role   string   `json:"role"`
 	Groups []string `json:"groups"`
+	// MCPURL is where agents connect: the resource of the OAuth metadata.
+	MCPURL string `json:"mcpUrl"`
 }
 
 // linkLoginRequest is the wire form of the body (a decoding DTO): the code is wrapped into a
@@ -188,5 +190,5 @@ func (h *handlers) me(w http.ResponseWriter, r *http.Request) {
 	if groups == nil {
 		groups = []string{}
 	}
-	writeJSON(w, http.StatusOK, meResponse{UserID: p.UserID, Name: p.Name, Role: string(p.Role), Groups: groups})
+	writeJSON(w, http.StatusOK, meResponse{UserID: p.UserID, Name: p.Name, Role: string(p.Role), Groups: groups, MCPURL: h.d.OAuthResource})
 }

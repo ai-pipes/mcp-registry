@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -53,6 +54,41 @@ func TestOAuthSettingsReachTheUseCases(t *testing.T) {
 	off := newWiringEnvWith(t, func(c *config.Config) { c.MCPOAuth = "off" }, t.TempDir()).w.deps
 	if off.OAuthEnabled {
 		t.Fatal("MCP_OAUTH=off leaves OAuth on")
+	}
+}
+
+// The address the web UI gives to agents is the OAuth resource, whatever PUBLIC_URL ends with, and
+// it is there with MCP_OAUTH off too: an agent with a token needs it.
+func TestMeTellsTheAddressOfTheOAuthMetadata(t *testing.T) {
+	addressOf := func(t *testing.T, e *wiringEnv) string {
+		t.Helper()
+		var me struct{ MCPURL string }
+		r := e.do("GET", "/api/auth/me", "", "198.51.100.1", cookie(sessionCookie, memberCookie))
+		if err := json.Unmarshal(r.Body.Bytes(), &me); r.Code != http.StatusOK || err != nil {
+			t.Fatalf("/api/auth/me: %d %s", r.Code, r.Body)
+		}
+		return me.MCPURL
+	}
+	for _, c := range []struct{ publicURL, path, want string }{
+		{"https://a.example", "", "https://a.example/mcp"},
+		{"https://a.example/", "", "https://a.example/mcp"},
+		{"https://a.example/reg/", "/reg", "https://a.example/reg/mcp"},
+	} {
+		t.Run(c.publicURL, func(t *testing.T) {
+			e := newWiringEnvWith(t, oauthOn(c.publicURL), t.TempDir())
+			var metadata struct{ Resource string }
+			r := e.do("GET", "/.well-known/oauth-protected-resource"+c.path+"/mcp", "", "198.51.100.1", nil)
+			if err := json.Unmarshal(r.Body.Bytes(), &metadata); r.Code != http.StatusOK || err != nil {
+				t.Fatalf("metadata: %d %s", r.Code, r.Body)
+			}
+			if got := addressOf(t, e); got != c.want || got != metadata.Resource {
+				t.Errorf("mcpUrl %q, the metadata say %q, want %q", got, metadata.Resource, c.want)
+			}
+			off := newWiringEnvWith(t, func(cfg *config.Config) { cfg.PublicURL, cfg.MCPOAuth = c.publicURL, "off" }, t.TempDir())
+			if got := addressOf(t, off); got != c.want {
+				t.Errorf("with MCP_OAUTH=off: %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 

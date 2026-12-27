@@ -569,13 +569,15 @@ func TestLogout(t *testing.T) {
 
 func TestMe(t *testing.T) {
 	e := newEnv(t, false, true)
+	e.f.Deps.OAuthResource = "https://gw.example.com/reg/mcp"
+	e.rebuild(false, true)
 	wantError(t, e.do("GET", "/api/auth/me", ""), 401, "unauthenticated", "sign in required")
 	wantError(t, e.do("GET", "/api/auth/me", "", withCookie(reqCookie(sessionName, "nope"))), 401, "unauthenticated", "sign in required")
 	cookie, u := e.signIn("ann", true)
 	wantError(t, e.do("GET", "/api/auth/me", "", withCookie(cookie), withHeader("Authorization", "Bearer sk_whatever")), 401, "unauthenticated", "tokens do not work on the web API")
 	r := e.do("GET", "/api/auth/me", "", withCookie(cookie))
 	b := bodyOf(t, r)
-	want := `{"userId":"` + u.ID + `","name":"ann","role":"admin","groups":["mcp-admins"]}`
+	want := `{"userId":"` + u.ID + `","name":"ann","role":"admin","groups":["mcp-admins"],"mcpUrl":"https://gw.example.com/reg/mcp"}`
 	if r.StatusCode != 200 || b != want {
 		t.Fatalf("%d %s, want %s", r.StatusCode, b, want)
 	}

@@ -2033,3 +2033,26 @@ func TestIdentityMaxLoginAge(t *testing.T) {
 		}
 	})
 }
+
+// Where agents connect. Decided (both branches asserted): gateway-address; the reference does not say it.
+func TestIdentityGatewayAddress(t *testing.T) {
+	s := harness.Shared(t)
+	var me struct {
+		MCPURL *string `json:"mcpUrl"`
+	}
+	s.Admin(t).Do(t, "GET", "/api/auth/me", nil).JSON(t, "MeResponse", &me)
+	if !s.Fixed(harness.DevGatewayAddress) {
+		if me.MCPURL != nil {
+			t.Fatalf("reference: mcpUrl %q", *me.MCPURL)
+		}
+		return
+	}
+	var metadata struct{ Resource string }
+	s.Anonymous().Do(t, "GET", "/.well-known/oauth-protected-resource/mcp", nil).Decode(t, &metadata)
+	if me.MCPURL == nil {
+		t.Fatal("no mcpUrl")
+	}
+	if *me.MCPURL != s.BaseURL+"/mcp" || *me.MCPURL != metadata.Resource {
+		t.Fatalf("mcpUrl %q, the metadata say %q, want %q", *me.MCPURL, metadata.Resource, s.BaseURL+"/mcp")
+	}
+}
