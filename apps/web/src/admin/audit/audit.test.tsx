@@ -39,10 +39,14 @@ interface Serve {
 /** Opens the page and records the query of every `GET /api/audit`, without its `limit`. */
 function open(search = '', { servers = [GITEA], users = PEOPLE, records = [row(1)] }: Serve = {}) {
   const seen: Record<string, string>[] = [];
+  const asked = { users: 0 };
   const now = { servers, users, records };
   server.use(
     http.get('/api/servers', () => answer(now.servers)),
-    http.get('/api/users', () => answer(now.users)),
+    http.get('/api/users', () => {
+      asked.users += 1;
+      return answer(now.users);
+    }),
     http.get('/api/audit', ({ request }) => {
       const { limit, ...query } = Object.fromEntries(new URL(request.url).searchParams);
       expect(limit).toBe('51');
@@ -54,6 +58,8 @@ function open(search = '', { servers = [GITEA], users = PEOPLE, records = [row(1
   return {
     ...app,
     seen,
+    /** How many times. */
+    asked,
     /** What the server answers from now on. */
     now,
     address: () => Object.fromEntries(new URLSearchParams(app.router.state.location.search)),
@@ -290,6 +296,37 @@ describe('the rows of the audit log', () => {
     ]);
     expect(screen.getByTitle(GONE)).toBeTruthy();
     expect(screen.getByText('8 records')).toBeTruthy();
+  });
+
+  it('a person added after the list was loaded gets a name: the list is asked for again', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-27T09:20:30Z'), toFake: ['Date'] });
+    const { now, queryClient, asked } = open();
+    await screen.findByText('Anna');
+    expect(asked.users).toBe(1);
+    vi.setSystemTime(new Date('2026-12-27T09:30:00Z'));
+    now.users = [...PEOPLE, userSummary({ id: GONE, name: 'Newcomer' })];
+    now.records = [row(1, { action: 'user.create', target: GONE })];
+    await act(() => queryClient.refetchQueries({ queryKey: ['audit'] }));
+    await waitFor(() => expect(table()[0]![1]).toBe('Added a person Newcomer'));
+    expect(asked.users).toBe(2);
+  });
+
+  it('for a person who is really gone the list is asked for once, not on and on', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-27T09:20:30Z'), toFake: ['Date'] });
+    const { now, queryClient, asked, user } = open();
+    await screen.findByText('Anna');
+    vi.setSystemTime(new Date('2026-12-27T09:30:00Z'));
+    now.records = [row(1, { action: 'user.block', target: GONE })];
+    await act(() => queryClient.refetchQueries({ queryKey: ['audit'] }));
+    await waitFor(() => expect(asked.users).toBe(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    // What draws the page anew does not ask either.
+    await user.click(button('Blocked a person'));
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(table()[0]![1]).toBe('Blocked a person');
+    expect(asked.users).toBe(2);
   });
 
   it('are there without the names, which can be asked for again', async () => {

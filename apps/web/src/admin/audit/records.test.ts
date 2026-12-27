@@ -2,7 +2,7 @@ import type { AuditEntry } from '@mcp/contracts';
 import { describe, expect, it } from 'vite-plus/test';
 import { auditEntry } from '../../../test/fixtures.ts';
 import { GROUPS } from './actions.ts';
-import { actorOf, recordText } from './records.ts';
+import { actorOf, peopleOf, recordText } from './records.ts';
 
 const ANNA = '00000000-0000-4000-8000-000000000001';
 const GONE = '00000000-0000-4000-8000-000000000002';
@@ -258,7 +258,28 @@ describe('recordText', () => {
       'auth.token_ip_locked',
       null,
       { retryAfterSec: 60 },
-      'Blocked an address after wrong tokens',
+      'Too many refused tokens from an address',
+      null,
+    ],
+    [
+      'scim.token_ip_locked',
+      null,
+      { retryAfterSec: 60 },
+      'Too many refused SCIM tokens from an address',
+      null,
+    ],
+    [
+      'secrets.key_check_reset',
+      null,
+      { via: 'cli', removed: true },
+      'Reset the check of the encryption key',
+      null,
+    ],
+    [
+      'secrets.key_check_reset',
+      null,
+      { via: 'cli', removed: false },
+      'Tried to reset the check of the encryption key, there was none',
       null,
     ],
     ['token.create', GROUP, { name: 'laptop', prefix: 'sk_a' }, 'Created a token', 'laptop'],
@@ -333,7 +354,8 @@ describe('recordText', () => {
       'Audit records could not be sent',
       'webhook',
     ],
-    ['audit.verified', null, { problems: 2 }, 'Checked the audit log', null],
+    ['audit.verified', null, { problems: 0 }, 'Checked the audit log', null],
+    ['audit.verified', null, { problems: 2 }, 'Checked the audit log, problems found', null],
     ['server.renamed', 'gitlab', {}, 'server.renamed', 'GitLab'],
     ['thing.done', GROUP, {}, 'thing.done', null],
   ])('%s of %s with %j', (action, target, meta, what, name) => {
@@ -399,5 +421,20 @@ describe('actorOf', () => {
     ['server.create', null, 'System'],
   ] as const)('without a person %s through %s is by: %s', (action, via, name) => {
     expect(who({ actorId: null, action, via })).toEqual({ name, person: false });
+  });
+});
+
+describe('peopleOf', () => {
+  it.each<[string, string | null, string | null, string[]]>([
+    ['server.create', ANNA, 'gitlab', [ANNA]],
+    ['user.create', null, GONE, [GONE]],
+    ['auth.access_suspended', ANNA, GONE, [ANNA, GONE]],
+    ['auth.login', ANNA, null, [ANNA]],
+    // Ids, but of a group and of a token.
+    ['group.create', null, GROUP, []],
+    ['token.revoke', null, GROUP, []],
+    ['user.create', null, 'svc-ci', []],
+  ])('%s by %s about %s', (action, actorId, target, ids) => {
+    expect(peopleOf(auditEntry({ action, actorId, target }))).toEqual(ids);
   });
 });

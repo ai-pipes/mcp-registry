@@ -30,7 +30,7 @@ import { TimeFilter } from '../log/TimeFilter.tsx';
 import { useLogPages } from '../log/useLogPages.ts';
 import { actionQuery, isCode, WHAT } from './actions.ts';
 import { RecordDialog, type Told } from './RecordDialog.tsx';
-import { actorOf, recordText } from './records.ts';
+import { actorOf, peopleOf, recordText } from './records.ts';
 
 const t = strings.audit;
 
@@ -194,7 +194,7 @@ export function AuditPage() {
   });
   const people = useLogPeople(users, {
     chosen: actor,
-    ids: (log.rows ?? []).flatMap(({ actorId }) => actorId ?? []),
+    ids: (log.rows ?? []).flatMap(peopleOf),
     answeredAt: log.loaded.updatedAt,
   });
   const names = {

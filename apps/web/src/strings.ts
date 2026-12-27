@@ -1531,7 +1531,7 @@ export const strings = {
     },
     system: 'System',
     identityProvider: 'Identity provider',
-    /** Who failed to sign in, or used wrong tokens. */
+    /** Who failed to sign in, or whose tokens were refused. */
     unknownActor: 'Not known',
     /** What was done, by the action of a record. What the record is about goes after it. */
     actions: {
@@ -1596,8 +1596,8 @@ export const strings = {
       'auth.logout': 'Signed out',
       'auth.logout_all': 'Signed out in every browser',
       'auth.link_issued': 'Created a sign-in link for a person',
-      'auth.token_ip_locked': 'Blocked an address after wrong tokens',
-      'scim.token_ip_locked': 'Blocked an address after wrong SCIM tokens',
+      'auth.token_ip_locked': 'Too many refused tokens from an address',
+      'scim.token_ip_locked': 'Too many refused SCIM tokens from an address',
       'token.create': 'Created a token',
       'token.rotate': 'Renewed a token',
       'token.revoke': 'Revoked a token',
@@ -1642,6 +1642,8 @@ export const strings = {
       restoredForReview: (kind: string) => `Submitted an earlier version of a ${kind} for review`,
       rotatedInPart: 'Rotated the encryption key, but not for every secret',
       rotationTried: 'Tried to rotate the encryption key',
+      noKeyCheck: 'Tried to reset the check of the encryption key, there was none',
+      problemsFound: 'Checked the audit log, problems found',
       tokenForAccount: 'Created a token for a service account',
       connectedAccount: 'Signed a service account in to a service',
       savedForAccount: 'Saved an access token of a service account for a service',
@@ -1663,8 +1665,10 @@ export const strings = {
     choices: {
       kind: 'skill or subagent',
       actions: {
+        /** Also an update that failed or changed nothing. */
+        'server.sync': 'Updated or checked the tools of a server',
         'user.provision': 'Added or updated a person with a command',
-        'user.enable': 'Enabled an account by the identity provider',
+        'user.enable': 'Account enabled by the identity provider',
         /** An administrator's "enable" is written as this one. */
         'user.disable': 'Disabled or enabled an account',
       } as Partial<Record<string, string>>,

@@ -1,4 +1,5 @@
 import type { AuditEntry } from '@mcp/contracts';
+import { z } from 'zod';
 import { strings } from '../../strings.ts';
 
 const t = strings.audit;
@@ -67,6 +68,10 @@ function detail(action: string, meta: Meta, kind: string): string | undefined {
       return isId(meta['versionId']) ? details.restoredForReview(kind) : undefined;
     case 'secrets.rotate':
       return rotation(meta);
+    case 'secrets.key_check_reset':
+      return meta['removed'] === false ? details.noKeyCheck : undefined;
+    case 'audit.verified':
+      return Number(meta['problems']) > 0 ? details.problemsFound : undefined;
     // An administrator for a service account; without `for` and `userId` it is one's own.
     case 'token.create':
       return isId(meta['for']) ? details.tokenForAccount : undefined;
@@ -132,6 +137,12 @@ function targetName(
   }
 }
 
+/** The ids of the people a record names: who did it and, in the records about people, whom it is about. */
+export function peopleOf({ action, actorId, target }: AuditEntry): string[] {
+  const about = /^(user|auth)\./.test(action) && z.uuid().safeParse(target).success ? target : null;
+  return [actorId, about].filter((id) => id !== null);
+}
+
 /** A record of the audit log in words: what was done and, where that has a name, to what. */
 export function recordText(
   entry: AuditEntry,
@@ -148,7 +159,10 @@ export function recordText(
   };
 }
 
-/** Records of what somebody tried whom the gateway did not recognize. */
+/**
+ * Records of attempts that were refused: without an actor they are not the gateway's own doing. The
+ * details may still tell who it was, as the `sub` of a refused sign-in.
+ */
 const UNKNOWN_ACTOR = new Set([
   'auth.login_failed',
   'auth.token_ip_locked',

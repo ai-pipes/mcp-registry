@@ -76,6 +76,13 @@ describe('the choices of "What"', () => {
     expect([...new Set(WHAT.slice(7).map(({ group }) => group))]).toEqual(groups);
   });
 
+  it('do not promise less than an action stands for', () => {
+    const labels = new Map(WHAT.map(({ value, label }) => [value, label]));
+    expect(labels.get('server.sync')).toBe('Updated or checked the tools of a server');
+    expect(labels.get('user.enable')).toBe('Account enabled by the identity provider');
+    expect(labels.get('user.disable')).toBe('Disabled or enabled an account');
+  });
+
   it('have words of their own, and the actions are found by the code too', () => {
     expect(new Set(WHAT.map(({ label }) => label)).size).toBe(WHAT.length);
     for (const { value, label, keywords } of WHAT.slice(7)) {
