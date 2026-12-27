@@ -138,7 +138,7 @@ describe('the heading', () => {
       tokens: [token()],
     });
     expect(await heading('2 problems in the gateway')).toBeTruthy();
-    expect(screen.getByText('Nothing else needs an administrator.')).toBeTruthy();
+    expect(screen.getByText('No other problems found.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Add a server' }).getAttribute('href')).toBe(
       '/admin/servers/new',
     );
@@ -147,7 +147,7 @@ describe('the heading', () => {
   it('says how much works when nothing is wrong', async () => {
     open();
     expect(await heading('The gateway works')).toBeTruthy();
-    const all = '2 servers, 2 people and 1 service account. Nothing needs you.';
+    const all = '2 servers, 2 people and 1 service account. No problems found.';
     expect(await screen.findByText(all)).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Problems' })).toBeNull();
   });
@@ -158,7 +158,7 @@ describe('the heading', () => {
       users: USERS.slice(0, 1),
     });
     expect(
-      await screen.findByText('1 server turned on and 1 person. Nothing needs you.'),
+      await screen.findByText('1 server turned on and 1 person. No problems found.'),
     ).toBeTruthy();
   });
 
@@ -167,7 +167,7 @@ describe('the heading', () => {
     fail('users');
     renderWithApp(<OverviewPage />);
     expect(await heading('The gateway works')).toBeTruthy();
-    expect(screen.getByText('2 servers. Nothing needs you.')).toBeTruthy();
+    expect(screen.getByText('2 servers. No problems found.')).toBeTruthy();
   });
 
   it('an empty gateway asks for its first server and shows nothing else', async () => {
@@ -247,7 +247,7 @@ describe('the problems', () => {
     expect(rows(part)).toEqual([
       'Empty: the tools could not be updatedThe server is too old. Agents see no tools of it.Open server',
       'Jira: the tools could not be updatedCould not reach the upstream. Agents keep the tools of the last successful update.Open server',
-      'Confluence: the tools could not be updatedNo administrator is signed in to it. Agents keep the tools of the last successful update.Open server',
+      "Confluence: the tools could not be updatedThe update has no administrator's sign-in to use. Sign in to the server, then press Sync now on its page. Agents keep the tools of the last successful update.Open server",
       'Airflow: 18 of 25 calls did not work in the last 24 hoursMost often there was no answer from the server.See calls',
       `Token “ci” of ci-bot has expiredIt stopped working on ${formatDay(ago)}, and there is no new token of this name.Open account`,
       'New: the tools have not been loaded yetAgents see no tools of it until the first update.Open server',
@@ -519,6 +519,13 @@ describe('the last changes', () => {
     const query = new URLSearchParams(asked[0]);
     expect(query.get('limit')).toBe('5');
     expect(query.get('actions')?.split(',')).toEqual(CHANGE_ACTIONS);
+  });
+
+  it('does not say that there are none when the answer has only other records', async () => {
+    open({ changes: [auditEntry({ action: 'auth.login' })] });
+    const part = await region('Last changes');
+    expect(await within(part).findByText('The last changes could not be loaded')).toBeTruthy();
+    expect(screen.queryByText('No changes yet')).toBeNull();
   });
 
   it('shows no id of an actor while it is not known who there is', async () => {

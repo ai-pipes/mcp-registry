@@ -19,7 +19,8 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { z, type ZodType } from 'zod';
 import { api } from './client.ts';
-import { isApiError } from './errors.ts';
+import { strings } from '../strings.ts';
+import { ApiError, isApiError } from './errors.ts';
 
 export const queryKeys = {
   authMethods: ['auth', 'methods'] as const,
@@ -171,14 +172,20 @@ export const useExpiringTokens = ({ enabled = true }: { enabled?: boolean } = {}
 const LAST_CHANGES = 5;
 /**
  * The last records of the audit log with one of the `actions` (admin). Any page may add one, so they
- * are asked for at every visit.
+ * are asked for at every visit. A replica of the release before ignores the filter: what it says of
+ * other actions is left out, and nothing but that is no answer.
  */
 export const useLastChanges = (actions: readonly string[]) =>
   useQuery({
     queryKey: queryKeys.lastChanges(actions),
-    queryFn: () => {
+    queryFn: async () => {
       const q = new URLSearchParams({ actions: actions.join(','), limit: String(LAST_CHANGES) });
-      return api.get(`/api/audit?${q.toString()}`, AuditList);
+      const entries = await api.get(`/api/audit?${q.toString()}`, AuditList);
+      const wanted = entries.filter(({ action }) => actions.includes(action));
+      if (entries.length > 0 && wanted.length === 0) {
+        throw new ApiError(200, 'bad_response', strings.errors.badResponse);
+      }
+      return wanted;
     },
     staleTime: OVERVIEW_FRESH_MS,
     refetchOnMount: 'always',

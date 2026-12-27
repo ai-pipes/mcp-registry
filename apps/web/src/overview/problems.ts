@@ -14,7 +14,7 @@ type ExpiringServiceToken = ExpiringServiceTokens[number];
 export type Problem =
   /** The last update of its tools failed. */
   | { kind: 'sync'; server: ServerView }
-  /** Its tools cannot be updated: no administrator is signed in to it. */
+  /** Its tools cannot be updated: the update has no administrator's sign-in to use. */
   | { kind: 'signIn'; server: ServerView }
   | { kind: 'calls'; server: ServerView; calls: number; failed: number; reason: CallOutcome }
   | { kind: 'tokenExpired'; token: ExpiringServiceToken }

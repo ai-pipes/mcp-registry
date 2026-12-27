@@ -844,7 +844,7 @@ export const strings = {
     headings: {
       problems: (n: number) =>
         `${formatCount(n)} ${plural(n, { one: 'problem', other: 'problems' })} in the gateway`,
-      problemsHint: 'Nothing else needs an administrator.',
+      problemsHint: 'No other problems found.',
       calm: 'The gateway works',
       /** `off` servers are turned off. Without `people` it is not known who there is. */
       calmHint: (servers: number, off: number, people?: { people: number; accounts: number }) => {
@@ -861,7 +861,7 @@ export const strings = {
             `${people.accounts} service ${plural(people.accounts, { one: 'account', other: 'accounts' })}`,
           );
         }
-        return `${listed(parts)}. Nothing needs you.`;
+        return `${listed(parts)}. No problems found.`;
       },
       noServers: 'Add the first server',
       noServersHint: 'The gateway comes empty. Add an MCP server and choose who may use it.',
@@ -871,7 +871,8 @@ export const strings = {
     problems: {
       title: 'Problems',
       cannotUpdate: (server: string) => `${server}: the tools could not be updated`,
-      noAdministrator: 'No administrator is signed in to it.',
+      noAdministrator:
+        "The update has no administrator's sign-in to use. Sign in to the server, then press Sync now on its page.",
       keepsTools: 'Agents keep the tools of the last successful update.',
       hasNoTools: 'Agents see no tools of it.',
       neverUpdated: (server: string) => `${server}: the tools have not been loaded yet`,
@@ -987,7 +988,7 @@ export const strings = {
         'artifact.publish': (kind: string) => `Published a new version of a ${kind}`,
         'artifact.approve': (kind: string) => `Approved a change of a ${kind}`,
         /** By a reviewer, or by its author, who withdraws it: the record does not say which. */
-        'artifact.reject': (kind: string) => `Closed a change of a ${kind} without publishing it`,
+        'artifact.reject': (kind: string) => `Closed an unpublished change of a ${kind}`,
         'artifact.move': (kind: string) => `Moved a ${kind} to another folder`,
         'artifact.restore': (kind: string) => `Restored an earlier version of a ${kind}`,
         'artifact.archive': (kind: string) => `Archived a ${kind}`,

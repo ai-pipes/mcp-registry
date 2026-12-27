@@ -278,18 +278,19 @@ describe('useCallsSummary', () => {
 });
 
 describe('useLastChanges', () => {
+  const entry: AuditEntry = {
+    id: '1',
+    at: '2026-12-10T10:00:00Z',
+    actorId: 'u1',
+    action: 'server.create',
+    target: 'jira',
+    meta: {},
+    ip: null,
+    requestId: null,
+    via: 'session',
+  };
+
   it('asks for the last five records of the actions, again at every visit', async () => {
-    const entry: AuditEntry = {
-      id: '1',
-      at: '2026-12-10T10:00:00Z',
-      actorId: 'u1',
-      action: 'server.create',
-      target: 'jira',
-      meta: {},
-      ip: null,
-      requestId: null,
-      via: 'session',
-    };
     const asked = countingHandler('/api/audit', () => HttpResponse.json([entry]));
     const { wrapper } = setup();
     const visitPage = () =>
@@ -304,5 +305,22 @@ describe('useLastChanges', () => {
       actions: 'server.create,tool.hide',
       limit: '5',
     });
+  });
+
+  // A replica of the release before does not know the filter and answers with the whole log.
+  it('leaves out the records of other actions', async () => {
+    const other = { ...entry, id: '2', action: 'auth.login' };
+    countingHandler('/api/audit', () => HttpResponse.json([other, entry]));
+    const { result } = renderHook(() => useLastChanges(['server.create']), setup());
+    await waitFor(() => expect(result.current.data).toEqual([entry]));
+  });
+
+  it('fails when there are records, but none of the actions', async () => {
+    countingHandler('/api/audit', () => HttpResponse.json([{ ...entry, action: 'auth.login' }]));
+    const { result } = renderHook(() => useLastChanges(['server.create']), setup());
+    await waitFor(() =>
+      expect(result.current.failureReason).toMatchObject({ code: 'bad_response' }),
+    );
+    expect(result.current.data).toBeUndefined();
   });
 });
