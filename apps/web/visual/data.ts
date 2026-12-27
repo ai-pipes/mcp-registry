@@ -438,11 +438,11 @@ export const EXPIRING: ExpiringServiceTokens = [
   },
 ];
 /** The servers of a gateway in which nothing is wrong. */
-export const WORKING_SERVERS = SERVERS.filter(
-  (s) => s.status === 'active' && s.lastSyncAt !== null && !s.lastSyncError,
+export const WORKING_SERVERS = SERVERS.map(({ name, auth, toolCount, url, access }) =>
+  working(name, auth, toolCount || 3, { url, access }),
 );
 
-/** The people who call the most, then others: 39 people and 5 service accounts. */
+/** The people who call the most, then others: 39 people and 5 service accounts, and one who was suspended. */
 export const USERS: UserSummary[] = [
   userSummary({ id: 'deploy-bot', name: 'deploy-bot', kind: 'service' }),
   SERVICE_ACCOUNT,
@@ -452,6 +452,11 @@ export const USERS: UserSummary[] = [
   userSummary({ id: ADMIN.userId, name: ADMIN.name, role: 'admin' }),
   userSummary({ id: 'maximiliana', name: 'Maximiliana Konstantinopolskaya-Featherstonehaugh' }),
   ...Array.from({ length: 37 }, (_, i) => userSummary({ id: `p${i}`, name: `Person ${i + 1}` })),
+  userSummary({
+    id: 'viktor',
+    name: 'Viktor Lindqvist',
+    accessSuspendedAt: '2026-12-24T16:20:00Z',
+  }),
 ];
 
 const calledBy = (userId: string, calls: number) => ({ userId, calls, failed: 0 });
@@ -477,17 +482,46 @@ export const CALLS_SUMMARY: CallsSummary = {
     calledServer('customer-support-knowledge-base-and-ticket-search-for-a-team', 824, 4),
     calledServer('grafana', 610, 6),
     calledServer('confluence', 192, 62),
-    calledServer('old-tracker', 116),
+    calledServer('old-tracker', 130),
+    calledServer('clickhouse', 124, 2),
     calledServer('figma', 90),
+    ...['linear', 'slack', 'kubernetes', 'postgres'].map((slug) => calledServer(slug, 88)),
+    calledServer('hubspot', 80, 3),
+    calledServer('notion', 80, 1),
+    calledServer('data-warehouse', 60, 26),
+    calledServer('pagerduty', 54),
+    calledServer('zendesk', 40),
   ],
   callers: [
     calledBy('ci-bot', 1480),
     calledBy('maximiliana', 1310),
-    calledBy('removed', 1012),
+    calledBy(ADMIN.userId, 1012),
     calledBy('triage-bot', 604),
-    calledBy(ADMIN.userId, 488),
+    calledBy('removed', 488),
+    calledBy('deploy-bot', 214),
     ...Array.from({ length: 21 }, (_, i) => calledBy(`p${i}`, 90 - i)),
+    calledBy(SERVICE_ACCOUNT.id, 48),
   ],
+};
+const CALM_FAILURES: Partial<Record<string, number>> = {
+  gitlab: 9,
+  jira: 16,
+  grafana: 3,
+  confluence: 29,
+};
+/** The same week without a server that fails: what is left are sign-ins that expired and the like. */
+export const CALM_SUMMARY: CallsSummary = {
+  ...CALLS_SUMMARY,
+  days: CALLS_SUMMARY.days.map((day, i) => ({ ...day, failed: [3, 1, 12, 14, 11, 10, 6][i]! })),
+  outcomes: [
+    { outcome: 'denied:expired', calls: 31 },
+    { outcome: 'upstream_error', calls: 14 },
+    { outcome: 'timeout', calls: 9 },
+    { outcome: 'denied:invalid_arguments', calls: 3 },
+  ],
+  servers: CALLS_SUMMARY.servers.map(({ server, calls }) =>
+    calledServer(server, calls, CALM_FAILURES[server]),
+  ),
 };
 export const NOBODY_CALLED: CallsSummary = {
   days: NO_CALLS.days,
@@ -502,6 +536,7 @@ export const CHANGES: AuditEntry[] = [
     at: '2026-12-25T09:02:00Z',
     action: 'tool.access',
     target: 'jira.search_issues',
+    meta: { from: null, to: { kind: 'groups', groups: ['developers'] } },
   }),
   auditEntry({
     id: '94',
@@ -516,14 +551,14 @@ export const CHANGES: AuditEntry[] = [
     id: '93',
     at: '2026-12-24T17:44:00Z',
     action: 'user.service_account_create',
-    target: 'ci-bot',
+    target: 'docs-bot',
   }),
   auditEntry({
     id: '92',
     at: '2026-12-24T16:20:00Z',
     actorId: null,
     action: 'auth.access_suspended',
-    target: 'maximiliana',
+    target: 'viktor',
     meta: { reason: 'scim' },
     via: 'scim',
   }),
@@ -531,7 +566,54 @@ export const CHANGES: AuditEntry[] = [
     id: '91',
     at: '2026-12-23T12:08:00Z',
     action: 'artifact.approve',
-    target: 'skill/release-notes',
-    meta: { version: 3 },
+    target: 'skill/postgres-migrations',
+    meta: { version: 7 },
+  }),
+];
+
+/** A gateway on its first day: two servers, a few people, and no agent has called anything. */
+export const FIRST_SERVERS = [
+  working('GitLab', OWN_ACCOUNT, 48),
+  working('Grafana', SHARED_KEY, 14),
+];
+export const FIRST_USERS: UserSummary[] = [
+  userSummary({ id: ADMIN.userId, name: ADMIN.name, role: 'admin' }),
+  userSummary({ id: MEMBER.userId, name: MEMBER.name }),
+  userSummary({ id: 'viktor', name: 'Viktor Lindqvist' }),
+];
+export const FIRST_CHANGES: AuditEntry[] = [
+  auditEntry({
+    id: '5',
+    at: '2026-12-25T17:52:00Z',
+    actorId: 'viktor',
+    action: 'user.create',
+    target: 'viktor',
+    meta: { sub: 'viktor', via: 'oidc' },
+  }),
+  auditEntry({
+    id: '4',
+    at: '2026-12-25T17:30:00Z',
+    action: 'server.sync',
+    target: 'grafana',
+    meta: { added: 14, changed: 0, removed: 0 },
+  }),
+  auditEntry({
+    id: '3',
+    at: '2026-12-25T17:29:00Z',
+    target: 'grafana',
+    meta: { auth: 'shared_secret' },
+  }),
+  auditEntry({
+    id: '2',
+    at: '2026-12-25T17:11:00Z',
+    action: 'server.sync',
+    target: 'gitlab',
+    meta: { added: 48, changed: 0, removed: 0 },
+  }),
+  auditEntry({
+    id: '1',
+    at: '2026-12-25T17:08:00Z',
+    target: 'gitlab',
+    meta: { auth: 'oauth_user' },
   }),
 ];

@@ -279,6 +279,18 @@ for (const width of [320, 360, 390, 768, 820, 900, 1100]) {
   });
 }
 
+for (const { theme, width, look } of LOOKS.filter(({ look: l }) => l !== 'dark-390')) {
+  test(`home of an administrator with problems in the gateway, ${look}`, async ({
+    page,
+    visual,
+  }) => {
+    await visual.open(PATH, { theme, width, api: withProblems });
+    await loaded(page, '4 things need you');
+    await expect(page.getByText('3 problems in the gateway')).toBeVisible();
+    await visual.expectPicture(`home-gateway-${look}`, { fullPage: true });
+  });
+}
+
 test('home of an administrator with problems in the gateway: nothing scrolls sideways', async ({
   page,
   visual,

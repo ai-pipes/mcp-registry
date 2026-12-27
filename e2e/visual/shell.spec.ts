@@ -106,6 +106,12 @@ test('the bar holds its widest content at 980px', async ({ page, visual }) => {
   expect(cut).toEqual([]);
 });
 
+test('the sections of Manage at 980px', async ({ page, visual }) => {
+  await visual.open(SERVERS_PAGE, { theme: 'light', width: 980, api: administrator() });
+  await serversShown(page);
+  await visual.expectPicture('shell-servers-light-980');
+});
+
 test('one pixel narrower the sections and the modes are in the menu', async ({ page, visual }) => {
   await visual.open(LIBRARY_PAGE, { theme: 'light', width: 979, api: administrator(120) });
   await skillsShown(page);
