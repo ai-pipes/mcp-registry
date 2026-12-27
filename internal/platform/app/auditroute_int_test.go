@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
@@ -125,6 +126,13 @@ func TestAuditListFilters(t *testing.T) {
 		{"from in the future", "?from=" + iso(time.Hour), []string{}},
 		{"all together", "?actor=" + auditBob + "&action=server.update&from=" + iso(-4*time.Hour) + "&to=" + iso(0), []string{"server.update/2"}},
 		{"limit with a filter", "?action=server.update&limit=1", []string{"server.update/1"}},
+		{"several actions, newest first", "?actions=server.create,auth.login_failed", []string{"server.create/2", "auth.login_failed/-", "server.create/1"}},
+		{"one action of several", "?actions=server.update", []string{"server.update/1", "server.update/2"}},
+		{"an unknown action finds nothing", "?actions=server.create,server,nope", []string{"server.create/2", "server.create/1"}},
+		{"only unknown actions", "?actions=nope", []string{}},
+		{"a repeated action repeats no record", "?actions=server.update,server.update", []string{"server.update/1", "server.update/2"}},
+		{"the limit counts all actions together", "?actions=server.create,server.update&limit=3", []string{"server.create/2", "server.update/1", "server.update/2"}},
+		{"several actions with the other filters", "?actions=server.create,server.update&actor=" + auditBob + "&from=" + iso(-3*time.Hour) + "&to=" + iso(-time.Hour), []string{"server.update/2"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -141,6 +149,11 @@ func TestAuditListFilters(t *testing.T) {
 	if len(page2) != 1 || page2[0].Action != "server.update" || *page2[0].ActorID != auditBob || len(page3) != 0 {
 		t.Fatalf("paging with a filter: %v then %v", actions(page2), actions(page3))
 	}
+	_, page1, _ = getAudit(t, h, "?actions=server.create,server.update&limit=2")
+	_, page2, _ = getAudit(t, h, "?actions=server.create,server.update&limit=2&before="+page1[1].ID)
+	if got := actions(append(page1, page2...)); !slices.Equal(got, []string{"server.create/2", "server.update/1", "server.update/2", "server.create/1"}) {
+		t.Fatalf("paging with several actions: %v", got)
+	}
 }
 
 func TestAuditListRefusesBadFilters(t *testing.T) {
@@ -153,6 +166,13 @@ func TestAuditListRefusesBadFilters(t *testing.T) {
 		{"?from=yesterday", "from: must be an ISO date-time with an offset"},
 		{"?to=2026-12-05", "to: must be an ISO date-time with an offset"},
 		{"?from=2026-12-05T10:00:00Z&to=2026-12-05T09:59:59Z", "to: must not be before from"},
+		{"?actions=", "actions: must not contain an empty code"},
+		{"?actions=server.create,,server.update", "actions: must not contain an empty code"},
+		{"?actions=server.create,", "actions: must not contain an empty code"},
+		{"?actions=a," + strings.Repeat("b", 101), "actions: each code must be at most 100 characters"},
+		{"?actions=" + strings.Repeat("a,", 60) + "a", "actions: must have at most 60 items"},
+		{"?actions=server.create&action=server.create", "actions: cannot be combined with action"},
+		{"?actions=server.create&action=", "actions: cannot be combined with action"},
 	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/audit"+c.query, nil))
@@ -164,6 +184,10 @@ func TestAuditListRefusesBadFilters(t *testing.T) {
 	// An action of exactly 100 characters is fine.
 	if code, _, body := getAudit(t, h, "?action="+strings.Repeat("a", 100)); code != 200 {
 		t.Errorf("100 characters: %d %s", code, body)
+	}
+	// So are 60 actions of 100 characters, counted as code points.
+	if code, _, body := getAudit(t, h, "?actions="+strings.Repeat(strings.Repeat("%C3%A9", 100)+",", 59)+"a"); code != 200 {
+		t.Errorf("60 actions: %d %s", code, body)
 	}
 }
 
@@ -188,23 +212,55 @@ func TestAuditFiltersUseTheIndexes(t *testing.T) {
 		{actor: ptr("00000000-0000-4000-8000-000000000007"), action: ptr("action.7"), before: ptr("9000")},
 	} {
 		query, args := f.sql(100)
-		rows, err := pool.Query(ctx, "explain "+query, args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var plan []string
-		for rows.Next() {
-			var line string
-			if err := rows.Scan(&line); err != nil {
-				t.Fatal(err)
-			}
-			plan = append(plan, line)
-		}
-		rows.Close()
-		if text := strings.Join(plan, "\n"); strings.Contains(text, "Seq Scan") {
+		if text := auditPlan(t, pool, "explain "+query, args); strings.Contains(text, "Seq Scan") {
 			t.Errorf("%+v is a sequential scan:\n%s", f, text)
 		}
 	}
+}
+
+// Three changes under 100 000 sign-ins: every action is read from its own end of the index
+// (action, id). Walking the ids from the newest would pass all the sign-ins for each rare action.
+func TestAuditActionsSkipTheRecordsOfOthers(t *testing.T) {
+	pool := pgtest.StartMigrated(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `insert into platform.audit_log (action, target)
+		select case when g <= 3 then 'server.change' || g else 'auth.login' end, 't'
+		from generate_series(1, 100003) g`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `analyze platform.audit_log`); err != nil {
+		t.Fatal(err)
+	}
+	changes := []string{"server.change1", "server.change2", "server.change3", "nope"}
+	for name, f := range map[string]auditFilter{
+		"rare actions":          {actions: changes},
+		"with a frequent one":   {actions: append([]string{"auth.login"}, changes...)},
+		"a page further back":   {actions: append([]string{"auth.login"}, changes...), before: ptr("50000")},
+		"nothing but a missing": {actions: []string{"nope"}},
+	} {
+		query, args := f.sql(5)
+		text := auditPlan(t, pool, "explain (analyze, timing off) "+query, args)
+		if !strings.Contains(text, "using audit_log_action_idx") || strings.Contains(text, "Seq Scan") || strings.Contains(text, "Rows Removed") {
+			t.Errorf("%s: records of other actions are read:\n%s", name, text)
+		}
+	}
+	_, rows, body := getAudit(t, auditHandler(pool), "?limit=5&actions="+strings.Join(changes, ","))
+	if got := actions(rows); !slices.Equal(got, []string{"server.change3/-", "server.change2/-", "server.change1/-"}) {
+		t.Errorf("%v (%s)", got, body)
+	}
+}
+
+func auditPlan(t *testing.T, pool *pgxpool.Pool, explain string, args []any) string {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), explain, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(plan, "\n")
 }
 
 func ptr(s string) *string { return &s }

@@ -98,6 +98,10 @@ var AllDeviations = []DeviationInfo{
 		Description: "the tokens of service accounts that need an administrator: the reference has no GET /api/users/expiring-tokens (404) -> the image under test answers administrators only (a member gets 403): of each enabled service account and token name the newest live token, else the one that expired last, if it expires within 14 days, or expired within the last 14 days after having been used; the earliest expiry first, without the token's prefix",
 	},
 	{
+		ID:          DevAuditActions,
+		Description: "GET /api/audit?actions=a,b: the reference ignores the parameter and answers with the whole log -> the image under test answers with the records of any of these actions (1 to 60 codes of up to 100 characters, an unknown one finds nothing), combined with the other filters; an empty code, more codes or action beside it is a 422 of actions",
+	},
+	{
 		ID:          DevGatewayAddress,
 		Description: "GET /api/auth/me: the reference does not tell where agents connect -> the image under test adds mcpUrl, the resource of its OAuth metadata, <PUBLIC_URL>/mcp",
 	},
@@ -160,6 +164,9 @@ const (
 	// service accounts expire soon or have just expired (GET /api/users/expiring-tokens). Judged by
 	// TestIdentityExpiringServiceTokens.
 	DevExpiringServiceTokens Deviation = "expiring-service-tokens"
+	// DevAuditActions: owner decision of 2026-12-27: the audit log is read by several actions at once
+	// (GET /api/audit?actions=). Judged by TestGatewayAuditAPI.
+	DevAuditActions Deviation = "audit-actions"
 	// DevGatewayAddress: owner decision of 2026-12-26: the web UI takes the address of its connection
 	// hints from the server (mcpUrl), not from the page. Judged by TestIdentityGatewayAddress.
 	DevGatewayAddress Deviation = "gateway-address"

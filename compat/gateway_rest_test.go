@@ -662,6 +662,69 @@ func TestGatewayAuditAPI(t *testing.T) {
 		}
 	})
 
+	// Decided (both branches asserted): audit-actions; the reference does not know the parameter.
+	t.Run("the records of several actions", func(t *testing.T) {
+		get := func(t *testing.T, q string) []auditEntry {
+			t.Helper()
+			r := admin.Do(t, "GET", "/api/audit?limit=500"+q, nil)
+			if r.Status != 200 {
+				t.Fatalf("GET /api/audit?limit=500%s: %d %.300s", q, r.Status, r.Body)
+			}
+			var got []auditEntry
+			r.JSON(t, "AuditList", &got)
+			return got
+		}
+		full := get(t, "")
+		refusals := map[string]string{
+			"?actions=":                                   "actions: must not contain an empty code",
+			"?actions=server.create,,token.create":        "actions: must not contain an empty code",
+			"?actions=" + strings.Repeat("a", 101):        "actions: each code must be at most 100 characters",
+			"?actions=a" + strings.Repeat(",a", 60):       "actions: must have at most 60 items",
+			"?actions=server.create&action=server.create": "actions: cannot be combined with action",
+		}
+		if !s.Fixed(harness.DevAuditActions) {
+			if got := get(t, "&actions=server.create,token.create"); !reflect.DeepEqual(got, full) {
+				t.Errorf("reference: %d records with actions, %d without", len(got), len(full))
+			}
+			for q := range refusals {
+				if r := admin.Do(t, "GET", "/api/audit"+q, nil); r.Status != 200 {
+					t.Errorf("reference: GET /api/audit%s: %d %.200s", q, r.Status, r.Body)
+				}
+			}
+			return
+		}
+		var want []auditEntry
+		kinds := map[string]bool{}
+		for _, a := range full {
+			if a.Action == "server.create" || a.Action == "token.create" {
+				want = append(want, a)
+				kinds[a.Action] = true
+			}
+		}
+		if len(kinds) != 2 || len(want) < 3 || len(want) == len(full) {
+			t.Fatalf("the trail does not suit the scenario: %d of %d records, actions %v", len(want), len(full), kinds)
+		}
+		if got := get(t, "&actions=server.create,token.create,token.create,nope"); !reflect.DeepEqual(got, want) {
+			t.Errorf("two actions: %+v, want %+v", got, want)
+		}
+		if got := get(t, "&actions=server.create,token.create&before="+want[1].ID); !reflect.DeepEqual(got, want[2:]) {
+			t.Errorf("before the second: %+v, want %+v", got, want[2:])
+		}
+		var first []auditEntry
+		admin.Do(t, "GET", "/api/audit?limit=2&actions=server.create,token.create", nil).JSON(t, "AuditList", &first)
+		if !reflect.DeepEqual(first, want[:2]) {
+			t.Errorf("limit 2: %+v, want %+v", first, want[:2])
+		}
+		if got := get(t, "&actions=nope"); len(got) != 0 {
+			t.Errorf("an unknown action: %+v", got)
+		}
+		for q, msg := range refusals {
+			if r := admin.Do(t, "GET", "/api/audit"+q, nil); r.Status != 422 || errorCode(t, r) != "invalid_request|"+msg {
+				t.Errorf("GET /api/audit%s: %d %.200s, want 422 %s", q, r.Status, r.Body, msg)
+			}
+		}
+	})
+
 	t.Run("only an admin reads the audit trail", func(t *testing.T) {
 		for _, q := range []string{"", "?limit=1", "?limit=0"} {
 			if r := member.Do(t, "GET", "/api/audit"+q, nil); r.Status != 403 || errorCode(t, r) != "forbidden|admin only" {
