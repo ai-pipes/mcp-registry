@@ -96,6 +96,9 @@ function detail(action: string, meta: Meta, kind: string): string | undefined {
   }
 }
 
+/** The only `scim.*` record about a person. */
+const REFUSED_CHANGE = 'scim.change_refused';
+
 /** The name of what a record is about, or null where only its id is known. */
 function targetName(
   { action, target, actorId, meta }: AuditEntry,
@@ -106,8 +109,7 @@ function targetName(
     const name = meta[field];
     return typeof name === 'string' && name !== '' ? name : null;
   };
-  // The only record of its kind about a person.
-  if (action === 'scim.change_refused') return names.people.get(target ?? '') ?? null;
+  if (action === REFUSED_CHANGE) return names.people.get(target ?? '') ?? null;
   switch (action.split('.')[0] ?? '') {
     case 'server':
     case 'connection':
@@ -145,7 +147,8 @@ function targetName(
 
 /** The ids of the people a record names: who did it and, in the records about people, whom it is about. */
 export function peopleOf({ action, actorId, target }: AuditEntry): string[] {
-  const about = /^(user|auth)\./.test(action) && z.uuid().safeParse(target).success ? target : null;
+  const ofPerson = /^(user|auth)\./.test(action) || action === REFUSED_CHANGE;
+  const about = ofPerson && z.uuid().safeParse(target).success ? target : null;
   return [actorId, about].filter((id) => id !== null);
 }
 

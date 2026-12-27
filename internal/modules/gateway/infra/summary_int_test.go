@@ -141,17 +141,21 @@ func TestTheCallsOfEveryoneAreReadThroughTheTimeIndex(t *testing.T) {
 	if _, err := pool.Exec(ctx, `vacuum analyze gateway.calls`); err != nil {
 		t.Fatal(err)
 	}
-	bound := regexp.MustCompile(`Index Cond: \(+started_at >=`)
-	server, dayAgo := "s1", t0.Add(-24*time.Hour)
-	for name, st := range map[string]statement{
-		"summary":            summaryStatement(summaryFilter()),
-		"reached":            reachedStatement(t0.Add(-domain.FailingWindow)),
-		"list":               listStatement(app.CallLogFilter{From: &dayAgo, Limit: 100}),
-		"failures of server": listStatement(app.CallLogFilter{Server: &server, Outcomes: domain.FailedOutcomes(), From: &dayAgo, Limit: 100}),
+	since, until := regexp.MustCompile(`Index Cond: \(+started_at >=`), regexp.MustCompile(`Index Cond: \(+started_at <=`)
+	server, dayAgo, twoMonthsAgo := "s1", t0.Add(-24*time.Hour), t0.AddDate(0, 0, -60)
+	for name, c := range map[string]struct {
+		statement
+		bound *regexp.Regexp
+	}{
+		"summary":            {summaryStatement(summaryFilter()), since},
+		"reached":            {reachedStatement(t0.Add(-domain.FailingWindow)), since},
+		"list":               {listStatement(app.CallLogFilter{From: &dayAgo, Limit: 100}), since},
+		"list up to a day":   {listStatement(app.CallLogFilter{To: &twoMonthsAgo, Limit: 100}), until},
+		"failures of server": {listStatement(app.CallLogFilter{Server: &server, Outcomes: domain.FailedOutcomes(), From: &dayAgo, Limit: 100}), since},
 	} {
 		// The index must hold the bound, not only the order: walked for the order alone, it leads
 		// through the whole log.
-		if plan := explain(ctx, t, pool, st); !strings.Contains(plan, "calls_started_at_idx") || !bound.MatchString(plan) || strings.Contains(plan, "Seq Scan") {
+		if plan := explain(ctx, t, pool, c.statement); !strings.Contains(plan, "calls_started_at_idx") || !c.bound.MatchString(plan) || strings.Contains(plan, "Seq Scan") {
 			t.Errorf("%s:\n%s", name, plan)
 		}
 	}

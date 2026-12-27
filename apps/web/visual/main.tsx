@@ -7,6 +7,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Outlet, RouterProvider, type RouteObject } from 'react-router';
+import { AuditPage } from '@/admin/audit/AuditPage.tsx';
+import { CallsPage } from '@/admin/calls/CallsPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
 import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
 import { createQueryClient } from '@/api/queryClient.ts';
@@ -42,6 +44,8 @@ const pages: RouteObject[] = [
       { path: '/gallery', element: <Gallery /> },
       { path: '/admin', element: <OverviewPage /> },
       { path: '/admin/servers', element: <ServersPage /> },
+      { path: '/admin/calls', element: <CallsPage /> },
+      { path: '/admin/audit', element: <AuditPage /> },
       { path: '/catalog', element: <ToolsPage /> },
       {
         // They ask who the person is, or for the address of the gateway, which comes with that.

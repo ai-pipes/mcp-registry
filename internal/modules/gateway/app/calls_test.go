@@ -48,7 +48,9 @@ func TestListCallsDefaultsAndFilters(t *testing.T) {
 
 func TestListCallsThatDidNotWork(t *testing.T) {
 	h := newHarness()
-	if _, err := app.ListCalls(context.Background(), h.d, app.ListCallsQuery{Principal: admin(), Failed: true}); err != nil {
+	// The route refuses the two together; here Failed wins.
+	ok := domain.OutcomeOK
+	if _, err := app.ListCalls(context.Background(), h.d, app.ListCallsQuery{Principal: admin(), Failed: true, Outcome: &ok}); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.log.filter.Outcomes; !slices.Equal(got, domain.FailedOutcomes()) {

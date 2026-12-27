@@ -448,6 +448,7 @@ describe('peopleOf', () => {
     ['user.create', null, GONE, [GONE]],
     ['auth.access_suspended', ANNA, GONE, [ANNA, GONE]],
     ['auth.login', ANNA, null, [ANNA]],
+    ['scim.change_refused', null, GONE, [GONE]],
     // Ids, but of a group and of a token.
     ['group.create', null, GROUP, []],
     ['token.revoke', null, GROUP, []],
