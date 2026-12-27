@@ -45,7 +45,7 @@ for (const { name, api, heading } of [
     await visual.open('/admin', { theme: 'light', width: 900, api });
     await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
     await expect(page.getByText('Loading…')).toHaveCount(0);
-    // The page, its cards and every row of them.
-    await expectNoOverflow(page, 'html, section, section li');
+    // The page, its cards, their rows and their sentences.
+    await expectNoOverflow(page, 'html, section, section li, section p');
   });
 }
