@@ -927,7 +927,7 @@ export const strings = {
       didNotWork,
       row: (name: string, calls: number, note: string | undefined) =>
         `${name}, ${formatCount(calls)} ${plural(calls, { one: 'call', other: 'calls' })}${note === undefined ? '' : `, ${note}`}`,
-      /** Not in the list of an answer that may be out of date. */
+      /** Not in the list, which may be out of date or older than the calls. */
       unknown: 'Name not known',
     },
     removedPerson: 'Someone who was removed',
@@ -975,13 +975,19 @@ export const strings = {
         'folder.policy_clear': 'Removed the access rules of a folder',
         'folder.archive': 'Archived a folder',
         'folder.unarchive': 'Unarchived a folder',
+        'folder.import': 'Imported a folder',
         'artifact.create': (kind: string) => `Created a ${kind}`,
         'artifact.publish': (kind: string) => `Published a new version of a ${kind}`,
         'artifact.approve': (kind: string) => `Approved a change of a ${kind}`,
+        'artifact.reject': (kind: string) => `Rejected a change of a ${kind}`,
         'artifact.move': (kind: string) => `Moved a ${kind} to another folder`,
         'artifact.restore': (kind: string) => `Restored an earlier version of a ${kind}`,
         'artifact.archive': (kind: string) => `Archived a ${kind}`,
         'artifact.unarchive': (kind: string) => `Unarchived a ${kind}`,
+        'artifact.import': (kind: string) => `Imported a ${kind}`,
+        /** The record does not say who the baseline is for. */
+        'skillset.baseline_set': 'Set the baseline of a skill',
+        'skillset.baseline_remove': 'Removed the baseline of a skill',
         'secrets.rotate': 'Rotated the encryption key',
         'scim.token_create': 'Created a SCIM token',
         'scim.token_revoke': 'Revoked a SCIM token',
@@ -1011,6 +1017,7 @@ export const strings = {
         createdForReview: (kind: string) => `Submitted a new ${kind} for review`,
         restoredForReview: (kind: string) => `Submitted an earlier version of a ${kind} for review`,
         rotatedInPart: 'Rotated the encryption key, but not for every secret',
+        rotationTried: 'Tried to rotate the encryption key',
       },
       /** A tool and the server it is of. */
       toolOf: (server: string, tool: string) => `${tool} (${server})`,

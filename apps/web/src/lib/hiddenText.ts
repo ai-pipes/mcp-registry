@@ -99,3 +99,9 @@ export function splitHidden(text: string): TextPart[] {
   if (rest !== '') parts.push(rest);
   return parts;
 }
+
+/** `text` as `VisibleText` shows it, for an attribute, which can hold no elements. */
+export const visibleText = (text: string): string =>
+  splitHidden(text)
+    .map((part) => (typeof part === 'string' ? part : part.hidden))
+    .join('');

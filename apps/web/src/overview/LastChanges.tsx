@@ -1,5 +1,6 @@
 import type { AuditEntry, ServerView, UserSummary } from '@mcp/contracts';
 import { useRef, type RefObject } from 'react';
+import { queryKeys } from '@/api/queries.ts';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { Panel, PANEL_ALERT, PANEL_ROW, PanelEmpty, PanelLoading } from '@/components/Panel.tsx';
 import { PartAlert } from '@/components/PartAlert.tsx';
@@ -10,6 +11,7 @@ import type { Loaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { changeText } from './changes.ts';
+import { useGone } from './useGone.ts';
 
 const t = strings.overview.changes;
 
@@ -17,10 +19,10 @@ const t = strings.overview.changes;
 function actorName(
   { actorId, via }: AuditEntry,
   people: Map<string, string>,
-  allKnown: boolean,
+  gone: boolean,
 ): string | null {
   if (actorId === null) return via === 'scim' ? t.identityProvider : t.system;
-  return people.get(actorId) ?? (allKnown ? strings.overview.removedPerson : null);
+  return people.get(actorId) ?? (gone ? strings.overview.removedPerson : null);
 }
 
 /** The last records of the audit log that change something, in words. */
@@ -43,6 +45,11 @@ export function LastChanges({
     servers: new Map(servers.data?.map(({ slug, name }) => [slug, name])),
     people: new Map(users.data?.map(({ id, name }) => [id, name])),
   };
+  const gone = useGone(users, {
+    queryKey: queryKeys.users,
+    answeredAt: changes.updatedAt,
+    missing: changes.data?.some((c) => c.actorId !== null && !names.people.has(c.actorId)) ?? false,
+  });
   const alert = { heir: panel, className: PANEL_ALERT };
   // Without the names a row would change under the eyes a moment later.
   const loading = [changes, servers, users].some((part) => part.loading && !part.retrying);
@@ -76,7 +83,7 @@ export function LastChanges({
         <ul role="list">
           {rows.map((entry) => {
             const { what, target } = changeText(entry, names);
-            const who = actorName(entry, names.people, users.known !== undefined);
+            const who = actorName(entry, names.people, gone);
             return (
               <li
                 key={entry.id}

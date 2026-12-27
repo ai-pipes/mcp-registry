@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { splitHidden } from './hiddenText.ts';
+import { splitHidden, visibleText } from './hiddenText.ts';
 
 const tags = (text: string) =>
   Array.from(text, (c) => String.fromCodePoint(0xe0000 + (c.codePointAt(0) ?? 0))).join('');
@@ -53,5 +53,12 @@ describe('splitHidden', () => {
     expect(parts.length).toBeLessThan(5000);
     expect(parts.at(-1)).toMatch(/^.*a\[U\+200B\]$/);
     expect(parts.filter((p) => typeof p === 'string' && p.includes('\u200B'))).toEqual([]);
+  });
+});
+
+describe('visibleText', () => {
+  it('names the hidden characters in a text that can hold no elements', () => {
+    expect(visibleText('Ji\u200Bra')).toBe('JiU+200Bra');
+    expect(visibleText('Jira')).toBe('Jira');
   });
 });

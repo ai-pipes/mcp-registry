@@ -10,6 +10,8 @@ export interface Loaded<T> {
    * may be out of date.
    */
   known: T | undefined;
+  /** When the data came, in ms; 0 before any did. */
+  updatedAt: number;
   failure: Error | null;
   loading: boolean;
   /** Still loading, after an attempt that failed. */
@@ -32,6 +34,7 @@ export function useLoaded<T>(query: UseQueryResult<T>): Loaded<T> {
   return {
     data,
     known: query.isSuccess ? query.data : undefined,
+    updatedAt: query.dataUpdatedAt,
     failure,
     loading,
     // An attempt has failed and another one follows: that takes seconds.

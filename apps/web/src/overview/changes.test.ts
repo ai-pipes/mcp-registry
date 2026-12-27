@@ -58,6 +58,9 @@ describe('changeText', () => {
       'GitLab',
     ],
     ['server.sync', 'gitlab', { error: 'timeout' }, 'Tools could not be updated', 'GitLab'],
+    // Fields that are missing or of another type say nothing.
+    ['server.sync', 'gitlab', {}, 'Tools updated', 'GitLab'],
+    ['server.sync', 'gitlab', { added: 2, changed: '1', removed: 0 }, 'Tools updated', 'GitLab'],
     ['tool.hide', 'gitlab.list.issues', {}, 'Hid a tool', 'list.issues (GitLab)'],
     [
       'tool.access',
@@ -109,6 +112,14 @@ describe('changeText', () => {
       'Saved the members of a group, none changed',
       'local:ops',
     ],
+    [
+      'group.members',
+      GROUP,
+      { name: 'local:ops', added: [] },
+      'Changed the members of a group',
+      'local:ops',
+    ],
+    ['folder.import', 'ops', { from: 'skills-registry' }, 'Imported a folder', 'ops'],
     ['folder.policy_set', 'platform', {}, 'Set the access rules of a folder', 'platform'],
     ['artifact.create', 'subagent/qa', { version: 1 }, 'Created a subagent', 'qa'],
     [
@@ -132,6 +143,30 @@ describe('changeText', () => {
       'Submitted an earlier version of a skill for review',
       'pdf',
     ],
+    ['artifact.create', 'skill/pdf', {}, 'Created a skill', 'pdf'],
+    ['artifact.restore', 'skill/pdf', {}, 'Restored an earlier version of a skill', 'pdf'],
+    [
+      'artifact.reject',
+      'subagent/qa',
+      { versionId: GROUP },
+      'Rejected a change of a subagent',
+      'qa',
+    ],
+    [
+      'artifact.import',
+      'skill/pdf',
+      { versions: 3, from: 'skills-registry' },
+      'Imported a skill',
+      'pdf',
+    ],
+    ['skillset.baseline_set', 'release-notes', {}, 'Set the baseline of a skill', 'release-notes'],
+    [
+      'skillset.baseline_remove',
+      'release-notes',
+      {},
+      'Removed the baseline of a skill',
+      'release-notes',
+    ],
     ['artifact.move', 'skill/pdf', { folder: 'ops' }, 'Moved a skill to another folder', 'pdf'],
     [
       'secrets.rotate',
@@ -147,6 +182,39 @@ describe('changeText', () => {
       'Rotated the encryption key, but not for every secret',
       null,
     ],
+    [
+      'secrets.rotate',
+      null,
+      {
+        servers: { resealed: 3, failed: 0 },
+        connections: { resealed: 0, failed: 0 },
+        keyCheck: 'unreadable',
+      },
+      'Rotated the encryption key, but not for every secret',
+      null,
+    ],
+    [
+      'secrets.rotate',
+      null,
+      {
+        servers: { resealed: 0, failed: 2 },
+        connections: { resealed: 0, failed: 0 },
+        keyCheck: 'absent',
+      },
+      'Tried to rotate the encryption key',
+      null,
+    ],
+    [
+      'secrets.rotate',
+      null,
+      {
+        servers: { resealed: 0, failed: 2 },
+        connections: { resealed: 0, failed: 0 },
+        keyCheck: 'resealed',
+      },
+      'Rotated the encryption key, but not for every secret',
+      null,
+    ],
     ['scim.token_create', GROUP, { name: 'okta' }, 'Created a SCIM token', 'okta'],
   ])('%s of %s with %j', (action, target, meta, what, name) => {
     expect(told(action, { target, meta })).toEqual([what, name]);
@@ -155,6 +223,12 @@ describe('changeText', () => {
   it('a sign-in that restores the access is about the person who signed in', () => {
     const over = { target: null, actorId: ANNA, meta: { via: 'oidc' } };
     expect(told('auth.access_restored', over)).toEqual(['Restored access', 'Anna Petrova']);
+  });
+
+  it('nobody stands in for the target of another record', () => {
+    const over = { target: null, actorId: ANNA };
+    expect(told('user.disable', over)).toEqual(['Disabled an account', null]);
+    expect(told('auth.access_suspended', over)).toEqual(['Suspended access', null]);
   });
 
   it('says nothing of a target that has only an id', () => {

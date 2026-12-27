@@ -7,14 +7,25 @@ const { actions, details, toolOf } = strings.overview.changes;
 export const CHANGE_ACTIONS: readonly string[] = Object.keys(actions);
 
 type Meta = AuditEntry['meta'];
-const count = (value: unknown) =>
-  typeof value === 'number' ? value : Array.isArray(value) ? value.length : 0;
+const isId = (value: unknown) => typeof value === 'string';
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
-/** Of a re-encryption: `servers` and `connections` each say how many secrets were left as they were. */
-const failedIn = (part: unknown) => (isObject(part) ? count(part['failed']) : 0);
 
-/** What a record says beyond its action; undefined when that is all. */
+/** Of a re-encryption: `servers` and `connections` count their secrets, `keyCheck` is a verdict. */
+function rotation(meta: Meta): string | undefined {
+  const some = (field: 'resealed' | 'failed') =>
+    [meta['servers'], meta['connections']].some(
+      (part) => isObject(part) && Number(part[field]) > 0,
+    );
+  if (!some('failed') && meta['keyCheck'] !== 'unreadable') return undefined;
+  const done = some('resealed') || meta['keyCheck'] === 'resealed';
+  return done ? details.rotatedInPart : details.rotationTried;
+}
+
+/**
+ * What a record says beyond its action; undefined when that is all, also when a field it would rest on
+ * is missing or of another type.
+ */
 function detail(action: string, meta: Meta, kind: string): string | undefined {
   switch (action) {
     case 'server.status':
@@ -25,12 +36,13 @@ function detail(action: string, meta: Meta, kind: string): string | undefined {
       return meta['to'] === 'show' ? details.newToolsShown : undefined;
     case 'server.sync': {
       if (meta['error'] !== undefined) return details.syncFailed;
-      const [added, changed, removed] = [meta['added'], meta['changed'], meta['removed']].map(
-        count,
-      );
+      const { added, changed, removed } = meta;
+      if (typeof added !== 'number' || typeof changed !== 'number' || typeof removed !== 'number') {
+        return undefined;
+      }
       // Also written when only the protocol changed or a tool was left out.
       return added || changed || removed
-        ? details.synced(added ?? 0, changed ?? 0, removed ?? 0)
+        ? details.synced(added, changed, removed)
         : details.syncUnchanged;
     }
     case 'tool.access':
@@ -44,16 +56,19 @@ function detail(action: string, meta: Meta, kind: string): string | undefined {
       return meta['disabled'] === false ? actions['user.enable'] : undefined;
     case 'user.role_changed':
       return details.roles[String(meta['to'])];
-    case 'group.members':
-      return count(meta['added']) + count(meta['removed']) === 0 ? details.sameMembers : undefined;
-    case 'artifact.create':
-      return meta['version'] === undefined ? details.createdForReview(kind) : undefined;
-    case 'artifact.restore':
-      return meta['version'] === undefined ? details.restoredForReview(kind) : undefined;
-    case 'secrets.rotate':
-      return failedIn(meta['servers']) + failedIn(meta['connections']) > 0
-        ? details.rotatedInPart
+    case 'group.members': {
+      const lists = [meta['added'], meta['removed']];
+      return lists.every((ids) => Array.isArray(ids) && ids.length === 0)
+        ? details.sameMembers
         : undefined;
+    }
+    // A version has its number once it is published, before that only an id.
+    case 'artifact.create':
+      return isId(meta['versionId']) ? details.createdForReview(kind) : undefined;
+    case 'artifact.restore':
+      return isId(meta['versionId']) ? details.restoredForReview(kind) : undefined;
+    case 'secrets.rotate':
+      return rotation(meta);
     default:
       return undefined;
   }
@@ -77,11 +92,15 @@ function targetName(
     case 'user':
     case 'auth':
       // A sign-in that restores the access has no target: it is about the person who signed in.
-      return names.people.get(target ?? actorId ?? '') ?? null;
+      return (
+        names.people.get(target ?? (action === 'auth.access_restored' ? actorId : null) ?? '') ??
+        null
+      );
     case 'group':
     case 'scim':
       return typeof meta['name'] === 'string' ? meta['name'] : null;
     case 'folder':
+    case 'skillset':
       return target;
     case 'artifact':
       return target?.split('/')[1] ?? null;

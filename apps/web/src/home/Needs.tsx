@@ -9,6 +9,7 @@ import { PartAlert } from '@/components/PartAlert.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatDay, formatShortDateTime } from '@/lib/format.ts';
+import { visibleText } from '@/lib/hiddenText.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { daysLeft } from '@/tokens/lifetime.ts';
@@ -71,7 +72,7 @@ function ExpiringToken({
         <HandOverButton
           heir={heir}
           variant="outline"
-          aria-label={t.renewAria(token.name)}
+          aria-label={t.renewAria(visibleText(token.name))}
           onClick={() => onRenew(token)}
         >
           {t.renew}
@@ -106,7 +107,7 @@ function Review({
         <HandOverLink
           heir={heir}
           to={reviewUrl(artifact.kind, artifact.slug)}
-          aria-label={title}
+          aria-label={visibleText(title)}
           className={SMALL_LINK}
         >
           {t.review}

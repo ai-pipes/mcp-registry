@@ -8,6 +8,7 @@ import { PartAlert } from '@/components/PartAlert.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatDay } from '@/lib/format.ts';
+import { visibleText } from '@/lib/hiddenText.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { daysLeft } from '@/tokens/lifetime.ts';
@@ -31,6 +32,9 @@ interface Texts {
   aria: string;
 }
 
+/** The server writes some of its texts to go on after a colon. */
+const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 const openServer = ({ slug, name }: ServerView) => ({
   to: `/admin/servers/${encodeURIComponent(slug)}`,
   label: t.openServer,
@@ -51,7 +55,7 @@ const cannotUpdate = (server: ServerView, why: string) => ({
 function textsOf(problem: Problem, now: Date): Texts {
   switch (problem.kind) {
     case 'sync':
-      return cannotUpdate(problem.server, `${problem.server.lastSyncError}.`);
+      return cannotUpdate(problem.server, `${capitalised(problem.server.lastSyncError ?? '')}.`);
     case 'signIn':
       return cannotUpdate(problem.server, t.noAdministrator);
     case 'calls': {
@@ -161,7 +165,7 @@ export function ProblemList({
                     <HandOverLink
                       heir={part}
                       to={to}
-                      aria-label={aria}
+                      aria-label={visibleText(aria)}
                       className={buttonVariants({ variant: 'outline', size: 'sm' })}
                     >
                       {label}

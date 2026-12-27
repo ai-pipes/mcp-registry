@@ -17,6 +17,7 @@ import { PartAlert } from '@/components/PartAlert.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatCount } from '@/lib/count.ts';
+import { visibleText } from '@/lib/hiddenText.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
@@ -66,10 +67,10 @@ function MostUsed({
             <HandOverLink
               heir={heir}
               to={`/catalog?${new URLSearchParams({ q: slug })}`}
-              aria-label={t.usedAria(name, calls)}
+              aria-label={t.usedAria(visibleText(name), calls)}
               className={cn(USED_ROW, 'group rounded-sm py-1.5')}
             >
-              <span title={name} className="truncate group-hover:underline">
+              <span title={visibleText(name)} className="truncate group-hover:underline">
                 <VisibleText text={name} />
               </span>
               <Share calls={calls} most={most} />

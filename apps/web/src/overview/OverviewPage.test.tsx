@@ -232,7 +232,7 @@ describe('the problems', () => {
       servers: [
         working('Confluence', { lastSyncError: SYNC_NEEDS_CONNECTION }),
         working('Jira', { lastSyncError: 'Could not reach the upstream' }),
-        working('Empty', { lastSyncError: 'Could not reach the upstream', toolCount: 0 }),
+        working('Empty', { lastSyncError: 'the server is too old', toolCount: 0 }),
         working('Airflow'),
         working('New', { lastSyncAt: null, toolCount: 0 }),
       ],
@@ -245,7 +245,7 @@ describe('the problems', () => {
     await user.click(await screen.findByRole('button', { name: 'Show all 7' }));
     const part = await region('Problems');
     expect(rows(part)).toEqual([
-      'Empty: the tools could not be updatedCould not reach the upstream. Agents see no tools of it.Open server',
+      'Empty: the tools could not be updatedThe server is too old. Agents see no tools of it.Open server',
       'Jira: the tools could not be updatedCould not reach the upstream. Agents keep the tools of the last successful update.Open server',
       'Confluence: the tools could not be updatedNo administrator is signed in to it. Agents keep the tools of the last successful update.Open server',
       'Airflow: 18 of 25 calls did not work in the last 24 hoursMost often there was no answer from the server.See calls',
@@ -395,7 +395,7 @@ describe('the rankings', () => {
     expect(within(callers).queryByRole('link')).toBeNull();
   });
 
-  it('only from a fifth of its calls on the failures of a row are red', async () => {
+  it('the failures of a row are red when they are more than a fifth of its calls', async () => {
     open({
       summary: week(300, 61, {
         servers: [
@@ -422,6 +422,35 @@ describe('the rankings', () => {
       within(servers).getByText('Not available while the servers cannot be loaded.'),
     ).toBeTruthy();
     expect(within(servers).getByRole('link', { name: 'All servers' })).toBeTruthy();
+  });
+
+  it('ask again who there is before they call somebody removed', async () => {
+    serve({
+      summary: week(30, 0, {
+        servers: [{ server: 'new', calls: 30, failed: 0 }],
+        callers: [{ userId: GONE, calls: 30, failed: 0 }],
+      }),
+    });
+    const later = [working('New')];
+    const newcomer = [...USERS, userSummary({ id: GONE, name: 'Nina' })];
+    const { queryClient } = renderWithApp(<OverviewPage />);
+    await screen.findByText('Someone who was removed');
+    let send!: () => void;
+    const sent = new Promise<void>((resolve) => (send = resolve));
+    server.use(
+      http.get(PATHS.users, () => sent.then(() => HttpResponse.json(newcomer))),
+      http.get(PATHS.servers, () => sent.then(() => HttpResponse.json(later))),
+    );
+    // The calls are newer than both lists.
+    await delay(5);
+    await act(() => queryClient.refetchQueries({ queryKey: ['callsSummary'] }));
+    const callers = await region('Who calls the most');
+    expect(await within(callers).findByText('Name not known')).toBeTruthy();
+    const servers = await region('Most used servers');
+    expect(await within(servers).findByText('Name not known')).toBeTruthy();
+    send();
+    expect(await within(callers).findByText('Nina')).toBeTruthy();
+    expect(await within(servers).findByText('New')).toBeTruthy();
   });
 
   it('do not call somebody removed by a list that is out of date', async () => {
@@ -470,7 +499,7 @@ describe('the last changes', () => {
       `Turned on a server JiraAnna, ${date}`,
       `Blocked a personAnna, ${date}`,
       `Created a folder opsSomeone who was removed, ${date}`,
-      `Tools checked, none changed WikiSystem, ${date}`,
+      `Tools updated WikiSystem, ${date}`,
       `Disabled an account BorisIdentity provider, ${date}`,
     ]);
     expect(links(part)).toEqual([['All changes', '/admin/audit']]);
@@ -541,6 +570,11 @@ it('hidden characters in names are shown as code points', async () => {
   await within(part).findByRole('list');
   // The problem, the ranking and the change.
   expect(screen.getAllByText('U+200B')).toHaveLength(3);
+  // Also in what only a screen reader or a tooltip says.
+  expect(screen.getByRole('link', { name: 'Open server JiU+200Bra' })).toBeTruthy();
+  const row = screen.getByRole('link', { name: 'JiU+200Bra, 1,000 calls' });
+  expect(within(row).getByTitle('JiU+200Bra')).toBeTruthy();
+  expect(document.body.innerHTML).not.toContain('\u200B');
 });
 
 describe('/admin', () => {

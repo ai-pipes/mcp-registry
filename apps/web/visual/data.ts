@@ -76,7 +76,10 @@ export const SERVERS: ServerView[] = [
     access: { ...groups('developers', 'local:oncall'), users: PEOPLE },
   }),
   working('ClickHouse', SHARED_KEY, 3, { access: groups('analytics'), status: 'disabled' }),
-  working('Confluence', OWN_ACCOUNT, 4, { lastSyncAt: TRIED, lastSyncError: 'timeout' }),
+  working('Confluence', OWN_ACCOUNT, 4, {
+    lastSyncAt: TRIED,
+    lastSyncError: 'Upstream did not respond in time',
+  }),
   working('Sentry', OWN_ACCOUNT, 3, {
     access: groups('developers'),
     lastSyncAt: TRIED,
@@ -92,7 +95,11 @@ export const SERVERS: ServerView[] = [
       ...Array.from({ length: 30 }, (_, i) => `team-${String(i + 1).padStart(2, '0')}`),
     ),
   }),
-  working('Old wiki', NO_SIGN_IN, 0, { url: 'oops', lastSyncAt: TRIED, lastSyncError: 'address' }),
+  working('Old wiki', NO_SIGN_IN, 0, {
+    url: 'oops',
+    lastSyncAt: TRIED,
+    lastSyncError: 'Could not reach the upstream',
+  }),
   working('Notion', OWN_ACCOUNT, 19),
   working('Slack', OWN_ACCOUNT, 11),
   working('Figma', OWN_TOKEN, 6, { access: groups('design') }),

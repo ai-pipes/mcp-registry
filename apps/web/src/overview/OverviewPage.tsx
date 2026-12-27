@@ -122,8 +122,18 @@ export function OverviewPage() {
           />
           {called && (
             <div className="grid gap-4 @min-[760px]:grid-cols-2">
-              <MostUsedServers calls={called.servers} servers={servers} page={page} />
-              <MostActiveCallers callers={called.callers} users={users} page={page} />
+              <MostUsedServers
+                calls={called.servers}
+                answeredAt={summary.updatedAt}
+                servers={servers}
+                page={page}
+              />
+              <MostActiveCallers
+                callers={called.callers}
+                answeredAt={summary.updatedAt}
+                users={users}
+                page={page}
+              />
             </div>
           )}
           <LastChanges

@@ -5,7 +5,6 @@ import { buttonVariants } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { strings } from '@/strings.ts';
 import type { Service } from '@/tools/services.ts';
-import { signInTexts } from '@/tools/signIn.ts';
 
 const t = strings.home.unconnected;
 
@@ -34,7 +33,7 @@ export function Unconnected({
       </p>
       {services.length === 1 ? (
         <HandOverButton heir={page} {...small} onClick={() => onSignIn(first)}>
-          <VisibleText text={signInTexts(first).aria} />
+          <VisibleText text={strings.connections.connectAria(first.name)} />
         </HandOverButton>
       ) : (
         <HandOverLink heir={page} to="/catalog?show=need" className={buttonVariants(small)}>

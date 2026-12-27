@@ -1,5 +1,6 @@
 import type { CallsSummary, ServerView, UserSummary } from '@mcp/contracts';
 import { useRef, type ReactNode, type RefObject } from 'react';
+import { queryKeys } from '@/api/queries.ts';
 import { Share } from '@/components/calls/Share.tsx';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { Panel, PANEL_ALERT, PanelLoading } from '@/components/Panel.tsx';
@@ -7,15 +8,17 @@ import { PartAlert } from '@/components/PartAlert.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatCount } from '@/lib/count.ts';
+import { visibleText } from '@/lib/hiddenText.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
+import { useGone } from './useGone.ts';
 
 const t = strings.overview.ranking;
 
 const SERVERS = 6;
 const CALLERS = 5;
-/** From this part on the failures of a row are red. Only a colour: which server is a problem is the server's rule. */
+/** Above this part of its calls the failures of a row are red. Only a colour: which server is a problem is the server's rule. */
 const RED_ABOVE = 0.2;
 
 interface Row {
@@ -34,7 +37,10 @@ const LINE = 'col-span-full grid grid-cols-subgrid items-center gap-y-1 py-2.75'
 function RowContent({ row: { name, calls, failed = 0, note }, most }: { row: Row; most: number }) {
   return (
     <>
-      <span title={name} className="line-clamp-2 font-medium wrap-anywhere group-hover:underline">
+      <span
+        title={visibleText(name)}
+        className="line-clamp-2 font-medium wrap-anywhere group-hover:underline"
+      >
         <VisibleText text={name} />
       </span>
       <span className="text-right tabular-nums @min-[440px]:col-start-3 @min-[440px]:row-start-1">
@@ -80,7 +86,9 @@ function Rows({
             <li key={row.key} className="col-span-full grid grid-cols-subgrid not-first:border-t">
               {row.to === undefined ? (
                 <div className={LINE}>
-                  <span className="sr-only">{t.row(row.name, row.calls, row.note)}</span>
+                  <span className="sr-only">
+                    <VisibleText text={t.row(row.name, row.calls, row.note)} />
+                  </span>
                   <div aria-hidden className="contents">
                     {content}
                   </div>
@@ -89,7 +97,7 @@ function Rows({
                 <HandOverLink
                   heir={heir}
                   to={row.to}
-                  aria-label={t.row(row.name, row.calls, row.note)}
+                  aria-label={visibleText(t.row(row.name, row.calls, row.note))}
                   className={cn(LINE, 'group rounded-sm')}
                 >
                   {content}
@@ -142,39 +150,46 @@ function RankingPanel({
   );
 }
 
-function serverRows(calls: CallsSummary['servers'], servers: Loaded<ServerView[]>): Row[] {
+function useServerRows(
+  calls: CallsSummary['servers'],
+  answeredAt: number,
+  servers: Loaded<ServerView[]>,
+): Row[] {
   const names = new Map(servers.data?.map(({ slug, name }) => [slug, name]));
-  return (
-    calls
-      // A reference without a server.
-      .filter(({ server }) => server !== '')
-      .slice(0, SERVERS)
-      .map(({ server, calls: n, failed }) => {
-        const name = names.get(server);
-        return {
-          key: server,
-          // The log outlives its servers and also has names that an agent made up.
-          name: name ?? (servers.known ? server : t.unknown),
-          to: name === undefined ? undefined : `/admin/servers/${encodeURIComponent(server)}`,
-          calls: n,
-          failed,
-          note: failed > 0 ? t.didNotWork(failed) : undefined,
-        };
-      })
-  );
+  // A reference may be without a server.
+  const listed = calls.filter(({ server }) => server !== '').slice(0, SERVERS);
+  const gone = useGone(servers, {
+    queryKey: queryKeys.servers,
+    answeredAt,
+    missing: listed.some(({ server }) => !names.has(server)),
+  });
+  return listed.map(({ server, calls: n, failed }) => {
+    const name = names.get(server);
+    return {
+      key: server,
+      // The log outlives its servers and also has names that an agent made up.
+      name: name ?? (gone ? server : t.unknown),
+      to: name === undefined ? undefined : `/admin/servers/${encodeURIComponent(server)}`,
+      calls: n,
+      failed,
+      note: failed > 0 ? t.didNotWork(failed) : undefined,
+    };
+  });
 }
 
 /** The servers that everybody's agents called most in the last seven days. What failed to load is told beside the problems. */
 export function MostUsedServers({
   calls,
+  answeredAt,
   servers,
   page,
 }: {
   calls: CallsSummary['servers'];
+  answeredAt: number;
   servers: Loaded<ServerView[]>;
   page: RefObject<HTMLElement | null>;
 }) {
-  const rows = serverRows(calls, servers);
+  const rows = useServerRows(calls, answeredAt, servers);
   return (
     <RankingPanel
       title={t.servers}
@@ -192,12 +207,22 @@ export function MostUsedServers({
   );
 }
 
-function callerRows(callers: CallsSummary['callers'], users: Loaded<UserSummary[]>): Row[] {
+function useCallerRows(
+  callers: CallsSummary['callers'],
+  answeredAt: number,
+  users: Loaded<UserSummary[]>,
+): Row[] {
   const known = new Map(users.data?.map((user) => [user.id, user]));
-  return callers.slice(0, CALLERS).map(({ userId, calls }) => {
+  const listed = callers.slice(0, CALLERS);
+  const gone = useGone(users, {
+    queryKey: queryKeys.users,
+    answeredAt,
+    missing: listed.some(({ userId }) => !known.has(userId)),
+  });
+  return listed.map(({ userId, calls }) => {
     const user = known.get(userId);
     if (!user) {
-      const name = users.known ? strings.overview.removedPerson : t.unknown;
+      const name = gone ? strings.overview.removedPerson : t.unknown;
       return { key: userId, name, calls };
     }
     const service = user.kind === 'service';
@@ -215,13 +240,16 @@ function callerRows(callers: CallsSummary['callers'], users: Loaded<UserSummary[
 /** The people and service accounts whose agents called most in the last seven days. */
 export function MostActiveCallers({
   callers,
+  answeredAt,
   users,
   page,
 }: {
   callers: CallsSummary['callers'];
+  answeredAt: number;
   users: Loaded<UserSummary[]>;
   page: RefObject<HTMLElement | null>;
 }) {
+  const rows = useCallerRows(callers, answeredAt, users);
   return (
     <RankingPanel title={t.callers} all={t.allCalls} to="/admin/calls" page={page}>
       {(panel) => (
@@ -234,7 +262,7 @@ export function MostActiveCallers({
             className={PANEL_ALERT}
           />
           {users.loading && <PanelLoading />}
-          {users.data && <Rows title={t.callers} rows={callerRows(callers, users)} heir={panel} />}
+          {users.data && <Rows title={t.callers} rows={rows} heir={panel} />}
         </>
       )}
     </RankingPanel>

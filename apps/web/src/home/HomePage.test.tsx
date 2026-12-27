@@ -841,20 +841,31 @@ it('names that others gave are shown with what is hidden in them', async () => {
       { ...connection('Docs', 'missing'), name: `${HIDDEN}2` },
     ],
     grants: [grant('g', HIDDEN)],
+    tokens: [token(HIDDEN, { expiresAt: inDays(9), lastUsedAt: '2026-10-01T10:00:00Z' })],
     skills: [skillSetEntry({ name: HIDDEN })],
     reviews: [review(1, { artifact, pending: versionView({ authorName: HIDDEN }) })],
     usage: week([9], [8], [used('jira', 9, { failed: 8, signIn: 8 })]),
   });
   open({ role: 'admin' });
-  await title('2 things need you');
+  await title('3 things need you');
   const waiting = await needs();
-  expect(rows(waiting)).toEqual([`Sign in to ${SEEN} again`, `Review ${SEEN}`]);
+  expect(rows(waiting)).toEqual([
+    `Sign in to ${SEEN} again`,
+    `Token “${SEEN}” expires in 9 days`,
+    `Review ${SEEN}`,
+  ]);
   expect(waiting.textContent).toContain(`${SEEN}, Dec 1`);
+  // Also in what only a screen reader or a tooltip says.
+  expect(within(waiting).getByRole('button', { name: `Sign in again to ${SEEN}` })).toBeTruthy();
+  expect(within(waiting).getByRole('button', { name: `Renew token ${SEEN}` })).toBeTruthy();
+  expect(within(waiting).getByRole('link', { name: `Review ${SEEN}` })).toBeTruthy();
   const panel = await stats();
   expect(panel.textContent).toContain(`your sign-in to ${SEEN} expired.`);
   expect(mostUsed(panel)[0]!.textContent).toBe(`${SEEN}9`);
+  expect(within(panel).getByRole('link', { name: `${SEEN}, 9 calls` })).toBeTruthy();
+  expect(within(panel).getByTitle(SEEN)).toBeTruthy();
   expect(page().textContent).toContain(`${SEEN}2 is open to you but not connected.`);
-  expect(rows(await agents())).toEqual([SEEN]);
+  expect(rows(await agents())).toEqual([SEEN, SEEN]);
   expect(rows(await skills())).toEqual([SEEN]);
 });
 

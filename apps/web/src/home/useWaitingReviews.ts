@@ -19,6 +19,7 @@ export function useWaitingReviews(): Loaded<ReviewItem[]> {
     // Not a reviewer: known to be none.
     data: reviewer ? reviews.data : loading || right.failure ? undefined : [],
     known: admin || right.known ? (reviewer ? reviews.known : []) : undefined,
+    updatedAt: reviews.updatedAt,
     failure: failed[0]?.failure ?? null,
     loading,
     retrying: loading && parts.every((part) => !part.loading || part.retrying),
