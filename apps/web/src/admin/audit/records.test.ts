@@ -354,8 +354,26 @@ describe('recordText', () => {
       'Audit records could not be sent',
       'webhook',
     ],
-    ['audit.verified', null, { problems: 0 }, 'Checked the audit log', null],
-    ['audit.verified', null, { problems: 2 }, 'Checked the audit log, problems found', null],
+    // Records that are not sealed yet are among the problems, but are none.
+    ['audit.verified', null, { problems: 0, unsealed: 0 }, 'Checked the audit log', null],
+    ['audit.verified', null, { problems: 2, unsealed: 2 }, 'Checked the audit log', null],
+    [
+      'audit.verified',
+      null,
+      { problems: 3, unsealed: 2 },
+      'Checked the audit log, problems found',
+      null,
+    ],
+    [
+      'audit.verified',
+      null,
+      { problems: 2, unsealed: 0 },
+      'Checked the audit log, problems found',
+      null,
+    ],
+    ['audit.verified', null, { problems: 2 }, 'Checked the audit log', null],
+    ['audit.verified', null, { problems: 2, unsealed: '0' }, 'Checked the audit log', null],
+    ['audit.verified', null, { problems: '2', unsealed: 0 }, 'Checked the audit log', null],
     ['server.renamed', 'gitlab', {}, 'server.renamed', 'GitLab'],
     ['thing.done', GROUP, {}, 'thing.done', null],
   ])('%s of %s with %j', (action, target, meta, what, name) => {

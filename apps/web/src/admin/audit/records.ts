@@ -70,8 +70,14 @@ function detail(action: string, meta: Meta, kind: string): string | undefined {
       return rotation(meta);
     case 'secrets.key_check_reset':
       return meta['removed'] === false ? details.noKeyCheck : undefined;
-    case 'audit.verified':
-      return Number(meta['problems']) > 0 ? details.problemsFound : undefined;
+    case 'audit.verified': {
+      // `problems` counts the records that are not sealed yet too, and those alone are no failure. What
+      // could not be checked is in neither count, so nothing is said of a log without problems.
+      const { problems, unsealed } = meta;
+      return typeof problems === 'number' && typeof unsealed === 'number' && problems > unsealed
+        ? details.problemsFound
+        : undefined;
+    }
     // An administrator for a service account; without `for` and `userId` it is one's own.
     case 'token.create':
       return isId(meta['for']) ? details.tokenForAccount : undefined;
