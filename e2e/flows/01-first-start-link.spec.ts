@@ -37,9 +37,12 @@ test('the first-start link opens a confirmation, sends nothing until the click, 
   await expect(
     page.getByRole('heading', { level: 1, name: strings.login.linkTitle }),
   ).toBeVisible();
-  await expect(page).toHaveURL(`${base}/login`);
-  expect(await page.evaluate(() => window.location.hash)).toBe('');
-  expect(page.url().includes('ll_'), 'the code is in the address').toBe(false);
+  // As booleans: a failure must not print the code.
+  await expect
+    .poll(() => page.url() === `${base}/login`, 'the address is the one of the login page alone')
+    .toBe(true);
+  const hash = await page.evaluate(() => window.location.hash);
+  expect(hash === '', 'the address has no hash').toBe(true);
   expect(sent).toEqual([]);
 
   // Negative control: declining sends nothing either and leaves the visitor signed out.

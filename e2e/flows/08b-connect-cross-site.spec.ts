@@ -67,6 +67,9 @@ function allowNavigations(guard: Lossy, page: Page) {
   );
 }
 
+const hasSession = (headers: Record<string, string> | undefined) =>
+  headers?.['cookie']?.includes('mcp_session') === true;
+
 /** The callback requests of a page, in order. */
 function watchCallbacks(page: Page): Request[] {
   const seen: Request[] = [];
@@ -137,15 +140,17 @@ test('a provider on another site connects, and the code stays neither in the his
   // The cookie did not come with the provider's navigation and came with the gateway's own.
   expect(callbacks).toHaveLength(2);
   const [first, second] = await Promise.all(callbacks.map((r) => r.allHeaders()));
-  expect(first?.['cookie'] ?? '').not.toContain('mcp_session');
-  expect(second?.['cookie']).toContain('mcp_session');
+  // As booleans: a failure must not print the cookies.
+  expect(hasSession(first), 'the first request carries the session').toBe(false);
+  expect(hasSession(second), 'the second request carries the session').toBe(true);
   expect(second?.['referer']).toBeUndefined();
   expect(new URL(callbacks[1]!.url()).searchParams.get('resumed')).toBe('1');
   const session = (await page.context().cookies()).find((k) => k.name.endsWith('mcp_session'));
   expect(session?.sameSite).toBe('Strict');
 
   // Neither pass is left in the history: Back is the provider's page.
-  for (const url of await historyOf(page)) expect(url).not.toContain(CALLBACK);
+  const passes = (await historyOf(page)).filter((url) => url.includes(CALLBACK));
+  expect(passes.length, 'callbacks in the history').toBe(0);
   await backDocument(page);
   expect(page.url()).toBe(providerPage);
 });
@@ -213,8 +218,8 @@ test('signed out in the meantime: the sign-in page, after one more try, and noth
   await page.waitForURL((u) => u.origin === stack.baseURL && u.pathname === '/connections');
   await expect(page.getByRole('heading', { name: strings.login.title })).toBeVisible();
   expect(callbacks).toHaveLength(2);
-  expect(page.url()).not.toContain('code=');
-  expect(page.url()).not.toContain('state=');
+  expect(page.url().includes('code='), 'the address has the code').toBe(false);
+  expect(page.url().includes('state='), 'the address has the state').toBe(false);
 
   await signInWith(page, await control.loginLink('plain', person.sub));
   await openPage(page, strings.nav.tools);
