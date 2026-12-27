@@ -137,6 +137,14 @@ it('offers the agents with a command first', async () => {
   ).toEqual(['Claude Code', 'Codex', 'Cursor', 'Another agent']);
 });
 
+it('a late "no" of the server takes the command away, but not the focus', async () => {
+  await openDialog({ browser: false, known: false });
+  act(() => dialog().getByRole('button', { name: 'Copy: Connect command' }).focus());
+  learn();
+  expect(await dialog().findByLabelText('Name')).toBeTruthy();
+  expect(document.activeElement).toBe(dialog().getByRole('group', { name: 'How to connect' }));
+});
+
 describe('signing in through the browser', () => {
   it('Claude Code gets a command and the way to its sign-in', async () => {
     const { user } = await openDialog();

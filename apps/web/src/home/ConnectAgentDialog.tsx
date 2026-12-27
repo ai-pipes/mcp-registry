@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { useReturnFocus } from '@/lib/focus.ts';
+import { useHandOverFocus, useReturnFocus } from '@/lib/focus.ts';
 import { strings } from '@/strings.ts';
 import { AgentChoice } from '@/tokens/AgentChoice.tsx';
 import { AgentSetup } from '@/tokens/AgentSetup.tsx';
@@ -20,6 +20,30 @@ import { ShownOnce } from '@/tokens/CreateTokenDialog.tsx';
 import { TokenForm, useCreateToken } from '@/tokens/TokenForm.tsx';
 
 const t = strings.connectAgent;
+
+/** The way through the browser. The server's answer may take it away while the focus is in it. */
+function BrowserSetup({
+  agent,
+  heir,
+  onClose,
+}: {
+  agent: AgentKind;
+  heir: RefObject<HTMLElement | null>;
+  onClose: () => void;
+}) {
+  const setup = useRef<HTMLDivElement>(null);
+  useHandOverFocus(setup, heir);
+  return (
+    <div ref={setup} className="flex min-w-0 flex-col gap-4">
+      <AgentSetup agent={agent} />
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose}>
+          {strings.common.close}
+        </Button>
+      </DialogFooter>
+    </div>
+  );
+}
 
 function Content({
   browser,
@@ -74,16 +98,7 @@ function Content({
       </>
     );
   } else {
-    body = (
-      <>
-        <AgentSetup agent={agent} />
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
-            {strings.common.close}
-          </Button>
-        </DialogFooter>
-      </>
-    );
+    body = <BrowserSetup agent={agent} heir={steps} onClose={onClose} />;
   }
 
   return (
