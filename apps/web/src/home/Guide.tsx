@@ -209,7 +209,7 @@ export function Guide({
       return;
     }
     if (holding) {
-      setSaid(`${text} ${t.pressNext}`);
+      setSaid(creating ? text : `${text} ${t.pressNext}`);
       return;
     }
     const next = servicesDone ? 'questions' : 'services';
@@ -256,7 +256,13 @@ export function Guide({
   }, [ended, page]);
 
   let status = said;
-  if (call === 'held') status = `${t.questions.called} ${t.pressNext}`;
+  if (call === 'held') {
+    let how: string = t.finishLater;
+    if (open.includes('agent')) how = t.pressNext;
+    else if (open.includes('questions')) how = t.pressFinish;
+    // Neither button does anything yet.
+    status = creating ? t.questions.called : `${t.questions.called} ${how}`;
+  }
   // Without the name of the agent, which may come a moment later: it would be told twice.
   if (ended) status = `${end.title}. ${firstCall(usage.data, [], services).text}`;
   let note = null;

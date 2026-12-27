@@ -91,7 +91,9 @@ function ExpiringToken({
     <Row
       icon={WARNING}
       title={t.token(token.name, daysLeft(token.expiresAt, now))}
-      hint={t.tokenHint(formatDay(token.expiresAt))}
+      hint={(token.lastUsedAt === null ? t.unusedTokenHint : t.tokenHint)(
+        formatDay(token.expiresAt),
+      )}
       action={
         <HandOverButton
           heir={heir}

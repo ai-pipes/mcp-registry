@@ -761,7 +761,8 @@ describe('the first call', () => {
 describe('a new token goes only by an act of the person in step 1, or by Finish', () => {
   const NOTE = /^Your new token is in step 1, and it is shown only once/;
   const WARNING = /When you choose Finish, it is gone for good/;
-  const HELD = 'Your agent has made its first call. Choose Next to go on.';
+  const CALLED = 'Your agent has made its first call.';
+  const HELD = `${CALLED} Choose Next to go on.`;
 
   it.each([
     ['Claude Code', /^Copy: Connect command/],
@@ -792,13 +793,26 @@ describe('a new token goes only by an act of the person in step 1, or by Finish'
     await title('Welcome, Anna');
     const answer = await beginToken(app);
     await agentComes(app);
-    await waitFor(() => expect(said()).toBe('Claude Code is connected. Choose Next to go on.'));
+    await waitFor(() => expect(said()).toBe('Claude Code is connected.'));
     expect(disabled('Next')).toBe(true);
     await app.user.click(button('Next'));
     expect(expanded()).toEqual([1]);
     await answer();
     await screen.findByText('The token is shown only once');
     expect(disabled('Next')).toBe(false);
+  });
+
+  it('the page does not say that it goes on by itself, which it does not then', async () => {
+    const app = open();
+    await title('Welcome, Anna');
+    await app.user.click(button('Copy: Connect command'));
+    expect(screen.getByText('Waiting for your agent. This page goes on by itself.')).toBeTruthy();
+    const answer = await beginToken(app);
+    expect(screen.getByText('Waiting for your agent.')).toBeTruthy();
+    answers.tokens = broken;
+    await answer();
+    await screen.findByText('The token is shown only once');
+    expect(document.body.textContent).not.toContain('goes on by itself');
   });
 
   it('it is there for a person who left step 1 and comes back, with an agent or without', async () => {
@@ -836,9 +850,10 @@ describe('a new token goes only by an act of the person in step 1, or by Finish'
     const answer = await beginToken(app);
     await agentComes(app);
     await callComes(app);
-    await waitFor(() => expect(said()).toBe(HELD));
+    await waitFor(() => expect(said()).toBe(CALLED));
     await answer(errorResponse(400, 'invalid'));
     await waitFor(() => expect(disabled('Next')).toBe(false));
+    expect(said()).toBe(HELD);
     expect(disabled('Skip the guide')).toBe(false);
     await app.user.click(button('Next'));
     await title('Your agent works');
@@ -857,10 +872,11 @@ describe('a new token goes only by an act of the person in step 1, or by Finish'
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByRole('link', { name: 'See services' })).toBeNull();
     await callComes(app);
-    await waitFor(() => expect(said()).toBe(HELD));
+    await waitFor(() => expect(said()).toBe(`${CALLED} You can finish the guide in step 3.`));
     await app.user.click(button('Skip for now'));
     expect(heading()).toBe('Welcome, Anna');
     expect(expanded()).toEqual([3]);
+    expect(said()).toBe(`${CALLED} Choose Finish to end the guide.`);
     expect(hasToken()).toBe(true);
   });
 
@@ -882,13 +898,16 @@ describe('a new token goes only by an act of the person in step 1, or by Finish'
     await title('Welcome, Anna');
     const answer = await beginToken(app);
     await callComes(app);
-    await waitFor(() => expect(said()).toBe(HELD));
+    // No button to choose is named while it does nothing.
+    await waitFor(() => expect(said()).toBe(CALLED));
     await app.user.click(step(3));
+    expect(said()).toBe(CALLED);
     expect(disabled('Finish')).toBe(true);
     await app.user.click(button('Finish'));
     expect(heading()).toBe('Welcome, Anna');
     await answer();
     await screen.findByText(WARNING);
+    expect(said()).toBe(`${CALLED} Choose Finish to end the guide.`);
     expect(disabled('Finish')).toBe(false);
     expect(hasToken()).toBe(true);
   });

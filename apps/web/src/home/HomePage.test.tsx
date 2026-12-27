@@ -461,8 +461,8 @@ describe('what needs the person', () => {
       ...EXPIRED,
       tokens: [
         token('later', { expiresAt: inDays(9) }),
-        token('today', { expiresAt: inDays(0) }),
-        token('tomorrow', { expiresAt: inDays(1) }),
+        token('today', { expiresAt: inDays(0), lastUsedAt: inDays(-1) }),
+        token('tomorrow', { expiresAt: inDays(1), lastUsedAt: inDays(-1) }),
         token('far', { expiresAt: inDays(15) }),
       ],
       reviews: [
@@ -486,7 +486,11 @@ describe('what needs the person', () => {
     expect(p.getByText('Your sign-in expired. Your agents cannot use it until then.')).toBeTruthy();
     expect(
       p.getAllByText(/^The agent that uses it stops working on [A-Z][a-z]{2} \d+\.$/),
-    ).toHaveLength(3);
+    ).toHaveLength(2);
+    // No agent stops for one that nobody has used.
+    expect(
+      p.getAllByText(/^Nobody has used it yet\. It stops working on [A-Z][a-z]{2} \d+\.$/),
+    ).toHaveLength(1);
     // The author's words are shown with what is hidden in them.
     expect(panel.textContent).toMatch(/Anna, Dec 1, .*\. Safer rulesU\+200B/);
     expect(p.getByText(/^unknown user, Dec 1/)).toBeTruthy();

@@ -637,6 +637,7 @@ export const strings = {
       /** `days` are whole days, so 0 is less than one. */
       token: (name: string, days: number) => `Token “${name}” expires ${inDays(days)}`,
       tokenHint: (date: string) => `The agent that uses it stops working on ${date}.`,
+      unusedTokenHint: (date: string) => `Nobody has used it yet. It stops working on ${date}.`,
       renew: 'Renew',
       renewAria: (name: string) => `Renew token ${name}`,
       allTokens: 'All tokens',
@@ -719,6 +720,8 @@ export const strings = {
       agentName: { browser: (name: string) => name, token: (name: string) => `“${name}”` },
       nowOpen: (step: string) => `Next step: ${step}.`,
       pressNext: 'Choose Next to go on.',
+      pressFinish: 'Choose Finish to end the guide.',
+      finishLater: 'You can finish the guide in step 3.',
       stopped: (minutes: number) =>
         `This page stopped looking after ${minutes} minutes in which nobody used it.`,
       checkNow: 'Check now',
@@ -730,6 +733,8 @@ export const strings = {
         summary: 'Claude Code, Codex, Cursor or another program that speaks MCP',
         notices: 'This page notices your agent by itself.',
         waiting: 'Waiting for your agent. This page goes on by itself.',
+        /** With a new token on the page, which stays until the person dismisses it. */
+        waitingOnly: 'Waiting for your agent.',
         waitingFor: (names: string[]) => `Waiting for ${several(names)}`,
         notAnswering: 'The last check did not work. This page keeps trying.',
         connected: (names: string[]) =>
@@ -772,6 +777,9 @@ export const strings = {
         /** Makes the agent call a tool: to list the tools is not a call. */
         general: (service: string) =>
           `Call one of the ${service} tools that only read data, and tell me what it returned.`,
+        /** For a service of which no tool says that it only reads. */
+        careful: (service: string) =>
+          `Call one of the ${service} tools and tell me what it returned. Ask me first if it would change anything.`,
         notices: 'This page shows when the first call arrives.',
         waiting: 'Waiting for the first call of your agent.',
         agentFirst: 'Step 1 comes first: connect your agent there.',

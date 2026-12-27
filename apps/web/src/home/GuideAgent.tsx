@@ -112,7 +112,8 @@ export function GuideAgent({
       </p>
     );
   } else {
-    let text: string = copied ? t.waiting : t.notices;
+    let text: string = t.notices;
+    if (copied) text = creating || token !== null ? t.waitingOnly : t.waiting;
     if (waitingFor.length > 0) text = t.waitingFor(waitingFor);
     if (failing) text = t.notAnswering;
     state = <Waiting text={text} stopped={stopped} heir={body} />;

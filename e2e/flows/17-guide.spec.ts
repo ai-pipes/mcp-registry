@@ -126,9 +126,10 @@ test('a new person goes through the guide to the first call, and nobody else see
   await giveToken(page, row, server.name, guard);
   await guideOf(page).getByRole('button', { name: g.next, exact: true }).click();
 
-  // Step 3: a question about that service first. Looking at the tools is not a call.
+  // Step 3: a question about that service first; its tool does not say that it only reads. Looking at
+  // the tools is not a call.
   await isOpen(page, g.questions.title);
-  await expect(guideOf(page).getByText(g.questions.general(server.name))).toBeVisible();
+  await expect(guideOf(page).getByText(g.questions.careful(server.name))).toBeVisible();
   expect((await toolsList(request, base, access)).status()).toBe(200);
   expect(await usageOf(page, base)).toMatchObject({ hasCalls: false });
   await expect(guideOf(page).getByText(g.questions.notices)).toBeVisible();
@@ -166,6 +167,8 @@ test('a new person goes through the guide to the first call, and nobody else see
   const other = await newPerson('plain', 'Omar Other', false);
   const otherPage = await guard.newPage();
   await signInWith(otherPage, other.link);
+  const theirCatalog = await otherPage.context().request.get(`${base}/api/catalog`);
+  expect(await theirCatalog.json()).toContainEqual(expect.objectContaining({ slug }));
   await expect(otherPage.getByRole('heading', { level: 1, name: g.welcome('Omar') })).toBeVisible();
   await leaveGuide(otherPage);
   await expect(
