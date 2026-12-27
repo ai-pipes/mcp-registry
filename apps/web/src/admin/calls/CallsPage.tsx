@@ -1,22 +1,12 @@
-import {
-  CallList,
-  CallOutcome,
-  CallsQuery,
-  type CallEntry,
-  type ServerView,
-  type UserSummary,
-} from '@mcp/contracts';
+import { CallList, CallOutcome, CallsQuery, type CallEntry, type ServerView } from '@mcp/contracts';
 import { useRef } from 'react';
 import { api } from '@/api/client.ts';
-import { queryKeys, useServers, useUsers } from '@/api/queries.ts';
-import { EmptyState } from '@/components/EmptyState.tsx';
+import { useServers, useUsers } from '@/api/queries.ts';
 import { FilterSelect } from '@/components/FilterSelect.tsx';
 import { ListFilters } from '@/components/ListFilters.tsx';
 import { PageHeader } from '@/components/PageHeader.tsx';
 import { PartAlert } from '@/components/PartAlert.tsx';
 import { StatusLabel } from '@/components/StatusLabel.tsx';
-import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
   TableBody,
@@ -29,16 +19,16 @@ import { VisibleText } from '@/components/VisibleText.tsx';
 import { put, useAddress } from '@/lib/address.ts';
 import { formatDateTime, formatLogTime } from '@/lib/format.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
-import { useGone } from '@/lib/useGone.ts';
-import { useLoaded, type Loaded } from '@/lib/useLoaded.ts';
+import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { FilterCombobox } from '../log/FilterCombobox.tsx';
 import { LogCard } from '../log/LogCard.tsx';
-import { LogPager } from '../log/LogPager.tsx';
+import { LogResults } from '../log/LogResults.tsx';
 import { readTime, timeBounds, writeTime, type TimeChoice } from '../log/logTime.ts';
+import { tellApart, useLogPeople } from '../log/people.ts';
 import { TimeFilter } from '../log/TimeFilter.tsx';
 import { useLogPages } from '../log/useLogPages.ts';
-import { duration, peopleOptions, resultTone, tellApart } from './callRows.ts';
+import { duration, resultTone } from './callRows.ts';
 
 const t = strings.calls;
 
@@ -90,23 +80,6 @@ function fetchCalls({ user, server, outcome, time }: Filters) {
   };
 }
 
-/** The people for the filter and the rows, also those who are no longer there. */
-function usePeople(users: Loaded<UserSummary[]>, chosen: string, calls: Loaded<CallEntry[]>) {
-  const options = peopleOptions(users.data ?? []);
-  const names = new Map(options.map(({ value, label }) => [value, label]));
-  const missing = (id: string) => id !== '' && !names.has(id);
-  const gone = useGone(users, {
-    queryKey: queryKeys.users,
-    answeredAt: calls.updatedAt,
-    missing: missing(chosen) || (calls.data ?? []).some(({ userId }) => missing(userId)),
-  });
-  const nameOf = (id: string) => names.get(id) ?? (gone ? strings.overview.removedPerson : id);
-  /** Tells apart those who have no name. */
-  const titleOf = (id: string) => (missing(id) ? id : undefined);
-  if (missing(chosen)) options.unshift({ value: chosen, label: nameOf(chosen), keywords: chosen });
-  return { options, nameOf, titleOf };
-}
-
 function serverOptions(servers: ServerView[], chosen: string) {
   const options = tellApart(servers.map(({ slug, name }) => ({ value: slug, name, detail: slug })));
   // The log outlives its servers, and the list may not be here yet: the slug stands for the name.
@@ -126,7 +99,7 @@ function CallTable({
   moving,
 }: {
   calls: CallEntry[];
-  people: ReturnType<typeof usePeople>;
+  people: ReturnType<typeof useLogPeople>;
   /** The names by the slug. */
   servers: Map<string, string>;
   moving: boolean;
@@ -207,17 +180,19 @@ export function CallsPage() {
 
   const users = useLoaded(useUsers());
   const servers = useLoaded(useServers());
-  const { loaded, rows, stuck, ...pages } = useLogPages({
+  const log = useLogPages({
     // The choice of the time, not its bounds: they move with every request.
     queryKey: ['calls', filters],
     fetchPage: fetchCalls(filters),
   });
-  const people = usePeople(users, user, loaded);
+  const people = useLogPeople(users, {
+    chosen: user,
+    ids: (log.rows ?? []).map(({ userId }) => userId),
+    answeredAt: log.loaded.updatedAt,
+  });
   const serverChoices = serverOptions(servers.data ?? [], server);
 
   const results = useRef<HTMLDivElement>(null);
-  // An earlier answer without calls says nothing of now.
-  const empty = loaded.known?.length === 0;
   return (
     <div className="mx-auto flex w-full max-w-[1132px] flex-col gap-7">
       <PageHeader title={t.title} description={t.hint} />
@@ -236,7 +211,7 @@ export function CallsPage() {
       <ListFilters filters={[]} active={active} onClear={clear}>
         <FilterCombobox
           label={t.columns.who}
-          any={t.anyone}
+          any={strings.log.anyone}
           value={user}
           options={people.options}
           onChange={(v) => setFilter('user', v)}
@@ -257,60 +232,16 @@ export function CallsPage() {
         />
         <TimeFilter value={time} onChange={(choice) => edit((p) => writeTime(p, choice))} />
       </ListFilters>
-      <div
-        ref={results}
-        role="region"
-        aria-label={strings.list.results}
-        tabIndex={-1}
-        // Not a control: it only holds the place, and the next Tab goes to the list.
-        className="flex flex-col gap-7 outline-none"
-      >
-        {!stuck && <PartAlert part={loaded} failed={t.failed} stale={t.stale} heir={results} />}
-        {loaded.loading && (
-          <div role="status">
-            <span className="sr-only">{strings.common.loading}</span>
-            <Skeleton className="h-64 w-full rounded-xl" />
-          </div>
-        )}
-        {rows && rows.length > 0 && (
+      <LogResults log={log} results={results} active={active} onClear={clear} texts={t}>
+        {(calls) => (
           <CallTable
-            calls={rows}
+            calls={calls}
             people={people}
-            moving={pages.moving}
+            moving={log.moving}
             servers={new Map(serverChoices.map(({ value, label }) => [value, label]))}
           />
         )}
-        {empty &&
-          (active ? (
-            <EmptyState
-              title={t.nothingFound}
-              description={t.nothingFoundHint}
-              action={
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    clear();
-                    // This button disappears: the focus stays with the list.
-                    results.current?.focus();
-                  }}
-                >
-                  {t.clearFilters}
-                </Button>
-              }
-            />
-          ) : (
-            <EmptyState title={t.empty} description={t.emptyHint} />
-          ))}
-        {/* By the buttons that turn the page: above the list nobody would see it. */}
-        {stuck && <PartAlert part={loaded} failed={t.failed} stale={t.pageFailed} heir={results} />}
-        <LogPager
-          page={pages.page}
-          count={empty ? 0 : rows?.length || undefined}
-          hasOlder={pages.hasOlder}
-          onNewer={pages.newer}
-          onOlder={pages.older}
-        />
-      </div>
+      </LogResults>
     </div>
   );
 }

@@ -70,6 +70,11 @@ export const strings = {
     records: (n: number) => `${n} ${plural(n, { one: 'record', other: 'records' })}`,
     search: 'Search',
     nothingFound: 'Nothing found',
+    clearFilters: 'Clear filters',
+    pageFailed: 'The page you asked for could not be loaded',
+    anyone: 'Anyone',
+    /** A name that several have. */
+    withDetail: (name: string, detail: string) => `${name} (${detail})`,
   },
   /** The calls of seven days: one person's on Home, everybody's on Overview. */
   week: {
@@ -1458,13 +1463,9 @@ export const strings = {
     hint: 'Who called which tool, and how it ended. Arguments and results are never stored.',
     empty: 'No calls yet',
     emptyHint: 'A call shows up here when somebody’s agent uses a tool.',
-    nothingFound: 'Nothing found',
     nothingFoundHint: 'No call matches the filters.',
-    clearFilters: 'Clear filters',
     failed: 'The calls could not be loaded',
     stale: 'The calls may be out of date',
-    pageFailed: 'The page you asked for could not be loaded',
-    anyone: 'Anyone',
     anyServer: 'All servers',
     anyResult: 'Any result',
     didNotWork: 'Did not work',
@@ -1478,8 +1479,6 @@ export const strings = {
     },
     ms: (n: number) => `${n} ms`,
     seconds: (n: string) => `${n} s`,
-    /** A name that several have. */
-    withDetail: (name: string, detail: string) => `${name} (${detail})`,
     outcome: {
       ok: 'Success',
       upstream_error: 'The server answered with an error',

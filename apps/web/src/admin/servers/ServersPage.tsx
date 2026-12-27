@@ -1,6 +1,6 @@
 import type { ServerView } from '@mcp/contracts';
 import { PlusIcon } from 'lucide-react';
-import { Fragment, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { Fragment, useRef, useState, type RefObject } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useServers } from '@/api/queries.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/table';
 import { formatDateTime, formatShortDateTime } from '@/lib/format.ts';
 import { paginate, useListState } from '@/lib/listState.ts';
+import { isRowClick } from '@/lib/rowClick.ts';
 import { strings } from '@/strings.ts';
 import {
   audienceOptions,
@@ -68,16 +69,6 @@ function ToolsUpdated({ server: { lastSyncAt, lastSyncError } }: { server: Serve
         {formatShortDateTime(lastSyncAt)}
       </time>
     </>
-  );
-}
-
-/** A plain click on the row itself: not on a control in it, and not the end of selecting text. */
-function isRowClick(e: MouseEvent<HTMLElement>): boolean {
-  return (
-    e.button === 0 &&
-    !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) &&
-    !(e.target instanceof Element && e.target.closest('a, button')) &&
-    window.getSelection()?.isCollapsed !== false
   );
 }
 
