@@ -1,8 +1,8 @@
 // Package gateway is the public surface of the gateway module: call_tool (order of checks,
 // argument validation, credentials, the daily limit, the upstream call, the call log), the call
 // log for administrators, everyone's summary of their own calls and the retention of the gateway's
-// history. The MCP layer and the REST routes of the call log (the http subpackage) and the composition use the module only through
-// this package.
+// history. The MCP layer and the REST routes (the http subpackage) and the composition use the
+// module only through this package.
 //
 // This package's tests live in gateway/http (service_test.go): its ports name the catalog's,
 // connections' and identity's types, and the architecture rule for the root package
