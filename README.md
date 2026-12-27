@@ -263,7 +263,7 @@ In a folder that requires review, `import` and `update` submit the version for r
 ## Features
 
 - UI login through any OIDC provider that can put the person's groups or roles into a claim of the ID token or UserInfo, or, with no provider, through one-time sign-in links; no passwords stored.
-- Personal API tokens (`sk_...`) for `/mcp`; the UI shows a ready-to-paste `claude mcp add` command.
+- Personal API tokens (`sk_...`) for `/mcp`; the UI shows ready-to-paste commands for Claude Code and Codex, and the address and header for other agents.
 - MCP clients can also sign in without a token: the gateway is the OAuth 2.1 authorization server of its own `/mcp` (dynamic client registration, PKCE, a consent page, rotating refresh tokens).
 - Server catalog: add upstream MCP servers, restrict them to groups and people, narrow or hide individual tools (one or many at once), set per-call timeouts and per-person daily limits.
 - Per-user credentials: OAuth 2.0 (Authorization Code + PKCE, automatic refresh) or personal access tokens; or one shared secret per server.

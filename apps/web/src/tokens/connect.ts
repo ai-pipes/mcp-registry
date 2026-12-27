@@ -1,7 +1,5 @@
 import { useAuth } from '@/auth/AuthProvider.tsx';
 
-/** What an agent needs to reach the gateway; `token` is left out for a sign-in through the browser. */
-
 /** The agents a person chooses from, in this order. */
 export const AGENTS = ['claude', 'codex', 'cursor', 'other'] as const;
 export type AgentKind = (typeof AGENTS)[number];
@@ -18,7 +16,10 @@ const CODEX_VARIABLE = 'MCP_REGISTRY_TOKEN';
 /** Gives Codex the token: its command names the variable, never the value. */
 export const exportToken = (token: string) => `export ${CODEX_VARIABLE}=${token}`;
 
-/** The command that registers the gateway in an agent that has one. */
+/**
+ * The command that registers the gateway in an agent that has one; `token` is left out for a
+ * sign-in through the browser.
+ */
 export function connectCommand(agent: 'claude' | 'codex', address: string, token?: string): string {
   if (agent === 'codex') {
     const command = `codex mcp add mcp-registry --url ${address}`;

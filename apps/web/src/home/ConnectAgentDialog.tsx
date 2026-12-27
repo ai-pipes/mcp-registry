@@ -1,5 +1,5 @@
 import type { CreateTokenResponse } from '@mcp/contracts';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { queryKeys } from '@/api/queries.ts';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { Button } from '@/components/ui/button';
@@ -11,12 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useReturnFocus } from '@/lib/focus.ts';
 import { strings } from '@/strings.ts';
+import { AgentChoice } from '@/tokens/AgentChoice.tsx';
 import { AgentSetup } from '@/tokens/AgentSetup.tsx';
-import { AGENTS, type AgentKind } from '@/tokens/connect.ts';
+import type { AgentKind } from '@/tokens/connect.ts';
 import { ShownOnce } from '@/tokens/CreateTokenDialog.tsx';
 import { TokenForm, useCreateToken } from '@/tokens/TokenForm.tsx';
 
@@ -38,7 +37,6 @@ function Content({
   const [created, setCreated] = useState<CreateTokenResponse | null>(null);
   const create = useCreateToken('/api/tokens', queryKeys.tokens, setCreated);
   const agents = useRef<HTMLFieldSetElement>(null);
-  const agentsId = useId();
   const steps = useRef<HTMLDivElement>(null);
 
   const waiting = create.isPending && created === null;
@@ -94,20 +92,7 @@ function Content({
         <DialogTitle>{t.title}</DialogTitle>
         <DialogDescription>{t.hint}</DialogDescription>
       </DialogHeader>
-      <fieldset ref={agents} className="flex flex-col gap-3">
-        {/* The distance of a label to its field: the gap of the fieldset does not count for it. */}
-        <legend id={agentsId} className="mb-1.5 text-sm font-medium">
-          {t.agent}
-        </legend>
-        <RadioGroup aria-labelledby={agentsId} value={agent} onValueChange={setAgent}>
-          {AGENTS.map((kind) => (
-            <Label key={kind} className="font-normal">
-              <RadioGroupItem value={kind} />
-              {t.agents[kind]}
-            </Label>
-          ))}
-        </RadioGroup>
-      </fieldset>
+      <AgentChoice ref={agents} agent={agent} onChange={setAgent} />
       {browser && !created && (
         <HandOverButton
           type="button"
@@ -150,10 +135,11 @@ export function ConnectAgentDialog({
   open: boolean;
   onClose: () => void;
   /**
-   * Whether sign-in through the browser is on; true also while that is not known. What it is at the
-   * opening counts: a later answer must not take a form away from the person who fills it in.
+   * Whether sign-in through the browser is on; undefined while that is not known, and it is offered
+   * then. The first answer counts for the whole opening: a later one must not take a form away from
+   * the person who fills it in.
    */
-  browser: boolean;
+  browser: boolean | undefined;
   /** Takes the focus (`tabIndex={-1}`) when the button that opened the dialog is gone by its closing. */
   fallbackFocus?: RefObject<HTMLElement | null>;
 }): ReactNode {
@@ -161,6 +147,8 @@ export function ConnectAgentDialog({
   const [shown, setShown] = useState({ open: false, opening: 0, browser });
   if (open !== shown.open) {
     setShown(open ? { open, opening: shown.opening + 1, browser } : { ...shown, open });
+  } else if (open && shown.browser === undefined && browser !== undefined) {
+    setShown({ ...shown, browser });
   }
   const finalFocus = useReturnFocus(open, fallbackFocus);
   const creating = useRef(false);
@@ -172,7 +160,12 @@ export function ConnectAgentDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
       <DialogContent showCloseButton={false} finalFocus={finalFocus}>
-        <Content key={shown.opening} browser={shown.browser} creating={creating} onClose={close} />
+        <Content
+          key={shown.opening}
+          browser={shown.browser ?? true}
+          creating={creating}
+          onClose={close}
+        />
       </DialogContent>
     </Dialog>
   );

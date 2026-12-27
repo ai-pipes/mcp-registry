@@ -18,7 +18,13 @@ const USE_TOKEN = 'My agent has no browser, use a token';
 const USE_BROWSER = 'Sign in through the browser instead';
 
 /** A page with the button that opens the dialog and the person's tokens. */
-function Page({ browser, opener = 'stays' }: { browser: boolean; opener?: 'stays' | 'goes' }) {
+function Page({
+  browser,
+  opener = 'stays',
+}: {
+  browser: boolean | undefined;
+  opener?: 'stays' | 'goes';
+}) {
   const [open, setOpen] = useState(false);
   const { me } = useAuth();
   const [learned, setLearned] = useState(browser);
@@ -39,7 +45,7 @@ function Page({ browser, opener = 'stays' }: { browser: boolean; opener?: 'stays
         ))}
       </ul>
       {/* What the server allows becomes known while the dialog is open. */}
-      <button type="button" onClick={() => setLearned(!browser)}>
+      <button type="button" onClick={() => setLearned((now) => (now === undefined ? false : !now))}>
         The answer about browser sign-in
       </button>
       <button type="button" onClick={() => setLeft(true)}>
@@ -59,8 +65,9 @@ function Page({ browser, opener = 'stays' }: { browser: boolean; opener?: 'stays
 
 async function openDialog({
   browser = true,
+  known = true,
   opener,
-}: { browser?: boolean; opener?: 'stays' | 'goes' } = {}) {
+}: { browser?: boolean; known?: boolean; opener?: 'stays' | 'goes' } = {}) {
   let tokens: TokenSummary[] = [];
   const posted: unknown[] = [];
   let gate = Promise.resolve();
@@ -86,7 +93,7 @@ async function openDialog({
   signIn('member', 'u1', ADDRESS);
   const app = renderWithApp(
     <AuthProvider>
-      <Page browser={browser} {...(opener && { opener })} />
+      <Page browser={known ? browser : undefined} {...(opener && { opener })} />
     </AuthProvider>,
   );
   await screen.findByText('Anna');
@@ -202,6 +209,36 @@ describe('signing in through the browser', () => {
   });
 });
 
+describe('opened before it is known whether browser sign-in is on', () => {
+  it('shows the token form once it turns out to be off, and stays with that', async () => {
+    const { user } = await openDialog({ known: false });
+    expect(value('Connect command')).toBe(COMMAND);
+    dialog().getByRole('button', { name: USE_TOKEN }).focus();
+    learn(); // off
+    expect(dialog().getByLabelText('Name')).toBeTruthy();
+    expect(dialog().queryByLabelText('Connect command')).toBeNull();
+    expect(dialog().queryByRole('button', { name: USE_TOKEN })).toBeNull();
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+
+    await user.type(dialog().getByLabelText('Name'), 'lap');
+    learn(); // on
+    expect(value('Name')).toBe('lap');
+    expect(dialog().queryByRole('button', { name: USE_BROWSER })).toBeNull();
+  });
+
+  it('keeps what is typed in the token form and the chosen agent', async () => {
+    const { user } = await openDialog({ known: false });
+    await choose(user, 'Codex');
+    await press(user, USE_TOKEN);
+    await user.type(dialog().getByLabelText('Name'), 'lap');
+    learn(); // off
+    expect(value('Name')).toBe('lap');
+    expect(document.activeElement).toBe(dialog().getByLabelText('Name'));
+    expect(dialog().queryByRole('button', { name: USE_BROWSER })).toBeNull();
+    expect(agents().getByRole('radio', { name: 'Codex' })).toHaveProperty('ariaChecked', 'true');
+  });
+});
+
 describe('with a token', () => {
   it('is the only way when browser sign-in is off', async () => {
     await openDialog({ browser: false });
@@ -282,7 +319,7 @@ describe('with a token', () => {
     const { user } = await openDialog({ browser: false });
     await createToken(user);
     await choose(user, 'Codex');
-    expect(value('Variable')).toBe(`export MCP_REGISTRY_TOKEN=${TOKEN}`);
+    expect(value('Command that sets the token')).toBe(`export MCP_REGISTRY_TOKEN=${TOKEN}`);
     expect(value('Connect command')).toBe(
       `codex mcp add mcp-registry --url ${ADDRESS} --bearer-token-env-var MCP_REGISTRY_TOKEN`,
     );

@@ -6,6 +6,7 @@ import { redirectTo } from '@/lib/navigate.ts';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { errorResponse, server, signIn } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
+import { expectSetupOfEveryAgent } from '../../../test/tokenDialog.ts';
 import { parseGroups } from './groups.ts';
 import { ServiceAccountPage } from './ServiceAccountPage.tsx';
 import { UsersPage } from './UsersPage.tsx';
@@ -224,10 +225,7 @@ describe('ServiceAccountPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
     expect(await within(dialog).findByLabelText('Token')).toHaveProperty('value', SECRET);
     expect(posted).toEqual({ name: 'deploy' });
-    expect(within(dialog).getByLabelText('Connect command')).toHaveProperty(
-      'value',
-      `claude mcp add --transport http mcp-registry ${ADDRESS} --header "Authorization: Bearer ${SECRET}"`,
-    );
+    await expectSetupOfEveryAgent(user, dialog, SECRET, ADDRESS);
 
     const cached = JSON.stringify([
       queryClient

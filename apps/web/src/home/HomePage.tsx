@@ -288,7 +288,7 @@ export function HomePage() {
       <ConnectAgentDialog
         open={addingAgent}
         onClose={() => setAddingAgent(false)}
-        browser={grants.data !== null}
+        browser={grants.data === undefined ? undefined : grants.data !== null}
         fallbackFocus={page}
       />
       {rotation.dialog}

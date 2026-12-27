@@ -675,7 +675,7 @@ export const strings = {
       codex:
         'Run both commands in a terminal. Codex reads the variable at every start, so keep it, for example in your shell profile.',
     },
-    variable: 'Variable',
+    variable: 'Command that sets the token',
     addressBrowser: (agent: string) =>
       `Add an MCP server with this address in the settings of ${agent}. If it supports sign-in to MCP servers, it opens your browser. If not, use a token.`,
     addressToken: (agent: string) =>

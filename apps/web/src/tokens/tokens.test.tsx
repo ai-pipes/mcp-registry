@@ -5,6 +5,7 @@ import type { TokenSummary } from '@mcp/contracts';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
+import { expectSetupOfEveryAgent } from '../../test/tokenDialog.ts';
 import { expiringSoon, newestByName } from './lifetime.ts';
 import { TokensPage } from './TokensPage.tsx';
 
@@ -73,10 +74,7 @@ describe('TokensPage', () => {
       'value',
       'sk_abcdSECRETSECRET',
     );
-    expect(within(dialog).getByLabelText('Connect command')).toHaveProperty(
-      'value',
-      `claude mcp add --transport http mcp-registry ${ADDRESS} --header "Authorization: Bearer sk_abcdSECRETSECRET"`,
-    );
+    await expectSetupOfEveryAgent(user, dialog, 'sk_abcdSECRETSECRET', ADDRESS);
 
     await user.click(within(dialog).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByDisplayValue('sk_abcdSECRETSECRET')).toBeNull());

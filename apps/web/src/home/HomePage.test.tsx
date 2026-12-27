@@ -563,6 +563,18 @@ describe('the agents', () => {
     expect(other !== null).toBe(offered);
   });
 
+  it('the dialog opened before the answer about browser sign-in follows it', async () => {
+    const slow = held();
+    answers.grants = slow.answer;
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Connect an agent' }));
+    await screen.findByRole('dialog', { name: 'Connect an agent' });
+    expect(screen.getByLabelText('Connect command')).toBeTruthy();
+    slow.send(errorResponse(404, 'not_found'));
+    expect(await screen.findByLabelText('Name')).toBeTruthy();
+    expect(screen.queryByLabelText('Connect command')).toBeNull();
+  });
+
   it('a new token becomes an agent, and the focus returns', async () => {
     answers.grants = () => errorResponse(404, 'not_found');
     server.use(

@@ -13,7 +13,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { strings } from '@/strings.ts';
-import { connectCommand, useGatewayAddress } from './connect.ts';
+import { AgentChoice } from './AgentChoice.tsx';
+import { AgentSetup } from './AgentSetup.tsx';
+import type { AgentKind } from './connect.ts';
 import { TokenForm, useCreateToken } from './TokenForm.tsx';
 
 const t = strings.tokens;
@@ -32,16 +34,17 @@ export function ShownOnce() {
 }
 
 /**
- * A new token's value and its connect command, with the warning that they are shown only once.
+ * A new token's value and what to give the chosen agent, with the warning that it is shown only once.
  * Shared by "Create token" and "Rotate"; the caller forgets the value when its dialog closes.
  */
 export function ShownToken({ token, onDone }: { token: string; onDone: () => void }) {
-  const address = useGatewayAddress();
+  const [agent, setAgent] = useState<AgentKind>('claude');
   return (
     <div className="flex flex-col gap-4">
       <ShownOnce />
       <CopyField label={t.token} value={token} />
-      <CopyField label={t.connectCommand} value={connectCommand('claude', address, token)} />
+      <AgentChoice agent={agent} onChange={setAgent} />
+      <AgentSetup agent={agent} token={token} />
       <DialogFooter>
         <Button type="button" onClick={onDone}>
           {t.done}
@@ -52,7 +55,7 @@ export function ShownToken({ token, onDone }: { token: string; onDone: () => voi
 }
 
 /**
- * "Create token": a name, then the token and its connect command, shown only here and only
+ * "Create token": a name, then the token and how to connect an agent with it, shown only here and only
  * once. Closing the dialog forgets them. Shared by `/tokens` (`POST /api/tokens`) and a service
  * account's page (`POST /api/users/:id/tokens`); `listKey` is the token list to refresh.
  */

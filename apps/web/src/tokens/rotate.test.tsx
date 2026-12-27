@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
+import { expectSetupOfEveryAgent } from '../../test/tokenDialog.ts';
 import { TokensPage } from './TokensPage.tsx';
 
 const SECRET = 'sk_newSECRETSECRET';
@@ -73,10 +74,7 @@ describe('Rotate on /tokens', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
     expect(await within(dialog).findByLabelText('Token')).toHaveProperty('value', SECRET);
     expect(posted).toEqual({ graceHours: 24 });
-    expect(within(dialog).getByLabelText('Connect command')).toHaveProperty(
-      'value',
-      `claude mcp add --transport http mcp-registry ${ADDRESS} --header "Authorization: Bearer ${SECRET}"`,
-    );
+    await expectSetupOfEveryAgent(user, dialog, SECRET, ADDRESS);
     const cached = JSON.stringify(
       queryClient
         .getMutationCache()
