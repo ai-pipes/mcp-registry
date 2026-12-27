@@ -16,6 +16,7 @@ import { RequireAuth } from '@/auth/RequireAuth.tsx';
 import { cached } from '../../test/cached.ts';
 import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
+import { wholeText } from '../../test/wholeText.ts';
 import { HomePage } from './HomePage.tsx';
 
 const TOKEN = 'sk_abcdSECRETSECRET';
@@ -338,14 +339,14 @@ describe('step 1', () => {
   it('gives the command with the address of the gateway, and says that it waits', async () => {
     const { user } = open();
     await title('Welcome, Anna');
-    expect(screen.getByText(COMMAND)).toBeTruthy();
+    expect(screen.getByText(wholeText(COMMAND))).toBeTruthy();
     expect(screen.getByText('This page notices your agent by itself.')).toBeTruthy();
     await user.click(button('Copy: Connect command'));
     expect(await navigator.clipboard.readText()).toBe(COMMAND);
     expect(button('Copied: Connect command').textContent).toBe('Copied');
     expect(screen.getByText('Waiting for your agent. This page goes on by itself.')).toBeTruthy();
     await user.click(screen.getByRole('radio', { name: 'Codex' }));
-    expect(screen.getByText(`codex mcp add mcp-registry --url ${ADDRESS}`)).toBeTruthy();
+    expect(screen.getByText(wholeText(`codex mcp add mcp-registry --url ${ADDRESS}`))).toBeTruthy();
     expect(button('Copy: Connect command')).toBeTruthy();
   });
 
@@ -373,7 +374,9 @@ describe('step 1', () => {
     const app = open();
     await title('Welcome, Anna');
     await createToken(app);
-    expect(screen.getByText(`${COMMAND} --header "Authorization: Bearer ${TOKEN}"`)).toBeTruthy();
+    expect(
+      screen.getByText(wholeText(`${COMMAND} --header "Authorization: Bearer ${TOKEN}"`)),
+    ).toBeTruthy();
     expect(await screen.findByText('Waiting for “laptop”')).toBeTruthy();
     expect(textOf(1)).toBe('Connect your agent');
     expect(expanded()).toEqual([1]);
@@ -403,7 +406,7 @@ describe('step 1', () => {
     expect(log.some((m) => JSON.stringify(m.mock.calls).includes('SECRET'))).toBe(false);
     expect(screen.getByText('Waiting for “laptop”')).toBeTruthy();
     await app.user.click(button('Connect in another way'));
-    expect(screen.getByText(COMMAND)).toBeTruthy();
+    expect(screen.getByText(wholeText(COMMAND))).toBeTruthy();
   });
 
   it('the token is not shown to the next person in the same tab', async () => {

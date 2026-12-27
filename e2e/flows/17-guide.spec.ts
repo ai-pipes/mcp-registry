@@ -220,6 +220,17 @@ test('a token created in the guide stays until the person dismisses it, and is g
   const token = /Bearer (sk_[A-Za-z0-9_-]{41,})"$/.exec(command)?.[1] ?? '';
   // The answer that created it is the one response allowed to carry it.
   guard.secret(token, 'the token', { page, method: 'POST', path: '/api/tokens' });
+  // Its words are kept whole on the screen; selected by hand it is the same command.
+  const expected = `claude mcp add --transport http mcp-registry ${base}/mcp --header "Authorization: Bearer ${token}"`;
+  const selected = await guide.getByText('claude mcp add').evaluate((element) => {
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(element);
+    const text = selection.toString();
+    selection.removeAllRanges();
+    return text;
+  });
+  expect(command === expected, 'the command as it is shown').toBe(true);
+  expect(selected === expected, 'the command as it is selected').toBe(true);
 
   // The agent comes with it: the page says so and takes nothing away.
   expect((await toolsList(request, base, token)).status()).toBe(200);

@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode } from 'react';
 import { CopyField, type CopyFieldProps } from '@/components/CopyField.tsx';
+import { WholeWords } from '@/components/WholeWords.tsx';
 import { strings } from '@/strings.ts';
 import {
   authorizationHeader,
@@ -31,7 +32,9 @@ export function AgentSetup({
   if (agent === 'claude' || agent === 'codex') {
     return (
       <>
-        <p>{token === undefined ? t.commandBrowser[agent] : t.commandToken[agent]}</p>
+        <p>
+          <WholeWords text={(token === undefined ? t.commandBrowser : t.commandToken)[agent]} />
+        </p>
         {agent === 'codex' &&
           token !== undefined &&
           field('variable', t.variable, exportToken(token))}
@@ -43,7 +46,9 @@ export function AgentSetup({
   const where = t.settingsOf[agent];
   return (
     <>
-      <p>{token === undefined ? t.addressBrowser(where) : t.addressToken(where)}</p>
+      <p>
+        <WholeWords text={(token === undefined ? t.addressBrowser : t.addressToken)(where)} />
+      </p>
       {field('address', t.address, address)}
       {token !== undefined && field('header', t.header, authorizationHeader(token))}
     </>

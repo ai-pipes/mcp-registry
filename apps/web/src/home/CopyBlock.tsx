@@ -3,6 +3,7 @@ import { createContext, use, useId, useMemo, useRef, useState, type ReactNode } 
 import type { CopyFieldProps } from '@/components/CopyField.tsx';
 import { Button } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
+import { WholeWords } from '@/components/WholeWords.tsx';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 
@@ -53,7 +54,7 @@ export function CopyBlock({ label, value, note, onCopied }: CopyFieldProps & { n
             ref={text}
             className="min-w-0 flex-1 font-mono text-[0.8125rem] wrap-anywhere max-md:basis-full"
           >
-            {value}
+            <WholeWords text={value} />
           </code>
         ) : (
           <div className="min-w-0 flex-1 wrap-anywhere">

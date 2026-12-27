@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from '@/auth/AuthProvider.tsx';
 import { cached } from '../../test/cached.ts';
 import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
+import { wholeText } from '../../test/wholeText.ts';
 import { ConnectAgentDialog } from './ConnectAgentDialog.tsx';
 
 const TOKEN = 'sk_abcdSECRETSECRET';
@@ -153,7 +154,7 @@ describe('signing in through the browser', () => {
       'true',
     );
     expect(value('Connect command')).toBe(COMMAND);
-    expect(dialog().getByText(/type \/mcp in Claude Code/)).toBeTruthy();
+    expect(dialog().getByText(wholeText(/type \/mcp in Claude Code/))).toBeTruthy();
     await press(user, 'Copy: Connect command');
     expect(await navigator.clipboard.readText()).toBe(COMMAND);
   });
@@ -163,7 +164,7 @@ describe('signing in through the browser', () => {
     await choose(user, 'Codex');
     const command = `codex mcp add mcp-registry --url ${ADDRESS}`;
     expect(value('Connect command')).toBe(command);
-    expect(dialog().getByText(/codex mcp login mcp-registry/)).toBeTruthy();
+    expect(dialog().getByText(wholeText(/codex mcp login mcp-registry/))).toBeTruthy();
     await press(user, 'Copy: Connect command');
     expect(await navigator.clipboard.readText()).toBe(command);
   });
@@ -177,7 +178,9 @@ describe('signing in through the browser', () => {
     expect(value('Address')).toBe(ADDRESS);
     expect(
       dialog().getByText(
-        `Add an MCP server with this address in the settings of ${name}. If it supports sign-in to MCP servers, it opens your browser. If not, use a token.`,
+        wholeText(
+          `Add an MCP server with this address in the settings of ${name}. If it supports sign-in to MCP servers, it opens your browser. If not, use a token.`,
+        ),
       ),
     ).toBeTruthy();
     expect(dialog().queryByLabelText('Connect command')).toBeNull();
