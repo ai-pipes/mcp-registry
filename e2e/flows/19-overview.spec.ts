@@ -8,7 +8,9 @@ import {
   strings,
   test,
   callTool,
+  closeToken,
   control,
+  createToken,
   getStacks,
   homeReady,
   leaveGuide,
@@ -17,7 +19,6 @@ import {
   openDocument,
   openPage,
   signInWith,
-  type Guard,
 } from './fixtures.ts';
 
 const o = strings.overview;
@@ -41,34 +42,6 @@ const problemsKnown = (page: Page) =>
       .getByRole('heading', { level: 1, name: o.headings.calm, exact: true })
       .or(page.getByRole('heading', { level: 1, name: o.headings.problems(1), exact: true })),
   ).toBeVisible();
-
-/** Creates a token on a page that lists tokens, and returns it once its dialog is closed. */
-async function createToken(page: Page, guard: Guard, path: RegExp, name: string, days?: number) {
-  await page.getByRole('button', { name: t.create }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByRole('textbox', { name: t.name }).fill(name);
-  if (days !== undefined) await dialog.getByLabel(t.days).fill(String(days));
-  const answer = page.waitForResponse(
-    (r) => r.request().method() === 'POST' && path.test(new URL(r.url()).pathname),
-  );
-  await dialog.getByRole('button', { name: t.submit }).click();
-  const created = new URL((await answer).url()).pathname;
-  return closeToken(page, guard, created, name);
-}
-
-/** Reads the token a dialog shows once, the answer of `POST path`, and closes the dialog. */
-async function closeToken(page: Page, guard: Guard, path: string, name: string) {
-  const dialog = page.getByRole('dialog');
-  const token = await dialog.getByRole('textbox', { name: t.token, exact: true }).inputValue();
-  guard.secret(token, `the token ${name}`, { page, method: 'POST', path });
-  await expect(
-    page.getByRole('row', { name: new RegExp(name), includeHidden: true }).first(),
-  ).toBeVisible();
-  await dialog.getByRole('button', { name: t.done }).click();
-  await expect(dialog).toBeHidden();
-  await guard.secretGone(page, token, `the token ${name}`);
-  return token;
-}
 
 /** The requests of a page that only an administrator may make, from now on. */
 function adminRequests(page: Page): string[] {
@@ -121,13 +94,13 @@ test('a server that does not answer is on Overview with its calls, on the Home o
   await problems(page)
     .getByRole('link', { name: p.seeCallsAria(broken.name), exact: true })
     .click();
-  await expect(page).toHaveURL(`${base}/admin/calls?server=${broken.slug}&outcome=transport_error`);
+  await expect(page).toHaveURL(`${base}/admin/calls?server=${broken.slug}&outcome=failed&time=24h`);
   const calls = page.getByRole('row').filter({ has: page.getByRole('cell') });
   await expect(calls).toHaveCount(10);
   const outcomes = strings.calls.outcome;
   await expect(
     calls
-      .filter({ hasText: broken.slug })
+      .filter({ hasText: broken.name })
       .filter({ hasText: outcomes['transport_error']! })
       .filter({ hasText: 'Olga Overview' }),
   ).toHaveCount(10);
@@ -173,6 +146,24 @@ test('a server that does not answer is on Overview with its calls, on the Home o
   await openPage(page, nav.overview);
   await heading(page, o.headings.calm);
   await expect(problems(page)).toHaveCount(0);
+
+  // The way to the changes: the server that was added is there, the sign-ins are not.
+  const { actions, details } = strings.audit;
+  await page
+    .getByRole('region', { name: o.changes.title })
+    .getByRole('link', { name: o.changes.all })
+    .click();
+  await expect(page).toHaveURL(`${base}/admin/audit?action=changes`);
+  const records = page.getByRole('row').filter({ has: page.getByRole('cell') });
+  const ofBroken = records.filter({ hasText: broken.name });
+  await expect(ofBroken.filter({ hasText: actions['server.create'] })).toHaveCount(1);
+  await expect(ofBroken.filter({ hasText: details.turnedOff })).toHaveCount(1);
+  const signIns = records.filter({
+    has: page.getByRole('button', { name: actions['auth.login'], exact: true }),
+  });
+  await expect(signIns).toHaveCount(0);
+  await openPage(page, nav.audit);
+  await expect(signIns.filter({ hasText: 'Olga Overview' })).toHaveCount(1);
 });
 
 test('a token of a service account that expires soon is on Overview until it is rotated', async ({

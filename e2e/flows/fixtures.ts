@@ -459,6 +459,47 @@ export async function signInWith(page: Page, link: string): Promise<void> {
 export const expectSecretly = (field: Locator, value: string, label: string) =>
   expect.poll(async () => (await field.inputValue()) === value, label).toBe(true);
 
+/** Creates a token on a page that lists tokens, and returns it once its dialog is closed. */
+export async function createToken(
+  page: Page,
+  guard: Guard,
+  path: RegExp,
+  name: string,
+  days?: number,
+): Promise<string> {
+  const { tokens: t } = strings;
+  await page.getByRole('button', { name: t.create }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: t.name }).fill(name);
+  if (days !== undefined) await dialog.getByLabel(t.days).fill(String(days));
+  const answer = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && path.test(new URL(r.url()).pathname),
+  );
+  await dialog.getByRole('button', { name: t.submit }).click();
+  const created = new URL((await answer).url()).pathname;
+  return closeToken(page, guard, created, name);
+}
+
+/** Reads the token a dialog shows once, the answer of `POST path`, and closes the dialog. */
+export async function closeToken(
+  page: Page,
+  guard: Guard,
+  path: string,
+  name: string,
+): Promise<string> {
+  const { tokens: t } = strings;
+  const dialog = page.getByRole('dialog');
+  const token = await dialog.getByRole('textbox', { name: t.token, exact: true }).inputValue();
+  guard.secret(token, `the token ${name}`, { page, method: 'POST', path });
+  await expect(
+    page.getByRole('row', { name: new RegExp(name), includeHidden: true }).first(),
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: t.done }).click();
+  await expect(dialog).toBeHidden();
+  await guard.secretGone(page, token, `the token ${name}`);
+  return token;
+}
+
 /** One request to /mcp with a bearer, from outside the browser, as an agent makes it. */
 const mcp = (
   request: APIRequestContext,
