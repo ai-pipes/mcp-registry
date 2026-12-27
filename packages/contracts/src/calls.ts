@@ -83,3 +83,40 @@ export const UsageResponse = z.object({
   ),
 });
 export type UsageResponse = z.infer<typeof UsageResponse>;
+
+/**
+ * `GET /api/calls/summary?tz=<IANA zone>`: the calls of everyone, people and service accounts, in
+ * the last seven days, for administrators. `tz` and what counts as a call are as in `UsageResponse`.
+ * Every list is by `calls` descending, then by name or id.
+ */
+export const CallsSummary = z.object({
+  /** Exactly seven, oldest first, today last; `day` is YYYY-MM-DD. */
+  days: z.array(z.object({ day: z.string(), calls: z.number().int(), failed: z.number().int() })),
+  /** The calls that did not work, by outcome. */
+  outcomes: z.array(z.object({ outcome: CallOutcome, calls: z.number().int() })),
+  /** At most 100; `server` is what the agent asked for, as in `UsageResponse`. */
+  servers: z.array(
+    z.object({ server: z.string(), calls: z.number().int(), failed: z.number().int() }),
+  ),
+  /** At most 5000; a caller may have been removed since. */
+  callers: z.array(
+    z.object({ userId: z.string(), calls: z.number().int(), failed: z.number().int() }),
+  ),
+});
+export type CallsSummary = z.infer<typeof CallsSummary>;
+
+/**
+ * `GET /api/calls/failing`: the servers whose calls fail in the last 24 hours, for administrators,
+ * by `failed` descending, then by name. Only calls that reached the server count. A server may have
+ * been disabled or removed since.
+ */
+export const FailingServers = z.array(
+  z.object({
+    server: z.string(),
+    calls: z.number().int(),
+    failed: z.number().int(),
+    /** The most frequent of `timeout`, `transport_error` and `upstream_error`. */
+    reason: CallOutcome,
+  }),
+);
+export type FailingServers = z.infer<typeof FailingServers>;

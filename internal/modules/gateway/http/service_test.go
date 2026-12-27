@@ -65,6 +65,14 @@ func (l *stubLog) Usage(_ context.Context, f gateway.UsageFilter) (gateway.Usage
 	return gateway.UsageCounts{HasCalls: f.UserID == "u1"}, nil
 }
 
+func (l *stubLog) Summary(context.Context, gateway.SummaryFilter) (gateway.SummaryCounts, error) {
+	return gateway.SummaryCounts{Servers: []gateway.ServerCount{{Server: "gitea", Calls: len(l.rows)}}}, nil
+}
+
+func (l *stubLog) ReachedSince(context.Context, time.Time) ([]gateway.ServerDay, error) {
+	return []gateway.ServerDay{{Server: "gitea", Calls: 10, Transport: 10}}, nil
+}
+
 func (l *stubLog) DeleteOlderThan(_ context.Context, t time.Time) (int64, error) {
 	l.cutoff = t
 	return 4, l.deleteErr
@@ -171,6 +179,13 @@ func TestServiceRunsTheUseCases(t *testing.T) {
 	person.Via = identity.ViaSession
 	if u, err := svc.OwnUsage(t.Context(), gateway.OwnUsageQuery{Principal: person, Zone: time.UTC}); err != nil || !u.HasCalls || len(u.Days) != 7 {
 		t.Fatalf("OwnUsage: %+v %v", u, err)
+	}
+	admin.Via = identity.ViaSession
+	if s, err := svc.SummarizeCalls(t.Context(), gateway.CallsSummaryQuery{Principal: admin, Zone: time.UTC}); err != nil || len(s.Days) != 7 || len(s.Servers) != 1 {
+		t.Fatalf("SummarizeCalls: %+v %v", s, err)
+	}
+	if f, err := svc.ListFailingServers(t.Context(), admin); err != nil || len(f) != 1 || f[0].Reason != gateway.OutcomeTransportError {
+		t.Fatalf("ListFailingServers: %+v %v", f, err)
 	}
 	if got, ok := gateway.ParseOutcome("denied:quota"); !ok || got != gateway.OutcomeDeniedQuota || len(gateway.AllOutcomes()) != 12 {
 		t.Fatalf("outcomes: %v %v %v", got, ok, gateway.AllOutcomes())

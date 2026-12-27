@@ -62,7 +62,8 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 		t.Errorf("search module: %+v", s)
 	}
 	// The gateway is last: /mcp, the call list and the own summary with identity's guards, the daily retention.
-	if p := paths(got[5]); !slices.Contains(p, "POST /mcp") || !slices.Contains(p, "GET /mcp") || !slices.Contains(p, "GET /api/calls") || !slices.Contains(p, "GET /api/usage") {
+	if p := paths(got[5]); !slices.Contains(p, "POST /mcp") || !slices.Contains(p, "GET /mcp") || !slices.Contains(p, "GET /api/calls") ||
+		!slices.Contains(p, "GET /api/calls/summary") || !slices.Contains(p, "GET /api/calls/failing") || !slices.Contains(p, "GET /api/usage") {
 		t.Errorf("gateway routes: %v", p)
 	}
 	if g := got[5]; len(g.Jobs) != 1 || g.Jobs[0].Name != "gateway-retention" || g.Jobs[0].Every != 24*time.Hour ||

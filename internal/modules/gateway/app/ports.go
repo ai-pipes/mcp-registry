@@ -123,12 +123,53 @@ type ServerUsage struct {
 	Calls, Failed, SignIn, Timeout int
 }
 
+// SummaryFilter selects everyone's calls of consecutive days (domain.UsageWeek).
+type SummaryFilter struct {
+	Bounds [domain.UsageDays + 1]time.Time
+	// MaxServers and MaxCallers bound the lists of the answer, never the calls of its days.
+	MaxServers, MaxCallers int
+}
+
+// SummaryCounts is what the log holds about everyone in those days. Interim records are not
+// counted (domain.CountedOutcomes). Every list is by calls descending, then by the bytes of the
+// name or id.
+type SummaryCounts struct {
+	Days [domain.UsageDays]DayCount
+	// Outcomes are those of the calls that did not work (domain.FailedOutcomes).
+	Outcomes []OutcomeCount
+	Servers  []ServerCount
+	Callers  []CallerCount
+}
+
+// OutcomeCount is the calls that ended with one outcome.
+type OutcomeCount struct {
+	Outcome domain.CallOutcome
+	Calls   int
+}
+
+// ServerCount is everyone's calls of one server; Server is as in ServerUsage.
+type ServerCount struct {
+	Server        string
+	Calls, Failed int
+}
+
+// CallerCount is the calls of one person or service account, which may have been removed since.
+type CallerCount struct {
+	UserID        string
+	Calls, Failed int
+}
+
 // CallLog is the call log store.
 type CallLog interface {
 	Record(ctx context.Context, e CallLogEntry) error
 	List(ctx context.Context, f CallLogFilter) ([]CallRecord, error)
 	// Usage counts one person's calls.
 	Usage(ctx context.Context, f UsageFilter) (UsageCounts, error)
+	// Summary counts everyone's calls.
+	Summary(ctx context.Context, f SummaryFilter) (SummaryCounts, error)
+	// ReachedSince counts the calls that started at or after since and reached a server
+	// (domain.ReachedOutcomes), by server, in no order.
+	ReachedSince(ctx context.Context, since time.Time) ([]domain.ServerDay, error)
 	// DeleteOlderThan removes entries that started before t and returns how many.
 	DeleteOlderThan(ctx context.Context, t time.Time) (int64, error)
 }

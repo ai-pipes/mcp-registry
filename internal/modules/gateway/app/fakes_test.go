@@ -151,6 +151,26 @@ type fakeLog struct {
 	usage      app.UsageCounts
 	usageErr   error
 	usageAsked []app.UsageFilter
+
+	// The calls of everyone; usageErr fails these reads too.
+	summary      app.SummaryCounts
+	summaryAsked []app.SummaryFilter
+	reached      []domain.ServerDay
+	reachedAsked []time.Time
+}
+
+func (l *fakeLog) Summary(_ context.Context, f app.SummaryFilter) (app.SummaryCounts, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.summaryAsked = append(l.summaryAsked, f)
+	return l.summary, l.usageErr
+}
+
+func (l *fakeLog) ReachedSince(_ context.Context, since time.Time) ([]domain.ServerDay, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.reachedAsked = append(l.reachedAsked, since)
+	return l.reached, l.usageErr
 }
 
 func (l *fakeLog) Usage(_ context.Context, f app.UsageFilter) (app.UsageCounts, error) {

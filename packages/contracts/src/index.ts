@@ -61,7 +61,9 @@ export {
   CallList,
   CallOutcome,
   CallsQuery,
+  CallsSummary,
   DEFAULT_CALLS_LIMIT,
+  FailingServers,
   MAX_CALLS_LIMIT,
   UsageResponse,
 } from './calls.ts';

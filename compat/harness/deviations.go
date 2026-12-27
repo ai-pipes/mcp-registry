@@ -22,9 +22,9 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds eleven deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// The registry holds twelve deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
 // migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers, tool-access,
-// connect-any-site, own-calls and gateway-address.
+// connect-any-site, own-calls, company-calls and gateway-address.
 // The earlier ones are the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
@@ -90,6 +90,10 @@ var AllDeviations = []DeviationInfo{
 		Description: "the summary of a person's own calls: the reference has no GET /api/usage (404) -> the image under test answers everyone with a session, for their own calls only: whether there is any record, the calls and failures of the last seven days of the time zone tz (required, else 422) and the same by server",
 	},
 	{
+		ID:          DevCompanyCalls,
+		Description: "the calls of everyone: the reference has no GET /api/calls/summary and no GET /api/calls/failing (404) -> the image under test answers administrators only (a member gets 403): the calls and failures of everyone in the last seven days of the time zone tz (required, else 422) by day, failure, server and caller; and the servers whose calls fail in the last 24 hours (a fifth without an answer or half of any kind, of at least ten that reached the server), with the most frequent reason",
+	},
+	{
 		ID:          DevGatewayAddress,
 		Description: "GET /api/auth/me: the reference does not tell where agents connect -> the image under test adds mcpUrl, the resource of its OAuth metadata, <PUBLIC_URL>/mcp",
 	},
@@ -144,6 +148,10 @@ const (
 	// agents (GET /api/usage); the call log itself stays for administrators. Judged by
 	// TestGatewayOwnCalls.
 	DevOwnCalls Deviation = "own-calls"
+	// DevCompanyCalls: owner decision of 2026-12-27: administrators see the calls of everyone summed
+	// up (GET /api/calls/summary) and the servers that fail now (GET /api/calls/failing). Judged by
+	// TestGatewayCompanyCalls.
+	DevCompanyCalls Deviation = "company-calls"
 	// DevGatewayAddress: owner decision of 2026-12-26: the web UI takes the address of its connection
 	// hints from the server (mcpUrl), not from the page. Judged by TestIdentityGatewayAddress.
 	DevGatewayAddress Deviation = "gateway-address"

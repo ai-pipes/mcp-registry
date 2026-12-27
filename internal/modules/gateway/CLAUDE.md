@@ -28,6 +28,12 @@
 - What an outcome counts as is `CallOutcome.Kind` in `domain`; the queries only take its lists. An interim record (`input_required`, `task`) is no call in the numbers, yet it makes `hasCalls` true: the agent has reached the gateway, which is all the guide on Home asks.
 - Home asks every few seconds while a new person waits for the first call, so a person without calls must stay cheap on a full log. The index of 0031 does that only with a plan made for that person (`pg_usage.go`).
 
+## Everyone's calls (`GET /api/calls/summary`, `GET /api/calls/failing`)
+
+- For administrators with a session. Two requests, because Home asks only for the failing servers and must not count a week for them.
+- When a server is failing is `ServerDay.Failing` in `domain`; the SQL only counts. A refusal of the gateway never counts against a server, though the week shows it. "Failing" has two limits because an ordinary "no such issue" is an `upstream_error` too.
+- The log knows names, not states: a failing server may have been disabled or removed since, and a caller may be gone. Whoever shows them compares with the catalog and the people.
+
 ## Relays (2026-07-28)
 
 - **Input requests and tasks** of an upstream are relayed only to an agent that declared the capability. The upstream's `requestState` or task id never reaches the agent in the clear: it gets an envelope sealed with `SECRETS_KEY`, bound to the person (input: also to the token, the tool and the arguments) and with an expiry. The gateway keeps no state for either.

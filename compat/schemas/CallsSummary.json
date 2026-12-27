@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "callers": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "failed": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "userId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "calls",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "days": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "day": {
+            "type": "string"
+          },
+          "failed": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "calls",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "outcomes": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "ok",
+              "upstream_error",
+              "timeout",
+              "transport_error",
+              "denied:not_found",
+              "denied:invalid_arguments",
+              "denied:quota",
+              "denied:needs_connection",
+              "denied:expired",
+              "input_required",
+              "task",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "calls"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "servers": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "failed": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "server",
+          "calls",
+          "failed"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "days",
+    "outcomes",
+    "servers",
+    "callers"
+  ],
+  "type": "object"
+}

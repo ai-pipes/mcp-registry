@@ -1,7 +1,7 @@
 // Package gateway is the public surface of the gateway module: call_tool (order of checks,
 // argument validation, credentials, the daily limit, the upstream call, the call log), the call
-// log for administrators, everyone's summary of their own calls and the retention of the gateway's
-// history. The MCP layer and the REST routes (the http subpackage) and the composition use the
+// log and the summaries of everyone's calls for administrators, everyone's summary of their own
+// calls and the retention of the gateway's history. The MCP layer and the REST routes (the http subpackage) and the composition use the
 // module only through this package.
 //
 // This package's tests live in gateway/http (service_test.go): its ports name the catalog's,
@@ -61,6 +61,24 @@ type (
 	DayUsage = app.DayUsage
 	// ServerUsage is the calls of one server.
 	ServerUsage = app.ServerUsage
+	// SummaryFilter selects everyone's calls of consecutive days.
+	SummaryFilter = app.SummaryFilter
+	// SummaryCounts is what the call log holds about everyone.
+	SummaryCounts = app.SummaryCounts
+	// CallsSummaryQuery asks for the summary of everyone's calls.
+	CallsSummaryQuery = app.CallsSummaryQuery
+	// CallsSummary is the summary of everyone's calls.
+	CallsSummary = app.CallsSummary
+	// OutcomeCount is the calls that ended with one outcome.
+	OutcomeCount = app.OutcomeCount
+	// ServerCount is everyone's calls of one server.
+	ServerCount = app.ServerCount
+	// CallerCount is the calls of one person or service account.
+	CallerCount = app.CallerCount
+	// FailingServer is a server whose calls fail now.
+	FailingServer = app.FailingServer
+	// ServerDay is what reached one server in the last day.
+	ServerDay = domain.ServerDay
 	// Quota is the daily counter store.
 	Quota = app.Quota
 	// QuotaRequest is one unit against a daily limit.
@@ -196,6 +214,17 @@ func (s *Service) ListCalls(ctx context.Context, q ListCallsQuery) ([]CallRecord
 // unauthenticated DomainError.
 func (s *Service) OwnUsage(ctx context.Context, q OwnUsageQuery) (Usage, error) {
 	return app.OwnUsage(ctx, s.d, q)
+}
+
+// SummarizeCalls is the summary of everyone's calls for an administrator with a session; others
+// get an unauthenticated or forbidden DomainError.
+func (s *Service) SummarizeCalls(ctx context.Context, q CallsSummaryQuery) (CallsSummary, error) {
+	return app.SummarizeCalls(ctx, s.d, q)
+}
+
+// ListFailingServers is the servers whose calls fail now, for the same administrators.
+func (s *Service) ListFailingServers(ctx context.Context, p Principal) ([]FailingServer, error) {
+	return app.ListFailingServers(ctx, s.d, p)
 }
 
 // PruneHistory deletes call log rows older than retentionDays 24-hour days and the quota counters

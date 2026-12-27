@@ -48,9 +48,14 @@ func OwnUsage(ctx context.Context, d Deps, q OwnUsageQuery) (Usage, error) {
 	if err != nil {
 		return Usage{}, err
 	}
-	u := Usage{HasCalls: c.HasCalls, Days: make([]DayUsage, 0, domain.UsageDays), Servers: c.Servers}
+	return Usage{HasCalls: c.HasCalls, Days: daysOf(week, c.Days), Servers: c.Servers}, nil
+}
+
+// daysOf names the counted days, those without calls included.
+func daysOf(week domain.UsageWeek, counts [domain.UsageDays]DayCount) []DayUsage {
+	out := make([]DayUsage, 0, domain.UsageDays)
 	for i, day := range week.Days {
-		u.Days = append(u.Days, DayUsage{Day: day, Calls: c.Days[i].Calls, Failed: c.Days[i].Failed})
+		out = append(out, DayUsage{Day: day, Calls: counts[i].Calls, Failed: counts[i].Failed})
 	}
-	return u, nil
+	return out
 }

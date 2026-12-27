@@ -286,6 +286,31 @@ func TestGatewayOnTheComposedServer(t *testing.T) {
 		}
 	})
 
+	t.Run("an administrator reads the calls of everyone, a member and a token do not", func(t *testing.T) {
+		status, v, raw := alice.do("GET", "/api/calls/summary?tz=UTC", nil)
+		if status != 200 {
+			t.Fatalf("GET /api/calls/summary: %d %s", status, raw)
+		}
+		callers := 0
+		for _, c := range v.(map[string]any)["callers"].([]any) {
+			callers += int(c.(map[string]any)["calls"].(float64))
+		}
+		if all := queryInt(t, g.url, `select count(*)::int from gateway.calls`); callers != all {
+			t.Fatalf("the callers made %d calls, the log holds %d: %s", callers, all, raw)
+		}
+		if status, _, raw := alice.do("GET", "/api/calls/failing", nil); status != 200 {
+			t.Fatalf("GET /api/calls/failing: %d %s", status, raw)
+		}
+		for _, path := range []string{"/api/calls/summary?tz=UTC", "/api/calls/failing"} {
+			if status, _, _ := bob.do("GET", path, nil); status != 403 {
+				t.Errorf("a member on %s: %d", path, status)
+			}
+			if status, body, _ := call(t, "GET", g.rs.base+path, "", nil, "Authorization", "Bearer "+tokA); status != 401 {
+				t.Errorf("a token on %s: %d %s", path, status, body)
+			}
+		}
+	})
+
 	t.Run("a member reads the summary of their own calls, a token does not", func(t *testing.T) {
 		status, v, raw := bob.do("GET", "/api/usage?tz=Europe/Belgrade", nil)
 		if status != 200 {

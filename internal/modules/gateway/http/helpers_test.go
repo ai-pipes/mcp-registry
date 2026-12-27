@@ -137,6 +137,26 @@ type fakeGateway struct {
 	usage      gateway.Usage
 	usageErr   error
 	usageAsked []gateway.OwnUsageQuery
+
+	// The calls of everyone; usageErr fails these too.
+	summary      gateway.CallsSummary
+	summaryAsked []gateway.CallsSummaryQuery
+	failing      []gateway.FailingServer
+	failingAsked []gateway.Principal
+}
+
+func (f *fakeGateway) SummarizeCalls(_ context.Context, q gateway.CallsSummaryQuery) (gateway.CallsSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.summaryAsked = append(f.summaryAsked, q)
+	return f.summary, f.usageErr
+}
+
+func (f *fakeGateway) ListFailingServers(_ context.Context, p gateway.Principal) ([]gateway.FailingServer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failingAsked = append(f.failingAsked, p)
+	return f.failing, f.usageErr
 }
 
 func (f *fakeGateway) OwnUsage(_ context.Context, q gateway.OwnUsageQuery) (gateway.Usage, error) {
