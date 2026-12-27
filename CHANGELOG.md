@@ -19,6 +19,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- **Signing in from Codex through the browser failed** with "This client is not registered here, or its metadata document could not be used". Codex names itself by a document on a site that answers in HTTP/2, which the gateway offered but could not read. It affected every client whose document is on such a site.
 - **A failed background request no longer loses typed text.** The editors of skills and subagents, the page of a team folder and the field for a personal token stay open when the server does not answer for a while; before, the text could be gone or replaced by an older one.
 
 ## [3.1.0] - 2026-12-24

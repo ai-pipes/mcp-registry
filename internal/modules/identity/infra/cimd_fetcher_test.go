@@ -2,10 +2,14 @@ package infra
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -67,6 +71,31 @@ func TestTheFetcherReadsAJSONDocument(t *testing.T) {
 	if got.Method != http.MethodGet || got.URL.Path != "/oauth/client.json" || got.Header.Get("Accept") != "application/json" ||
 		got.Header.Get("User-Agent") != "mcp-registry" || got.Header.Get("Cookie") != "" || got.Host != "example.com" {
 		t.Fatalf("request %s %s %v host %q", got.Method, got.URL, got.Header, got.Host)
+	}
+}
+
+// The offer of the production transport: a host that prefers HTTP/2 (chatgpt.com, where Codex keeps
+// its document) must not choose what the client does not speak. The certificate is not trusted, so
+// only the offer is judged.
+func TestTheFetcherOffersOnlyTheProtocolItSpeaks(t *testing.T) {
+	offered := make(chan []string, 1)
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS12, GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		offered <- hello.SupportedProtos
+		return nil, nil
+	}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	s := productionSeams()
+	s.dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	if _, err := newClientMetadataFetcher(s).Fetch(t.Context(), fetchURL); fetchReason(t, err) != "transport" {
+		t.Fatalf("an untrusted certificate: %v", err)
+	}
+	if got := <-offered; !slices.Equal(got, []string{"http/1.1"}) {
+		t.Fatalf("offered %q, want only http/1.1", got)
 	}
 }
 

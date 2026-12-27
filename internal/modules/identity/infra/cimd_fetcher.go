@@ -2,6 +2,7 @@ package infra
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"mime"
@@ -37,11 +38,15 @@ type metadataFetcher struct{ client *http.Client }
 
 // NewClientMetadataFetcher is the production fetcher: netguard's dialer, the system roots, 5 s.
 func NewClientMetadataFetcher() app.ClientMetadataFetcher {
-	return newClientMetadataFetcher(fetcherSeams{
+	return newClientMetadataFetcher(productionSeams())
+}
+
+func productionSeams() fetcherSeams {
+	return fetcherSeams{
 		base:    &http.Transport{TLSHandshakeTimeout: metadataFetchTimeout},
 		dial:    netguard.Dialer(metadataFetchTimeout, 30*time.Second).DialContext,
 		timeout: metadataFetchTimeout,
-	})
+	}
 }
 
 func newClientMetadataFetcher(s fetcherSeams) *metadataFetcher {
@@ -49,6 +54,14 @@ func newClientMetadataFetcher(s fetcherSeams) *metadataFetcher {
 	t.Proxy = nil
 	t.DialContext = s.dial
 	t.DialTLSContext = nil
+	// HTTP/1.1 only, and the handshake says so. A transport with a dialer of its own does not speak
+	// HTTP/2, yet Clone leaves h2 in the offer: a host that chose it could not be read.
+	t.ForceAttemptHTTP2 = false
+	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	if t.TLSClientConfig == nil {
+		t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	t.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	t.DisableKeepAlives = true // documents of many hosts, each fetched rarely
 	return &metadataFetcher{client: &http.Client{
 		Transport:     t,
