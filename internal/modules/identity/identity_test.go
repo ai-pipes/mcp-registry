@@ -133,6 +133,10 @@ func (t tokens) Revoke(context.Context, string, time.Time, []kernel.AuditEntry) 
 func (t tokens) RevokeAllByUser(context.Context, string, time.Time) error             { return nil }
 func (t tokens) Touch(context.Context, string, time.Time) error                       { return nil }
 
+func (tokens) ListOfServiceAccounts(context.Context, time.Time) ([]domain.ServiceToken, error) {
+	return nil, nil
+}
+
 type hasher struct{}
 
 func (hasher) Hex(s string) string       { return "h:" + s }

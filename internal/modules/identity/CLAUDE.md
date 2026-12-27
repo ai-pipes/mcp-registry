@@ -27,6 +27,7 @@ People, service accounts, sessions, tokens, groups and the gateway's own OAuth s
 
 - A token works on `/mcp` and, for `sk_`, on the artifact REST prefixes; never on the rest of `/api`. Actions guarded by `SessionOnly` refuse even an administrator's token.
 - Rotation shortens the old tokens' expiry to the grace window and never extends one.
+- Whoever warns about an expiry counts the tokens of one owner and name as one agent: a rotation leaves the old one behind, live or expired, and it needs nobody (`domain.ExpiringTokens` for service accounts, `newestByName` in the web UI for one's own; keep the two alike).
 - `OIDC_MAX_LOGIN_AGE_DAYS` refuses tokens of people who have not signed in lately; service accounts are exempt from it and from suspension.
 - Failed checks are limited per client address in Postgres, shared by the replicas. The registration, failed-callback and concurrency limiters are per process on purpose. A valid credential from a locked address: a link code still signs in.
 

@@ -138,6 +138,13 @@ func (r faultyTokens) ListByUser(c context.Context, u string) ([]app.TokenRecord
 	return r.TokenRepository.ListByUser(c, u)
 }
 
+func (r faultyTokens) ListOfServiceAccounts(c context.Context, since time.Time) ([]domain.ServiceToken, error) {
+	if err := r.f.at("tokens.ListOfServiceAccounts"); err != nil {
+		return nil, err
+	}
+	return r.TokenRepository.ListOfServiceAccounts(c, since)
+}
+
 func (r faultyTokens) Revoke(c context.Context, id string, at time.Time, a []kernel.AuditEntry) error {
 	if err := r.f.at("tokens.Revoke"); err != nil {
 		return err
@@ -276,6 +283,10 @@ func TestStoreFailuresPropagate(t *testing.T) {
 		}, nil},
 		{"tokens.ListByUser", func(d app.Deps, _, bob domain.Principal, _, _ string) error {
 			_, err := app.ListTokens(ctx, d, bob)
+			return err
+		}, nil},
+		{"tokens.ListOfServiceAccounts", func(d app.Deps, root, _ domain.Principal, _, _ string) error {
+			_, err := app.ExpiringServiceTokens(ctx, d, root)
 			return err
 		}, nil},
 		{"tokens.FindByID", func(d app.Deps, _, bob domain.Principal, _, _ string) error {

@@ -384,6 +384,20 @@ func (r fakeTokens) ListByUser(_ context.Context, userID string) ([]app.TokenRec
 	return out, nil
 }
 
+// ListOfServiceAccounts mirrors the store: enabled service accounts only, expiring at or after since.
+func (r fakeTokens) ListOfServiceAccounts(_ context.Context, since time.Time) ([]domain.ServiceToken, error) {
+	var out []domain.ServiceToken
+	for _, t := range r.s.tokens {
+		if u := r.s.userByID(t.UserID); u != nil && u.Kind == domain.KindService && !u.Disabled && !t.ExpiresAt.Before(since) {
+			out = append(out, domain.ServiceToken{
+				TokenID: t.ID, UserID: u.ID, UserName: u.Name, Name: t.Name,
+				CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt,
+			})
+		}
+	}
+	return out, nil
+}
+
 func (r fakeTokens) Revoke(_ context.Context, id string, at time.Time, audit []kernel.AuditEntry) error {
 	for _, t := range r.s.tokens {
 		if t.ID == id && t.RevokedAt == nil {

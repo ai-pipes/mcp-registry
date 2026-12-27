@@ -192,3 +192,20 @@ func (r *pgTokenRepository) Touch(ctx context.Context, id string, at time.Time) 
 	_, err := r.pool.Exec(ctx, `update identity.tokens set last_used_at = $1 where id = $2`, us(at), id)
 	return err
 }
+
+func (r *pgTokenRepository) ListOfServiceAccounts(ctx context.Context, since time.Time) ([]domain.ServiceToken, error) {
+	rows, err := r.pool.Query(ctx, `
+      select t.id::text, u.id::text, u.name, t.name, t.created_at, t.expires_at, t.last_used_at, t.revoked_at
+      from identity.tokens t join identity.users u on u.id = t.user_id
+      where u.kind = 'service' and not u.disabled and t.expires_at >= $1`, us(since))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.ServiceToken, error) {
+		var t domain.ServiceToken
+		err := row.Scan(&t.TokenID, &t.UserID, &t.UserName, &t.Name, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.RevokedAt)
+		t.CreatedAt, t.ExpiresAt = t.CreatedAt.UTC(), t.ExpiresAt.UTC()
+		t.LastUsedAt, t.RevokedAt = utcPtr(t.LastUsedAt), utcPtr(t.RevokedAt)
+		return t, err
+	})
+}

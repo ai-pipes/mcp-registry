@@ -102,6 +102,28 @@ export const UserSummary = z.object({
 });
 export type UserSummary = z.infer<typeof UserSummary>;
 
+/**
+ * `GET /api/users/expiring-tokens` (admin): the tokens of enabled service accounts that expire within
+ * 14 days, or did so within the last 14 days after having been used; the earliest expiry first. The
+ * tokens of one account and name are one agent: only the newest live one counts, so a token that was
+ * replaced is not here.
+ */
+export const ExpiringServiceTokens = z.array(
+  z.object({
+    tokenId: z.string(),
+    userId: z.string(),
+    /** The name of the service account. */
+    userName: z.string(),
+    /** The name of the token. */
+    name: z.string(),
+    /** In the past for one that has expired. */
+    expiresAt: z.string(),
+    /** The last use of any live token of the name; of an expired one its own. */
+    lastUsedAt: z.string().nullable(),
+  }),
+);
+export type ExpiringServiceTokens = z.infer<typeof ExpiringServiceTokens>;
+
 /** `POST /api/users/:id/disabled` */
 export const SetDisabledRequest = z.object({ disabled: z.boolean() });
 export type SetDisabledRequest = z.infer<typeof SetDisabledRequest>;

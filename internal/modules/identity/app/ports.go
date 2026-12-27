@@ -320,6 +320,9 @@ type TokenRepository interface {
 	FindByID(ctx context.Context, id string) (*TokenRecord, error)
 	// ListByUser returns the person's tokens, newest first.
 	ListByUser(ctx context.Context, userID string) ([]TokenRecord, error)
+	// ListOfServiceAccounts returns the tokens of every enabled service account that expire at or
+	// after since, revoked ones included, in no order.
+	ListOfServiceAccounts(ctx context.Context, since time.Time) ([]domain.ServiceToken, error)
 	// Revoke sets RevokedAt unless it is already set; the audit records are written only when it
 	// set it (a token revoked meanwhile gets no second record).
 	Revoke(ctx context.Context, id string, at time.Time, audit []kernel.AuditEntry) error

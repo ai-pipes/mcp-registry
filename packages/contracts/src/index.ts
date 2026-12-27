@@ -6,6 +6,7 @@ export {
   CreateServiceAccountRequest,
   CreateTokenRequest,
   CreateTokenResponse,
+  ExpiringServiceTokens,
   KnownGroups,
   LinkLoginBody,
   LocalGroup,
