@@ -22,13 +22,18 @@ export const MAX_CALLS_LIMIT = 500;
 /**
  * `GET /api/calls` query; newest first (start time, then numeric id). `before` pages back in time;
  * with `beforeId` (the id of the last row of the previous page) the cursor is the pair, so rows
- * that share the boundary timestamp are not skipped. `beforeId` needs `before`.
+ * that share the boundary timestamp are not skipped. `beforeId` needs `before`. The filters combine:
+ * `failed` takes the calls that did not work, whatever the reason, as `UsageResponse` counts them
+ * (not together with `outcome`); `from` and `to` are inclusive (`to` not before `from`).
  */
 export const CallsQuery = z
   .object({
     user: z.uuid().optional(),
     server: z.string().min(1).max(200).optional(),
     outcome: CallOutcome.optional(),
+    failed: z.literal('true').optional(),
+    from: z.iso.datetime({ offset: true }).optional(),
+    to: z.iso.datetime({ offset: true }).optional(),
     before: z.iso.datetime({ offset: true }).optional(),
     beforeId: z
       .string()
@@ -39,7 +44,18 @@ export const CallsQuery = z
   .refine((q) => q.beforeId === undefined || q.before !== undefined, {
     message: 'beforeId needs before',
     path: ['beforeId'],
-  });
+  })
+  .refine((q) => q.failed === undefined || q.outcome === undefined, {
+    message: 'cannot be combined with outcome',
+    path: ['failed'],
+  })
+  .refine(
+    (q) => q.from === undefined || q.to === undefined || Date.parse(q.to) >= Date.parse(q.from),
+    {
+      message: 'must not be before from',
+      path: ['to'],
+    },
+  );
 export type CallsQuery = z.infer<typeof CallsQuery>;
 
 /** One row of the call log: who, what, when, how it ended. Never arguments or results. */

@@ -49,11 +49,11 @@ func durationMs(d int64) int32 {
 	return int32(min(max(d, 0), math.MaxInt32)) //nolint:gosec // G115: clamped to the int32 range on the line above
 }
 
-// List is newest first: started_at, then the NUMERIC id (the id leaves as text, but the order is
-// the column's, qualified so it is not the text alias of the same name). Before alone is strictly
-// older; with BeforeID the pair is the exclusive upper cursor, and the redundant started_at <=
-// before is what the index can range on.
-func (l *pgCallLog) List(ctx context.Context, f app.CallLogFilter) ([]app.CallRecord, error) {
+// listStatement is newest first: started_at, then the NUMERIC id (the id leaves as text, but the
+// order is the column's, qualified so it is not the text alias of the same name). Before alone is
+// strictly older; with BeforeID the pair is the exclusive upper cursor, and the redundant
+// started_at <= before is what the index can range on.
+func listStatement(f app.CallLogFilter) statement {
 	var (
 		sb   strings.Builder
 		args []any
@@ -72,8 +72,14 @@ func (l *pgCallLog) List(ctx context.Context, f app.CallLogFilter) ([]app.CallRe
 	if f.Server != nil {
 		sb.WriteString(" and server = " + arg(*f.Server))
 	}
-	if f.Outcome != nil {
-		sb.WriteString(" and outcome = " + arg(string(*f.Outcome)))
+	if len(f.Outcomes) > 0 {
+		sb.WriteString(" and outcome = any(" + arg(outcomeTexts(f.Outcomes)) + "::text[])")
+	}
+	if f.From != nil {
+		sb.WriteString(" and started_at >= " + arg(ms(*f.From)))
+	}
+	if f.To != nil {
+		sb.WriteString(" and started_at <= " + arg(ms(*f.To)))
 	}
 	if f.Before != nil {
 		before := ms(*f.Before)
@@ -85,8 +91,13 @@ func (l *pgCallLog) List(ctx context.Context, f app.CallLogFilter) ([]app.CallRe
 		}
 	}
 	sb.WriteString(" order by started_at desc, gateway.calls.id desc limit " + arg(f.Limit))
+	return statement{sb.String(), args}
+}
 
-	rows, err := l.pool.Query(ctx, sb.String(), args...)
+// List is one page of the log.
+func (l *pgCallLog) List(ctx context.Context, f app.CallLogFilter) ([]app.CallRecord, error) {
+	st := listStatement(f)
+	rows, err := l.pool.Query(ctx, st.sql, st.args...)
 	if err != nil {
 		return nil, err
 	}

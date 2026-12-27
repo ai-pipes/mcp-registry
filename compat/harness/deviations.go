@@ -22,10 +22,10 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds fourteen deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// The registry holds fifteen deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
 // migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers, tool-access,
-// connect-any-site, own-calls, company-calls, expiring-service-tokens, audit-actions and
-// gateway-address.
+// connect-any-site, own-calls, company-calls, expiring-service-tokens, audit-actions,
+// call-log-filters and gateway-address.
 // The earlier ones are the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
@@ -103,6 +103,10 @@ var AllDeviations = []DeviationInfo{
 		Description: "GET /api/audit?actions=a,b: the reference ignores the parameter and answers with the whole log -> the image under test answers with the records of any of these actions (1 to 60 codes of up to 100 characters, an unknown one finds nothing), combined with the other filters; an empty code, more codes or action beside it is a 422 of actions",
 	},
 	{
+		ID:          DevCallLogFilters,
+		Description: "GET /api/calls?from=&to=&failed=true: the reference ignores the parameters and answers with the whole log -> the image under test answers with the calls that started between from and to (ISO date-times with an offset, both included), and with failed=true with those that did not work, combined with the other filters; to before from is a 422 of to, another value of failed or outcome beside it a 422 of failed",
+	},
+	{
 		ID:          DevGatewayAddress,
 		Description: "GET /api/auth/me: the reference does not tell where agents connect -> the image under test adds mcpUrl, the resource of its OAuth metadata, <PUBLIC_URL>/mcp",
 	},
@@ -168,6 +172,10 @@ const (
 	// DevAuditActions: owner decision of 2026-12-27: the audit log is read by several actions at once
 	// (GET /api/audit?actions=). Judged by TestGatewayAuditAPI.
 	DevAuditActions Deviation = "audit-actions"
+	// DevCallLogFilters: owner decision of 2026-12-27: the call log is read by time and by the calls
+	// that did not work, whatever the reason (GET /api/calls?from=&to=&failed=true). Judged by
+	// TestGatewayCallsAPI.
+	DevCallLogFilters Deviation = "call-log-filters"
 	// DevGatewayAddress: owner decision of 2026-12-26: the web UI takes the address of its connection
 	// hints from the server (mcpUrl), not from the page. Judged by TestIdentityGatewayAddress.
 	DevGatewayAddress Deviation = "gateway-address"

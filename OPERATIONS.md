@@ -219,6 +219,8 @@ A backup is the database dump **and** `SECRETS_KEY`; keep them in different plac
 
 The same lists over REST, for administrators in a signed-in session only: `GET /api/calls/failing`, `GET /api/users/expiring-tokens`, and `GET /api/calls/summary?tz=<time zone>` for the numbers of the week.
 
+The calls behind a row are in the call log (**Manage > Activity**), or over REST, for administrators in a signed-in session as well: `GET /api/calls?server=<slug>&failed=true&from=<time>`, newest first. `from` and `to` are included in the range and need an offset (`2026-12-01T08:00:00Z`, `2026-12-01T10:00:00+02:00`; write `+` as `%2B`). `failed=true` takes every call that did not work, also one the gateway refused itself (`denied:*`), so it may show more than the row counts; `outcome=<code>` takes one outcome instead, and the two cannot go together. `user=<id>` narrows the list to one person or service account. A page has `limit` calls (100 unless you say otherwise, at most 500); for the next one, pass the `startedAt` and `id` of the last call as `before` and `beforeId`.
+
 ## Probes
 
 Three probe addresses on the main port, each `GET` (or `HEAD`), answering `text/plain`, none needing a session or a token:

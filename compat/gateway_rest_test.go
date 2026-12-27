@@ -292,6 +292,74 @@ func TestGatewayCallsAPI(t *testing.T) {
 		}
 	})
 
+	t.Run("from and to bound the start time, failed takes the calls that did not work", func(t *testing.T) {
+		stamp := func(i int) string { return url.QueryEscape(gwStamp(at(i))) }
+		outcomes := harness.Unique("callsapi-outcomes")
+		failures := []string{"upstream_error", "timeout", "transport_error", "denied:not_found", "denied:invalid_arguments", "denied:quota", "denied:needs_connection", "denied:expired"}
+		addOutcome := func(i int, o string) {
+			execSQL(t, s, `insert into gateway.calls (user_id, server, tool, started_at, duration_ms, outcome)
+				values ($1::uuid, $2, $3, $4, 1, $3)`, u1, outcomes, o, at(-i))
+		}
+		for i, o := range append([]string{"ok"}, failures...) {
+			addOutcome(i, o)
+		}
+		filters := []struct {
+			query string
+			want  []string
+		}{
+			{"?server=" + server + "&from=" + stamp(1), []string{"d", "c", "b"}},
+			{"?server=" + server + "&to=" + stamp(1), []string{"b", "a"}},
+			{"?server=" + server + "&from=" + stamp(1) + "&to=" + stamp(2), []string{"c", "b"}},
+			{"?server=" + server + "&from=" + stamp(2) + "&to=" + url.QueryEscape(at(2).In(time.FixedZone("", 2*3600)).Format(time.RFC3339)), []string{"c"}},
+			{"?server=" + server + "&failed=true", []string{"c", "b"}},
+			{"?server=" + server + "&failed=true&from=" + stamp(2), []string{"c"}},
+			{"?server=" + server + "&failed=true&user=" + u1, []string{"b"}},
+			{"?server=" + server + "&from=" + stamp(1) + "&limit=2", []string{"d", "c"}},
+			{"?server=" + server + "&from=" + stamp(1) + "&before=" + stamp(2) + "&beforeId=1", []string{"b"}},
+			{"?server=" + outcomes + "&failed=true", failures},
+		}
+		refusals := map[string]string{
+			"?from=" + stamp(2) + "&to=" + stamp(1): "to: must not be before from",
+			"?from=yesterday":                       "from: must be an ISO date-time with an offset",
+			"?to=2026-01-02":                        "to: must be an ISO date-time with an offset",
+			"?failed=false":                         "failed: must be one of true",
+			"?failed=true&outcome=timeout":          "failed: cannot be combined with outcome",
+		}
+		if !s.Fixed(harness.DevCallLogFilters) {
+			// The parameters are not read: the answer is that of the query without them.
+			param := regexp.MustCompile(`&(from|to|failed)=[^&]*`)
+			for _, c := range filters {
+				plain := param.ReplaceAllString(c.query, "")
+				if got, want := gwCalls(t, admin, c.query), gwCalls(t, admin, plain); !reflect.DeepEqual(got, want) {
+					t.Errorf("reference: %s: %v, without the parameters %v", c.query, gwTools(got), gwTools(want))
+				}
+			}
+			for q := range refusals {
+				if r := admin.Do(t, "GET", "/api/calls"+q, nil); r.Status != 200 {
+					t.Errorf("reference: GET /api/calls%s: %d %.200s", q, r.Status, r.Body)
+				}
+			}
+			return
+		}
+		for _, c := range filters {
+			if got := gwTools(gwCalls(t, admin, c.query)); !slices.Equal(got, c.want) {
+				t.Errorf("%s: %v, want %v", c.query, got, c.want)
+			}
+		}
+		for q, msg := range refusals {
+			if r := admin.Do(t, "GET", "/api/calls"+q, nil); r.Status != 422 || errorCode(t, r) != "invalid_request|"+msg {
+				t.Errorf("GET /api/calls%s: %d %.200s, want 422 %s", q, r.Status, r.Body, msg)
+			}
+		}
+		// Last, since the reference's table does not take these outcomes: they are no failures.
+		for i, o := range []string{"input_required", "task", "cancelled"} {
+			addOutcome(-1-i, o)
+		}
+		if got := gwTools(gwCalls(t, admin, "?server="+outcomes+"&failed=true")); !slices.Equal(got, failures) {
+			t.Errorf("failed=true beside calls that have not ended or were cancelled: %v, want %v", got, failures)
+		}
+	})
+
 	t.Run("only an admin reads the call log, before anything is parsed", func(t *testing.T) {
 		const adminOnly = "forbidden|admin only"
 		for _, path := range []string{"/api/calls", "/api/calls?server=" + server, "/api/calls?limit=0"} {

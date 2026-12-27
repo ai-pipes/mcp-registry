@@ -267,7 +267,6 @@ func TestCallLogFiltersAndOrder(t *testing.T) {
 		return out
 	}
 	str := func(v string) *string { return &v }
-	quota := domain.OutcomeDeniedQuota
 	if got := list(app.CallLogFilter{}); !slices.Equal(got, []string{"11/gitea/denied:quota", "11/youtrack/denied:quota", "22/gitea/timeout", "11/gitea/ok"}) {
 		t.Fatalf("all, newest first: %v", got)
 	}
@@ -277,7 +276,7 @@ func TestCallLogFiltersAndOrder(t *testing.T) {
 	if got := list(app.CallLogFilter{Server: str("youtrack")}); !slices.Equal(got, []string{"11/youtrack/denied:quota"}) {
 		t.Fatalf("by server: %v", got)
 	}
-	if got := list(app.CallLogFilter{Outcome: &quota, UserID: str(userA), Server: str("gitea")}); !slices.Equal(got, []string{"11/gitea/denied:quota"}) {
+	if got := list(app.CallLogFilter{Outcomes: []domain.CallOutcome{domain.OutcomeDeniedQuota}, UserID: str(userA), Server: str("gitea")}); !slices.Equal(got, []string{"11/gitea/denied:quota"}) {
 		t.Fatalf("combined: %v", got)
 	}
 	rows, _ := s.CallLog.List(ctxT(t), app.CallLogFilter{Limit: 2})
@@ -287,6 +286,68 @@ func TestCallLogFiltersAndOrder(t *testing.T) {
 	none, err := s.CallLog.List(ctxT(t), app.CallLogFilter{Server: str("nope"), Limit: 5})
 	if err != nil || none == nil || len(none) != 0 {
 		t.Fatalf("no rows must be an empty list, got %#v (%v)", none, err)
+	}
+}
+
+func TestCallLogFromAndToAreInclusive(t *testing.T) {
+	_, s := setup(t)
+	var ids []string // oldest first, a millisecond apart
+	for i := range 5 {
+		record(t, s, entry(userA, "gitea", t0.Add(time.Duration(i)*time.Millisecond), domain.OutcomeOK))
+	}
+	all, err := s.CallLog.List(ctxT(t), app.CallLogFilter{Limit: 10})
+	if err != nil || len(all) != 5 {
+		t.Fatalf("%v %d", err, len(all))
+	}
+	for _, r := range slices.Backward(all) {
+		ids = append(ids, r.ID)
+	}
+	from, to := t0.Add(time.Millisecond), t0.Add(3*time.Millisecond)
+	for name, c := range map[string]struct {
+		f    app.CallLogFilter
+		want []string
+	}{
+		"from":        {app.CallLogFilter{From: &from}, []string{ids[4], ids[3], ids[2], ids[1]}},
+		"to":          {app.CallLogFilter{To: &to}, []string{ids[3], ids[2], ids[1], ids[0]}},
+		"both":        {app.CallLogFilter{From: &from, To: &to}, []string{ids[3], ids[2], ids[1]}},
+		"one instant": {app.CallLogFilter{From: &to, To: &to}, []string{ids[3]}},
+	} {
+		c.f.Limit = 10
+		rows, err := s.CallLog.List(ctxT(t), c.f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range rows {
+			got = append(got, r.ID)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestCallLogListsTheCallsThatDidNotWork(t *testing.T) {
+	_, s := setup(t)
+	var want []domain.CallOutcome
+	for i, o := range domain.AllOutcomes() {
+		record(t, s, entry(userA, "gitea", t0.Add(-time.Duration(i)*time.Second), o))
+		switch o {
+		case domain.OutcomeOK, domain.OutcomeInputRequired, domain.OutcomeTask, domain.OutcomeCancelled:
+		default:
+			want = append(want, o)
+		}
+	}
+	rows, err := s.CallLog.List(ctxT(t), app.CallLogFilter{Outcomes: domain.FailedOutcomes(), Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []domain.CallOutcome
+	for _, r := range rows {
+		got = append(got, r.Outcome)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
@@ -348,9 +409,15 @@ func TestCallLogCursorPagesWithoutGapsOverEqualStartTimes(t *testing.T) {
 	if !crossed {
 		t.Fatal("the ids never reached 18 digits; the numeric ordering is not exercised")
 	}
-	for _, pageSize := range []int{1, 2, 3, 5} {
+	// A lower bound changes which rows there are, not how they are paged: the three older ones go.
+	for _, c := range []struct {
+		pageSize int
+		from     *time.Time
+		rows     []app.CallRecord
+	}{{1, nil, all}, {2, nil, all}, {3, nil, all}, {5, nil, all}, {1, &same, all[:n-3]}, {2, &same, all[:n-3]}, {4, &same, all[:n-3]}} {
+		pageSize := c.pageSize
 		var got []string
-		f := app.CallLogFilter{Limit: pageSize}
+		f := app.CallLogFilter{From: c.from, Limit: pageSize}
 		for {
 			page, err := s.CallLog.List(ctxT(t), f)
 			if err != nil {
@@ -367,11 +434,11 @@ func TestCallLogCursorPagesWithoutGapsOverEqualStartTimes(t *testing.T) {
 			f.Before, f.BeforeID = &at, &id
 		}
 		var want []string
-		for _, r := range all {
+		for _, r := range c.rows {
 			want = append(want, r.ID)
 		}
 		if !slices.Equal(got, want) {
-			t.Fatalf("page size %d:\n got %v\nwant %v", pageSize, got, want)
+			t.Fatalf("page size %d, from %v:\n got %v\nwant %v", pageSize, c.from, got, want)
 		}
 	}
 }

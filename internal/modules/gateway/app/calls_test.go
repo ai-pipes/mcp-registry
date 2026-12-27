@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ func TestListCallsDefaultsAndFilters(t *testing.T) {
 	if err != nil || rows == nil || len(rows) != 0 {
 		t.Fatalf("rows %#v err %v", rows, err)
 	}
-	if f := h.log.filter; f.Limit != 100 || f.Server == nil || *f.Server != "gitea" || f.UserID != nil || f.Outcome != nil || f.Before != nil || f.BeforeID != nil {
+	if f := h.log.filter; f.Limit != 100 || f.Server == nil || *f.Server != "gitea" || f.UserID != nil || f.Outcomes != nil || f.From != nil || f.To != nil || f.Before != nil || f.BeforeID != nil {
 		t.Fatalf("filter %+v", f)
 	}
 	oc := domain.OutcomeOK
@@ -40,7 +41,31 @@ func TestListCallsDefaultsAndFilters(t *testing.T) {
 		t.Fatalf("%v %v", rows, err)
 	}
 	f := h.log.filter
-	if f.Limit != 5 || *f.UserID != "u" || *f.Outcome != oc || *f.BeforeID != "9" || !f.Before.Equal(before.Truncate(time.Millisecond)) || f.Before.Nanosecond() != 123000000 {
+	if f.Limit != 5 || *f.UserID != "u" || !slices.Equal(f.Outcomes, []domain.CallOutcome{oc}) || *f.BeforeID != "9" || !f.Before.Equal(before.Truncate(time.Millisecond)) || f.Before.Nanosecond() != 123000000 {
+		t.Fatalf("filter %+v", f)
+	}
+}
+
+func TestListCallsThatDidNotWork(t *testing.T) {
+	h := newHarness()
+	if _, err := app.ListCalls(context.Background(), h.d, app.ListCallsQuery{Principal: admin(), Failed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.log.filter.Outcomes; !slices.Equal(got, domain.FailedOutcomes()) {
+		t.Fatalf("outcomes %v, want %v", got, domain.FailedOutcomes())
+	}
+}
+
+func TestListCallsCutsTheTimesToTheMillisecond(t *testing.T) {
+	h := newHarness()
+	from := time.Date(2026, 10, 30, 12, 0, 0, 123987000, time.UTC)
+	to := from.Add(time.Hour)
+	if _, err := app.ListCalls(context.Background(), h.d, app.ListCallsQuery{Principal: admin(), From: &from, To: &to}); err != nil {
+		t.Fatal(err)
+	}
+	f := h.log.filter
+	want := time.Date(2026, 10, 30, 12, 0, 0, 123000000, time.UTC)
+	if f.From == nil || !f.From.Equal(want) || f.To == nil || !f.To.Equal(want.Add(time.Hour)) || f.Before != nil {
 		t.Fatalf("filter %+v", f)
 	}
 }

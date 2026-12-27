@@ -72,6 +72,12 @@ func TestCallsQueryProblemsAre422AtTheirPath(t *testing.T) {
 		{"?beforeId=5", "beforeId"},
 		{"?beforeId=abc&before=2026-11-23T10:00:00Z", "beforeId"},
 		{"?beforeId=" + strings.Repeat("1", 19) + "&before=2026-11-23T10:00:00Z", "beforeId"},
+		{"?from=yesterday", "from"},
+		{"?from=2026-11-23T10:00Z", "from"},
+		{"?to=", "to"},
+		{"?failed=false", "failed"},
+		{"?failed=", "failed"},
+		{"?failed=True", "failed"},
 		// The first problem in the schema's key order wins, the cross-field rule is last.
 		{"?limit=0&outcome=OK&user=x", "user"},
 		{"?beforeId=5&limit=0", "limit"},
@@ -85,6 +91,40 @@ func TestCallsQueryProblemsAre422AtTheirPath(t *testing.T) {
 	}
 	if len(e.gw.listed) != 0 {
 		t.Fatalf("a refused query reached the use case: %v", e.gw.listed)
+	}
+}
+
+func TestCallsRefuseFiltersThatContradictEachOther(t *testing.T) {
+	e := newEnv(t)
+	for query, want := range map[string]string{
+		"?from=2026-11-23T10:00:00Z&to=2026-11-23T09:59:59.999Z":    "to: must not be before from",
+		"?from=2026-11-23T10:00:00Z&to=2026-11-23T11:00:00%2B02:00": "to: must not be before from",
+		"?failed=true&outcome=timeout":                              "failed: cannot be combined with outcome",
+		"?failed=1":                                                 "failed: must be one of true",
+		"?failed=true&outcome=ok&beforeId=5":                        "beforeId: needs before",
+	} {
+		if r := e.calls(t, "admin-session", query); r.status != 422 || errorCode(t, r) != "invalid_request|"+want {
+			t.Errorf("%s: %d %s, want 422 %s", query, r.status, r.body, want)
+		}
+	}
+	if len(e.gw.listed) != 0 {
+		t.Fatalf("a refused query reached the use case: %v", e.gw.listed)
+	}
+}
+
+func TestCallsPassTheTimesAndFailed(t *testing.T) {
+	e := newEnv(t)
+	const user = "123e4567-e89b-12d3-a456-426614174000"
+	r := e.calls(t, "admin-session", "?failed=true&from=2026-11-23T12:00:00%2B02:00&to=2026-11-23T10:00:00Z&user="+user+"&server=gitea&before=2026-11-23T10:00:00Z&beforeId=17&limit=50")
+	if r.status != 200 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	q := e.gw.listed[0]
+	if !q.Failed || q.Outcome != nil || q.From == nil || !q.From.Equal(at) || q.To == nil || !q.To.Equal(at) ||
+		q.UserID == nil || *q.UserID != user || q.Server == nil || *q.Server != "gitea" ||
+		q.Before == nil || !q.Before.Equal(at) || q.BeforeID == nil || *q.BeforeID != "17" || q.Limit != 50 {
+		t.Fatalf("filters: %+v", q)
 	}
 }
 
@@ -102,7 +142,7 @@ func TestCallsPassTheFiltersAndAnswerTheContract(t *testing.T) {
 		t.Fatalf("%d %s %s", r.status, r.header.Get("Content-Type"), r.body)
 	}
 	q := e.gw.listed[0]
-	if q.Principal.UserID != "root" || q.UserID != nil || q.Server != nil || q.Outcome != nil || q.Before != nil || q.BeforeID != nil || q.Limit != 100 {
+	if q.Principal.UserID != "root" || q.UserID != nil || q.Server != nil || q.Outcome != nil || q.Failed || q.From != nil || q.To != nil || q.Before != nil || q.BeforeID != nil || q.Limit != 100 {
 		t.Fatalf("no filters: %+v", q)
 	}
 	e.gw.rows = nil
@@ -112,7 +152,7 @@ func TestCallsPassTheFiltersAndAnswerTheContract(t *testing.T) {
 	}
 	q = e.gw.listed[1]
 	if q.UserID == nil || *q.UserID != "123e4567-e89b-12d3-a456-426614174000" || q.Server == nil || *q.Server != "a b+c" ||
-		q.Outcome == nil || *q.Outcome != gateway.OutcomeDeniedQuota || q.BeforeID == nil || *q.BeforeID != "17" || q.Limit != 500 ||
+		q.Outcome == nil || *q.Outcome != gateway.OutcomeDeniedQuota || q.Failed || q.From != nil || q.To != nil || q.BeforeID == nil || *q.BeforeID != "17" || q.Limit != 500 ||
 		q.Before == nil || !q.Before.Equal(time.Date(2026, 11, 23, 10, 0, 0, 123900000, time.UTC)) {
 		t.Fatalf("filters: %+v", q)
 	}

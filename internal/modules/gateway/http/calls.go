@@ -48,21 +48,32 @@ func (h *callsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	user, hasUser := f.QueryUUID("user", q, "user")
 	server := f.OptionalQueryString("server", q, "server", 1, 200)
 	outcome, hasOutcome := f.QueryEnum("outcome", q, "outcome", outcomeNames())
+	_, failed := f.QueryEnum("failed", q, "failed", []string{"true"})
+	from, hasFrom := f.QueryOffsetDateTime("from", q, "from")
+	to, hasTo := f.QueryOffsetDateTime("to", q, "to")
 	before, hasBefore := f.QueryOffsetDateTime("before", q, "before")
 	beforeID, hasBeforeID := f.QueryDigits("beforeId", q, "beforeId", 18)
 	limit := f.QueryInt("limit", q, "limit", 1, 500, gateway.DefaultCallsLimit)
 	f.Check(!hasBeforeID || hasBefore, "beforeId", "needs before")
+	f.Check(!failed || !hasOutcome, "failed", "cannot be combined with outcome")
+	f.Check(!hasFrom || !hasTo || !to.Before(from), "to", "must not be before from")
 	if err := f.Err(); err != nil {
 		httpx.WriteDomainError(w, r, err)
 		return
 	}
-	query := gateway.ListCallsQuery{Principal: p, Server: server, Limit: limit}
+	query := gateway.ListCallsQuery{Principal: p, Server: server, Failed: failed, Limit: limit}
 	if hasUser {
 		query.UserID = &user
 	}
 	if hasOutcome {
 		o, _ := gateway.ParseOutcome(outcome) // one of AllOutcomes
 		query.Outcome = &o
+	}
+	if hasFrom {
+		query.From = &from
+	}
+	if hasTo {
+		query.To = &to
 	}
 	if hasBefore {
 		query.Before = &before

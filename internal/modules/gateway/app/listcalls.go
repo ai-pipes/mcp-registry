@@ -19,25 +19,31 @@ type ListCallsQuery struct {
 	UserID    *string
 	Server    *string
 	Outcome   *domain.CallOutcome
-	Before    *time.Time
-	BeforeID  *string
-	Limit     int
+	// Failed asks for the calls that did not work (domain.FailedOutcomes), instead of Outcome.
+	Failed bool
+	// From and To are the first and the last start time, both included.
+	From, To *time.Time
+	Before   *time.Time
+	BeforeID *string
+	Limit    int
 }
 
 // ListCalls is the call log, newest first, for administrators only (a member is refused with
-// forbidden before the log is read). Before is cut to the millisecond, the precision the log
+// forbidden before the log is read). The times are cut to the millisecond, the precision the log
 // stores.
 func ListCalls(ctx context.Context, d Deps, q ListCallsQuery) ([]CallRecord, error) {
 	if q.Principal.Role != identity.RoleAdmin {
 		return nil, kernel.NewDomainError("forbidden", "administrators only")
 	}
-	f := CallLogFilter{UserID: q.UserID, Server: q.Server, Outcome: q.Outcome, BeforeID: q.BeforeID, Limit: q.Limit}
+	f := CallLogFilter{UserID: q.UserID, Server: q.Server, From: toMillisecond(q.From), To: toMillisecond(q.To), Before: toMillisecond(q.Before), BeforeID: q.BeforeID, Limit: q.Limit}
+	switch {
+	case q.Failed:
+		f.Outcomes = domain.FailedOutcomes()
+	case q.Outcome != nil:
+		f.Outcomes = []domain.CallOutcome{*q.Outcome}
+	}
 	if f.Limit == 0 {
 		f.Limit = DefaultCallsLimit
-	}
-	if q.Before != nil {
-		b := q.Before.Truncate(time.Millisecond)
-		f.Before = &b
 	}
 	rows, err := d.CallLog.List(ctx, f)
 	if err != nil {
@@ -47,4 +53,12 @@ func ListCalls(ctx context.Context, d Deps, q ListCallsQuery) ([]CallRecord, err
 		rows = []CallRecord{}
 	}
 	return rows, nil
+}
+
+func toMillisecond(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	cut := t.Truncate(time.Millisecond)
+	return &cut
 }

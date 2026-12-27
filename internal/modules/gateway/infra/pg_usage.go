@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// statement is one query of the summary with its arguments.
+// statement is one query of the call log with its arguments.
 type statement struct {
 	sql  string
 	args []any

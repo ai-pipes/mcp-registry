@@ -84,13 +84,15 @@ type CallRecord struct {
 	CallLogEntry
 }
 
-// CallLogFilter selects entries, newest first. Nil fields are not filtered. Before alone is
-// "strictly older"; with BeforeID the pair (Before, BeforeID) is the exclusive upper cursor, so
-// rows sharing a start time are neither skipped nor repeated.
+// CallLogFilter selects entries, newest first. Empty fields are not filtered. From and To are
+// inclusive. Before alone is "strictly older"; with BeforeID the pair (Before, BeforeID) is the
+// exclusive upper cursor, so rows sharing a start time are neither skipped nor repeated.
 type CallLogFilter struct {
-	UserID   *string
-	Server   *string
-	Outcome  *domain.CallOutcome
+	UserID *string
+	Server *string
+	// Outcomes are the wanted outcomes, any of them.
+	Outcomes []domain.CallOutcome
+	From, To *time.Time
 	Before   *time.Time
 	BeforeID *string
 	Limit    int
