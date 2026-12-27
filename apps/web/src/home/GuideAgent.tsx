@@ -180,7 +180,8 @@ export function GuideAgent({
       {browser && token === null && (
         <HandOverButton
           variant="link"
-          className="px-0"
+          // At 320 px the text is wider than the step.
+          className="h-auto min-h-(--control-height) max-w-full px-0 text-left whitespace-normal"
           heir={body}
           disabled={create.isPending}
           onClick={() => {

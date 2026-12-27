@@ -97,7 +97,7 @@ function Content({
         <HandOverButton
           type="button"
           variant="link"
-          className="justify-self-start px-0"
+          className="h-auto min-h-(--control-height) max-w-full px-0 text-left whitespace-normal justify-self-start"
           heir={steps}
           disabled={waiting}
           onClick={() => {
