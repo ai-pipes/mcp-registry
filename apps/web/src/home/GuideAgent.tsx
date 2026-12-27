@@ -9,7 +9,7 @@ import type { AgentKind } from '@/tokens/connect.ts';
 import { ShownOnce } from '@/tokens/CreateTokenDialog.tsx';
 import { TokenForm, type useCreateToken } from '@/tokens/TokenForm.tsx';
 import { CopyBlock, CopyGroup } from './CopyBlock.tsx';
-import { Waiting } from './GuideStep.tsx';
+import { Waiting, type Stopped } from './GuideStep.tsx';
 
 const g = strings.home.guide;
 const t = g.agent;
@@ -23,6 +23,7 @@ export function GuideAgent({
   creating,
   called,
   failing,
+  stopped,
   browser,
   token,
   create,
@@ -43,6 +44,7 @@ export function GuideAgent({
   called: boolean;
   /** The last look for an agent failed. */
   failing: boolean;
+  stopped: Stopped;
   /** Whether sign-in through the browser is on. */
   browser: boolean;
   /** Shown only here and only once; null before it is created and after it is dismissed. */
@@ -113,7 +115,7 @@ export function GuideAgent({
     let text: string = copied ? t.waiting : t.notices;
     if (waitingFor.length > 0) text = t.waitingFor(waitingFor);
     if (failing) text = t.notAnswering;
-    state = <Waiting text={text} />;
+    state = <Waiting text={text} stopped={stopped} heir={body} />;
   }
 
   if (given && !goesOn && token === null) {

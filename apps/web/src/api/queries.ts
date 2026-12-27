@@ -23,6 +23,8 @@ export const queryKeys = {
   grants: ['oauth', 'grants'] as const,
   connections: ['connections'] as const,
   catalog: ['catalog'] as const,
+  /** In whatever time zone. */
+  anyUsage: ['usage'] as const,
   usage: (zone: string) => ['usage', zone] as const,
   servers: ['servers'] as const,
   server: (slug: string) => ['servers', slug] as const,
@@ -62,7 +64,10 @@ export const useUserTokens = (id: string) =>
     queryFn: () => api.get(`/api/users/${encodeURIComponent(id)}/tokens`, z.array(TokenSummary)),
   });
 
-/** `poll` of the queries below: asked again this often while the tab is visible, also after a failure. */
+/**
+ * `poll` of the queries below: asked again this often while the tab is visible, also after a failure.
+ * Every request keeps the session alive, so a page that polls stops with `useIdleStop`.
+ */
 const POLL_MS = 5_000;
 
 export const useTokens = ({ poll = false }: { poll?: boolean } = {}) =>

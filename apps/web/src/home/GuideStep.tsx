@@ -1,6 +1,8 @@
 import { CheckIcon } from 'lucide-react';
 import type { ReactNode, RefObject } from 'react';
+import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
+import { IDLE_MINUTES } from '@/lib/useIdleStop.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 
@@ -88,8 +90,31 @@ export function GuideStep({
   );
 }
 
-/** The page is waiting for something the agent does. */
-export function Waiting({ text }: { text: string }) {
+/** The page has stopped looking, or null while it looks. */
+export type Stopped = { onCheck: () => void } | null;
+
+/** The page is waiting for something the agent does, or has given up for now. */
+export function Waiting({
+  text,
+  stopped,
+  heir,
+}: {
+  text: string;
+  stopped: Stopped;
+  /** Takes the focus of the button when it goes. */
+  heir: RefObject<HTMLElement | null>;
+}) {
+  // Not a status: the guide tells it, whatever the step shows.
+  if (stopped) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
+        <p className="text-muted-foreground">{t.stopped(IDLE_MINUTES)}</p>
+        <HandOverButton heir={heir} variant="outline" onClick={stopped.onCheck}>
+          {t.checkNow}
+        </HandOverButton>
+      </div>
+    );
+  }
   return (
     <p role="status" className="flex items-baseline gap-2.5 text-muted-foreground">
       <span

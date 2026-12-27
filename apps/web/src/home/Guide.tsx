@@ -11,6 +11,7 @@ import { queryKeys } from '@/api/queries.ts';
 import { PageHeader } from '@/components/PageHeader.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
+import { IDLE_MINUTES } from '@/lib/useIdleStop.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { useCreateToken } from '@/tokens/TokenForm.tsx';
@@ -72,6 +73,8 @@ export function Guide({
   connections,
   page,
   onWatch,
+  stopped,
+  onCheck,
   onSignIn,
   onConnectAgent,
   onSkip,
@@ -92,6 +95,9 @@ export function Guide({
   /** Takes the focus of what goes. */
   page: RefObject<HTMLElement | null>;
   onWatch: (watch: Watch) => void;
+  /** Nobody uses the page, so it no longer looks for what it waits for; `onCheck` goes on. */
+  stopped: boolean;
+  onCheck: () => void;
   /** Both open a dialog outside of the guide. */
   onSignIn: (service: Service) => void;
   onConnectAgent: () => void;
@@ -125,6 +131,12 @@ export function Guide({
   const [order] = useState(() => signInOrder(services));
   const [leftSetup, setLeftSetup] = useState(hasAgent);
   const [said, setSaid] = useState('');
+  const [wasStopped, setWasStopped] = useState(stopped);
+  if (stopped !== wasStopped) {
+    setWasStopped(stopped);
+    setSaid(stopped ? t.stopped(IDLE_MINUTES) : '');
+  }
+  const pause = stopped ? { onCheck } : null;
 
   // Lives only here: gone when the person dismisses it, or with the page.
   const [created, setCreated] = useState<CreateTokenResponse | null>(null);
@@ -321,6 +333,7 @@ export function Guide({
                 creating={creating}
                 called={call === 'held'}
                 failing={agentsFailing}
+                stopped={pause}
                 browser={browser}
                 token={created?.token ?? null}
                 create={create}
@@ -373,6 +386,7 @@ export function Guide({
                     creating={creating}
                     hasToken={created !== null}
                     failing={usage.failure !== null}
+                    stopped={pause}
                     body={bodies.questions}
                     onFinish={() => setCall('told')}
                   />

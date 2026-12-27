@@ -2,7 +2,7 @@ import { useState, type RefObject } from 'react';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { strings } from '@/strings.ts';
 import { CopyBlock, CopyGroup } from './CopyBlock.tsx';
-import { Waiting } from './GuideStep.tsx';
+import { Waiting, type Stopped } from './GuideStep.tsx';
 import type { Question } from './questions.ts';
 
 const t = strings.home.guide.questions;
@@ -16,6 +16,7 @@ export function GuideQuestions({
   creating,
   hasToken,
   failing,
+  stopped,
   body,
   onFinish,
 }: {
@@ -30,6 +31,7 @@ export function GuideQuestions({
   hasToken: boolean;
   /** The last look for a call failed. */
   failing: boolean;
+  stopped: Stopped;
   body: RefObject<HTMLDivElement | null>;
   onFinish: () => void;
 }) {
@@ -73,8 +75,12 @@ export function GuideQuestions({
       )}
       {questions.length === 0 && nothing !== null && <p>{nothing}</p>}
       {!hasAgent && <p>{t.agentFirst}</p>}
-      {hasAgent && questions.length > 0 && (
-        <Waiting text={failing ? strings.home.guide.agent.notAnswering : waits} />
+      {(stopped || (hasAgent && questions.length > 0)) && (
+        <Waiting
+          text={failing ? strings.home.guide.agent.notAnswering : waits}
+          stopped={stopped}
+          heir={body}
+        />
       )}
     </CopyGroup>
   );

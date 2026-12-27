@@ -719,6 +719,9 @@ export const strings = {
       agentName: { browser: (name: string) => name, token: (name: string) => `“${name}”` },
       nowOpen: (step: string) => `Next step: ${step}.`,
       pressNext: 'Choose Next to go on.',
+      stopped: (minutes: number) =>
+        `This page stopped looking after ${minutes} minutes in which nobody used it.`,
+      checkNow: 'Check now',
       tokenComing: 'Your token is being created in step 1.',
       tokenKept:
         'Your new token is in step 1, and it is shown only once. You can skip the guide or sign in to a service after you choose Done or Next there.',

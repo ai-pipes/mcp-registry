@@ -979,6 +979,71 @@ describe('polling', () => {
     expect(await polled()).toEqual({ tokens: 2, usage: 2 });
   });
 
+  const IDLE = 10 * 60_000;
+  /** Not what only a screen reader gets, nor a closed step. */
+  const SEEN_TEXT = { ignore: '.sr-only, [hidden] *' };
+  const STOPPED = 'This page stopped looking after 10 minutes in which nobody used it.';
+
+  it('stops when nobody uses the page for ten minutes, and "Check now" goes on at once', async () => {
+    const app = await start();
+    await app.user.click(button(USE_TOKEN));
+    const field = screen.getByLabelText('Name');
+    await app.user.click(field);
+    await pass(IDLE - 6_000);
+    expect(await polled()).not.toEqual({});
+    await waitFor(() => expect(screen.getByText(STOPPED, SEEN_TEXT)).toBeTruthy());
+    expect(screen.queryByText('This page notices your agent by itself.')).toBeNull();
+    expect(await polled()).toEqual({});
+    // Told once, politely, and the focus is where it was.
+    expect(said()).toBe(STOPPED);
+    const visible = screen.getByText(STOPPED, SEEN_TEXT);
+    expect(visible.closest('[role="status"], [role="alert"], [aria-live]')).toBeNull();
+    expect(document.activeElement).toBe(field);
+
+    asked = [];
+    act(() => button('Check now').focus());
+    await app.user.keyboard('{Enter}');
+    await waitFor(() => expect(asked.toSorted()).toEqual(['grants', 'tokens']));
+    expect(screen.queryByText(STOPPED)).toBeNull();
+    expect(screen.getByText('This page notices your agent by itself.')).toBeTruthy();
+    // The button is gone, the focus is not.
+    expect(document.activeElement).toBe(
+      document.getElementById(step(1).getAttribute('aria-controls')!),
+    );
+    expect(await polled()).toEqual({ grants: 2, tokens: 2 });
+  });
+
+  it('a token on the screen stays when the page stops looking', async () => {
+    const app = await start();
+    await createToken(app);
+    await pass(IDLE + 6_000);
+    await screen.findByText(STOPPED, SEEN_TEXT);
+    expect(hasToken()).toBe(true);
+    expect(await polled()).toEqual({});
+    serve({ tokens: [token('laptop', SEEN)] });
+    await app.user.click(button('Check now'));
+    await waitFor(() => expect(said()).toBe('“laptop” is connected. Choose Next to go on.'));
+    expect(hasToken()).toBe(true);
+  });
+
+  it('step 3 stops too, with an agent and without', async () => {
+    serve({ connections: [connection('Jira', 'ready')] });
+    const app = await start();
+    await app.user.click(step(3));
+    await pass(IDLE + 6_000);
+    await screen.findByText(STOPPED, SEEN_TEXT);
+    expect(screen.getByText('Step 1 comes first: connect your agent there.')).toBeTruthy();
+    serve({ grants: [grant('Claude Code')] });
+    await app.user.click(button('Check now'));
+    await waitFor(() => expect(screen.queryByText(/^Step 1 comes first/)).toBeNull());
+    await pass(IDLE + 6_000);
+    await screen.findByText(STOPPED, SEEN_TEXT);
+    expect(await polled()).toEqual({});
+    serve({ usage: usage([{}]) });
+    await app.user.click(button('Check now'));
+    await title('Your agent works');
+  });
+
   it('stops with the first call and on the ordinary Home', async () => {
     serve({ grants: [grant('Claude Code')], connections: [connection('Jira', 'ready')] });
     const app = await start();

@@ -1,4 +1,5 @@
 import type { MeResponse } from '@mcp/contracts';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
@@ -15,6 +16,7 @@ import { ConnectDialog, type ConnectService } from '@/connections/ConnectDialog.
 import { ownConnections } from '@/connections/mutations.ts';
 import { notify } from '@/lib/notify.ts';
 import { isGuideSkipped, setGuideSkipped } from '@/lib/guideSkipped.ts';
+import { useIdleStop } from '@/lib/useIdleStop.ts';
 import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { useTokenRotation } from '@/tokens/RotateTokenDialog.tsx';
@@ -66,12 +68,24 @@ export function HomePage() {
 }
 
 function Home({ me }: { me: MeResponse }) {
+  const client = useQueryClient();
   const [watch, setWatch] = useState(WATCH_NOTHING);
+  const looking = useIdleStop(watch.agent || watch.call, () => {
+    const keys = [
+      ...(watch.agent ? [queryKeys.tokens, queryKeys.grants] : []),
+      ...(watch.call ? [queryKeys.anyUsage] : []),
+    ];
+    for (const queryKey of keys) {
+      // Programs that the server does not have are never stale. The return to the tab asks as well.
+      void client.refetchQueries({ queryKey, stale: true }, { cancelRefetch: false });
+    }
+  });
+  const pollAgents = watch.agent && !looking.stopped;
   const catalog = useLoaded(useCatalog());
   const connections = useLoaded(useConnections());
-  const grants = useLoaded(useGrants({ poll: watch.agent }));
-  const tokens = useLoaded(useTokens({ poll: watch.agent }));
-  const usageQuery = useUsage({ poll: watch.call });
+  const grants = useLoaded(useGrants({ poll: pollAgents }));
+  const tokens = useLoaded(useTokens({ poll: pollAgents }));
+  const usageQuery = useUsage({ poll: watch.call && !looking.stopped });
   const usage = useLoaded(usageQuery);
   const reviews = useWaitingReviews();
   const now = new Date();
@@ -145,6 +159,8 @@ function Home({ me }: { me: MeResponse }) {
         connections={connections}
         page={page}
         onWatch={setWatch}
+        stopped={looking.stopped}
+        onCheck={looking.resume}
         onSignIn={signIn}
         onConnectAgent={connectAgent}
         onSkip={() => skip(true)}
