@@ -138,7 +138,7 @@ func (u *Upstream) SetRequireHeader(name, value string) {
 	u.set(func() { u.require = [2]string{name, value} })
 }
 
-// FailWith answers every request with status 401 (with WWW-Authenticate) or 500.
+// FailWith answers every request with status, a 401 with WWW-Authenticate; 0 ends it.
 func (u *Upstream) FailWith(status int) { u.set(func() { u.failStatus = status }) }
 
 // RedirectTo answers every request 307 to url.

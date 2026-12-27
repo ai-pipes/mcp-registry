@@ -31,6 +31,17 @@ const heading = (page: Page, name: string) =>
 const problems = (page: Page) =>
   page.getByRole('region', { name: p.title, exact: true }).getByRole('listitem');
 
+/**
+ * The page has looked for every kind of problem. The server of the other test may be among them, if
+ * that test has failed before it turned the server off.
+ */
+const problemsKnown = (page: Page) =>
+  expect(
+    page
+      .getByRole('heading', { level: 1, name: o.headings.calm, exact: true })
+      .or(page.getByRole('heading', { level: 1, name: o.headings.problems(1), exact: true })),
+  ).toBeVisible();
+
 /** Creates a token on a page that lists tokens, and returns it once its dialog is closed. */
 async function createToken(page: Page, guard: Guard, path: RegExp, name: string, days?: number) {
   await page.getByRole('button', { name: t.create }).click();
@@ -187,6 +198,7 @@ test('a token of a service account that expires soon is on Overview until it is 
   await createToken(page, guard, /^\/api\/users\/[0-9a-f-]+\/tokens$/, `lasting-${suffix}`);
   await openPage(page, nav.overview);
   await expect(page.getByRole('region', { name: o.changes.title })).toContainText(bot);
+  await problemsKnown(page);
   await expect(problems(page).filter({ hasText: bot })).toHaveCount(0);
 
   await openDocument(page, account);
@@ -207,6 +219,6 @@ test('a token of a service account that expires soon is on Overview until it is 
 
   // The old one still works for a day, but the new one is there.
   await openPage(page, nav.overview);
-  await heading(page, o.headings.calm);
-  await expect(problems(page)).toHaveCount(0);
+  await problemsKnown(page);
+  await expect(row).toHaveCount(0);
 });

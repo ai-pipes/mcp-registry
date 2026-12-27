@@ -986,6 +986,8 @@ test('a token may be in the answer that creates it, and in no other answer', asy
       ['GET', '/api/tokens/1/rotate'],
       ['POST', '/api/users/1/tokens/2'],
       ['POST', '/api/tokens/1'],
+      ['PUT', '/api/users/1/tokens'],
+      ['DELETE', '/api/tokens/1/rotate'],
     ] as const;
     await Promise.all(others.map(([method, target]) => fetchOf(page, target, method)));
     await expect

@@ -22,9 +22,10 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds thirteen deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// The registry holds fourteen deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
 // migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers, tool-access,
-// connect-any-site, own-calls, company-calls, expiring-service-tokens and gateway-address.
+// connect-any-site, own-calls, company-calls, expiring-service-tokens, audit-actions and
+// gateway-address.
 // The earlier ones are the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
