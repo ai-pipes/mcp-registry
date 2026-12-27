@@ -1,6 +1,6 @@
 import { CallList, CallOutcome, DEFAULT_CALLS_LIMIT } from '@mcp/contracts';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { api } from '@/api/client.ts';
 import { useServers, useUsers } from '@/api/queries.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -27,7 +27,8 @@ import { formatDateTime } from '@/lib/format.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.calls;
-const ALL = 'all';
+/** "All" in a filter: no slug and no outcome. */
+const ALL = '__all__';
 
 /**
  * A filter dropdown with an "All" entry (empty value). Base UI Select, not a native `<select>`:
@@ -66,10 +67,20 @@ function FilterSelect({
   );
 }
 
-/** `/admin/calls`: the call log (who, which tool, how it ended), newest first. */
+/**
+ * `/admin/calls`: the call log (who, which tool, how it ended), newest first. The filters are in the
+ * address, `server` and `outcome`; an unknown outcome means any.
+ */
 export function CallsPage() {
-  const [server, setServer] = useState('');
-  const [outcome, setOutcome] = useState('');
+  const [params, setParams] = useSearchParams();
+  const server = params.get('server') ?? '';
+  const outcome = CallOutcome.safeParse(params.get('outcome')).data ?? '';
+  const setFilter = (name: 'server' | 'outcome', value: string) => {
+    const next = new URLSearchParams(params);
+    if (value === '') next.delete(name);
+    else next.set(name, value);
+    setParams(next, { preventScrollReset: true });
+  };
   const servers = useServers();
   const users = useUsers();
   const calls = useInfiniteQuery({
@@ -94,6 +105,11 @@ export function CallsPage() {
   });
   const names = new Map((users.data ?? []).map((u) => [u.id, u.name]));
   const rows = calls.data?.pages.flat() ?? [];
+  const serverItems = (servers.data ?? []).map((s) => ({ value: s.slug, label: s.name }));
+  // The log outlives its servers, and the list may not be here yet: the slug stands for the name.
+  if (server !== '' && !serverItems.some((s) => s.value === server)) {
+    serverItems.push({ value: server, label: server });
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
@@ -105,8 +121,8 @@ export function CallsPage() {
           <FilterSelect
             id="calls-server"
             value={server}
-            onChange={setServer}
-            items={(servers.data ?? []).map((s) => ({ value: s.slug, label: s.name }))}
+            onChange={(v) => setFilter('server', v)}
+            items={serverItems}
           />
         </div>
         <div className="flex flex-col gap-1.5">
@@ -114,7 +130,7 @@ export function CallsPage() {
           <FilterSelect
             id="calls-outcome"
             value={outcome}
-            onChange={setOutcome}
+            onChange={(v) => setFilter('outcome', v)}
             items={CallOutcome.options.map((o) => ({ value: o, label: t.outcome[o] ?? o }))}
           />
         </div>
