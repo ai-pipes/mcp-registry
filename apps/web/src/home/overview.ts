@@ -49,43 +49,51 @@ const needsSignIn = ({ state }: Service) => state === 'missing' || signInExpired
 
 /** Something only the person can do. */
 export type Need =
+  /** All problems of the gateway are one: an administrator goes to Overview. */
+  | { kind: 'gateway'; count: number }
   | { kind: 'signIn'; service: Service }
   | { kind: 'token'; token: TokenSummary }
   | { kind: 'review'; review: ReviewItem };
 
 /**
- * All that waits for the person: expired sign-ins, tokens that expire soon (the soonest first),
- * reviews. A service the person never connected is none. Undefined while one of the lists is not
- * known; `reviews` of a person who may not review are known to be none.
+ * All that waits for the person: the problems of the gateway, expired sign-ins, tokens that expire
+ * soon (the soonest first), reviews. A service the person never connected is none. Undefined while
+ * one of these is not known; a person who may not review is known to have no `reviews`, a member no
+ * `problems`.
  */
 export function toNeeds(from: {
   services: Service[];
   tokens: TokenSummary[];
   reviews: ReviewItem[];
+  problems: number;
   now: Date;
 }): Need[];
 export function toNeeds(from: {
   services: Service[] | undefined;
   tokens: TokenSummary[] | undefined;
   reviews: ReviewItem[] | undefined;
+  problems: number | undefined;
   now: Date;
 }): Need[] | undefined;
 export function toNeeds({
   services,
   tokens,
   reviews,
+  problems,
   now,
 }: {
   services: Service[] | undefined;
   tokens: TokenSummary[] | undefined;
   reviews: ReviewItem[] | undefined;
+  problems: number | undefined;
   now: Date;
 }): Need[] | undefined {
-  if (!services || !tokens || !reviews) return undefined;
+  if (!services || !tokens || !reviews || problems === undefined) return undefined;
   const soon = expiringSoon(newestByName(tokens, now), now).toSorted(
     (a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt),
   );
   return [
+    ...(problems > 0 ? [{ kind: 'gateway' as const, count: problems }] : []),
     ...services
       .filter(({ state }) => signInExpired(state))
       .map((service): Need => ({ kind: 'signIn', service })),

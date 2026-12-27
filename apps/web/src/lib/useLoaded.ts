@@ -46,3 +46,23 @@ export function useLoaded<T>(query: UseQueryResult<T>): Loaded<T> {
     },
   };
 }
+
+/** Several requests that are one thing to the person. Only those that failed are made again. */
+export function together(
+  parts: Loaded<unknown>[],
+): Pick<Loaded<unknown>, 'failure' | 'loading' | 'retrying' | 'retry'> {
+  const failed = parts.filter((part) => part.failure);
+  const loading = parts.some((part) => part.loading);
+  return {
+    failure: failed[0]?.failure ?? null,
+    loading,
+    retrying: loading && parts.every((part) => !part.loading || part.retrying),
+    retry: {
+      onRetry: () => {
+        for (const part of failed) part.retry.onRetry();
+      },
+      retrying: failed.some((part) => part.retry.retrying),
+      failures: failed.reduce((sum, part) => sum + part.retry.failures, 0),
+    },
+  };
+}

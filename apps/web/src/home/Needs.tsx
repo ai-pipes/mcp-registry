@@ -26,6 +26,21 @@ const SMALL_LINK = buttonVariants({ variant: 'outline', size: 'sm' });
 
 const WARNING = <TriangleAlertIcon aria-hidden className="size-4.5 shrink-0 text-warning" />;
 
+function Gateway({ count, heir }: { count: number; heir: RefObject<HTMLElement | null> }) {
+  return (
+    <PanelTask
+      icon={WARNING}
+      title={strings.overview.headings.problems(count)}
+      hint={t.gatewayHint}
+      action={
+        <HandOverLink heir={heir} to="/admin" className={SMALL_LINK}>
+          {t.openOverview}
+        </HandOverLink>
+      }
+    />
+  );
+}
+
 function SignIn({
   service,
   heir,
@@ -124,6 +139,7 @@ function Review({
 export function Needs({
   needs,
   now,
+  gateway,
   catalog,
   connections,
   reviews,
@@ -134,6 +150,7 @@ export function Needs({
   /** Of the answers there are, if need be earlier ones. */
   needs: Need[];
   now: Date;
+  gateway: Omit<Loaded<number>, 'updatedAt'>;
   catalog: Loaded<CatalogServer[]>;
   connections: Loaded<ConnectionSummary[]>;
   reviews: Loaded<ReviewItem[]>;
@@ -144,14 +161,17 @@ export function Needs({
   onRenew: (token: TokenSummary) => void;
 }) {
   const part = useRef<HTMLElement>(null);
+  const problems = needs.find((n) => n.kind === 'gateway');
   const services = needs.flatMap((n) => (n.kind === 'signIn' ? [n.service] : []));
   const tokens = needs.flatMap((n) => (n.kind === 'token' ? [n.token] : []));
   const waiting = needs.flatMap((n) => (n.kind === 'review' ? [n.review] : []));
 
-  const failed = catalog.failure ?? connections.failure ?? reviews.failure;
+  const failed = gateway.failure ?? catalog.failure ?? connections.failure ?? reviews.failure;
   if (needs.length === 0 && !failed) return null;
   return (
     <Part ref={part} heir={page} aria-label={t.title} className="flex flex-col gap-4">
+      {/* Never "out of date": without a new answer there is no line. */}
+      <PartAlert part={gateway} failed={t.gatewayFailed} stale={t.gatewayFailed} heir={part} />
       <PartAlert part={catalog} failed={t.servicesFailed} stale={t.servicesStale} heir={part} />
       <PartAlert
         part={connections}
@@ -169,6 +189,7 @@ export function Needs({
       {needs.length > 0 && (
         <div className={CARD}>
           <ul role="list">
+            {problems && <Gateway count={problems.count} heir={part} />}
             {services.map((service) => (
               <SignIn key={service.slug} service={service} heir={part} onSignIn={onSignIn} />
             ))}

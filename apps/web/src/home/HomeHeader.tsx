@@ -13,7 +13,9 @@ const h = t.headings;
 
 const isUsable = ({ state }: Service) => state === 'ready' || state === 'shared';
 
-function agentHint(services: Service[]): string {
+function agentHint(services: Service[], problems: number | undefined): string {
+  // With a problem in the gateway a service may be open and still not work.
+  if (problems !== 0) return h.noAgentHint.unknown;
   if (services.length === 0 || services.some(({ state }) => state === 'unknown')) {
     return h.noAgentHint.unknown;
   }
@@ -26,6 +28,7 @@ export function HomeHeader({
   view,
   services,
   needs,
+  problems,
   agents,
   admin,
   page,
@@ -36,6 +39,8 @@ export function HomeHeader({
   /** What is known of each: empty where the view claims nothing about it. */
   services: Service[];
   needs: Need[];
+  /** Of the gateway; undefined where that is not known. */
+  problems: number | undefined;
   /** Those the server has seen. */
   agents: number;
   admin: boolean;
@@ -77,7 +82,7 @@ export function HomeHeader({
       return (
         <PageHeader
           title={h.noAgent}
-          description={agentHint(services)}
+          description={agentHint(services, problems)}
           actions={
             <HandOverButton heir={page} size="default" onClick={onConnectAgent}>
               <PlusIcon aria-hidden />
@@ -87,11 +92,12 @@ export function HomeHeader({
         />
       );
     case 'needs': {
-      const expired = needs.some(({ kind }) => kind === 'signIn');
-      const rest = expired ? h.restWorks : h.allWorks;
-      return (
-        <PageHeader title={h.needs(view.count)} description={usable ? rest : h.nothingToUse} />
-      );
+      const has = (kind: Need['kind']) => needs.some((need) => need.kind === kind);
+      let hint: string | undefined = has('signIn') ? h.restWorks : h.allWorks;
+      if (!usable) hint = h.nothingToUse;
+      // The problem may be of a service the person uses, so none is said to work.
+      else if (has('gateway')) hint = needs.length === 1 ? h.nothingElse : undefined;
+      return <PageHeader title={h.needs(view.count)} description={hint} />;
     }
     case 'calm':
       return usable ? (

@@ -102,7 +102,7 @@ describe('toAgents', () => {
 });
 
 describe('toNeeds', () => {
-  const none = { services: [], tokens: [], reviews: [], now: NOW };
+  const none = { services: [], tokens: [], reviews: [], problems: 0, now: NOW };
 
   it('an expired sign-in is one, a service never connected is not', () => {
     const services = (['missing', 'expired', 'ready', 'shared', 'unknown'] as const).map((s) =>
@@ -133,21 +133,31 @@ describe('toNeeds', () => {
     expect(toNeeds({ ...none, tokens })).toEqual([]);
   });
 
-  it('lists the sign-ins, the tokens, then every review', () => {
+  it('lists the gateway, the sign-ins, the tokens, then every review', () => {
     const reviews = Array.from({ length: 7 }, () => reviewItem());
     const needs = toNeeds({
       services: [service('a', 'expired')],
       tokens: [token('t', { expiresAt: day(1) })],
       reviews,
+      problems: 3,
       now: NOW,
     });
-    expect(needs?.map((n) => n.kind)).toEqual(['signIn', 'token', ...reviews.map(() => 'review')]);
+    expect(needs[0]).toEqual({ kind: 'gateway', count: 3 });
+    expect(needs.map((n) => n.kind)).toEqual([
+      'gateway',
+      'signIn',
+      'token',
+      ...reviews.map(() => 'review'),
+    ]);
   });
 
-  it.each(['services', 'tokens', 'reviews'] as const)('are not known without the %s', (part) => {
-    const all = { ...none, services: [service('a', 'expired')] };
-    expect(toNeeds({ ...all, [part]: undefined })).toBeUndefined();
-  });
+  it.each(['services', 'tokens', 'reviews', 'problems'] as const)(
+    'are not known without the %s',
+    (part) => {
+      const all = { ...none, services: [service('a', 'expired')] };
+      expect(toNeeds({ ...all, [part]: undefined })).toBeUndefined();
+    },
+  );
 });
 
 const usage = (over: Partial<UsageResponse> = {}): UsageResponse => ({

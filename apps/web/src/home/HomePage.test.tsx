@@ -10,17 +10,20 @@ import type {
 } from '@mcp/contracts';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vite-plus/test';
+import { queryKeys } from '@/api/queries.ts';
+import { routes } from '@/app/routes.tsx';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { RequireAuth } from '@/auth/RequireAuth.tsx';
 import {
   artifactSummary,
   folderView,
   reviewItem,
+  serverView,
   skillSetEntry,
   versionView,
 } from '../../test/fixtures.ts';
-import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
+import { errorResponse, problemHandlers, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { HomePage } from './HomePage.tsx';
 
@@ -178,8 +181,16 @@ beforeEach(() => {
 const open = ({
   role = 'member',
   retry = 0,
-}: { role?: 'admin' | 'member'; retry?: number } = {}) => {
+  gateway = problemHandlers(),
+}: {
+  role?: 'admin' | 'member';
+  retry?: number;
+  /** What an administrator's page asks for besides. */
+  gateway?: ReturnType<typeof problemHandlers>;
+} = {}) => {
   signIn(role);
+  // A member's page has no answer to these: it must not ask.
+  if (role === 'admin') server.use(...gateway);
   return renderWithApp(
     [
       {
@@ -1187,4 +1198,201 @@ it.each<[string, string, Partial<Data>, () => Promise<HTMLElement>]>([
   await refresh(app);
   await waitFor(() => expect(link.isConnected).toBe(false));
   expect(document.activeElement).toBe(await part());
+});
+
+/** A gateway with `n` problems. */
+const sick = (n: number) => ({
+  servers: Array.from({ length: n }, (_, i) =>
+    serverView({ slug: `s${i}`, name: `S${i}`, lastSyncError: 'boom' }),
+  ),
+});
+
+describe('the problems of the gateway', () => {
+  const PATHS = {
+    servers: '/api/servers',
+    failing: '/api/calls/failing',
+    tokens: '/api/users/expiring-tokens',
+  };
+  const KEYS = {
+    servers: queryKeys.servers,
+    failing: queryKeys.failingServers,
+    tokens: queryKeys.expiringTokens,
+  };
+  type Part = keyof typeof PATHS;
+  const PARTS = ['servers', 'failing', 'tokens'] as const;
+  const FAILED = 'Problems of the gateway could not be checked';
+  const fail = (part: Part) => server.use(http.get(PATHS[part], broken));
+  /** What the page asks for from now on, of the gateway's problems. */
+  const watch = () => {
+    const seen: string[] = [];
+    server.events.on('request:start', ({ request }) => {
+      const { pathname } = new URL(request.url);
+      if (Object.values(PATHS).includes(pathname)) seen.push(pathname);
+    });
+    onTestFinished(() => server.events.removeAllListeners());
+    return seen;
+  };
+
+  it.each([
+    [3, '3 problems in the gateway'],
+    [1, '1 problem in the gateway'],
+  ])('%i are one thing, with the way to Overview', async (n, text) => {
+    open({ role: 'admin', gateway: problemHandlers(sick(n)) });
+    await title('1 thing needs you');
+    expect(screen.getByText('Nothing else waits for you.')).toBeTruthy();
+    const panel = await needs();
+    expect(rows(panel)).toEqual([text]);
+    expect(
+      within(panel).getByText('They affect other people too. Only administrators see this line.'),
+    ).toBeTruthy();
+    const link = within(panel).getByRole('link', { name: 'Open Overview' });
+    expect(link.getAttribute('href')).toBe('/admin');
+  });
+
+  it('come first, and nothing is said to work beside them', async () => {
+    serve({ ...EXPIRED, reviews: [review(1)] });
+    open({ role: 'admin', gateway: problemHandlers(sick(2)) });
+    await title('3 things need you');
+    expect(rows(await needs())).toEqual([
+      '2 problems in the gateway',
+      'Sign in to Jira again',
+      'Review skill-1',
+    ]);
+    expect(heading().parentElement!.textContent).toBe('3 things need you');
+  });
+
+  it('with no service to use, that is what the heading says', async () => {
+    serve({ ...EXPIRED, ...ONLY_JIRA });
+    open({ role: 'admin', gateway: problemHandlers(sick(1)) });
+    await title('2 things need you');
+    expect(
+      screen.getByText('Until you sign in to a service, your agents have none to use.'),
+    ).toBeTruthy();
+  });
+
+  it('none: there is no line', async () => {
+    open({ role: 'admin' });
+    await title('Everything works');
+    noNeeds();
+  });
+
+  it.each(PARTS)('nothing is claimed until the %s are there', async (part) => {
+    const slow = held();
+    serve(EXPIRED);
+    open({
+      role: 'admin',
+      gateway: [http.get(PATHS[part], slow.answer), ...problemHandlers(sick(1))],
+    });
+    expect(rows(await needs())).toEqual(['Sign in to Jira again']);
+    expect(await within(await stats()).findByText('75')).toBeTruthy();
+    await screen.findByText('Claude Code');
+    expect(heading().parentElement!.textContent).toBe('Home');
+    slow.send(HttpResponse.json([]));
+    await title(part === 'servers' ? '1 thing needs you' : '2 things need you');
+  });
+
+  it.each(PARTS)('the %s fail: the page says so, and asks for them alone again', async (part) => {
+    const gateway = problemHandlers(sick(2));
+    const app = open({ role: 'admin', gateway: [http.get(PATHS[part], broken), ...gateway] });
+    const panel = await needs();
+    expect(await within(panel).findByText(FAILED)).toBeTruthy();
+    await settled(app);
+    expect(heading().parentElement!.textContent).toBe('Home');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(within(panel).queryByRole('listitem')).toBeNull();
+    expect(within(await stats()).getByText('75')).toBeTruthy();
+    server.use(...gateway);
+    const seen = watch();
+    await app.user.click(within(panel).getByRole('button', { name: 'Try again' }));
+    await title('1 thing needs you');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(seen).toEqual([PATHS[part]]);
+    expect(document.activeElement).toBe(panel);
+  });
+
+  it.each(PARTS)('are not counted by %s that are out of date', async (part) => {
+    const app = open({ role: 'admin', gateway: problemHandlers(sick(2)) });
+    await title('1 thing needs you');
+    fail(part);
+    await act(() => app.queryClient.refetchQueries({ queryKey: KEYS[part], exact: true }));
+    await title('Home');
+    expect(within(await needs()).getByText(FAILED)).toBeTruthy();
+    expect(screen.queryByText('2 problems in the gateway')).toBeNull();
+  });
+
+  it('the page says that it is still looking after an attempt that failed', async () => {
+    let attempts = 0;
+    const answer = () => (++attempts === 1 ? broken() : HttpResponse.json([]));
+    const gateway = [http.get(PATHS.failing, answer), ...problemHandlers()];
+    open({ role: 'admin', retry: 1, gateway });
+    expect(await screen.findByText('Still looking for problems in the gateway…')).toBeTruthy();
+    await title('Everything works');
+    expect(screen.queryByText(/Still looking/)).toBeNull();
+  });
+
+  it.each<[string, Partial<Data>, string]>([
+    ['with services', {}, 'Everything works'],
+    ['without services', NONE, 'No services yet'],
+    ['in the guide', { usage: { ...NO_CALLS, hasCalls: false } }, 'Welcome, Anna'],
+  ])('a member is not asked about: %s', async (_, data, text) => {
+    serve(data);
+    const seen = watch();
+    const app = open();
+    await title(text);
+    await settled(app);
+    expect(seen).toEqual([]);
+  });
+
+  it('the guide of an administrator neither shows nor asks for them, Home after it does', async () => {
+    serve({ usage: { ...NO_CALLS, hasCalls: false } });
+    const seen = watch();
+    const app = open({ role: 'admin', gateway: problemHandlers(sick(3)) });
+    await title('Welcome, Anna');
+    await settled(app);
+    expect(seen).toEqual([]);
+    await app.user.click(button('Skip the guide'));
+    expect(rows(await needs())).toEqual(['3 problems in the gateway']);
+    await title('Your agent has not called anything yet');
+  });
+
+  it.each(PARTS)('Home without services stays as it is, also when the %s fail', async (part) => {
+    serve(NONE);
+    const app = open({
+      role: 'admin',
+      gateway: [http.get(PATHS[part], broken), ...problemHandlers(sick(3))],
+    });
+    await title('Add a server');
+    await settled(app);
+    noNeeds();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('the focus on the way to Overview stays when the line goes', async () => {
+    serve(EXPIRED);
+    const app = open({ role: 'admin', gateway: problemHandlers(sick(1)) });
+    const link = await screen.findByRole('link', { name: 'Open Overview' });
+    await settled(app);
+    link.focus();
+    server.use(...problemHandlers());
+    await refresh(app, 'servers');
+    await waitFor(() => expect(link.isConnected).toBe(false));
+    expect(document.activeElement).toBe(await needs());
+  });
+
+  it('Overview opens with what Home knows', async () => {
+    signIn('admin');
+    server.use(
+      ...problemHandlers(sick(2)),
+      http.get('/api/calls/summary', () => new Promise<never>(() => {})),
+      http.get('/api/audit', () => HttpResponse.json([])),
+    );
+    const { user } = renderWithApp(routes, { route: '/' });
+    const link = await screen.findByRole('link', { name: 'Open Overview' });
+    // From here on nothing about the problems is answered.
+    server.use(...PARTS.map((part) => http.get(PATHS[part], () => new Promise<never>(() => {}))));
+    await user.click(link);
+    await screen.findByRole('group', { name: 'Overview' });
+    expect(heading().textContent).toBe('2 problems in the gateway');
+    expect(screen.getByText('S0: the tools could not be updated')).toBeTruthy();
+  });
 });

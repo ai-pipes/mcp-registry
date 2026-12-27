@@ -34,6 +34,7 @@ import { HomeHeader } from './HomeHeader.tsx';
 import { Needs } from './Needs.tsx';
 import { toAgents, toNeeds, view } from './overview.ts';
 import { Unconnected } from './Unconnected.tsx';
+import { useGatewayProblems } from './useGatewayProblems.ts';
 import { useWaitingReviews } from './useWaitingReviews.ts';
 import { Week } from './Week.tsx';
 
@@ -148,6 +149,14 @@ function Home({ me }: { me: MeResponse }) {
   const services = toServices(catalog.data, connections.data);
   const knownServices =
     catalog.known && connections.known && toServices(catalog.known, connections.known);
+  // Neither the guide nor a Home without services tells of the gateway. Whether the guide comes is
+  // known with the statistics, unless this browser knows the person.
+  const mayBeNew =
+    guide === 'waits' && !skipped && !hadCalls && (usage.loading || hasCalls === false);
+  const gateway = useGatewayProblems({
+    admin: me.role === 'admin',
+    enabled: guide !== 'open' && !mayBeNew && knownServices?.length !== 0,
+  });
   const knownAgents =
     grants.known !== undefined && tokens.known
       ? toAgents(grants.known ?? undefined, tokens.known, now)
@@ -156,12 +165,14 @@ function Home({ me }: { me: MeResponse }) {
     services,
     tokens: tokens.data ?? [],
     reviews: reviews.data ?? [],
+    problems: gateway.data ?? 0,
     now,
   });
   const knownNeeds = toNeeds({
     services: knownServices,
     tokens: tokens.known,
     reviews: reviews.known,
+    problems: gateway.known,
     now,
   });
   const claim = view({
@@ -170,11 +181,13 @@ function Home({ me }: { me: MeResponse }) {
     usage: usage.known && { ...usage.known, hasCalls: !newcomer },
     needs: knownNeeds,
     loading:
-      unsure || [catalog, connections, grants, tokens, usage, reviews].some((part) => part.loading),
+      unsure ||
+      [catalog, connections, grants, tokens, usage, reviews, gateway].some((part) => part.loading),
   });
   if (guide === 'waits' && !skipped && claim.kind === 'guide') setGuide('open');
 
   const coming: string[] = [];
+  if (gateway.retrying) coming.push(t.needs.gatewayComing);
   if (catalog.retrying) coming.push(t.needs.servicesComing);
   if (connections.retrying) coming.push(strings.catalog.signInsComing);
   if (reviews.retrying) coming.push(t.needs.reviewsComing);
@@ -222,6 +235,7 @@ function Home({ me }: { me: MeResponse }) {
           view={claim}
           services={knownServices ?? []}
           needs={knownNeeds ?? []}
+          problems={gateway.known}
           agents={knownAgents?.filter(({ seen }) => seen).length ?? 0}
           admin={me.role === 'admin'}
           page={page}
@@ -236,6 +250,7 @@ function Home({ me }: { me: MeResponse }) {
         <Needs
           needs={needs}
           now={now}
+          gateway={gateway}
           catalog={catalog}
           connections={connections}
           reviews={reviews}

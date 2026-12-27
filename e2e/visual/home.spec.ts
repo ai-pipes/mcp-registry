@@ -1,6 +1,8 @@
 import type { Page } from '@playwright/test';
 import {
   ADMIN,
+  EXPIRING,
+  FAILING,
   GRANTS,
   HOME_SERVICES,
   HOME_SIGN_INS,
@@ -16,6 +18,7 @@ import {
   TOKENS,
   USAGE,
   USAGE_WITHOUT_FAILURES,
+  WORKING_SERVERS,
 } from '../../apps/web/visual/data.ts';
 import {
   broken,
@@ -64,6 +67,21 @@ const many: Api = {
   'GET /api/skill-set': send(manySkills(7)),
 };
 const noAgents: Api = { 'GET /api/oauth/grants': send([]), 'GET /api/tokens': send([]) };
+
+/** An administrator, whose Home also asks what is wrong with the gateway: nothing is. */
+const administrator: Api = {
+  ...all,
+  'GET /api/auth/me': send(ADMIN),
+  'GET /api/servers': send(WORKING_SERVERS),
+  'GET /api/calls/failing': send([]),
+  'GET /api/users/expiring-tokens': send([]),
+};
+/** One server whose calls fail and two tokens. */
+const withProblems: Api = {
+  ...administrator,
+  'GET /api/calls/failing': send(FAILING),
+  'GET /api/users/expiring-tokens': send(EXPIRING),
+};
 
 const title = (page: Page, name: string) =>
   expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
@@ -162,9 +180,11 @@ const STATES: { name: string; api: Api; shows: string; alerts?: number }[] = [
   {
     name: 'no-services',
     api: {
+      ...administrator,
       ...calm,
       ...noAgents,
       'GET /api/auth/me': send(ADMIN),
+      'GET /api/servers': send([]),
       'GET /api/skill-set': send([]),
       'GET /api/usage': send(NO_CALLS),
       'GET /api/catalog': send([]),
@@ -258,6 +278,16 @@ for (const width of [320, 360, 390, 768, 820, 900, 1100]) {
     expect(sizes).toEqual(sizes.map(() => 0));
   });
 }
+
+test('home of an administrator with problems in the gateway: nothing scrolls sideways', async ({
+  page,
+  visual,
+}) => {
+  await visual.open(PATH, { theme: 'light', width: 900, api: withProblems });
+  await loaded(page, '4 things need you');
+  await expect(page.getByText('3 problems in the gateway')).toBeVisible();
+  await expectNoOverflow(page, 'html, section, section li');
+});
 
 test('the dialog of an agent: nothing scrolls sideways', async ({ page, visual }) => {
   const parts = 'html, [role="dialog"], [role="dialog"] div:not(:has(> input))';

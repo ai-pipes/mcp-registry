@@ -18,6 +18,22 @@ const SOME =
 const NONE = 'Connect one, then sign in to the services it should use.';
 const UNKNOWN = 'Connect one, and it acts under your name.';
 
+const draw = (props: Partial<Parameters<typeof HomeHeader>[0]>) =>
+  render(
+    <HomeHeader
+      view={{ kind: 'noAgent' }}
+      services={[]}
+      needs={[]}
+      problems={0}
+      agents={0}
+      admin={false}
+      page={createRef()}
+      onConnectAgent={() => {}}
+      onGuide={() => {}}
+      {...props}
+    />,
+  );
+
 it.each<[ServiceState[], string]>([
   [['ready', 'shared'], ALL],
   [['ready', 'missing'], SOME],
@@ -26,18 +42,15 @@ it.each<[ServiceState[], string]>([
   [['unknown', 'shared'], UNKNOWN],
   [[], UNKNOWN],
 ])('without an agent it promises what the services %j allow', (states, text) => {
-  render(
-    <HomeHeader
-      view={{ kind: 'noAgent' }}
-      services={states.map(service)}
-      needs={[]}
-      agents={0}
-      admin={false}
-      page={createRef()}
-      onConnectAgent={() => {}}
-      onGuide={() => {}}
-    />,
-  );
+  draw({ services: states.map(service) });
   expect(screen.getByRole('heading', { name: 'No agent connected' })).toBeTruthy();
   expect(screen.getByText(text)).toBeTruthy();
 });
+
+it.each([3, undefined])(
+  'without an agent it promises no service while the gateway has problems: %s',
+  (problems) => {
+    draw({ services: [service('ready', 0)], problems });
+    expect(screen.getByText(UNKNOWN)).toBeTruthy();
+  },
+);

@@ -10,7 +10,7 @@ export function PartAlert({
   heir,
   className,
 }: {
-  part: Loaded<unknown>;
+  part: Pick<Loaded<unknown>, 'data' | 'failure' | 'retry'>;
   /** The title without data, and with the data of an earlier answer. */
   failed: string;
   stale: string;

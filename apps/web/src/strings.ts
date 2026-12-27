@@ -634,6 +634,8 @@ export const strings = {
       /** Beside a sign-in that has expired. */
       restWorks: 'The other services you use and your agents work.',
       allWorks: 'The services you use and your agents work.',
+      /** Beside the problems of the gateway. */
+      nothingElse: 'Nothing else waits for you.',
       nothingToUse: 'Until you sign in to a service, your agents have none to use.',
       calm: 'Everything works',
       calmHint: 'Every service you use is ready, and nothing waits for you.',
@@ -650,6 +652,10 @@ export const strings = {
     },
     needs: {
       title: 'Needs you',
+      gatewayHint: 'They affect other people too. Only administrators see this line.',
+      openOverview: 'Open Overview',
+      gatewayComing: 'Still looking for problems in the gateway…',
+      gatewayFailed: 'Problems of the gateway could not be checked',
       signInHint: 'Your sign-in expired. Your agents cannot use it until then.',
       /** `days` are whole days, so 0 is less than one. */
       token: (name: string, days: number) => `Token “${name}” expires ${inDays(days)}`,

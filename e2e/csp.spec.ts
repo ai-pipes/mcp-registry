@@ -410,7 +410,7 @@ async function stubApi(page: Page): Promise<void> {
 // stubbed data renders, so a stub the page refuses (a contract mismatch shows an error instead)
 // fails here.
 const pages: [path: string, section: string, heading: string, shows?: string][] = [
-  ['/', 'Home', '1 thing needs you', 'Because you are not signed in to Gitea.'],
+  ['/', 'Home', '2 things need you', 'Because you are not signed in to Gitea.'],
   ['/catalog', 'Tools', 'Tools'],
   ['/tokens', 'My agents', 'Tokens'],
   ['/connections', 'Tools', 'Tools'],

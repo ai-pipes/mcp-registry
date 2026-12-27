@@ -1,6 +1,6 @@
 import type { ReviewItem } from '@mcp/contracts';
 import { useReviews } from '@/api/artifacts.ts';
-import { useLoaded, type Loaded } from '@/lib/useLoaded.ts';
+import { together, useLoaded, type Loaded } from '@/lib/useLoaded.ts';
 import { useReviewRight } from '@/reviews/useReviewRight.ts';
 
 /**
@@ -12,23 +12,12 @@ export function useWaitingReviews(): Loaded<ReviewItem[]> {
   const right = useLoaded(folders);
   const reviewer = mayReview && (admin || right.data !== undefined);
   const reviews = useLoaded(useReviews({ enabled: reviewer }));
-  const parts = [...(admin ? [] : [right]), ...(reviewer ? [reviews] : [])];
-  const failed = parts.filter((part) => part.failure);
-  const loading = parts.some((part) => part.loading);
+  const both = together([...(admin ? [] : [right]), ...(reviewer ? [reviews] : [])]);
   return {
     // Not a reviewer: known to be none.
-    data: reviewer ? reviews.data : loading || right.failure ? undefined : [],
+    data: reviewer ? reviews.data : both.loading || right.failure ? undefined : [],
     known: admin || right.known ? (reviewer ? reviews.known : []) : undefined,
     updatedAt: reviews.updatedAt,
-    failure: failed[0]?.failure ?? null,
-    loading,
-    retrying: loading && parts.every((part) => !part.loading || part.retrying),
-    retry: {
-      onRetry: () => {
-        for (const part of failed) part.retry.onRetry();
-      },
-      retrying: failed.some((part) => part.retry.retrying),
-      failures: failed.reduce((sum, part) => sum + part.retry.failures, 0),
-    },
+    ...both,
   };
 }
