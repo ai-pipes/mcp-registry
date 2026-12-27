@@ -251,6 +251,19 @@ describe('the filters of the call log', () => {
     expect(await screen.findByRole('option', { name: 'gone', selected: true })).toBeTruthy();
   });
 
+  it('a hidden character in the name of a server is seen in the filter as in the row', async () => {
+    const { user } = open('?server=jira', {
+      servers: [serverView({ slug: 'jira', name: 'Ji\u200bra' })],
+    });
+    await waitFor(async () => expect(await cells(2)).toEqual(['JiU+200Bra']));
+    expect(shown('Server')).toBe('JiU+200Bra');
+    await user.click(filter('Server'));
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual([
+      'All servers',
+      'JiU+200Bra',
+    ]);
+  });
+
   it('a person who is no longer there stays chosen', async () => {
     const { seen, user } = open(`?user=${GONE.toUpperCase()}`, { calls: [] });
     await waitFor(() => expect(shown('Who')).toBe('Someone who was removed'));
@@ -352,6 +365,8 @@ describe('the rows of the call log', () => {
   });
 });
 
+const busy = () => screen.getByRole('table').closest('[aria-busy=true]') !== null;
+
 describe('the pages of the call log', () => {
   it('Older goes on after the last row, and brings the top of the page', async () => {
     const scrolled = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
@@ -378,6 +393,24 @@ describe('the pages of the call log', () => {
     expect(await screen.findByText('tool_1')).toBeTruthy();
     expect(scrolled).toHaveBeenCalledTimes(2);
     scrolled.mockRestore();
+  });
+
+  it('the rows of the page before are busy while another one is on its way', async () => {
+    let arrive!: (r: Response) => void;
+    const { user } = open('', {
+      calls: (query) =>
+        'before' in query
+          ? () => new Promise<Response>((resolve) => (arrive = resolve))
+          : rowsOf(51),
+    });
+    await screen.findByText('tool_50');
+    expect(busy()).toBe(false);
+    await user.click(button('Older'));
+    expect(busy()).toBe(true);
+    expect(screen.getByText('tool_1')).toBeTruthy();
+    await act(async () => arrive(HttpResponse.json(rowsOf(3, 51))));
+    expect(await screen.findByText('tool_51')).toBeTruthy();
+    expect(busy()).toBe(false);
   });
 
   it('a page that could not be loaded leaves the one before, and the way to try again', async () => {

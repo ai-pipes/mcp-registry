@@ -5,6 +5,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { VisibleText } from '@/components/VisibleText.tsx';
 
 export interface FilterSelectProps {
   label: string;
@@ -24,14 +25,16 @@ export function FilterSelect({ label, any, value, options, onChange }: FilterSel
       <SelectTrigger aria-label={label} className="max-w-full data-placeholder:text-foreground">
         <SelectValue>
           {(v: string) => (
-            <span className="truncate">{items.find((item) => item.value === v)?.label}</span>
+            <span className="truncate">
+              <VisibleText text={items.find((item) => item.value === v)?.label ?? ''} />
+            </span>
           )}
         </SelectValue>
       </SelectTrigger>
       <SelectContent>
         {items.map((item) => (
           <SelectItem key={item.value} value={item.value}>
-            {item.label}
+            <VisibleText text={item.label} />
           </SelectItem>
         ))}
       </SelectContent>

@@ -44,3 +44,23 @@ test('servers: nothing scrolls sideways on a phone', async ({ page, visual }) =>
     .evaluateAll((all) => all.map((e) => e.scrollWidth - e.clientWidth));
   expect(tooWide).toEqual([0, 0]);
 });
+
+test('servers: the focus after Clear is seen by who uses the keyboard, not after a click', async ({
+  page,
+  visual,
+}) => {
+  await visual.open(`${PATH}?q=git`, { theme: 'light', width: 1280, api: answer(SERVERS) });
+  const filters = page.getByRole('group', { name: 'Search and filters' });
+  const outline = () => filters.evaluate((element) => getComputedStyle(element).outlineStyle);
+  const clear = page.getByRole('button', { name: 'Clear' });
+  await page.getByRole('searchbox').focus();
+  await clear.click();
+  await expect(filters).toBeFocused();
+  expect(await outline()).toBe('none');
+
+  await page.getByRole('searchbox').fill('git');
+  await clear.focus();
+  await page.keyboard.press('Enter');
+  await expect(filters).toBeFocused();
+  expect(await outline()).toBe('solid');
+});

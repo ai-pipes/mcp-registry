@@ -95,9 +95,11 @@ function Dates({ value, onChange }: TimeFilterProps) {
           }}
           {...(invalid && { 'aria-invalid': true, 'aria-describedby': `${id}-error` })}
         />
-        {invalid && (
-          <p id={`${id}-error`} className="col-start-2 text-sm text-destructive">
-            {t.toBeforeFrom}
+        {bound === 'to' && (
+          // Its room is there before it: it comes when the field is left, so on a press, and would
+          // move what is pressed from under the pointer.
+          <p id={`${id}-error`} className="col-start-2 min-h-5 text-sm text-destructive">
+            {invalid && t.toBeforeFrom}
           </p>
         )}
       </div>

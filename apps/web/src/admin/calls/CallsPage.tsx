@@ -33,6 +33,7 @@ import { useGone } from '@/lib/useGone.ts';
 import { useLoaded, type Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { FilterCombobox } from '../log/FilterCombobox.tsx';
+import { LogCard } from '../log/LogCard.tsx';
 import { LogPager } from '../log/LogPager.tsx';
 import { readTime, timeBounds, writeTime, type TimeChoice } from '../log/logTime.ts';
 import { TimeFilter } from '../log/TimeFilter.tsx';
@@ -110,7 +111,7 @@ function serverOptions(servers: ServerView[], chosen: string) {
   const options = tellApart(servers.map(({ slug, name }) => ({ value: slug, name, detail: slug })));
   // The log outlives its servers, and the list may not be here yet: the slug stands for the name.
   if (chosen !== '' && !options.some(({ value }) => value === chosen)) {
-    options.push({ value: chosen, label: visibleText(chosen) });
+    options.push({ value: chosen, label: chosen });
   }
   return options;
 }
@@ -122,15 +123,16 @@ function CallTable({
   calls,
   people,
   servers,
+  moving,
 }: {
   calls: CallEntry[];
   people: ReturnType<typeof usePeople>;
   /** The names by the slug. */
   servers: Map<string, string>;
+  moving: boolean;
 }) {
   return (
-    // A container: the room for the table decides whether it is one or a list of cards.
-    <div className="@container overflow-hidden rounded-xl border bg-card">
+    <LogCard moving={moving}>
       <Table className="@min-[640px]:[--card-columns:2] @max-[1060px]:table-stacked">
         <TableHeader>
           <TableRow>
@@ -180,7 +182,7 @@ function CallTable({
           ))}
         </TableBody>
       </Table>
-    </div>
+    </LogCard>
   );
 }
 
@@ -274,6 +276,7 @@ export function CallsPage() {
           <CallTable
             calls={rows}
             people={people}
+            moving={pages.moving}
             servers={new Map(serverChoices.map(({ value, label }) => [value, label]))}
           />
         )}

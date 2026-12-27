@@ -184,17 +184,14 @@ describe('TimeFilter', () => {
     expect(screen.getByText('Any time')).toBeTruthy();
   });
 
-  it('a press on Clear beside a wrong date shows no error: that would move the button away', async () => {
-    const { user, onChange } = renderTime(EXACT);
-    await user.click(field('To'));
+  it('the error has its room before it comes, so nothing moves under the pointer', () => {
+    renderTime(EXACT);
+    const parts = () => Array.from(field('To').parentElement!.children, (part) => part.tagName);
+    const before = parts();
     type('To', '2026-11-30T18:00');
-    const clear = screen.getByRole('button', { name: 'Clear' });
-    await user.pointer({ keys: '[MouseLeft>]', target: clear });
-    expect(screen.queryByText('Must not be before From')).toBeNull();
-    await user.pointer({ keys: '[/MouseLeft]', target: clear });
-    expect(screen.queryByLabelText('To')).toBeNull();
-    expect(onChange).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Search and filters' }));
+    fireEvent.blur(field('To'));
+    expect(screen.getByText('Must not be before From')).toBeTruthy();
+    expect(parts()).toEqual(before);
   });
 
   it('Clear also takes away a date that is only typed', async () => {
