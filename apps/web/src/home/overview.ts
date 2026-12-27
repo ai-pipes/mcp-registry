@@ -1,6 +1,7 @@
 import type { OAuthGrantSummary, ReviewItem, TokenSummary, UsageResponse } from '@mcp/contracts';
-import type { Service } from '../tools/services.ts';
+import { signInExpired, type Service } from '../tools/services.ts';
 import { expiringSoon, newestByName } from '../tokens/lifetime.ts';
+import { totals } from './usage.ts';
 
 export interface Agent {
   id: string;
@@ -10,8 +11,6 @@ export interface Agent {
   lastUsedAt: string | null;
   /** The server has seen it: it signed in through the browser, or its token was used. */
   seen: boolean;
-  /** Set only when the token expires soon. */
-  expiresAt?: string;
 }
 
 /** Last used first, never used last. */
@@ -36,58 +35,17 @@ export function toAgents(
     lastUsedAt: g.lastUsedAt,
     seen: true,
   }));
-  const newest = newestByName(tokens ?? [], now);
-  const soon = new Set(expiringSoon(newest, now).map((t) => t.id));
-  const live = newest.map((t): Agent => {
-    const agent: Agent = {
-      id: `token:${t.id}`,
-      name: t.name,
-      via: 'token',
-      lastUsedAt: t.lastUsedAt,
-      seen: t.lastUsedAt !== null,
-    };
-    if (soon.has(t.id)) agent.expiresAt = t.expiresAt;
-    return agent;
-  });
+  const live = newestByName(tokens ?? [], now).map((t): Agent => ({
+    id: `token:${t.id}`,
+    name: t.name,
+    via: 'token',
+    lastUsedAt: t.lastUsedAt,
+    seen: t.lastUsedAt !== null,
+  }));
   return [...byLastUse(programs), ...byLastUse(live)];
 }
 
-export type Headline =
-  | { kind: 'loading' | 'unknown' | 'noServices' | 'firstAgent' | 'ready' }
-  | { kind: 'signIn'; services: Service[] };
-
-export const needsSignIn = ({ state }: Service) => state === 'missing' || state === 'expired';
-
-/** `undefined` means not known, and the headline claims nothing that rests on it. */
-export function headline({
-  services,
-  agents,
-  loading,
-}: {
-  services: Service[] | undefined;
-  agents: Agent[] | undefined;
-  loading: boolean;
-}): Headline {
-  // Rests on the services alone, so it does not wait for the agents.
-  if (services?.length === 0) return { kind: 'noServices' };
-  if (loading) return { kind: 'loading' };
-  if (services === undefined) return { kind: 'unknown' };
-  if (agents === undefined) return { kind: 'unknown' };
-  if (agents.length === 0) return { kind: 'firstAgent' };
-  if (services.some((s) => s.state === 'unknown')) return { kind: 'unknown' };
-  const waiting = services.filter(needsSignIn);
-  return waiting.length > 0 ? { kind: 'signIn', services: waiting } : { kind: 'ready' };
-}
-
-/**
- * Those that wait for a sign-in first, then the others, each in the order given. The service `keep`
- * is among them in any case, if need be as the last one.
- */
-export function pickServices(services: Service[], limit = 6, keep?: string): Service[] {
-  const ordered = [...services.filter(needsSignIn), ...services.filter((s) => !needsSignIn(s))];
-  const kept = ordered.slice(limit).find(({ slug }) => slug === keep);
-  return kept ? [...ordered.slice(0, limit - 1), kept] : ordered.slice(0, limit);
-}
+const needsSignIn = ({ state }: Service) => state === 'missing' || signInExpired(state);
 
 /** Something only the person can do. */
 export type Need =
@@ -100,6 +58,18 @@ export type Need =
  * reviews. A service the person never connected is none. Undefined while one of the lists is not
  * known; `reviews` of a person who may not review are known to be none.
  */
+export function toNeeds(from: {
+  services: Service[];
+  tokens: TokenSummary[];
+  reviews: ReviewItem[];
+  now: Date;
+}): Need[];
+export function toNeeds(from: {
+  services: Service[] | undefined;
+  tokens: TokenSummary[] | undefined;
+  reviews: ReviewItem[] | undefined;
+  now: Date;
+}): Need[] | undefined;
 export function toNeeds({
   services,
   tokens,
@@ -117,7 +87,7 @@ export function toNeeds({
   );
   return [
     ...services
-      .filter(({ state }) => state === 'expired')
+      .filter(({ state }) => signInExpired(state))
       .map((service): Need => ({ kind: 'signIn', service })),
     ...soon.map((token): Need => ({ kind: 'token', token })),
     ...reviews.map((review): Need => ({ kind: 'review', review })),
@@ -182,8 +152,7 @@ export function mainReason(
   usage: UsageResponse,
   services: Service[],
 ): { kind: 'signIn'; service: Service; count: number } | { kind: 'timeout'; count: number } | null {
-  // By the days: the list of servers is cut at a hundred.
-  const failed = usage.days.reduce((sum, day) => sum + day.failed, 0);
+  const { failed } = totals(usage);
   if (failed === 0) return null;
   const isMain = (count: number) => count * 2 >= failed;
 

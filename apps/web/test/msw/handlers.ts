@@ -45,9 +45,12 @@ export function foldersHandler(folders: FolderView[] = [folderView()]) {
 
 /** What Home, the page after a sign-in, asks for besides the menu: nothing is there yet. */
 export function homeHandlers() {
-  return ['/api/catalog', '/api/oauth/grants', '/api/tokens', '/api/skill-set'].map((path) =>
-    http.get(path, () => HttpResponse.json([])),
-  );
+  return [
+    ...['/api/catalog', '/api/oauth/grants', '/api/tokens', '/api/skill-set'].map((path) =>
+      http.get(path, () => HttpResponse.json([])),
+    ),
+    http.get('/api/usage', () => HttpResponse.json({ hasCalls: false, days: [], servers: [] })),
+  ];
 }
 
 /**

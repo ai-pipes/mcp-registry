@@ -10,6 +10,7 @@ import {
   type ReviewItem,
   type ServerView,
   type TokenSummary,
+  type UsageResponse,
 } from '@mcp/contracts';
 import {
   artifactSummary,
@@ -260,7 +261,7 @@ export const SIGN_INS: ConnectionSummary[] = [
   signIn('notion', 'Notion', 'oauth_user', 'ready'),
 ];
 
-/** More than Home shows, and a service in every state among those it does. */
+/** One sign-in has expired, two services were never connected. */
 const forHome = (slug: string) => slug !== 'linear' && slug !== 'sentry';
 export const HOME_SERVICES = SERVICES.filter(({ slug }) => forHome(slug));
 export const HOME_SIGN_INS = SIGN_INS.filter(({ server }) => forHome(server));
@@ -302,3 +303,38 @@ export const SKILL_SET = SKILLS.map(({ slug, name, description, version, folder 
 
 /** Folders of a person who reviews in one of them. */
 export const REVIEWED_FOLDERS = [folderView({ canReview: true }), ...FOLDERS.slice(1)];
+
+const DAYS = ['19', '20', '21', '22', '23', '24', '25'].map((day) => `2026-12-${day}`);
+const week = (calls: number[], failed: number[], servers: UsageResponse['servers']) => ({
+  hasCalls: true,
+  days: DAYS.map((day, i) => ({ day, calls: calls[i] ?? 0, failed: failed[i] ?? 0 })),
+  servers,
+});
+const used = (
+  server: string,
+  calls: number,
+  failed = 0,
+  noSignIn = 0,
+): UsageResponse['servers'][number] => ({
+  server,
+  calls,
+  failed,
+  signIn: noSignIn,
+  timeout: failed - noSignIn,
+});
+/** A day without calls, more services than are listed, a long name, and a service that is not open to the person. */
+export const USAGE: UsageResponse = week(
+  [6, 0, 214, 268, 241, 187, 96],
+  [0, 0, 4, 9, 3, 14, 2],
+  [
+    used('gitlab', 491, 3),
+    used('grafana', 163, 5),
+    used('clickhouse', 121, 2),
+    used('hidden', 111),
+    used('confluence', 38, 21, 21),
+    used('figma', 23),
+    used('notion', 22, 1),
+    used('customer-support-knowledge-base-and-ticket-search', 43),
+  ],
+);
+export const NO_CALLS: UsageResponse = week([], [], []);

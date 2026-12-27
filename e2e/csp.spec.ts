@@ -239,6 +239,16 @@ const stubs: Record<string, unknown> = {
       expiresAt: '2027-01-28T10:00:00.000Z',
     },
   ],
+  // A bar of a day and one of a service, drawn without a style attribute.
+  '/api/usage': {
+    hasCalls: true,
+    days: ['05', '06', '07', '08', '09', '10', '11'].map((day) => ({
+      day: `2026-12-${day}`,
+      calls: day === '09' ? 3 : 0,
+      failed: day === '09' ? 1 : 0,
+    })),
+    servers: [{ server: 'gitea', calls: 3, failed: 1, signIn: 1, timeout: 0 }],
+  },
   '/api/servers': [server],
   '/api/servers/gitea': server,
   '/api/servers/gitea/tools': [tool],
@@ -387,7 +397,7 @@ async function stubApi(page: Page): Promise<void> {
 // stubbed data renders, so a stub the page refuses (a contract mismatch shows an error instead)
 // fails here.
 const pages: [path: string, section: string, heading: string, shows?: string][] = [
-  ['/', 'Home', '1 service needs your sign-in', 'Claude Code'],
+  ['/', 'Home', '1 thing needs you', 'Because you are not signed in to Gitea.'],
   ['/catalog', 'Tools', 'Tools'],
   ['/tokens', 'My agents', 'Tokens'],
   ['/connections', 'Tools', 'Tools'],

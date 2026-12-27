@@ -6,6 +6,12 @@ import type { CatalogServer, CatalogTool, ConnectionSummary } from '@mcp/contrac
  */
 export type ServiceState = ConnectionSummary['status'] | 'shared' | 'unknown';
 
+/**
+ * Only an expired sign-in waits for the person, on Home and as the number in the menu. A service
+ * they never connected is a choice.
+ */
+export const signInExpired = (state: ServiceState) => state === 'expired';
+
 export interface Service {
   slug: string;
   name: string;

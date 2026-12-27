@@ -4,6 +4,12 @@ import { plural } from '@/lib/plural.ts';
 const inDays = (days: number) =>
   days < 1 ? 'in less than a day' : `in ${days} ${plural(days, { one: 'day', other: 'days' })}`;
 
+/** "6 of them because", for `n` of the `failed` calls. */
+const because = (n: number, failed: number) => {
+  if (n < failed) return `${n} of them because`;
+  return failed === 1 ? 'Because' : 'All of them because';
+};
+
 /** Every user-facing string of the web UI (the UI is English-only). */
 export const strings = {
   app: {
@@ -583,52 +589,96 @@ export const strings = {
     signOutEverywhereDescription:
       'Every browser session of your account, this one included, ends now. API tokens keep working.',
   },
-  /** The first page: the person's agents, their services and what waits for them. */
+  /** The first page: what waits for the person, what their agents did, their agents and skills. */
   home: {
     title: 'Home',
-    headlines: {
-      noServer: 'Add the first server',
-      noServerHint: 'No services are open to you yet. Add an MCP server and choose who may use it.',
+    headings: {
       addServer: 'Add a server',
+      addServerHint: 'No services are open to you. Add an MCP server and choose who may use it.',
       noServices: 'No services yet',
       noServicesHint:
         'Your administrator has not opened any to you. They appear here as soon as that happens.',
-      firstAgent: 'Connect your first agent',
-      firstAgentHint: 'It takes about a minute.',
-      thenSignIn: 'Then sign in to the services it should use.',
-      signIn: (n: number) =>
-        `${n} ${plural(n, { one: 'service needs', other: 'services need' })} your sign-in`,
-      signInHint: (names: string) => `Until then your agents cannot use ${names}.`,
-      restWorks: 'The rest already works.',
-      ready: 'Your agents can use everything',
-      readyHint: 'Every service open to you is ready.',
+      noAgent: 'No agent connected',
+      noAgentHint: 'Connect one, and it can use the services that are open to you.',
+      needs: (n: number) => `${n} ${plural(n, { one: 'thing needs', other: 'things need' })} you`,
+      restWorks: 'The rest of your services and agents work.',
+      /** When only reviews wait. */
+      allWorks: 'Your services and agents work.',
+      nothingToUse: 'Until you sign in to a service, your agents have none to use.',
+      calm: 'Everything works',
+      calmHint: 'Every service you use is ready, and nothing waits for you.',
+      notConnected: 'No service connected',
+      notConnectedHint: 'Sign in to one, and your agents can use it.',
     },
-    /** "Jira", "Jira and Linear", "Jira, Linear, Sentry and 2 more". */
-    names: (names: string[]) => {
-      const last = names.length > 3 ? `${names.length - 3} more` : names.at(-1);
-      const first = names.slice(0, Math.min(3, names.length - 1));
-      return first.length === 0 ? (last ?? '') : `${first.join(', ')} and ${last}`;
+    needs: {
+      title: 'Needs you',
+      signInHint: 'Your sign-in expired. Your agents cannot use it until then.',
+      /** `days` are whole days, so 0 is less than one. */
+      token: (name: string, days: number) => `Token “${name}” expires ${inDays(days)}`,
+      tokenHint: (date: string) => `The agent that uses it stops working on ${date}.`,
+      renew: 'Renew',
+      renewAria: (name: string) => `Renew token ${name}`,
+      allTokens: 'All tokens',
+      review: 'Review',
+      reviewOf: (name: string) => `Review ${name}`,
+      reviewHint: (author: string, date: string) => `${author}, ${date}`,
+      allReviews: 'All reviews',
+      servicesComing: 'Still loading your services…',
+      servicesFailed: 'Your services could not be loaded',
+      servicesStale: 'Your services may be out of date',
+      reviewsComing: 'Still loading your reviews…',
+      reviewsFailed: 'Your reviews could not be loaded',
+      reviewsStale: 'Your reviews may be out of date',
     },
-    services: 'Services your administrator opened to you',
-    serviceList: 'Your services',
-    someServices: (shown: number, total: number) => `${shown} of ${total} services.`,
-    signInFirst: 'Those that need your sign-in come first.',
-    allServices: 'All services',
-    /** In place of the services when none could be loaded. */
-    noServicesLoaded: 'No services to show',
-    agentList: 'Your agents',
-    someAgents: (shown: number, total: number) => `${shown} of ${total} agents.`,
-    allAgents: 'All agents',
-    browserSignIn: 'Browser sign-in',
-    used: (date: string) => `Used ${date}`,
-    neverUsed: 'Not used yet',
-    /** `days` are whole days, so 0 is less than one. */
-    tokenExpires: (days: number) => `Token expires ${inDays(days)}`,
-    agentsComing: 'Still loading your agents…',
-    programsFailed: 'The agents you signed in through the browser could not be loaded',
-    programsStale: 'The agents you signed in through the browser may be out of date',
-    tokensFailed: 'Your tokens could not be loaded',
-    tokensStale: 'Your tokens may be out of date',
+    week: {
+      title: 'Last 7 days',
+      calls: (n: number) => plural(n, { one: 'call', other: 'calls' }),
+      byAgents: (n: number) => `${plural(n, { one: 'call', other: 'calls' })} by your agents`,
+      didNotWork: 'did not work',
+      signInExpired: (n: number, failed: number, name: string) =>
+        `${because(n, failed)} your sign-in to ${name} expired.`,
+      signInMissing: (n: number, failed: number, name: string) =>
+        `${because(n, failed)} you are not signed in to ${name}.`,
+      timeout: (n: number, failed: number) =>
+        `${because(n, failed)} a service did not answer in time.`,
+      days: 'Calls by day',
+      today: 'Today',
+      day: (day: string, calls: number, failed: number) =>
+        `${day}: ${calls} ${plural(calls, { one: 'call', other: 'calls' })}${failed > 0 ? `, ${failed} did not work` : ''}`,
+      mostUsed: 'Most used',
+      usedAria: (name: string, calls: number) =>
+        `${name}, ${calls} ${plural(calls, { one: 'call', other: 'calls' })}`,
+      others: 'Others',
+      empty: 'No calls in the last 7 days',
+      emptyHint: 'What your agents do in your services shows up here.',
+      failed: 'Your calls could not be loaded',
+      stale: 'Your calls may be out of date',
+    },
+    unconnected: {
+      one: (name: string) => `${name} is open to you but not connected.`,
+      /** Of two or more: "Jira and Linear", "Jira, Linear, Sentry and 2 more". */
+      many: (names: string[]) => {
+        const last = names.length > 3 ? `${names.length - 3} more` : names.at(-1);
+        const first = names.slice(0, Math.min(3, names.length - 1));
+        return `${names.length} services are open to you but not connected: ${first.join(', ')} and ${last}.`;
+      },
+      see: 'See services',
+    },
+    agents: {
+      title: 'Your agents',
+      browser: (date: string) => `Browser sign-in, used ${date}`,
+      used: (date: string) => `Used ${date}`,
+      neverUsed: 'Not used yet',
+      all: (n: number) => `All ${n} agents`,
+      allUncounted: 'All agents',
+      empty: 'No agents connected',
+      emptyHint: 'The programs you connect show up here.',
+      coming: 'Still loading your agents…',
+      programsFailed: 'The agents you signed in through the browser could not be loaded',
+      programsStale: 'The agents you signed in through the browser may be out of date',
+      tokensFailed: 'Your tokens could not be loaded',
+      tokensStale: 'Your tokens may be out of date',
+    },
     skills: {
       title: 'Skills your agents get',
       mine: 'My skills',
@@ -638,22 +688,6 @@ export const strings = {
       emptyHint: 'Add skills in the library, and your agents get them.',
       failed: 'Your skills could not be loaded',
       stale: 'Your skills may be out of date',
-    },
-    waiting: {
-      title: 'Waiting for you',
-      token: (name: string, days: number) => `Token “${name}” expires ${inDays(days)}`,
-      tokenHint: (date: string) => `The agent stops working on ${date}.`,
-      renew: 'Renew',
-      renewAria: (name: string) => `Renew token ${name}`,
-      review: (name: string) => `Review ${name}`,
-      reviewHint: (author: string, date: string) => `${author}, ${date}`,
-      allReviews: 'All reviews',
-      empty: 'Nothing is waiting',
-      emptyHint: 'Reviews and expiring tokens show up here.',
-      tokensComing: 'Still loading your tokens…',
-      reviewsComing: 'Still loading your reviews…',
-      reviewsFailed: 'Your reviews could not be loaded',
-      reviewsStale: 'Your reviews may be out of date',
     },
   },
   connectAgent: {

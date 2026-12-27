@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { formatDateTime, formatDay, formatShortDateTime } from './format.ts';
+import {
+  formatBrief,
+  formatCount,
+  formatDateTime,
+  formatDay,
+  formatShortDateTime,
+  formatWeekday,
+} from './format.ts';
 
 const at = (now: string) => vi.useFakeTimers({ now: new Date(now), toFake: ['Date'] });
 
@@ -42,4 +49,24 @@ describe('formatShortDateTime', () => {
 it('formatDay tells the day and the month where the reader is', () => {
   vi.stubEnv('TZ', 'Asia/Tokyo');
   expect(formatDay('2027-01-02T20:00:00Z')).toBe('Jan 3');
+});
+
+it.each(['Pacific/Kiritimati', 'UTC', 'America/Los_Angeles'])(
+  'formatWeekday is of the calendar day as it is written, in %s',
+  (zone) => {
+    vi.stubEnv('TZ', zone);
+    expect(formatWeekday('2026-12-05', 'short')).toBe('Sat');
+    expect(formatWeekday('2026-12-05', 'long')).toBe('Saturday');
+  },
+);
+
+it.each([
+  [0, '0', '0'],
+  [1234, '1,234', '1,234'],
+  [9999, '9,999', '9,999'],
+  [12_345, '12,345', '12.3K'],
+  [1_200_000, '1,200,000', '1.2M'],
+])('a count of %i is %s, where there is little room %s', (n, full, brief) => {
+  expect(formatCount(n)).toBe(full);
+  expect(formatBrief(n)).toBe(brief);
 });

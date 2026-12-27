@@ -405,8 +405,8 @@ export function watchReturns(page: Page): string[] {
 
 /**
  * Home, with the answer of every part it shows: its title is a headline then, whichever it is, and
- * nothing failed. Without services the skills and what waits show nothing while they load, so they
- * are not waited for.
+ * nothing failed. Without services the statistics show nothing while they load, so they are not
+ * waited for.
  */
 export async function homeReady(page: Page): Promise<void> {
   const { home, common } = strings;

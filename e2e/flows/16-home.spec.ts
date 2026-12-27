@@ -1,5 +1,5 @@
 // Scenario 16: Home, the page after a sign-in. An agent is connected from it with a new token,
-// which is shown once and works at /mcp, and a service is signed in to with a personal token.
+// which is shown once and works at /mcp, and the way to the services that need a sign-in starts there.
 import {
   expect,
   strings,
@@ -19,7 +19,7 @@ const a = strings.connectAgent;
 const t = strings.tokens;
 const c = strings.connections;
 
-test('an agent connected from Home works at /mcp and stands in the diagram, without its token', async ({
+test('an agent connected from Home works at /mcp and is listed there, without its token', async ({
   page,
   request,
   guard,
@@ -31,9 +31,9 @@ test('an agent connected from Home works at /mcp and stands in the diagram, with
   await signInWith(page, person.link);
 
   // Before: no agent, and the page says so.
-  await expect(page.getByRole('heading', { level: 1, name: h.headlines.firstAgent })).toBeVisible();
-  const agents = page.getByRole('list', { name: h.agentList });
-  await expect(agents.getByRole('listitem')).toHaveCount(1); // the row that connects one
+  await expect(page.getByRole('heading', { level: 1, name: h.headings.noAgent })).toBeVisible();
+  const agents = page.getByRole('region', { name: h.agents.title });
+  await expect(agents.getByRole('listitem')).toHaveCount(0);
 
   await agents.getByRole('button', { name: a.title }).click();
   const dialog = page.getByRole('dialog', { name: a.title });
@@ -90,7 +90,7 @@ test('an agent connected from Home works at /mcp and stands in the diagram, with
   await expect(dialog).toBeHidden();
   const agent = agents.getByRole('listitem').filter({ hasText: 'home-agent' });
   await expect(agent).toBeVisible();
-  await expect(agents.getByRole('listitem')).toHaveCount(2);
+  await expect(agents.getByRole('listitem')).toHaveCount(1);
   const nowhere = async (label: string) => {
     await guard.secretGone(page, token, label);
     expect(page.url().includes(token), `${label} is in the address`).toBe(false);
@@ -101,29 +101,25 @@ test('an agent connected from Home works at /mcp and stands in the diagram, with
   await reloadDocument(page);
   await homeReady(page);
   await expect(agent).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1, name: h.headlines.firstAgent })).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole('heading', { level: 1, name: h.headings.noAgent })).toHaveCount(0);
   await nowhere('the token after a reload');
 });
 
-test('a service signed in to from Home with a personal token is connected there and in Tools', async ({
+test('Home leads to the services to sign in to, and one is connected with a personal token', async ({
   page,
   guard,
 }) => {
-  // Home shows six services: those that need a sign-in first, each group by its slug.
-  const slug = `a-${Math.random().toString(36).slice(2, 8)}`;
-  const server = await control.registerServer('plain', 'pat_user', { slug });
+  // Two at least: Home names them and leads to Tools, whatever else the stack holds.
+  await control.registerServer('plain', 'pat_user');
+  const server = await control.registerServer('plain', 'pat_user');
   const person = await newPerson('plain', 'Token Giver', false);
   await signInWith(page, person.link);
 
   const { states } = strings.catalog;
-  const row = page
-    .getByRole('list', { name: h.serviceList })
-    .getByRole('listitem')
-    .filter({ has: page.getByText(server.name, { exact: true }) });
-  await expect(row.getByText(states.missing)).toBeVisible();
-  await row.getByRole('button', { name: c.connectAria(server.name) }).click();
+  await page.getByRole('link', { name: h.unconnected.see }).click();
+  const waiting = await findService(page, server);
+  await expect(waiting.getByText(states.missing, { exact: true })).toBeVisible();
+  await waiting.getByRole('button', { name: c.connectAria(server.name) }).click();
   const dialog = page.getByRole('dialog', { name: c.dialog.tokenTitle(server.name) });
   const secret = `e2e-personal-${Math.random().toString(36).slice(2)}`;
   guard.secret(secret, 'the personal token');
@@ -132,11 +128,11 @@ test('a service signed in to from Home with a personal token is connected there 
   await expect(page.getByText(c.tokenSaved(server.name))).toBeVisible();
   await expect(dialog).toBeHidden();
 
-  // It stays in sight, connected, and has nothing to press any more.
-  await expect(row.getByText(states.ready, { exact: true })).toBeVisible();
-  await expect(row.getByRole('button')).toHaveCount(0);
   await guard.secretGone(page, secret, 'the personal token');
 
+  // Without the filter the link of Home has set.
+  await openPage(page, strings.nav.home);
+  await homeReady(page);
   await openPage(page, strings.nav.tools);
   const service = await findService(page, server);
   await expect(service.getByText(states.ready, { exact: true })).toBeVisible();

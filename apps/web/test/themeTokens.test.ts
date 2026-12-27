@@ -60,33 +60,6 @@ const TOKENS: [names: string[], light: string, dark: string][] = [
   ],
 ];
 
-/** Set once, from the brand colour, for both themes: the diagram of Home is dark in both. */
-const DIAGRAM: Record<string, string> = {
-  diagram: 'color-mix(in oklab, var(--brand) 38%, #0f1013)',
-  'diagram-row': 'color-mix(in oklab, var(--brand) 20%, #0f1013)',
-  'diagram-tile': 'color-mix(in oklab, var(--brand) 44%, #0f1013)',
-};
-
-/** On the diagram everything has the colours of the dark theme, whatever the theme of the page is. */
-const DIAGRAM_TEXT_PAIRS: [text: string, on: string][] = [
-  ['foreground', 'diagram-row'],
-  ['foreground', 'diagram-tile'],
-  ['muted-foreground', 'diagram-row'],
-  ['success', 'diagram-row'],
-  ['warning', 'diagram-row'],
-];
-
-/** The lines and the mark, the focus ring (also outside a row) and the edge of a button. */
-const DIAGRAM_SHAPES: [shape: string, on: string][] = [
-  ['foreground', 'diagram'],
-  ['foreground', 'diagram-tile'],
-  ['muted-foreground', 'diagram'],
-  ['warning', 'diagram'],
-  ['ring', 'diagram'],
-  ['ring', 'diagram-row'],
-  ['primary', 'diagram-row'],
-];
-
 const RADII: Record<string, string> = {
   sm: 'min(var(--radius), 9px)',
   md: 'min(var(--radius), 14px)',
@@ -105,6 +78,7 @@ const TEXT_PAIRS: [text: string, on: string][] = [
   ['primary-foreground', 'primary'],
   ['brand-foreground', 'brand'],
   ['brand-text', 'background'],
+  ['brand-text', 'card'],
   ['success', 'card'],
   ['warning', 'card'],
   ['destructive', 'card'],
@@ -183,19 +157,12 @@ describe('the theme as a whole', () => {
   it('each colour class shows the variable of its own name', () => {
     const colours = [...tailwind].filter(([name]) => name.startsWith('--color-'));
     const names = colours.map(([name]) => name.slice('--color-'.length));
-    expect(names).toEqual(
-      expect.arrayContaining([...TOKENS.flatMap(([tokens]) => tokens), ...Object.keys(DIAGRAM)]),
-    );
+    expect(names).toEqual(expect.arrayContaining(TOKENS.flatMap(([tokens]) => tokens)));
     expect(colours).toEqual(names.map((name) => [`--color-${name}`, `var(--${name})`]));
   });
 
   it.each(TOKENS.flatMap(([names]) => names))('--%s is set once in each theme', (name) => {
     expect(valuesOf(name)).toEqual([themes.light.get(`--${name}`), themes.dark.get(`--${name}`)]);
-  });
-
-  it.each(Object.entries(DIAGRAM))('--%s is %s in both themes', (name, value) => {
-    expect(valuesOf(name)).toEqual([value]);
-    expect(themes.light.get(`--${name}`)).toBe(value);
   });
 
   it('the radii are those of the design', () => {
@@ -220,15 +187,6 @@ describe.each(['light', 'dark'] as const)('%s theme', (theme) => {
 
   it.each(TEXT_PAIRS)('%s is readable on %s', (text, on) => {
     expect(contrast(colour(theme, text), colour(theme, on))).toBeGreaterThanOrEqual(4.5);
-  });
-
-  // The theme gives the brand colour of the diagram, the dark theme gives what is on it.
-  it.each(DIAGRAM_TEXT_PAIRS)('on the diagram %s is readable on %s', (text, on) => {
-    expect(contrast(colour('dark', text), colour(theme, on))).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it.each(DIAGRAM_SHAPES)('on the diagram %s is visible on %s', (shape, on) => {
-    expect(contrast(colour('dark', shape), colour(theme, on))).toBeGreaterThanOrEqual(3);
   });
 
   it('the border of a field is visible on the page', () => {

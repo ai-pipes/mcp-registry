@@ -4,14 +4,11 @@ import { reviewItem } from '../../test/fixtures.ts';
 import type { Service, ServiceState } from '../tools/services.ts';
 import {
   guideSteps,
-  headline,
   mainReason,
-  pickServices,
   toAgents,
   toNeeds,
   view,
   type Agent,
-  type Headline,
   type Need,
   type View,
 } from './overview.ts';
@@ -87,19 +84,6 @@ describe('toAgents', () => {
     ]);
   });
 
-  it('gives the expiry only of a token that expires within 14 days', () => {
-    const agents = toAgents(
-      [],
-      [token('soon', { expiresAt: day(14) }), token('later', { expiresAt: day(15) })],
-      NOW,
-    );
-    expect(agents.map((a) => [a.id, a.expiresAt])).toEqual([
-      ['token:soon', day(14)],
-      ['token:later', undefined],
-    ]);
-    expect(agents[1]).not.toHaveProperty('expiresAt');
-  });
-
   it('the server has seen an allowed program, and a token only once it was used', () => {
     const tokens = [token('used', { lastUsedAt: day(-1) }), token('created')];
     const agents = toAgents([grant('g', day(-2))], tokens, NOW);
@@ -114,86 +98,6 @@ describe('toAgents', () => {
     expect(ids(toAgents(undefined, [token('t')], NOW))).toEqual(['token:t']);
     expect(ids(toAgents([grant('g', day(-1))], undefined, NOW))).toEqual(['browser:g']);
     expect(toAgents(undefined, undefined, NOW)).toEqual([]);
-  });
-});
-
-const of = (
-  services: Service[] | undefined,
-  agents: Agent[] | undefined,
-  loading = false,
-): Headline => headline({ services, agents, loading });
-
-describe('headline', () => {
-  const agent: Agent = { id: 'token:t', name: 't', via: 'token', lastUsedAt: null, seen: false };
-  const ready = service('ready', 'ready');
-  const shared = service('shared', 'shared');
-  const missing = service('missing', 'missing');
-  const expired = service('expired', 'expired');
-  const unknown = service('unknown', 'unknown');
-
-  it.each<[string, Service[] | undefined, Agent[] | undefined]>([
-    ['the services', undefined, [agent]],
-    ['the agents', [ready], undefined],
-    ['the rest of the agents', [missing], [agent]],
-  ])('says that it is loading while %s are awaited', (_name, services, agents) => {
-    expect(of(services, agents, true)).toEqual({ kind: 'loading' });
-  });
-
-  it.each<[string, Agent[] | undefined, boolean]>([
-    ['no agent', [], false],
-    ['agents', [agent], false],
-    ['agents not known', undefined, false],
-    ['agents that still load', undefined, true],
-  ])('says that there are no services, with %s', (_name, agents, loading) => {
-    expect(of([], agents, loading)).toEqual({ kind: 'noServices' });
-  });
-
-  it('asks for a first agent, whatever the services wait for', () => {
-    expect(of([missing, unknown], [])).toEqual({ kind: 'firstAgent' });
-  });
-
-  it('asks to sign in to the services that wait for it', () => {
-    expect(of([ready, missing, shared, expired], [agent])).toEqual({
-      kind: 'signIn',
-      services: [missing, expired],
-    });
-  });
-
-  it('is ready when every service is ready or shared', () => {
-    expect(of([ready, shared], [agent])).toEqual({ kind: 'ready' });
-  });
-
-  it.each<[string, Service[] | undefined, Agent[] | undefined]>([
-    ['the services are not known', undefined, []],
-    ['the agents are not known', [missing], undefined],
-    ['a state is not known', [missing, unknown], [agent]],
-  ])('claims nothing when %s', (_name, services, agents) => {
-    expect(of(services, agents)).toEqual({ kind: 'unknown' });
-  });
-});
-
-const slugs = (services: Service[]) => services.map((s) => s.slug);
-
-describe('pickServices', () => {
-  const list = [
-    service('a', 'ready'),
-    service('b', 'missing'),
-    service('c', 'shared'),
-    service('d', 'expired'),
-    service('e', 'unknown'),
-    service('f', 'ready'),
-    service('g', 'missing'),
-  ];
-  it('takes first those that wait for a sign-in, then the others, six in all', () => {
-    expect(slugs(pickServices(list))).toEqual(['b', 'd', 'g', 'a', 'c', 'e']);
-  });
-
-  it('takes no more than asked for', () => {
-    expect(slugs(pickServices(list, 2))).toEqual(['b', 'd']);
-  });
-
-  it('takes all of a shorter list', () => {
-    expect(slugs(pickServices(list.slice(0, 2)))).toEqual(['b', 'a']);
   });
 });
 
