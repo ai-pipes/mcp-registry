@@ -105,8 +105,8 @@ export type UserSummary = z.infer<typeof UserSummary>;
 /**
  * `GET /api/users/expiring-tokens` (admin): the tokens of enabled service accounts that expire within
  * 14 days, or did so within the last 14 days after having been used; the earliest expiry first. The
- * tokens of one account and name are one agent: only the newest live one counts, so a token that was
- * replaced is not here.
+ * tokens of one account and name are one agent: the newest live one counts, or the one that expired
+ * last if none is live, so a token that was replaced is not here.
  */
 export const ExpiringServiceTokens = z.array(
   z.object({
