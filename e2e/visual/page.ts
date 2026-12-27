@@ -20,6 +20,19 @@ export const LOOKS = THEMES.flatMap((theme) =>
 /** The answers of the API: a method and a path, such as `GET /api/servers`, and what to do with it. */
 export type Api = Record<string, (route: Route) => Promise<void> | void>;
 
+/** An answer with this body. */
+export const send =
+  (json: unknown, status = 200) =>
+  (route: Route) =>
+    route.fulfill({ status, json });
+export const broken = send({ error: { code: 'internal', message: 'internal' } }, 500);
+/** Never answered. */
+export const silent = () => {};
+
+/** The person comes back to the tab: the page asks for everything again. */
+export const comeBack = (page: Page) =>
+  page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+
 interface OpenOptions {
   theme: (typeof THEMES)[number];
   width: number;
@@ -39,6 +52,19 @@ export const overflow = (page: Page, selector: string) =>
   page
     .locator(selector)
     .evaluateAll((all) => all.map((e) => Math.max(0, e.scrollWidth - e.clientWidth)));
+
+/**
+ * Nothing of `selector` is wider than its room, on two phones, a tablet and a narrow window. The page
+ * is opened once and then made narrower and wider, one width after another.
+ */
+export const expectNoOverflow = (page: Page, selector: string) =>
+  [320, 390, 768, 900].reduce(async (before, width) => {
+    await before;
+    await page.setViewportSize({ width, height: 800 });
+    const sizes = await overflow(page, selector);
+    expect(sizes.length).toBeGreaterThan(3);
+    expect(sizes, `at ${width}px`).toEqual(sizes.map(() => 0));
+  }, Promise.resolve());
 
 /** A page error or a request without a stub fails the test, whatever else it checks. */
 export const test = base.extend<{ visual: Visual }>({

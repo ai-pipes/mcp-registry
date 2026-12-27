@@ -5,12 +5,14 @@ import {
   type CatalogServer,
   type CatalogTool,
   type ConnectionSummary,
+  type CreateTokenResponse,
   type MeResponse,
   type OAuthGrantSummary,
   type ReviewItem,
   type ServerView,
   type TokenSummary,
   type UsageResponse,
+  type UserSummary,
 } from '@mcp/contracts';
 import {
   artifactSummary,
@@ -101,17 +103,20 @@ export const SERVERS: ServerView[] = [
   working('Miro', OWN_ACCOUNT, 10),
 ];
 
+const mcpUrl = 'https://agents.example.com/mcp';
 export const ADMIN: MeResponse = {
   userId: 'u1',
   name: 'Anna Petrova',
   role: 'admin',
   groups: ['mcp-admins'],
+  mcpUrl,
 };
 export const MEMBER: MeResponse = {
   userId: 'u2',
   name: 'Daniel Okafor',
   role: 'member',
   groups: ['developers'],
+  mcpUrl,
 };
 
 /** Services of a person, `waiting` of them with an expired sign-in. */
@@ -125,7 +130,13 @@ export const connections = (waiting: number): ConnectionSummary[] =>
 
 export const reviews = (count: number): ReviewItem[] =>
   Array.from({ length: count }, (_, i) =>
-    reviewItem({ artifact: artifactSummary({ slug: `skill-${i}`, hasPending: true }) }),
+    reviewItem({
+      artifact: artifactSummary({
+        slug: `skill-${i}`,
+        name: i === 0 ? 'deploy-docker' : `skill-${i}`,
+        hasPending: true,
+      }),
+    }),
   );
 
 const PLATFORM = { slug: 'platform', name: 'Platform' };
@@ -301,11 +312,20 @@ export const SKILL_SET = SKILLS.map(({ slug, name, description, version, folder 
   skillSetEntry({ slug, name, description, version: version ?? 1, folder, required: i === 0 }),
 );
 
+export const manySkills = (count: number) =>
+  Array.from({ length: count }, (_, i) =>
+    skillSetEntry({ slug: `skill-${i}`, name: `skill-${i}`, description: 'What it is for' }),
+  );
+
 /** Folders of a person who reviews in one of them. */
 export const REVIEWED_FOLDERS = [folderView({ canReview: true }), ...FOLDERS.slice(1)];
 
 const DAYS = ['19', '20', '21', '22', '23', '24', '25'].map((day) => `2026-12-${day}`);
-const week = (calls: number[], failed: number[], servers: UsageResponse['servers']) => ({
+const week = (
+  calls: number[],
+  failed: number[],
+  servers: UsageResponse['servers'],
+): UsageResponse => ({
   hasCalls: true,
   days: DAYS.map((day, i) => ({ day, calls: calls[i] ?? 0, failed: failed[i] ?? 0 })),
   servers,
@@ -337,4 +357,34 @@ export const USAGE: UsageResponse = week(
     used('customer-support-knowledge-base-and-ticket-search', 43),
   ],
 );
-export const NO_CALLS: UsageResponse = week([], [], []);
+export const NO_CALLS = week([], [], []);
+/** Nothing in the log at all: a newcomer. */
+export const NEVER_CALLED: UsageResponse = { ...NO_CALLS, hasCalls: false };
+export const FIRST_CALL = week([0, 0, 0, 0, 0, 0, 1], [], [used('gitlab', 1)]);
+export const FIRST_CALL_FAILED = week(
+  [0, 0, 0, 0, 0, 0, 1],
+  [0, 0, 0, 0, 0, 0, 1],
+  [used('jira', 1, 1, 1)],
+);
+
+/** A new token, once. Not a real one, and as long as a real one is. */
+export const NEW_TOKEN: CreateTokenResponse = {
+  id: 'token-laptop',
+  prefix: 'sk_example',
+  expiresAt: '2027-03-25T18:16:00Z',
+  token: 'sk_example-only-this-is-not-a-real-token-000000',
+};
+
+export const SERVICE_ACCOUNT: UserSummary = {
+  id: '00000000-0000-4000-8000-000000000009',
+  sub: 'svc-nightly-reports',
+  name: 'Nightly reports',
+  email: null,
+  role: 'member',
+  groups: ['analytics'],
+  kind: 'service',
+  disabled: false,
+  createdAt: '2026-12-01T10:00:00Z',
+  lastLoginAt: null,
+  accessSuspendedAt: null,
+};

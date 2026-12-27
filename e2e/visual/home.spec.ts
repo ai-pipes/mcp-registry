@@ -1,10 +1,13 @@
-import type { Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import {
   ADMIN,
   GRANTS,
   HOME_SERVICES,
   HOME_SIGN_INS,
+  manySkills,
   MEMBER,
+  NEVER_CALLED,
+  NEW_TOKEN,
   NO_CALLS,
   REVIEWED_FOLDERS,
   reviews,
@@ -13,16 +16,20 @@ import {
   TOKENS,
   USAGE,
 } from '../../apps/web/visual/data.ts';
-import { expect, LOOKS, overflow, test, type Api } from './page.ts';
+import {
+  broken,
+  comeBack,
+  expect,
+  expectNoOverflow,
+  LOOKS,
+  overflow,
+  send,
+  silent,
+  test,
+  type Api,
+} from './page.ts';
 
 const PATH = '/';
-const send =
-  (json: unknown, status = 200) =>
-  (route: Route) =>
-    route.fulfill({ status, json });
-const broken = send({ error: { code: 'internal', message: 'internal' } }, 500);
-// Never answered.
-const silent = () => {};
 
 /** A person who reviews in one folder. */
 const all: Api = {
@@ -42,6 +49,18 @@ const calm: Api = {
   'GET /api/tokens': send(TOKENS.slice(1)),
   'GET /api/reviews': send([]),
 };
+/** More of everything than the page lists. */
+const many: Api = {
+  ...all,
+  'GET /api/tokens': send([
+    ...TOKENS,
+    ...Array.from({ length: 6 }, (_, i) =>
+      token(`old-laptop-${i + 1}`, { expiresAt: `2026-12-${26 + (i % 5)}T10:00:00Z` }),
+    ),
+  ]),
+  'GET /api/reviews': send(reviews(7)),
+  'GET /api/skill-set': send(manySkills(7)),
+};
 const noAgents: Api = { 'GET /api/oauth/grants': send([]), 'GET /api/tokens': send([]) };
 
 const title = (page: Page, name: string) =>
@@ -60,6 +79,17 @@ const connectAgent = async (page: Page) => {
   await page.mouse.move(0, 0);
 };
 
+const withNewToken: Api = { ...all, 'POST /api/tokens': send(NEW_TOKEN, 201) };
+const createToken = async (page: Page, agent: string) => {
+  const dialog = agentDialog(page);
+  await dialog.getByRole('radio', { name: agent }).click();
+  await dialog.getByRole('button', { name: 'My agent has no browser, use a token' }).click();
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('laptop');
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(dialog.getByText('The token is shown only once')).toBeVisible();
+  await page.mouse.move(0, 0);
+};
+
 for (const { theme, width, look } of LOOKS) {
   test(`home, ${theme}, ${width}px`, async ({ page, visual }) => {
     await visual.open(PATH, { theme, width, api: all });
@@ -68,6 +98,12 @@ for (const { theme, width, look } of LOOKS) {
     await expect(page.getByText('Token “nightly-reports” expires in 9 days')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Review deploy-docker' })).toBeVisible();
     await visual.expectPicture(`home-${look}`, { fullPage: true });
+  });
+
+  test(`home, nothing waits, ${theme}, ${width}px`, async ({ page, visual }) => {
+    await visual.open(PATH, { theme, width, api: calm });
+    await loaded(page, 'Everything works');
+    await visual.expectPicture(`home-calm-${look}`, { fullPage: true });
   });
 
   test(`an agent that signs in through the browser, ${theme}, ${width}px`, async ({
@@ -80,30 +116,37 @@ for (const { theme, width, look } of LOOKS) {
     await visual.expectPicture(`home-agent-${look}`);
   });
 
-  test(`an agent with a new token, ${theme}, ${width}px`, async ({ page, visual }) => {
-    const { id, prefix, expiresAt } = token('ci');
-    const created = { id, prefix, expiresAt, token: 'sk_example-only-this-is-not-a-real-token' };
-    const api = { ...all, 'POST /api/tokens': send(created, 201) };
-    await visual.open(PATH, { theme, width, api });
+  test(`Codex with a new token, ${theme}, ${width}px`, async ({ page, visual }) => {
+    await visual.open(PATH, { theme, width, api: withNewToken });
     await ordinary(page);
     await connectAgent(page);
-    const dialog = agentDialog(page);
-    await dialog.getByRole('radio', { name: 'Another agent' }).click();
-    await dialog.getByRole('button', { name: 'My agent has no browser, use a token' }).click();
-    await dialog.getByRole('textbox', { name: 'Name' }).fill('ci');
-    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
-    await expect(dialog.getByText('The token is shown only once')).toBeVisible();
-    await page.mouse.move(0, 0);
+    await createToken(page, 'Codex');
     await visual.expectPicture(`home-agent-token-${look}`);
   });
 }
 
+for (const agent of ['Codex', 'Another agent']) {
+  const name = agent === 'Codex' ? 'codex' : 'other';
+  test(`${agent} that signs in through the browser`, async ({ page, visual }) => {
+    await visual.open(PATH, { theme: 'light', width: 1280, api: all });
+    await ordinary(page);
+    await connectAgent(page);
+    await agentDialog(page).getByRole('radio', { name: agent }).click();
+    await page.mouse.move(0, 0);
+    await visual.expectPicture(`home-agent-${name}-light-1280`);
+  });
+}
+
+test('another agent with a new token', async ({ page, visual }) => {
+  await visual.open(PATH, { theme: 'light', width: 1280, api: withNewToken });
+  await ordinary(page);
+  await connectAgent(page);
+  await createToken(page, 'Another agent');
+  await visual.expectPicture('home-agent-token-other-light-1280');
+});
+
 const STATES: { name: string; api: Api; shows: string; alerts?: number }[] = [
-  {
-    name: 'calm',
-    api: calm,
-    shows: 'Everything works',
-  },
+  { name: 'many', api: many, shows: '15 things need you' },
   {
     name: 'no-calls',
     api: { ...calm, 'GET /api/usage': send(NO_CALLS) },
@@ -128,6 +171,34 @@ const STATES: { name: string; api: Api; shows: string; alerts?: number }[] = [
     shows: 'Add a server',
   },
   {
+    // A member can only wait for the administrator.
+    name: 'no-services-member',
+    api: {
+      ...calm,
+      'GET /api/usage': send(NO_CALLS),
+      'GET /api/catalog': send([]),
+      'GET /api/connections': send([]),
+    },
+    shows: 'No services yet',
+  },
+  {
+    name: 'not-connected',
+    api: {
+      ...calm,
+      'GET /api/catalog': send(HOME_SERVICES.filter(({ slug }) => slug === 'jira')),
+      'GET /api/connections': send(HOME_SIGN_INS.filter(({ server }) => server === 'jira')),
+      'GET /api/usage': send(NO_CALLS),
+    },
+    shows: 'No service connected',
+  },
+  {
+    // The numbers are there; which services were used most is not known.
+    name: 'part-failed',
+    api: { ...all, 'GET /api/catalog': broken },
+    shows: 'Home',
+    alerts: 1,
+  },
+  {
     name: 'errors',
     api: { ...all, 'GET /api/connections': broken, 'GET /api/usage': broken },
     shows: 'Home',
@@ -144,6 +215,27 @@ for (const { name, api, shows, alerts = 0 } of STATES) {
   });
 }
 
+test('home, the guide was left', async ({ page, visual }) => {
+  const api = { ...calm, ...noAgents, 'GET /api/usage': send(NEVER_CALLED) };
+  await visual.open(PATH, { theme: 'light', width: 1280, api });
+  await page.getByRole('button', { name: 'Skip the guide' }).click();
+  await loaded(page, 'No agent connected yet');
+  await page.mouse.move(0, 0);
+  await visual.expectPicture('home-guide-left-light-1280', { fullPage: true });
+});
+
+test('home, out of date', async ({ page, visual }) => {
+  const api = { ...all };
+  await visual.open(PATH, { theme: 'light', width: 1280, api });
+  await ordinary(page);
+  for (const request of Object.keys(api)) if (request !== 'GET /api/auth/me') api[request] = broken;
+  await comeBack(page);
+  await expect(page.getByText('Your calls may be out of date')).toBeVisible();
+  await loaded(page, 'Home');
+  await expect(page.getByText(/may be out of date/)).toHaveCount(7);
+  await visual.expectPicture('home-stale-light-1280', { fullPage: true });
+});
+
 test('home, loading', async ({ page, visual }) => {
   const parts = Object.keys(all).filter((request) => request !== 'GET /api/auth/me');
   const api = { ...all, ...Object.fromEntries(parts.map((request) => [request, silent])) };
@@ -154,13 +246,23 @@ test('home, loading', async ({ page, visual }) => {
   await visual.expectPicture('home-loading-light-1280', { fullPage: true });
 });
 
-for (const width of [320, 360, 390, 768, 820, 1100]) {
+for (const width of [320, 360, 390, 768, 820, 900, 1100]) {
   test(`home: nothing scrolls sideways at ${width}px`, async ({ page, visual }) => {
-    await visual.open(PATH, { theme: 'light', width, api: all });
-    await ordinary(page);
+    await visual.open(PATH, { theme: 'light', width, api: many });
+    await loaded(page, '15 things need you');
     // The page, its parts and every row of them.
     const sizes = await overflow(page, 'html, section, section li');
     expect(sizes.length).toBeGreaterThan(15);
     expect(sizes).toEqual(sizes.map(() => 0));
   });
 }
+
+test('the dialog of an agent: nothing scrolls sideways', async ({ page, visual }) => {
+  const parts = 'html, [role="dialog"], [role="dialog"] div:not(:has(> input))';
+  await visual.open(PATH, { theme: 'light', width: 900, api: withNewToken });
+  await ordinary(page);
+  await connectAgent(page);
+  await expectNoOverflow(page, parts);
+  await createToken(page, 'Codex');
+  await expectNoOverflow(page, parts);
+});

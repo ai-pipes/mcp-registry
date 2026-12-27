@@ -1,13 +1,8 @@
-import type { Locator, Page, Route } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { SERVICES, SIGN_INS } from '../../apps/web/visual/data.ts';
-import { expect, LOOKS, overflow, test, type Api } from './page.ts';
+import { broken, expect, LOOKS, overflow, send, silent, test, type Api } from './page.ts';
 
 const PATH = '/catalog';
-const send =
-  (json: unknown, status = 200) =>
-  (route: Route) =>
-    route.fulfill({ status, json });
-const broken = send({ error: { code: 'internal', message: 'internal' } }, 500);
 
 const answer = (catalog: Api[string], connections: Api[string]): Api => ({
   'GET /api/catalog': catalog,
@@ -50,9 +45,6 @@ for (const { theme, width, look } of LOOKS) {
     await visual.expectPicture(`tools-token-${look}`);
   });
 }
-
-// Never answered.
-const silent = () => {};
 
 const STATES: { name: string; search?: string; api: Api; shows: string }[] = [
   { name: 'loading', api: answer(silent, silent), shows: 'Loading…' },

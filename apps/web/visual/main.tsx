@@ -8,6 +8,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Outlet, RouterProvider, type RouteObject } from 'react-router';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
+import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
 import { createQueryClient } from '@/api/queryClient.ts';
 import { routes } from '@/app/routes.tsx';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
@@ -15,6 +16,7 @@ import { RequireAuth } from '@/auth/RequireAuth.tsx';
 import { Toaster } from '@/components/Toaster.tsx';
 import { HomePage } from '@/home/HomePage.tsx';
 import { applyTheme } from '@/lib/theme.ts';
+import { TokensPage } from '@/tokens/TokensPage.tsx';
 import { ToolsPage } from '@/tools/ToolsPage.tsx';
 import { Gallery } from './Gallery.tsx';
 import { OpenPopup } from './OpenPopup.tsx';
@@ -40,13 +42,17 @@ const pages: RouteObject[] = [
       { path: '/admin/servers', element: <ServersPage /> },
       { path: '/catalog', element: <ToolsPage /> },
       {
-        // Home asks who the person is.
+        // They ask who the person is, or for the address of the gateway, which comes with that.
         element: (
           <AuthProvider>
             <RequireAuth />
           </AuthProvider>
         ),
-        children: [{ path: '/', element: <HomePage /> }],
+        children: [
+          { path: '/', element: <HomePage /> },
+          { path: '/tokens', element: <TokensPage /> },
+          { path: '/admin/service-accounts/:id', element: <ServiceAccountPage /> },
+        ],
       },
     ],
   },
