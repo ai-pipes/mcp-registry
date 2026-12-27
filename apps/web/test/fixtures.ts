@@ -2,11 +2,13 @@ import type {
   ArtifactAccess,
   ArtifactSummary,
   ArtifactView,
+  AuditEntry,
   Baseline,
   FolderView,
   ReviewItem,
   ServerView,
   SkillSetEntry,
+  UserSummary,
   VersionView,
 } from '@mcp/contracts';
 
@@ -151,6 +153,40 @@ export function artifactAccess(overrides: Partial<ArtifactAccess> = {}): Artifac
     },
     baseline: null,
     people: [],
+    ...overrides,
+  };
+}
+
+/** A person who may use the gateway. */
+export function userSummary(overrides: Partial<UserSummary> = {}): UserSummary {
+  return {
+    id: 'u1',
+    sub: 'anna',
+    name: 'Anna',
+    email: null,
+    role: 'member',
+    groups: [],
+    kind: 'person',
+    disabled: false,
+    createdAt: '2026-12-01T10:00:00Z',
+    lastLoginAt: null,
+    accessSuspendedAt: null,
+    ...overrides,
+  };
+}
+
+/** A record of the audit log that an administrator (`u1`) caused in the web UI. */
+export function auditEntry(overrides: Partial<AuditEntry> = {}): AuditEntry {
+  return {
+    id: '1',
+    at: '2026-12-01T10:00:00Z',
+    actorId: 'u1',
+    action: 'server.create',
+    target: null,
+    meta: {},
+    ip: null,
+    requestId: null,
+    via: 'session',
     ...overrides,
   };
 }

@@ -2,10 +2,14 @@
 // every date is fixed and nothing here depends on the day of the run.
 import {
   SYNC_NEEDS_CONNECTION,
+  type AuditEntry,
+  type CallsSummary,
   type CatalogServer,
   type CatalogTool,
   type ConnectionSummary,
   type CreateTokenResponse,
+  type ExpiringServiceTokens,
+  type FailingServers,
   type MeResponse,
   type OAuthGrantSummary,
   type ReviewItem,
@@ -16,10 +20,12 @@ import {
 } from '@mcp/contracts';
 import {
   artifactSummary,
+  auditEntry,
   folderView,
   reviewItem,
   serverView,
   skillSetEntry,
+  userSummary,
 } from '../test/fixtures.ts';
 
 const UPDATED = '2026-12-25T18:12:00Z';
@@ -401,3 +407,124 @@ export const SERVICE_ACCOUNT: UserSummary = {
   lastLoginAt: null,
   accessSuspendedAt: null,
 };
+
+/** What Overview asks for. The servers are `SERVERS`: four of them have a problem of their own. */
+export const FAILING: FailingServers = [
+  { server: 'data-warehouse', calls: 25, failed: 18, reason: 'transport_error' },
+];
+export const EXPIRING: ExpiringServiceTokens = [
+  {
+    tokenId: 'st1',
+    userId: 'deploy-bot',
+    userName: 'deploy-bot',
+    name: 'deploy',
+    expiresAt: '2026-12-31T20:00:00Z',
+    lastUsedAt: '2026-12-25T10:00:00Z',
+  },
+  {
+    tokenId: 'st2',
+    userId: SERVICE_ACCOUNT.id,
+    userName: SERVICE_ACCOUNT.name,
+    name: 'reports',
+    expiresAt: '2026-12-20T10:00:00Z',
+    lastUsedAt: '2026-12-20T09:58:00Z',
+  },
+];
+/** The servers of a gateway in which nothing is wrong. */
+export const WORKING_SERVERS = SERVERS.filter(
+  (s) => s.status === 'active' && s.lastSyncAt !== null && !s.lastSyncError,
+);
+
+/** The people who call the most, then others: 39 people and 5 service accounts. */
+export const USERS: UserSummary[] = [
+  userSummary({ id: 'deploy-bot', name: 'deploy-bot', kind: 'service' }),
+  SERVICE_ACCOUNT,
+  ...['ci-bot', 'triage-bot', 'docs-bot'].map((id) =>
+    userSummary({ id, name: id, kind: 'service' }),
+  ),
+  userSummary({ id: ADMIN.userId, name: ADMIN.name, role: 'admin' }),
+  userSummary({ id: 'maximiliana', name: 'Maximiliana Konstantinopolskaya-Featherstonehaugh' }),
+  ...Array.from({ length: 37 }, (_, i) => userSummary({ id: `p${i}`, name: `Person ${i + 1}` })),
+];
+
+const calledBy = (userId: string, calls: number) => ({ userId, calls, failed: 0 });
+const calledServer = (server: string, calls: number, failed = 0) => ({ server, calls, failed });
+export const CALLS_SUMMARY: CallsSummary = {
+  days: [137, 68, 1436, 1572, 1367, 1436, 820].map((calls, i) => ({
+    day: DAYS[i]!,
+    calls,
+    failed: [3, 1, 32, 34, 30, 31, 19][i]!,
+  })),
+  outcomes: [
+    { outcome: 'denied:expired', calls: 57 },
+    { outcome: 'transport_error', calls: 36 },
+    { outcome: 'timeout', calls: 23 },
+    { outcome: 'upstream_error', calls: 18 },
+    { outcome: 'denied:invalid_arguments', calls: 12 },
+    { outcome: 'denied:quota', calls: 3 },
+    { outcome: 'denied:not_found', calls: 1 },
+  ],
+  servers: [
+    calledServer('gitlab', 2480, 18),
+    calledServer('jira', 1720, 28),
+    calledServer('customer-support-knowledge-base-and-ticket-search-for-a-team', 824, 4),
+    calledServer('grafana', 610, 6),
+    calledServer('confluence', 192, 62),
+    calledServer('old-tracker', 116),
+    calledServer('figma', 90),
+  ],
+  callers: [
+    calledBy('ci-bot', 1480),
+    calledBy('maximiliana', 1310),
+    calledBy('removed', 1012),
+    calledBy('triage-bot', 604),
+    calledBy(ADMIN.userId, 488),
+    ...Array.from({ length: 21 }, (_, i) => calledBy(`p${i}`, 90 - i)),
+  ],
+};
+export const NOBODY_CALLED: CallsSummary = {
+  days: NO_CALLS.days,
+  outcomes: [],
+  servers: [],
+  callers: [],
+};
+
+export const CHANGES: AuditEntry[] = [
+  auditEntry({
+    id: '95',
+    at: '2026-12-25T09:02:00Z',
+    action: 'tool.access',
+    target: 'jira.search_issues',
+  }),
+  auditEntry({
+    id: '94',
+    at: '2026-12-25T08:31:00Z',
+    actorId: null,
+    action: 'server.sync',
+    target: 'gitlab',
+    meta: { added: 2, changed: 1, removed: 0 },
+    via: 'scheduler',
+  }),
+  auditEntry({
+    id: '93',
+    at: '2026-12-24T17:44:00Z',
+    action: 'user.service_account_create',
+    target: 'ci-bot',
+  }),
+  auditEntry({
+    id: '92',
+    at: '2026-12-24T16:20:00Z',
+    actorId: null,
+    action: 'auth.access_suspended',
+    target: 'maximiliana',
+    meta: { reason: 'scim' },
+    via: 'scim',
+  }),
+  auditEntry({
+    id: '91',
+    at: '2026-12-23T12:08:00Z',
+    action: 'artifact.approve',
+    target: 'skill/release-notes',
+    meta: { version: 3 },
+  }),
+];

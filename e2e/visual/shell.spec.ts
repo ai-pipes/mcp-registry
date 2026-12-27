@@ -132,6 +132,7 @@ test('the focus on the bar does not scroll the page', async ({ page, visual }) =
   await page.keyboard.press('Tab'); // Skip to content
   const names = [
     'MCP Registry',
+    'Overview',
     'Servers',
     'People',
     'Team skills',

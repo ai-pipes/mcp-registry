@@ -29,6 +29,7 @@ const ADDRESSES: [string, Mode, SectionId | undefined, string | undefined][] = [
   ['/reviews', 'work', 'reviews', '/reviews'],
   ['/reviews/skill/pdf', 'work', 'reviews', '/reviews'],
   ['/tokens', 'work', 'agents', '/tokens'],
+  ['/admin', 'manage', 'overview', '/admin'],
   ['/admin/servers', 'manage', 'servers', '/admin/servers'],
   ['/admin/servers/new', 'manage', 'servers', '/admin/servers'],
   ['/admin/servers/gitlab', 'manage', 'servers', '/admin/servers'],
@@ -42,12 +43,11 @@ const ADDRESSES: [string, Mode, SectionId | undefined, string | undefined][] = [
   ['//nope', 'work', undefined, undefined],
   ['/skillsx', 'work', undefined, undefined],
   ['/adminx', 'work', undefined, undefined],
-  ['/admin', 'manage', undefined, undefined],
   ['/admin/nope', 'manage', undefined, undefined],
   // The router ignores case and a slash at the end.
   ['/catalog/', 'work', 'tools', '/catalog'],
   ['/Admin/Servers', 'manage', 'servers', '/admin/servers'],
-  ['/ADMIN', 'manage', undefined, undefined],
+  ['/ADMIN/', 'manage', 'overview', '/admin'],
 ];
 
 const isElementOf = (route: RouteObject, type: unknown) =>
@@ -74,6 +74,7 @@ describe('locate', () => {
     const pages = pagesUnderLayout(routes);
     expect(pages).toContain('/');
     expect(pages).toContain('/catalog');
+    expect(pages).toContain('/admin');
     expect(pages).toContain('/admin/audit');
     expect(pages.filter((path) => !locate(path).section)).toEqual([]);
   });
@@ -119,6 +120,7 @@ describe('sections', () => {
       ['work', 'Library', ['Skills', 'Subagents', 'Folders', 'My skills']],
       ['work', 'Reviews', ['Reviews']],
       ['work', 'My agents', ['Tokens']],
+      ['manage', 'Overview', ['Overview']],
       ['manage', 'Servers', ['Servers']],
       ['manage', 'People', ['Users', 'Groups']],
       ['manage', 'Team skills', ['Baselines']],
@@ -127,7 +129,7 @@ describe('sections', () => {
   });
 
   it('opens a mode on a page of that mode', () => {
-    expect(MODE_HOME).toEqual({ work: '/', manage: '/admin/servers' });
+    expect(MODE_HOME).toEqual({ work: '/', manage: '/admin' });
     expect(locate(MODE_HOME.work).mode).toBe('work');
     expect(locate(MODE_HOME.manage).mode).toBe('manage');
   });

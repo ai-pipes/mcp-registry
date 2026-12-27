@@ -23,6 +23,7 @@ import { HomePage } from '@/home/HomePage.tsx';
 import { MySkillsPage } from '@/skillset/MySkillsPage.tsx';
 import { ConnectionsRedirect } from '@/tools/ConnectionsRedirect.tsx';
 import { ToolsPage } from '@/tools/ToolsPage.tsx';
+import { OverviewPage } from '@/overview/OverviewPage.tsx';
 import { EditorPage } from '@/editor/EditorPage.tsx';
 import { ConsentPage } from '@/oauth/ConsentPage.tsx';
 import { OAuthErrorPage } from '@/oauth/OAuthErrorPage.tsx';
@@ -90,7 +91,7 @@ export const routes: RouteObject[] = [
                   </RequireAdmin>
                 ),
                 children: [
-                  { index: true, element: <Navigate to="/admin/servers" replace /> },
+                  { index: true, element: <OverviewPage /> },
                   { path: 'folders/new', element: <FolderPage /> },
                   { path: 'folders/:slug', element: <FolderPage /> },
                   { path: 'servers', element: <ServersPage /> },

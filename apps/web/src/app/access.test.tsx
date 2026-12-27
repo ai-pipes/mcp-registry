@@ -120,16 +120,12 @@ describe('routes and access', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it.each([
-    ['/connections', '/catalog'],
-    ['/admin', '/admin/servers'],
-  ])('%s still leads to %s', async (route, page) => {
+  it('/connections still leads to the tools', async () => {
     server.use(
       me('admin'),
       http.get('/api/catalog', () => HttpResponse.json([])),
-      http.get('/api/servers', () => HttpResponse.json([])),
     );
-    const { router } = renderWithApp(routes, { route });
-    await waitFor(() => expect(router.state.location.pathname).toBe(page));
+    const { router } = renderWithApp(routes, { route: '/connections' });
+    await waitFor(() => expect(router.state.location.pathname).toBe('/catalog'));
   });
 });

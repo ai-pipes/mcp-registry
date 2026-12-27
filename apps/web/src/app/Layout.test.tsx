@@ -41,7 +41,7 @@ describe('top bar', () => {
       );
     expect(mode('Manage').getAttribute('aria-pressed')).toBe('true');
     expect(mode('My work').getAttribute('aria-pressed')).toBe('false');
-    expect(sections()).toEqual(['Servers', 'People', 'Team skills', 'Activity']);
+    expect(sections()).toEqual(['Overview', 'Servers', 'People', 'Team skills', 'Activity']);
 
     await user.click(mode('My work'));
     expect(router.state.location.pathname).toBe('/');
@@ -49,7 +49,7 @@ describe('top bar', () => {
     expect(sections()).toEqual(['Home', 'Tools', 'Library', 'Reviews', 'My agents']);
 
     await user.click(mode('Manage'));
-    expect(router.state.location.pathname).toBe('/admin/servers');
+    expect(router.state.location.pathname).toBe('/admin');
   });
 
   it('highlights the section and its page', async () => {
@@ -87,7 +87,7 @@ describe('top bar', () => {
     );
   });
 
-  it.each(['/admin/servers', '/'])(
+  it.each(['/admin', '/admin/servers', '/'])(
     'a section of one page has no row of links: %s',
     async (route) => {
       signIn('admin');
@@ -101,8 +101,12 @@ describe('top bar', () => {
     ['/', 'Home', 'page'],
     ['/catalog', 'Tools', 'page'],
     ['/skills/pdf', 'Library', 'true'],
+    ['/admin', 'Overview', 'page'],
+    // Below the start of Manage, and not a part of it.
+    ['/admin/servers', 'Servers', 'page'],
+    ['/admin/servers/jira', 'Servers', 'true'],
   ])('at %s only %s is highlighted', async (route, name, current) => {
-    signIn();
+    signIn('admin');
     renderWithApp(shell(), { route });
     const nav = within(await bar()).getByRole('navigation', { name: 'Navigation' });
     const highlighted = within(nav)
@@ -120,7 +124,7 @@ describe('top bar', () => {
   });
 
   it.each([
-    ['admin', '/admin/audit', '/admin/servers'],
+    ['admin', '/admin/audit', '/admin'],
     ['admin', '/tokens', '/'],
     // Manage is not theirs, whatever address they typed.
     ['member', '/admin/audit', '/'],

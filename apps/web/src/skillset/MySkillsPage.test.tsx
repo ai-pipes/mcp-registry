@@ -165,7 +165,7 @@ describe('MySkillsPage', () => {
     renderWithApp(routes, { route: '/admin/baselines' });
     const adminNav = await screen.findByRole('navigation', { name: 'Navigation' });
     await screen.findByText('No baselines yet');
-    expect(names(adminNav)).toEqual(['Servers', 'People', 'Team skills', 'Activity']);
+    expect(names(adminNav)).toEqual(['Overview', 'Servers', 'People', 'Team skills', 'Activity']);
     expect(
       within(adminNav).getByRole('link', { name: 'Team skills' }).getAttribute('aria-current'),
     ).toBe('page');

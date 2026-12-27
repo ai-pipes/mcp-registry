@@ -16,6 +16,7 @@ import { RequireAuth } from '@/auth/RequireAuth.tsx';
 import { Toaster } from '@/components/Toaster.tsx';
 import { HomePage } from '@/home/HomePage.tsx';
 import { applyTheme } from '@/lib/theme.ts';
+import { OverviewPage } from '@/overview/OverviewPage.tsx';
 import { TokensPage } from '@/tokens/TokensPage.tsx';
 import { ToolsPage } from '@/tools/ToolsPage.tsx';
 import { Gallery } from './Gallery.tsx';
@@ -39,6 +40,7 @@ const pages: RouteObject[] = [
     ),
     children: [
       { path: '/gallery', element: <Gallery /> },
+      { path: '/admin', element: <OverviewPage /> },
       { path: '/admin/servers', element: <ServersPage /> },
       { path: '/catalog', element: <ToolsPage /> },
       {

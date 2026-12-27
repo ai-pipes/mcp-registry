@@ -6,6 +6,7 @@ import {
   ActivityIcon,
   BotIcon,
   ClipboardCheckIcon,
+  GaugeIcon,
   HouseIcon,
   LayersIcon,
   LibraryIcon,
@@ -31,6 +32,7 @@ export type SectionId =
   | 'library'
   | 'reviews'
   | 'agents'
+  | 'overview'
   | 'servers'
   | 'people'
   | 'teamSkills'
@@ -45,7 +47,7 @@ export interface Section {
   pages: readonly [SectionPage, ...SectionPage[]];
 }
 
-/** A page that owns its own address and everything below it, plus `more`; `/` owns itself only. */
+/** A page that owns its own address and everything below it, plus `more`; the start of a mode owns itself only. */
 function page(to: string, label: string, ...more: string[]): SectionPage {
   return { to, label, under: [to, ...more] };
 }
@@ -96,6 +98,13 @@ export const SECTIONS: readonly Section[] = [
     pages: [page('/tokens', nav.tokens)],
   },
   {
+    id: 'overview',
+    mode: 'manage',
+    label: nav.overview,
+    icon: GaugeIcon,
+    pages: [page('/admin', nav.overview)],
+  },
+  {
     id: 'servers',
     mode: 'manage',
     label: nav.servers,
@@ -129,23 +138,27 @@ export const SECTIONS: readonly Section[] = [
 ];
 
 /** The page each mode opens on. */
-export const MODE_HOME: Record<Mode, string> = { work: '/', manage: '/admin/servers' };
+export const MODE_HOME: Record<Mode, string> = { work: '/', manage: '/admin' };
 
 /** The address as the router compares it: in any case, with or without a slash at the end. */
 function normalize(pathname: string): string {
   return pathname.toLowerCase().replace(/\/+$/, '') || '/';
 }
 
-function isWithin(pathname: string, beginning: string): boolean {
-  // Everything is below `/`, so it stands for its own address only.
-  return pathname === beginning || (beginning !== '/' && pathname.startsWith(`${beginning}/`));
-}
+const isWithin = (pathname: string, beginning: string) =>
+  pathname === beginning || pathname.startsWith(`${beginning}/`);
+
+const STARTS: readonly string[] = Object.values(MODE_HOME);
+
+/** All pages of a mode are below its start, which therefore stands for its own address only. */
+const owns = (beginning: string, pathname: string) =>
+  STARTS.includes(beginning) ? pathname === beginning : isWithin(pathname, beginning);
 
 /** The mode, section and page of an address; an unknown one has a mode only. */
 export function locate(address: string): { mode: Mode; section?: Section; page?: SectionPage } {
   const pathname = normalize(address);
   for (const section of SECTIONS) {
-    const found = section.pages.find((p) => p.under.some((u) => isWithin(pathname, u)));
+    const found = section.pages.find((p) => p.under.some((u) => owns(u, pathname)));
     if (found) return { mode: section.mode, section, page: found };
   }
   return { mode: isWithin(pathname, '/admin') ? 'manage' : 'work' };

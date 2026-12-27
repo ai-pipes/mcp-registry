@@ -18,6 +18,12 @@ const several = (names: string[]) => {
   return `${names.slice(0, Math.min(3, names.length - 1)).join(', ')} and ${last}`;
 };
 
+/** "24 servers", "24 servers and 39 people", "24 servers, 39 people and 5 service accounts". */
+const listed = (parts: string[]) =>
+  parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+
+const didNotWork = (n: number) => `${formatCount(n)} did not work`;
+
 /** Every user-facing string of the web UI (the UI is English-only). */
 export const strings = {
   app: {
@@ -56,7 +62,7 @@ export const strings = {
     days: 'Calls by day',
     today: 'Today',
     day: (day: string, calls: number, failed: number) =>
-      `${day}: ${formatCount(calls)} ${plural(calls, { one: 'call', other: 'calls' })}${failed > 0 ? `, ${formatCount(failed)} did not work` : ''}`,
+      `${day}: ${formatCount(calls)} ${plural(calls, { one: 'call', other: 'calls' })}${failed > 0 ? `, ${didNotWork(failed)}` : ''}`,
   },
   theme: {
     label: 'Theme',
@@ -88,6 +94,7 @@ export const strings = {
     roleMember: 'member',
     modes: { work: 'My work', manage: 'Manage' },
     home: 'Home',
+    overview: 'Overview',
     tools: 'Tools',
     library: 'Library',
     agents: 'My agents',
@@ -822,6 +829,191 @@ export const strings = {
         agentHint: 'For example, the editor on your other computer.',
         home: 'Go to Home',
       },
+    },
+  },
+  /** The start of Manage. */
+  overview: {
+    title: 'Overview',
+    headings: {
+      problems: (n: number) =>
+        `${formatCount(n)} ${plural(n, { one: 'problem', other: 'problems' })} in the gateway`,
+      problemsHint: 'Nothing else needs an administrator.',
+      calm: 'The gateway works',
+      /** `off` servers are turned off. Without `people` it is not known who there is. */
+      calmHint: (servers: number, off: number, people?: { people: number; accounts: number }) => {
+        const parts = [
+          `${servers} ${plural(servers, { one: 'server', other: 'servers' })}${off > 0 ? ' turned on' : ''}`,
+        ];
+        if (people && people.people > 0) {
+          parts.push(
+            `${formatCount(people.people)} ${plural(people.people, { one: 'person', other: 'people' })}`,
+          );
+        }
+        if (people && people.accounts > 0) {
+          parts.push(
+            `${people.accounts} service ${plural(people.accounts, { one: 'account', other: 'accounts' })}`,
+          );
+        }
+        return `${listed(parts)}. Nothing needs you.`;
+      },
+      noServers: 'Add the first server',
+      noServersHint: 'The gateway comes empty. Add an MCP server and choose who may use it.',
+      allOff: 'No server is turned on',
+      allOffHint: 'Agents have no tools to call until you turn one on.',
+    },
+    problems: {
+      title: 'Problems',
+      cannotUpdate: (server: string) => `${server}: the tools could not be updated`,
+      noAdministrator: 'No administrator is signed in to it.',
+      keepsTools: 'Agents keep the tools of the last successful update.',
+      hasNoTools: 'Agents see no tools of it.',
+      neverUpdated: (server: string) => `${server}: the tools have not been loaded yet`,
+      neverUpdatedHint: 'Agents see no tools of it until the first update.',
+      calls: (server: string, failed: number, calls: number) =>
+        `${server}: ${formatCount(failed)} of ${formatCount(calls)} calls did not work in the last 24 hours`,
+      /** By the most frequent outcome. */
+      reasons: {
+        transport_error: 'Most often there was no answer from the server.',
+        timeout: 'Most often the server did not answer in time.',
+        upstream_error: 'Most often the server answered with an error.',
+      } as Partial<Record<string, string>>,
+      /** `days` are whole days, so 0 is less than one. */
+      tokenExpires: (token: string, account: string, days: number) =>
+        `Token “${token}” of ${account} expires ${inDays(days)}`,
+      tokenExpiresHint: (date: string) => `What uses it stops working on ${date}.`,
+      unusedTokenHint: (date: string) => `Nobody has used it yet. It stops working on ${date}.`,
+      tokenExpired: (token: string, account: string) =>
+        `Token “${token}” of ${account} has expired`,
+      tokenExpiredHint: (date: string) =>
+        `It stopped working on ${date}, and there is no new token of this name.`,
+      openServer: 'Open server',
+      seeCalls: 'See calls',
+      openAccount: 'Open account',
+      /** The name of a link says which one it is about. */
+      openServerAria: (server: string) => `Open server ${server}`,
+      seeCallsAria: (server: string) => `See calls of ${server}`,
+      openAccountAria: (account: string) => `Open account ${account}`,
+      showAll: (n: number) => `Show all ${n}`,
+      coming: 'Still looking for problems…',
+      serversFailed: 'The servers could not be loaded',
+      serversStale: 'The servers may be out of date',
+      failingFailed: 'The servers whose calls fail could not be loaded',
+      failingStale: 'The servers whose calls fail may be out of date',
+      tokensFailed: 'The tokens that expire soon could not be loaded',
+      tokensStale: 'The tokens that expire soon may be out of date',
+    },
+    week: {
+      ofPeople: (n: number) =>
+        `of ${formatCount(n)} ${plural(n, { one: 'person', other: 'people' })} used an agent`,
+      why: 'Why calls did not work',
+      whyAria: (reason: string, calls: number) =>
+        `${reason}, ${formatCount(calls)} ${plural(calls, { one: 'call', other: 'calls' })}`,
+      otherReasons: 'Other reasons',
+      allWorked: 'Every call worked.',
+      empty: 'No calls in the last 7 days',
+      emptyHint: 'They appear here when somebody’s agent uses a tool.',
+      failed: 'The calls of the last 7 days could not be loaded',
+      stale: 'The calls of the last 7 days may be out of date',
+    },
+    ranking: {
+      servers: 'Most used servers',
+      allServers: (n: number) => `All ${n} servers`,
+      allServersUncounted: 'All servers',
+      serversUnknown: 'Not available while the servers cannot be loaded.',
+      noServer: 'None of the calls named a server.',
+      callers: 'Who calls the most',
+      allCalls: 'All calls',
+      serviceAccount: 'service account',
+      didNotWork,
+      row: (name: string, calls: number, note: string | undefined) =>
+        `${name}, ${formatCount(calls)} ${plural(calls, { one: 'call', other: 'calls' })}${note === undefined ? '' : `, ${note}`}`,
+      /** Not in the list of an answer that may be out of date. */
+      unknown: 'Name not known',
+    },
+    removedPerson: 'Someone who was removed',
+    usersFailed: 'People and service accounts could not be loaded',
+    usersStale: 'People and service accounts may be out of date',
+    changes: {
+      title: 'Last changes',
+      all: 'All changes',
+      system: 'System',
+      identityProvider: 'Identity provider',
+      by: (who: string) => `${who}, `,
+      empty: 'No changes yet',
+      emptyHint: 'What is changed in the gateway shows up here.',
+      failed: 'The last changes could not be loaded',
+      stale: 'The last changes may be out of date',
+      /** What the page tells of the audit log, by the action of a record. What a record is about goes after it. */
+      actions: {
+        'server.create': 'Added a server',
+        'server.update': 'Changed the settings of a server',
+        'server.status': 'Turned a server on or off',
+        'server.secret_set': 'Set the shared key of a server',
+        'server.secret_clear': 'Cleared the shared key of a server',
+        'server.new_tools': 'Changed what happens to new tools of a server',
+        'server.sync': 'Tools updated',
+        'tool.hide': 'Hid a tool',
+        'tool.unhide': 'Showed a hidden tool',
+        'tool.access': 'Changed who can use a tool',
+        'user.create': 'Added a person',
+        'user.provision': 'Added a person',
+        'user.service_account_create': 'Created a service account',
+        'user.enable': 'Enabled an account',
+        'user.disable': 'Disabled an account',
+        'user.block': 'Blocked a person',
+        'user.unblock': 'Unblocked a person',
+        'user.role_changed': 'Role changed',
+        'user.groups_set': 'Set the groups of a service account',
+        'auth.access_suspended': 'Suspended access',
+        'auth.access_restored': 'Restored access',
+        'group.create': 'Created a group',
+        'group.delete': 'Deleted a group',
+        'group.members': 'Changed the members of a group',
+        'folder.create': 'Created a folder',
+        'folder.edit': 'Edited a folder',
+        'folder.policy_set': 'Set the access rules of a folder',
+        'folder.policy_clear': 'Removed the access rules of a folder',
+        'folder.archive': 'Archived a folder',
+        'folder.unarchive': 'Unarchived a folder',
+        'artifact.create': (kind: string) => `Created a ${kind}`,
+        'artifact.publish': (kind: string) => `Published a new version of a ${kind}`,
+        'artifact.approve': (kind: string) => `Approved a change of a ${kind}`,
+        'artifact.move': (kind: string) => `Moved a ${kind} to another folder`,
+        'artifact.restore': (kind: string) => `Restored an earlier version of a ${kind}`,
+        'artifact.archive': (kind: string) => `Archived a ${kind}`,
+        'artifact.unarchive': (kind: string) => `Unarchived a ${kind}`,
+        'secrets.rotate': 'Rotated the encryption key',
+        'scim.token_create': 'Created a SCIM token',
+        'scim.token_revoke': 'Revoked a SCIM token',
+      },
+      /** In place of the above where the record says more. */
+      details: {
+        turnedOn: 'Turned on a server',
+        turnedOff: 'Turned off a server',
+        newToolsHidden: 'New tools of a server now start hidden',
+        newToolsShown: 'New tools of a server are now shown at once',
+        syncFailed: 'Tools could not be updated',
+        syncUnchanged: 'Tools checked, none changed',
+        synced: (added: number, changed: number, removed: number) =>
+          `Tools updated: ${[
+            ...(added > 0 ? [`${formatCount(added)} added`] : []),
+            ...(changed > 0 ? [`${formatCount(changed)} changed`] : []),
+            ...(removed > 0 ? [`${formatCount(removed)} removed`] : []),
+          ].join(', ')}`,
+        toolOpened: 'Let everyone who can use its server use a tool',
+        firstSignIn: 'Signed in for the first time',
+        provisionedAgain: 'Updated a person',
+        roles: {
+          admin: 'Role changed to administrator',
+          member: 'Role changed to member',
+        } as Partial<Record<string, string>>,
+        sameMembers: 'Saved the members of a group, none changed',
+        createdForReview: (kind: string) => `Submitted a new ${kind} for review`,
+        restoredForReview: (kind: string) => `Submitted an earlier version of a ${kind} for review`,
+        rotatedInPart: 'Rotated the encryption key, but not for every secret',
+      },
+      /** A tool and the server it is of. */
+      toolOf: (server: string, tool: string) => `${tool} (${server})`,
     },
   },
   connectAgent: {

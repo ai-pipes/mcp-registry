@@ -250,6 +250,19 @@ const stubs: Record<string, unknown> = {
     servers: [{ server: 'gitea', calls: 3, failed: 1, signIn: 1, timeout: 0 }],
   },
   '/api/servers': [server],
+  // The bars of a day, a reason, a server and a caller; the server is a problem as well.
+  '/api/calls/summary': {
+    days: ['05', '06', '07', '08', '09', '10', '11'].map((day) => ({
+      day: `2026-12-${day}`,
+      calls: day === '09' ? 30 : 0,
+      failed: day === '09' ? 10 : 0,
+    })),
+    outcomes: [{ outcome: 'timeout', calls: 10 }],
+    servers: [{ server: 'gitea', calls: 30, failed: 10 }],
+    callers: [{ userId: 's1', calls: 30, failed: 10 }],
+  },
+  '/api/calls/failing': [{ server: 'gitea', calls: 30, failed: 10, reason: 'timeout' }],
+  '/api/users/expiring-tokens': [],
   '/api/servers/gitea': server,
   '/api/servers/gitea/tools': [tool],
   '/api/users': [
@@ -402,6 +415,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/tokens', 'My agents', 'Tokens'],
   ['/connections', 'Tools', 'Tools'],
   ['/connections?connected=gitea', 'Tools', 'Tools'],
+  ['/admin', 'Overview', '1 problem in the gateway', '10 did not work'],
   ['/admin/servers', 'Servers', 'Servers'],
   ['/admin/servers/new', 'Servers', 'New server'],
   ['/admin/servers/gitea', 'Servers', 'Gitea'],
