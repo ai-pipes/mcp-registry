@@ -150,7 +150,7 @@ curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.1.0/script
 
 The example uses [DeepWiki](https://deepwiki.com), a public MCP server for questions about GitHub repositories. It needs no key. It is a third-party service: the questions your agent asks through it are sent to that server and leave your machine. Any other MCP server that speaks Streamable HTTP is added the same way (see [Adding upstream servers](CONFIGURATION.md#adding-upstream-servers) for the ones that need credentials).
 
-1. In the web UI, press **Add a server** on **Home**. Once the gateway has a server, the button is in **Manage > Servers**: switch from **My work** to **Manage** at the top.
+1. In the web UI, press **Add a server** on **Home**. Later the button is on **Manage > Overview** and **Manage > Servers**: switch from **My work** to **Manage** at the top.
 2. Fill in the form. The slug is the prefix of the tool names (`deepwiki.ask_wiki_question`) and cannot be changed later.
 
    | Field         | Value                                                  |
@@ -198,7 +198,7 @@ The agent typically makes three calls (it may call `list_servers` first):
 2. `describe_tool` for `deepwiki.ask_wiki_question`, which returns its description and input schema (`repoName` and `question`).
 3. `call_tool` for `deepwiki.ask_wiki_question` with `repoName` `honojs/hono` and the question. The gateway forwards the call to DeepWiki and returns its answer unchanged.
 
-The call log in **Manage > Activity > Call log** (admins) shows who called which tool, the outcome and the duration, never the arguments or the results.
+The call log in **Manage > Activity > Call log** (admins) shows who called which tool, the outcome and the duration, never the arguments or the results. **Manage > Overview** sums up the week and lists the servers that fail ([the rules](OPERATIONS.md#problems-of-the-gateway)).
 
 ![The call log: three calls of the admin to DeepWiki and Context7 tools, each with its duration and the outcome Success](.github/assets/call-log.png)
 

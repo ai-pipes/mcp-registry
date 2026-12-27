@@ -28,6 +28,7 @@ Start: downgrade guard -> migrations -> key check -> first try for the leader le
 - `auditlog.Append` writes records on the caller's `pgx.Tx`. Never call `AuditLog.Record` under a row lock: it takes a second connection and can deadlock the pool.
 - The request context of a record (address, request id, `via`) comes from `kernel.WithAuditContext`, set by the path (HTTP, CLI, scheduler, system), not by the use case.
 - Retention deletes run in batches (`kernel.InBatches`), so `DB_STATEMENT_TIMEOUT_MS` never meets one huge delete.
+- Overview in the web UI asks only for the actions that have a text in `overview.changes.actions` (`apps/web/src/strings.ts`). A new action for a change an administrator should notice needs one there; no test tells.
 - Audit retention is off by default (records are kept for good). An extension may supply one policy: rules by action prefix, and a hold that stops deletion of records it has not sealed yet.
 
 ## Database and migrations
