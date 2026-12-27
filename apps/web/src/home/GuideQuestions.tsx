@@ -14,6 +14,7 @@ export function GuideQuestions({
   hasAgent,
   called,
   creating,
+  why,
   hasToken,
   failing,
   stopped,
@@ -28,6 +29,8 @@ export function GuideQuestions({
   called: boolean;
   /** A new token is on its way to step 1, or shown there: the end of the guide takes it. */
   creating: boolean;
+  /** The id of the text that says so. */
+  why: string | undefined;
   hasToken: boolean;
   /** The last look for a call failed. */
   failing: boolean;
@@ -47,6 +50,7 @@ export function GuideQuestions({
           heir={body}
           disabled={creating}
           focusableWhenDisabled
+          aria-describedby={creating ? why : undefined}
           onClick={onFinish}
         >
           {t.finish}

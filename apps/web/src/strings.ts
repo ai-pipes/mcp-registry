@@ -726,6 +726,7 @@ export const strings = {
         `This page stopped looking after ${minutes} minutes in which nobody used it.`,
       checkNow: 'Check now',
       tokenComing: 'Your token is being created in step 1.',
+      tokenFailed: 'Your token could not be created. Open step 1 to try again.',
       tokenKept:
         'Your new token is in step 1, and it is shown only once. You can skip the guide or sign in to a service after you choose Done or Next there.',
       agent: {

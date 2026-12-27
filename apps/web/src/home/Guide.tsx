@@ -164,6 +164,13 @@ export function Guide({
     setTyping(false);
   });
   const creating = create.isPending && created === null;
+  // Step 1 tells it itself, when it is open.
+  const failedAway = create.isError && !open.includes('agent');
+  const [wasFailedAway, setWasFailedAway] = useState(false);
+  if (failedAway !== wasFailedAway) {
+    setWasFailedAway(failedAway);
+    setSaid(failedAway ? t.tokenFailed : '');
+  }
   // The one condition for all that could take the token away: while it holds, nothing goes on by
   // itself, and nothing leads out of the guide. Only the person ends it, by a button of step 1 or by
   // "Finish", which warns. To copy is not enough: the token may be needed again, or in a second command.
@@ -268,6 +275,10 @@ export function Guide({
   let note = null;
   if (created !== null) note = t.tokenKept;
   else if (creating && !open.includes('agent')) note = t.tokenComing;
+  else if (failedAway) note = t.tokenFailed;
+  const noteId = `${id}-note`;
+  /** Of a button that does nothing for the sake of the token. */
+  const why = holding && note !== null ? noteId : undefined;
 
   const list = serviceList(services, order);
   const own = services.filter(({ state }) => state === 'ready').map((s) => s.name);
@@ -337,6 +348,7 @@ export function Guide({
                 variant="outline"
                 disabled={holding}
                 focusableWhenDisabled
+                aria-describedby={why}
                 onClick={onSkip}
               >
                 {t.skip}
@@ -344,7 +356,11 @@ export function Guide({
             }
           />
           {signInError}
-          {note !== null && <p className="max-w-[64ch] text-muted-foreground">{note}</p>}
+          {note !== null && (
+            <p id={noteId} className="max-w-[64ch] text-muted-foreground">
+              {note}
+            </p>
+          )}
           <ol role="list" className={CARD}>
             <GuideStep
               {...step('agent')}
@@ -383,6 +399,7 @@ export function Guide({
                     list={list}
                     known={servicesKnown}
                     holding={holding}
+                    why={why}
                     empty={services.length === 0}
                     signedIn={own.length > 0 || !list.waiting}
                     body={bodies.services}
@@ -410,6 +427,7 @@ export function Guide({
                     hasAgent={hasAgent}
                     called={call === 'held'}
                     creating={creating}
+                    why={why}
                     hasToken={created !== null}
                     failing={usage.failure !== null}
                     stopped={pause}

@@ -214,6 +214,11 @@ async function beginToken(app: App) {
       await Promise.resolve();
     });
 }
+/** What a button is described by. */
+const why = (name: string) => {
+  const id = button(name).getAttribute('aria-describedby');
+  return id === null ? null : document.getElementById(id)?.textContent;
+};
 const callComes = async (app: App) => {
   serve({ usage: usage([{}]) });
   await refresh(app, 'usage');
@@ -938,6 +943,42 @@ describe('a new token goes only by an act of the person in step 1, or by Finish'
     expect(disabled('Skip the guide')).toBe(false);
     await app.user.click(button('Next'));
     await title('Your agent works');
+  });
+
+  it('a creation that failed while the person is at another step is told there', async () => {
+    const FAILED = 'Your token could not be created. Open step 1 to try again.';
+    const app = open();
+    await title('Welcome, Anna');
+    const answer = await beginToken(app);
+    await app.user.click(step(2));
+    await answer(errorResponse(400, 'invalid'));
+    await waitFor(() => expect(said()).toBe(FAILED));
+    expect(screen.getByText(FAILED, { ignore: '.sr-only' })).toBeTruthy();
+    expect(disabled('Skip the guide')).toBe(false);
+    // There the form says why, with the name still in it.
+    await app.user.click(step(1));
+    expect(screen.queryByText(FAILED)).toBeNull();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.getByLabelText('Name')).toHaveProperty('value', 'laptop');
+  });
+
+  it('what does not work for the sake of the token says why', async () => {
+    const app = open();
+    await title('Welcome, Anna');
+    expect(why('Skip the guide')).toBeNull();
+    const answer = await beginToken(app);
+    await app.user.click(step(2));
+    expect(why('Skip the guide')).toBe('Your token is being created in step 1.');
+    expect(why('Connect Jira')).toBe('Your token is being created in step 1.');
+    await callComes(app);
+    await app.user.click(step(3));
+    await screen.findByRole('button', { name: 'Finish' });
+    expect(why('Finish')).toBe('Your token is being created in step 1.');
+    await answer();
+    await waitFor(() => expect(why('Skip the guide')).toMatch(NOTE));
+    expect(why('Finish')).toBeNull();
+    await app.user.click(step(2));
+    expect(why('Connect Jira')).toMatch(NOTE);
   });
 
   it('step 2 does not end the guide, nor lead away from it', async () => {

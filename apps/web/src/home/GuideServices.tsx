@@ -19,11 +19,13 @@ const NOTE = 'text-[0.8125rem] text-muted-foreground wrap-anywhere';
 function Row({
   service,
   holding,
+  why,
   heir,
   onSignIn,
 }: {
   service: Service;
   holding: boolean;
+  why: string | undefined;
   heir: RefObject<HTMLElement | null>;
   onSignIn: (service: Service) => void;
 }) {
@@ -49,6 +51,7 @@ function Row({
           aria-label={aria}
           disabled={holding}
           focusableWhenDisabled
+          aria-describedby={why}
           onClick={() => onSignIn(service)}
         >
           {label}
@@ -63,6 +66,7 @@ export function GuideServices({
   list: { rows, waiting, more, alsoConnected, free },
   known,
   holding,
+  why,
   empty,
   signedIn,
   body,
@@ -74,6 +78,8 @@ export function GuideServices({
   known: boolean;
   /** A new token would be lost with the page, which a sign-in and a link leave. */
   holding: boolean;
+  /** The id of the text that says so. */
+  why: string | undefined;
   /** No service is open to the person. */
   empty: boolean;
   /** The person is signed in to a service, or has nowhere to sign in to. */
@@ -98,6 +104,7 @@ export function GuideServices({
               key={service.slug}
               service={service}
               holding={holding}
+              why={why}
               heir={body}
               onSignIn={onSignIn}
             />
