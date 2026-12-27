@@ -1,4 +1,5 @@
 import { SYNC_NEEDS_CONNECTION, type ServerView } from '@mcp/contracts';
+import { LOCALE } from '@/lib/locale.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.servers.list;
@@ -61,7 +62,7 @@ export function audienceOptions(
   return [
     { value: EVERYONE, label: t.everyone },
     ...[...groups]
-      .toSorted((a, b) => a.localeCompare(b, strings.format.locale))
+      .toSorted((a, b) => a.localeCompare(b, LOCALE))
       .map((group) => ({ value: groupValue(group), label: groupLabel(group) })),
   ];
 }

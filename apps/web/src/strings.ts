@@ -486,7 +486,6 @@ export const strings = {
     copied: 'Copied',
     failed: 'Could not copy: the text is selected, press Ctrl+C (⌘C).',
   },
-  format: { locale: 'en-US' },
   errors: {
     title: 'Error',
     unknown: 'Something went wrong',

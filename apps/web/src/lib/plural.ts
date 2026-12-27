@@ -1,5 +1,7 @@
-// No imports: strings.ts uses this module.
-const rules = new Intl.PluralRules('en');
+// Nothing from strings.ts here: it uses this module.
+import { LOCALE } from './locale.ts';
+
+const rules = new Intl.PluralRules(LOCALE);
 
 /** English plural forms: 1 file, 2 files. */
 interface PluralForms {

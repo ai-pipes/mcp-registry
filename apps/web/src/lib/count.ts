@@ -1,6 +1,8 @@
-// No imports: strings.ts uses this module.
-const full = new Intl.NumberFormat('en');
-const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+// Nothing from strings.ts here: it uses this module.
+import { LOCALE } from './locale.ts';
+
+const full = new Intl.NumberFormat(LOCALE);
+const compact = new Intl.NumberFormat(LOCALE, { notation: 'compact', maximumFractionDigits: 1 });
 
 /** 12345 → 12,345. */
 export const formatCount = (n: number) => full.format(n);
