@@ -38,6 +38,9 @@ it.each(['a click', 'Enter'])('the choice that is already made is no change, by 
   const choose = async (name: string) => {
     await user.click(select);
     const option = await screen.findByRole('option', { name });
+    // The keys go to the choice that is made, once the list has moved the focus there.
+    const chosen = screen.getByRole('option', { selected: true });
+    await waitFor(() => expect(document.activeElement).toBe(chosen));
     if (by === 'Enter') await user.keyboard(name === 'Wiki' ? '{ArrowDown}{Enter}' : '{Enter}');
     else await user.click(option);
     await waitFor(() => expect(screen.queryByRole('option')).toBeNull());
