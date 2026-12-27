@@ -149,18 +149,25 @@ function Home({ me }: { me: MeResponse }) {
   const services = toServices(catalog.data, connections.data);
   const knownServices =
     catalog.known && connections.known && toServices(catalog.known, connections.known);
-  // Neither the guide nor a Home without services tells of the gateway. Whether the guide comes is
-  // known with the statistics, unless this browser knows the person.
-  const mayBeNew =
-    guide === 'waits' && !skipped && !hadCalls && (usage.loading || hasCalls === false);
-  const gateway = useGatewayProblems({
-    admin: me.role === 'admin',
-    enabled: guide !== 'open' && !mayBeNew && knownServices?.length !== 0,
-  });
   const knownAgents =
     grants.known !== undefined && tokens.known
       ? toAgents(grants.known ?? undefined, tokens.known, now)
       : undefined;
+  const others = [catalog, connections, grants, tokens, usage, reviews];
+  const loading = unsure || others.some((part) => part.loading);
+  // The guide neither tells of the gateway nor asks for it. Whether it comes is known with the other
+  // parts, unless this browser knows the person: it does not come when one it rests on has failed.
+  const mayBeNew =
+    guide === 'waits' &&
+    !skipped &&
+    !hadCalls &&
+    (usage.loading || hasCalls === false) &&
+    knownServices?.length !== 0 &&
+    (loading || (knownServices !== undefined && knownAgents !== undefined));
+  const gateway = useGatewayProblems({
+    admin: me.role === 'admin',
+    enabled: guide !== 'open' && !mayBeNew,
+  });
   const needs = toNeeds({
     services,
     tokens: tokens.data ?? [],
@@ -180,9 +187,7 @@ function Home({ me }: { me: MeResponse }) {
     agents: knownAgents,
     usage: usage.known && { ...usage.known, hasCalls: !newcomer },
     needs: knownNeeds,
-    loading:
-      unsure ||
-      [catalog, connections, grants, tokens, usage, reviews, gateway].some((part) => part.loading),
+    loading: loading || gateway.loading,
   });
   if (guide === 'waits' && !skipped && claim.kind === 'guide') setGuide('open');
 

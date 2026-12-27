@@ -1234,17 +1234,15 @@ describe('the problems of the gateway', () => {
   };
 
   it.each([
-    [3, '3 problems in the gateway'],
-    [1, '1 problem in the gateway'],
-  ])('%i are one thing, with the way to Overview', async (n, text) => {
+    [3, '3 problems in the gateway', 'They affect other people too.'],
+    [1, '1 problem in the gateway', 'It affects other people too.'],
+  ])('%i are one thing, with the way to Overview', async (n, text, whom) => {
     open({ role: 'admin', gateway: problemHandlers(sick(n)) });
     await title('1 thing needs you');
     expect(screen.getByText('Nothing else waits for you.')).toBeTruthy();
     const panel = await needs();
     expect(rows(panel)).toEqual([text]);
-    expect(
-      within(panel).getByText('They affect other people too. Only administrators see this line.'),
-    ).toBeTruthy();
+    expect(within(panel).getByText(`${whom} Only administrators see this line.`)).toBeTruthy();
     const link = within(panel).getByRole('link', { name: 'Open Overview' });
     expect(link.getAttribute('href')).toBe('/admin');
   });
@@ -1355,17 +1353,51 @@ describe('the problems of the gateway', () => {
     await title('Your agent has not called anything yet');
   });
 
-  it.each(PARTS)('Home without services stays as it is, also when the %s fail', async (part) => {
+  it('Home without services stays as it is while there are none', async () => {
     serve(NONE);
-    const app = open({
-      role: 'admin',
-      gateway: [http.get(PATHS[part], broken), ...problemHandlers(sick(3))],
-    });
+    const seen = watch();
+    const app = open({ role: 'admin' });
     await title('Add a server');
+    await waitFor(() => expect(seen).toHaveLength(PARTS.length));
     await settled(app);
     noNeeds();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('Home without services has the line too', async () => {
+    serve(NONE);
+    open({ role: 'admin', gateway: problemHandlers(sick(3)) });
+    expect(rows(await needs())).toEqual(['3 problems in the gateway']);
+    await title('Add a server');
+  });
+
+  it.each(PARTS)('Home without services says it when the %s fail', async (part) => {
+    serve(NONE);
+    open({
+      role: 'admin',
+      gateway: [http.get(PATHS[part], broken), ...problemHandlers(sick(3))],
+    });
+    expect(await within(await needs()).findByText(FAILED)).toBeTruthy();
+    await title('Add a server');
+  });
+
+  it.each<[string, Name, () => void]>([
+    ['services', 'catalog', () => serve({ catalog: [row('Jira', 5)] })],
+    ['agents', 'grants', () => serve({ grants: [] })],
+  ])(
+    'a new administrator is told of them when the %s fail, and gets the guide after that',
+    async (_, part, repair) => {
+      serve({ usage: { ...NO_CALLS, hasCalls: false } });
+      answers[part] = broken;
+      const app = open({ role: 'admin', gateway: problemHandlers(sick(2)) });
+      expect(await screen.findByText('2 problems in the gateway')).toBeTruthy();
+      await title('Home');
+      repair();
+      await app.user.click(button('Try again'));
+      await title('Welcome, Anna');
+      expect(screen.queryByText('2 problems in the gateway')).toBeNull();
+    },
+  );
 
   it('the focus on the way to Overview stays when the line goes', async () => {
     serve(EXPIRED);

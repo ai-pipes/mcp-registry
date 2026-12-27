@@ -149,7 +149,7 @@ describe('changeText', () => {
       'artifact.reject',
       'subagent/qa',
       { versionId: GROUP },
-      'Rejected a change of a subagent',
+      'Closed a change of a subagent without publishing it',
       'qa',
     ],
     [

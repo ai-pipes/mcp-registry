@@ -652,7 +652,8 @@ export const strings = {
     },
     needs: {
       title: 'Needs you',
-      gatewayHint: 'They affect other people too. Only administrators see this line.',
+      gatewayHint: (n: number) =>
+        `${n === 1 ? 'It affects' : 'They affect'} other people too. Only administrators see this line.`,
       openOverview: 'Open Overview',
       gatewayComing: 'Still looking for problems in the gateway…',
       gatewayFailed: 'Problems of the gateway could not be checked',
@@ -985,7 +986,8 @@ export const strings = {
         'artifact.create': (kind: string) => `Created a ${kind}`,
         'artifact.publish': (kind: string) => `Published a new version of a ${kind}`,
         'artifact.approve': (kind: string) => `Approved a change of a ${kind}`,
-        'artifact.reject': (kind: string) => `Rejected a change of a ${kind}`,
+        /** By a reviewer, or by its author, who withdraws it: the record does not say which. */
+        'artifact.reject': (kind: string) => `Closed a change of a ${kind} without publishing it`,
         'artifact.move': (kind: string) => `Moved a ${kind} to another folder`,
         'artifact.restore': (kind: string) => `Restored an earlier version of a ${kind}`,
         'artifact.archive': (kind: string) => `Archived a ${kind}`,

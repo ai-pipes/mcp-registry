@@ -31,7 +31,7 @@ function Gateway({ count, heir }: { count: number; heir: RefObject<HTMLElement |
     <PanelTask
       icon={WARNING}
       title={strings.overview.headings.problems(count)}
-      hint={t.gatewayHint}
+      hint={t.gatewayHint(count)}
       action={
         <HandOverLink heir={heir} to="/admin" className={SMALL_LINK}>
           {t.openOverview}
