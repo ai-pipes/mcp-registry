@@ -71,8 +71,8 @@ test('overview, all problems shown', async ({ page, visual }) => {
 });
 
 const STATES: { name: string; api: Api; heading: string; alerts?: number }[] = [
-  { name: 'calm', api: calm, heading: 'The gateway works' },
-  { name: 'no-calls', api: unused, heading: 'The gateway works' },
+  { name: 'calm', api: calm, heading: 'No problems in the gateway' },
+  { name: 'no-calls', api: unused, heading: 'No problems in the gateway' },
   {
     name: 'no-servers',
     api: { ...unused, 'GET /api/servers': send([]), 'GET /api/audit': send([]) },
@@ -122,8 +122,8 @@ test('overview, loading', async ({ page, visual }) => {
 
 for (const { name, api, heading } of [
   { name: 'problems', api: problems, heading: '7 problems in the gateway' },
-  { name: 'nothing wrong', api: calm, heading: 'The gateway works' },
-  { name: 'no calls', api: unused, heading: 'The gateway works' },
+  { name: 'nothing wrong', api: calm, heading: 'No problems in the gateway' },
+  { name: 'no calls', api: unused, heading: 'No problems in the gateway' },
 ]) {
   test(`overview, ${name}: nothing scrolls sideways`, async ({ page, visual }) => {
     await visual.open(PATH, { theme: 'light', width: 900, api });

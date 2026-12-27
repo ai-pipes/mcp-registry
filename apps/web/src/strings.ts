@@ -845,7 +845,7 @@ export const strings = {
       problems: (n: number) =>
         `${formatCount(n)} ${plural(n, { one: 'problem', other: 'problems' })} in the gateway`,
       problemsHint: 'No other problems found.',
-      calm: 'The gateway works',
+      calm: 'No problems in the gateway',
       /** `off` servers are turned off. Without `people` it is not known who there is. */
       calmHint: (servers: number, off: number, people?: { people: number; accounts: number }) => {
         const parts = [
@@ -861,7 +861,7 @@ export const strings = {
             `${people.accounts} service ${plural(people.accounts, { one: 'account', other: 'accounts' })}`,
           );
         }
-        return `${listed(parts)}. No problems found.`;
+        return `${listed(parts)}.`;
       },
       noServers: 'Add the first server',
       noServersHint: 'The gateway comes empty. Add an MCP server and choose who may use it.',

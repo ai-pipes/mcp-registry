@@ -146,8 +146,8 @@ describe('the heading', () => {
 
   it('says how much works when nothing is wrong', async () => {
     open();
-    expect(await heading('The gateway works')).toBeTruthy();
-    const all = '2 servers, 2 people and 1 service account. No problems found.';
+    expect(await heading('No problems in the gateway')).toBeTruthy();
+    const all = '2 servers, 2 people and 1 service account.';
     expect(await screen.findByText(all)).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Problems' })).toBeNull();
   });
@@ -157,17 +157,15 @@ describe('the heading', () => {
       servers: [working('Jira'), working('Wiki', { status: 'disabled' })],
       users: USERS.slice(0, 1),
     });
-    expect(
-      await screen.findByText('1 server turned on and 1 person. No problems found.'),
-    ).toBeTruthy();
+    expect(await screen.findByText('1 server turned on and 1 person.')).toBeTruthy();
   });
 
   it('counts no people while it is not known who there is', async () => {
     serve();
     fail('users');
     renderWithApp(<OverviewPage />);
-    expect(await heading('The gateway works')).toBeTruthy();
-    expect(screen.getByText('2 servers. No problems found.')).toBeTruthy();
+    expect(await heading('No problems in the gateway')).toBeTruthy();
+    expect(screen.getByText('2 servers.')).toBeTruthy();
   });
 
   it('an empty gateway asks for its first server and shows nothing else', async () => {
@@ -561,7 +559,7 @@ describe('a part that fails', () => {
     serve({ changes: [auditEntry({ target: 'jira' })] });
     await user.click(within(alert).getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-    expect(await heading('The gateway works')).toBeTruthy();
+    expect(await heading('No problems in the gateway')).toBeTruthy();
     expect(document.activeElement).not.toBe(document.body);
   });
 });
@@ -589,7 +587,7 @@ describe('/admin', () => {
     signIn('admin');
     serve();
     const { router } = renderWithApp(routes, { route: '/admin' });
-    expect(await heading('The gateway works')).toBeTruthy();
+    expect(await heading('No problems in the gateway')).toBeTruthy();
     expect(router.state.location.pathname).toBe('/admin');
     const section = screen.getByRole('link', { name: 'Overview' });
     expect(section.getAttribute('aria-current')).toBe('page');
