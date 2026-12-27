@@ -8,8 +8,7 @@
 // carries them. The authorization code is not: it reaches the client in the redirect URI's query by
 // the protocol (the browser's own navigation to /cb carries it), which the guard's URL scan would
 // rightly report; it is single-use instead, which the flow checks.
-import { createHash, randomBytes } from 'node:crypto';
-import type { APIRequestContext, APIResponse, Page } from '@playwright/test';
+import type { APIRequestContext } from '@playwright/test';
 import {
   expect,
   strings,
@@ -21,94 +20,17 @@ import {
   shellReady,
   leave,
   openDocument,
+  toolsList,
 } from './fixtures.ts';
+import { allowDecisionLoss, at, authorizeURL, body, pkce, stringAt } from './oauthClient.ts';
 
 const o = strings.oauth;
-
-const base64url = (b: Buffer) => b.toString('base64url');
-
-/** A PKCE pair (RFC 7636, S256) and a state, made here as a client makes them. */
-function pkce() {
-  const verifier = base64url(randomBytes(32));
-  const challenge = base64url(createHash('sha256').update(verifier).digest());
-  return { verifier, challenge, state: base64url(randomBytes(16)) };
-}
-
-function authorizeURL(
-  base: string,
-  client: { clientId: string; redirectUri: string },
-  p: { challenge: string; state: string },
-): string {
-  const q = new URLSearchParams({
-    response_type: 'code',
-    client_id: client.clientId,
-    redirect_uri: client.redirectUri,
-    code_challenge: p.challenge,
-    code_challenge_method: 'S256',
-    state: p.state,
-    scope: 'mcp',
-    resource: `${base}/mcp`,
-  });
-  return `${base}/oauth/authorize?${q.toString()}`;
-}
-
-/** tools/list on /mcp with a bearer, from outside the browser. */
-function toolsList(request: APIRequestContext, base: string, bearer: string) {
-  return request.post(`${base}/mcp`, {
-    headers: {
-      Authorization: `Bearer ${bearer}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/event-stream',
-    },
-    data: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
-  });
-}
-
-/** The JSON body of an answer, as an unknown value read by `at`. */
-async function body(res: APIResponse): Promise<unknown> {
-  const parsed: unknown = JSON.parse(await res.text());
-  return parsed;
-}
-
-/** The value at `path` in `v` (undefined when a step is not an object or an array). */
-function at(v: unknown, ...path: (string | number)[]): unknown {
-  let cur = v;
-  for (const key of path) {
-    if (typeof cur !== 'object' || cur === null) return undefined;
-    const next: unknown = Reflect.get(cur, key);
-    cur = next;
-  }
-  return cur;
-}
-
-/** The string at `path` in `v`, or a failure. */
-function stringAt(v: unknown, ...path: (string | number)[]): string {
-  const x = at(v, ...path);
-  if (typeof x !== 'string') throw new Error(`no string at ${path.join('.')}`);
-  return x;
-}
 
 /** The issuer the gateway's authorization server metadata names. */
 async function issuerOf(request: APIRequestContext, base: string): Promise<string> {
   const res = await request.get(`${base}/.well-known/oauth-authorization-server`);
   expect(res.status()).toBe(200);
   return stringAt(await body(res), 'issuer');
-}
-
-/**
- * The decision's answer carries the client's redirect URI and the page leaves for it at once: its
- * body may be lost to that navigation by design (it is listed, and it is read by the page first).
- */
-function allowDecisionLoss(
-  guard: { allowLostBody: (p: Page, m: string, path: RegExp, why: string) => void },
-  page: Page,
-) {
-  guard.allowLostBody(
-    page,
-    'POST',
-    /^\/api\/oauth\/authorization\/decision$/,
-    "the page navigates to the client's redirect URI the answer carries",
-  );
 }
 
 test('an MCP client gets a code through sign-in and consent, its token opens /mcp, and revoking it on the Tokens page ends it', async ({

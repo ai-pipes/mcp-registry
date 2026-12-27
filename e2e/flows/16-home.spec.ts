@@ -13,6 +13,7 @@ import {
   leaveGuide,
   openPage,
   findService,
+  callTool,
 } from './fixtures.ts';
 
 const h = strings.home;
@@ -67,22 +68,7 @@ test('an agent connected from Home works at /mcp and is listed there, without it
 
   // With it the agent calls a tool; with a wrong one it does not.
   const call = (bearer: string) =>
-    request.post(`${base}/mcp`, {
-      headers: {
-        Authorization: `Bearer ${bearer}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-      },
-      data: {
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: {
-          name: 'call_tool',
-          arguments: { tool: `${server.slug}.alpha`, arguments: { text: 'from Home' } },
-        },
-      },
-    });
+    callTool(request, base, bearer, `${server.slug}.alpha`, { text: 'from Home' });
   expect((await call(`${token}x`)).status()).toBe(401);
   expect(await control.upstreamCalls(server.slug)).toHaveLength(0);
   expect((await call(token)).status()).toBe(200);

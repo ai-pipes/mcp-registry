@@ -15,6 +15,7 @@
 import {
   test as base,
   expect,
+  type APIRequestContext,
   type BrowserContext,
   type Locator,
   type Page,
@@ -442,3 +443,36 @@ export async function signInWith(page: Page, link: string): Promise<void> {
   await openAccount(page); // shows the version
   await closeAccount(page);
 }
+
+/** One request to /mcp with a bearer, from outside the browser, as an agent makes it. */
+const mcp = (
+  request: APIRequestContext,
+  gateway: string,
+  bearer: string,
+  message: { method: string; params?: unknown },
+) =>
+  request.post(`${gateway}/mcp`, {
+    headers: {
+      Authorization: `Bearer ${bearer}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    },
+    data: { jsonrpc: '2.0', id: 1, ...message },
+  });
+
+/** `tools/list`: the agent has come, and has called nothing. */
+export const toolsList = (request: APIRequestContext, gateway: string, bearer: string) =>
+  mcp(request, gateway, bearer, { method: 'tools/list' });
+
+/** A call of a tool of a service (`slug.tool`). */
+export const callTool = (
+  request: APIRequestContext,
+  gateway: string,
+  bearer: string,
+  tool: string,
+  args: Record<string, unknown> = {},
+) =>
+  mcp(request, gateway, bearer, {
+    method: 'tools/call',
+    params: { name: 'call_tool', arguments: { tool, arguments: args } },
+  });
