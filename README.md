@@ -198,7 +198,7 @@ The agent typically makes three calls (it may call `list_servers` first):
 2. `describe_tool` for `deepwiki.ask_wiki_question`, which returns its description and input schema (`repoName` and `question`).
 3. `call_tool` for `deepwiki.ask_wiki_question` with `repoName` `honojs/hono` and the question. The gateway forwards the call to DeepWiki and returns its answer unchanged.
 
-The call log in **Manage > Activity > Call log** (admins) shows who called which tool, the outcome and the duration, never the arguments or the results. **Manage > Overview** sums up the week and lists the servers that fail ([the rules](OPERATIONS.md#problems-of-the-gateway)).
+The call log in **Manage > Activity > Call log** (admins) shows who called which tool, the outcome and the duration, never the arguments or the results; it is filtered by person, server, result and time. **Manage > Activity > Audit** says what was changed and who signed in. **Manage > Overview** sums up the week and lists the servers that fail ([the rules](OPERATIONS.md#problems-of-the-gateway)).
 
 ![The call log: three calls of the admin to DeepWiki and Context7 tools, each with its duration and the outcome Success](.github/assets/call-log.png)
 

@@ -25,6 +25,8 @@ In this order; `src/admin/servers/ServersPage.tsx` is the example.
 
 A list has filters and pages: `useListState` (`src/lib/listState.ts`) keeps them in the address, `ListFilters` and `ListPager` show them, `max-md:table-stacked` turns the rows into cards on a phone (a table with many columns does it by the width of its container). `ListPager` stays mounted when nothing is found, or the empty result is not announced.
 
+A log has no total and is read by a cursor: `useLogPages`, `LogResults` and `TimeFilter` (`src/admin/log`). A new action of the audit log needs its words in `strings.audit.actions` and its place in `GROUPS`, and in `CHANGE_ACTIONS` when it is a change (`src/admin/audit/actions.ts`); no test compares them with the server, and without them the page shows the code and "All changes" and Overview leave the record out.
+
 ## Screenshots
 
 - `pnpm visual` compares `visual/` (its own Vite entry, never in a product build) with `e2e/visual/__screenshots__` in a pinned browser image; `pnpm visual:update` rewrites the pictures. A changed picture is reviewed like code: never update one to get green, never raise `threshold` (one step of grey, the difference between processors) or `maxDiffPixels` or add retries.
