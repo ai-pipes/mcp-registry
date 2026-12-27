@@ -5,7 +5,8 @@ import (
 	"time"
 )
 
-// OutcomeKind is what an outcome means in the summary of a person's own calls.
+// OutcomeKind is what an outcome counts as in the summaries: of a person's own calls and of
+// everyone's.
 type OutcomeKind string
 
 // The kinds. A call failed unless it is interim or worked: KindSignIn and KindTimeout are failures

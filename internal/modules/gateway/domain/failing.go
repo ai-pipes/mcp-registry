@@ -39,7 +39,8 @@ func (d ServerDay) Reason() CallOutcome {
 
 // ReachedOutcomes are the outcomes of a call that got to the server and ended there. A refusal of
 // the gateway (no sign-in, the daily limit, wrong arguments, no such tool) says nothing about the
-// server, and an interim record is no call.
+// server, and an interim record is no call. transport_error alone is not proof: the log also has it
+// when the shared secret is not set, the credential is unavailable or the gateway itself failed.
 func ReachedOutcomes() []CallOutcome {
 	return []CallOutcome{OutcomeOK, OutcomeCancelled, OutcomeTimeout, OutcomeTransportError, OutcomeUpstreamError}
 }

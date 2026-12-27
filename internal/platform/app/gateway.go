@@ -79,10 +79,10 @@ func (w gatewayWiring) httpOptions() gwhttp.Options {
 }
 
 // module is what the gateway adds to the server: `/mcp` (with the artifacts extension, mcpDeps),
-// `GET /api/calls` with its summaries and `GET /api/usage` with identity's guards, and the retention job (the call log
-// older than CALL_LOG_RETENTION_DAYS and the quota counters older than yesterday, at start and then
-// every day). It emits no events and has no closer: in-flight calls end through Runtime.CallsContext
-// when the shutdown begins.
+// `GET /api/calls` with its summaries and `GET /api/usage` with identity's guards, and the retention
+// job (the call log older than CALL_LOG_RETENTION_DAYS and the quota counters older than yesterday,
+// at start and then every day). It emits no events and has no closer: in-flight calls end through
+// Runtime.CallsContext when the shutdown begins.
 func (w gatewayWiring) module() Module {
 	routes, prefixes := gwhttp.Routes(w.id.service, w.mcpDeps(), w.httpOptions())
 	return Module{

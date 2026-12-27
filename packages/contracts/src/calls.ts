@@ -87,7 +87,7 @@ export type UsageResponse = z.infer<typeof UsageResponse>;
 /**
  * `GET /api/calls/summary?tz=<IANA zone>`: the calls of everyone, people and service accounts, in
  * the last seven days, for administrators. `tz` and what counts as a call are as in `UsageResponse`.
- * Every list is by `calls` descending, then by name or id.
+ * Every list but `days` is by `calls` descending, then by name or id.
  */
 export const CallsSummary = z.object({
   /** Exactly seven, oldest first, today last; `day` is YYYY-MM-DD. */
@@ -107,8 +107,9 @@ export type CallsSummary = z.infer<typeof CallsSummary>;
 
 /**
  * `GET /api/calls/failing`: the servers whose calls fail in the last 24 hours, for administrators,
- * by `failed` descending, then by name. Only calls that reached the server count. A server may have
- * been disabled or removed since.
+ * by `failed` descending, then by name. What the gateway refused does not count, but every
+ * `transport_error` does, also one of the gateway's own: the shared secret is not set, the credential
+ * is unavailable, the gateway failed. A server may have been disabled or removed since.
  */
 export const FailingServers = z.array(
   z.object({

@@ -85,8 +85,8 @@ var mcpMethods = []string{
 
 // Routes is everything the gateway serves: /mcp (exactly that path, every method above, behind
 // Host, Origin and the bearer token), GET /api/calls, /api/calls/summary and /api/calls/failing for
-// administrators and GET /api/usage for everyone with a session (a prefix guards every path at or under it, so an unknown one there gets
-// the guard's answer first). The guards are identity's.
+// administrators and GET /api/usage for everyone with a session (a prefix guards every path at or
+// under it, so an unknown one there gets the guard's answer first). The guards are identity's.
 func Routes(svc *identity.Service, d Deps, o Options) ([]httpx.Route, []httpx.Prefix) {
 	return RoutesWith(Guards{
 		Session: svc.RequireSession(), Admin: identity.RequireAdmin(), Bearer: svc.RequireBearerToken(), Principal: identity.PrincipalOf,

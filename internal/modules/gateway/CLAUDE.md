@@ -31,7 +31,7 @@
 ## Everyone's calls (`GET /api/calls/summary`, `GET /api/calls/failing`)
 
 - For administrators with a session. Two requests, because Home asks only for the failing servers and must not count a week for them.
-- When a server is failing is `ServerDay.Failing` in `domain`; the SQL only counts. A refusal of the gateway never counts against a server, though the week shows it. "Failing" has two limits because an ordinary "no such issue" is an `upstream_error` too.
+- When a server is failing is `ServerDay.Failing` in `domain`; the SQL only counts. A refusal of the gateway (`denied:*`) does not count against a server, though the week shows it. A `transport_error` always does, also when the call never left the gateway: the shared secret is not set, the credential is unavailable, the gateway itself failed. "Failing" has two limits because an ordinary "no such issue" is an `upstream_error` too.
 - The log knows names, not states: a failing server may have been disabled or removed since, and a caller may be gone. Whoever shows them compares with the catalog and the people.
 
 ## Relays (2026-07-28)
