@@ -66,13 +66,15 @@ test('an administrator finds a call of a service account by its name and the tim
   await expect(ofServer.getByRole('cell', { name: 'alpha', exact: true })).toBeVisible();
   await expect(ofServer.getByText(calls.outcome['ok']!)).toBeVisible();
 
-  // It is of the last hour, and not of the time before that.
+  // It is of the last hour: not of the time to come, and not of the time before.
   await page.getByRole('combobox', { name: log.time, exact: true }).click();
   await page.getByRole('option', { name: log.chooseDates }).click();
   const from = page.getByLabel(log.from, { exact: true });
+  await from.fill(minutesAgo(-60));
+  await from.press('Enter');
+  await expect(page.getByText(log.nothingFound)).toBeVisible();
   await from.fill(minutesAgo(60));
   await from.press('Enter');
-  await expect(page).toHaveURL(/[?&]from=/);
   await expect(rows(page)).toHaveCount(1);
   await from.fill(minutesAgo(180));
   await from.press('Enter');
@@ -120,9 +122,10 @@ test('an administrator opens a record, and finds the refused sign-in of somebody
   // Among the sign-ins the newest that was refused: nobody the gateway knows, but the record says who.
   await choose(page, audit.columns.what, audit.groups.signIns, audit.groups.signIns);
   await expect(page).toHaveURL(`${base}/admin/audit?action=signIns`);
-  await expect(rows(page).filter({ hasText: server.name })).toHaveCount(0);
   const refused = rows(page).filter({ hasText: audit.actions['auth.login_failed'] }).first();
   await expect(refused.getByRole('cell', { name: audit.unknownActor })).toBeVisible();
+  // The records are there, and the server that was added a moment ago is not among them.
+  await expect(rows(page).filter({ hasText: server.name })).toHaveCount(0);
   await refused.getByRole('button', { name: audit.actions['auth.login_failed'] }).click();
   await expect(record.getByText('auth.login_failed', { exact: true })).toBeVisible();
   await expect(record.getByRole('group', { name: audit.record.details })).toContainText(sub);
