@@ -1,21 +1,20 @@
 import type { CatalogServer, ConnectionSummary, ReviewItem, TokenSummary } from '@mcp/contracts';
 import { ClipboardCheckIcon, TriangleAlertIcon } from 'lucide-react';
-import { useRef, type ReactNode, type RefObject } from 'react';
+import { useRef, type RefObject } from 'react';
 import { reviewUrl } from '@/artifacts/kinds.ts';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
+import { CARD, PanelFoot, PanelTask, Part } from '@/components/Panel.tsx';
+import { PartAlert } from '@/components/PartAlert.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatDay, formatShortDateTime } from '@/lib/format.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
-import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { daysLeft } from '@/tokens/lifetime.ts';
 import type { Service } from '@/tools/services.ts';
 import { signInTexts } from '@/tools/signIn.ts';
 import type { Need } from './overview.ts';
-import { CARD, PANEL_ROW, PanelFoot, Part } from './Panel.tsx';
-import { PartAlert } from './PartAlert.tsx';
 
 const t = strings.home.needs;
 
@@ -23,32 +22,6 @@ const t = strings.home.needs;
 const SHOWN = 5;
 
 const SMALL_LINK = buttonVariants({ variant: 'outline', size: 'sm' });
-
-function Row({
-  icon,
-  title,
-  hint,
-  action,
-}: {
-  icon: ReactNode;
-  title: string;
-  hint: ReactNode;
-  action: ReactNode;
-}) {
-  return (
-    <li className={cn(PANEL_ROW, 'not-first:border-t max-md:flex-wrap')}>
-      {icon}
-      {/* On a phone the action goes under the text. */}
-      <div className="min-w-0 flex-1 wrap-anywhere max-md:basis-[calc(100%-3.75rem)]">
-        <p className="font-semibold">
-          <VisibleText text={title} />
-        </p>
-        <p className="text-[0.8125rem] text-muted-foreground">{hint}</p>
-      </div>
-      {action}
-    </li>
-  );
-}
 
 const WARNING = <TriangleAlertIcon aria-hidden className="size-4.5 shrink-0 text-warning" />;
 
@@ -63,7 +36,7 @@ function SignIn({
 }) {
   const { label, aria } = signInTexts(service);
   return (
-    <Row
+    <PanelTask
       icon={WARNING}
       title={strings.connections.dialog.signInAgainTitle(service.name)}
       hint={t.signInHint}
@@ -88,7 +61,7 @@ function ExpiringToken({
   onRenew: (token: TokenSummary) => void;
 }) {
   return (
-    <Row
+    <PanelTask
       icon={WARNING}
       title={t.token(token.name, daysLeft(token.expiresAt, now))}
       hint={(token.lastUsedAt === null ? t.unusedTokenHint : t.tokenHint)(
@@ -121,7 +94,7 @@ function Review({
     formatShortDateTime(pending.createdAt),
   );
   return (
-    <Row
+    <PanelTask
       icon={<ClipboardCheckIcon aria-hidden className="size-4.5 shrink-0 text-muted-foreground" />}
       title={title}
       hint={

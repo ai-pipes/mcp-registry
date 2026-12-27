@@ -18,6 +18,8 @@ import { flushSync } from 'react-dom';
 import { queryKeys } from '@/api/queries.ts';
 import { PageHeader } from '@/components/PageHeader.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
+import { CARD, Part } from '@/components/Panel.tsx';
+import { PartAlert } from '@/components/PartAlert.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { IDLE_MINUTES } from '@/lib/useIdleStop.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
@@ -31,8 +33,6 @@ import { serviceList, signInOrder } from './guideServiceList.ts';
 import { GuideServices } from './GuideServices.tsx';
 import { GuideStep } from './GuideStep.tsx';
 import { guideSteps, type Agent } from './overview.ts';
-import { CARD, Part } from './Panel.tsx';
-import { PartAlert } from './PartAlert.tsx';
 import { questionsFor } from './questions.ts';
 
 const t = strings.home.guide;

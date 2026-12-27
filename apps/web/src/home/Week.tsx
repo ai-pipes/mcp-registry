@@ -1,33 +1,31 @@
 import type { UsageResponse } from '@mcp/contracts';
 import { useId, useRef, type RefObject } from 'react';
+import { totals } from '@/components/calls/bar.ts';
+import { CELL, Days, GRID } from '@/components/calls/Days.tsx';
+import { Figure } from '@/components/calls/Figure.tsx';
+import { Share } from '@/components/calls/Share.tsx';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
+import {
+  CARD,
+  PANEL_ALERT,
+  PANEL_TITLE,
+  PanelEmpty,
+  PanelLoading,
+  Part,
+} from '@/components/Panel.tsx';
+import { PartAlert } from '@/components/PartAlert.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { VisibleText } from '@/components/VisibleText.tsx';
-import { formatBrief, formatCount } from '@/lib/count.ts';
-import { formatWeekday } from '@/lib/format.ts';
+import { formatCount } from '@/lib/count.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import type { Service } from '@/tools/services.ts';
 import { mainReason } from './overview.ts';
-import { CARD, PANEL_ALERT, PANEL_TITLE, PanelEmpty, PanelLoading, Part } from './Panel.tsx';
-import { PartAlert } from './PartAlert.tsx';
-import { bar, mostUsed, totals } from './usage.ts';
+import { mostUsed } from './usage.ts';
 
 const t = strings.home.week;
-
-const CELL = 'min-w-0 px-4 py-4 md:p-6';
-
-function Figure({ value, label }: { value: number; label: string }) {
-  return (
-    <p>
-      <strong className="block text-[2.75rem] leading-[1.05] font-light tracking-[-0.04em] tabular-nums">
-        {formatCount(value)}
-      </strong>{' '}
-      <span className="text-muted-foreground">{label}</span>
-    </p>
-  );
-}
+const w = strings.week;
 
 function reasonText(usage: UsageResponse, services: Service[], failed: number): string | null {
   const reason = mainReason(usage, services);
@@ -36,67 +34,6 @@ function reasonText(usage: UsageResponse, services: Service[], failed: number): 
   const { service, count } = reason;
   const text = service.state === 'expired' ? t.signInExpired : t.signInMissing;
   return text(count, failed, service.name);
-}
-
-/** The picture of a day is for the eye; the same is there as a sentence. */
-function Days({ days }: { days: UsageResponse['days'] }) {
-  const most = Math.max(...days.map(({ calls }) => calls));
-  return (
-    <ul
-      role="list"
-      aria-label={t.days}
-      className={cn(
-        CELL,
-        // "Today" is the widest: a very narrow screen has just the room for it.
-        'max-[380px]:gap-0.5 max-[380px]:text-xs',
-        'grid grid-cols-7 items-end self-end gap-1.75 text-center text-[0.8125rem] md:gap-2.5',
-        '@min-[760px]:col-start-2 @min-[760px]:row-span-2 @min-[760px]:row-start-1 @min-[1020px]:row-span-1',
-      )}
-    >
-      {days.map(({ day, calls, failed }, i) => {
-        const today = i === days.length - 1;
-        const { good, bad, height } = bar({ calls, failed }, most);
-        return (
-          <li key={day} className="relative flex min-w-0 flex-col items-center gap-1.5">
-            <span className="sr-only">
-              {t.day(today ? t.today : formatWeekday(day, 'long'), calls, failed)}
-            </span>
-            <span aria-hidden className="tabular-nums">
-              {formatBrief(calls)}
-            </span>
-            {height > 0 && (
-              <svg
-                aria-hidden
-                width="100%"
-                height={height}
-                className="max-w-9.5 overflow-hidden rounded-t-[6px] rounded-b-[3px]"
-              >
-                <rect width="100%" height={good} className="fill-brand-text" />
-                <rect width="100%" height={bad} y={height - bad} className="fill-destructive" />
-              </svg>
-            )}
-            <span aria-hidden className="text-muted-foreground">
-              {today ? t.today : formatWeekday(day, 'short')}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function Share({ calls, most }: { calls: number; most: number }) {
-  return (
-    <svg aria-hidden width="100%" height={8} className="rounded-sm">
-      <rect width="100%" height={8} rx={4} className="fill-muted" />
-      <rect
-        width={`${Math.max(3, (100 * calls) / most).toFixed(1)}%`}
-        height={8}
-        rx={4}
-        className="fill-brand-text"
-      />
-    </svg>
-  );
 }
 
 const USED_TITLE = 'mb-2.5 font-semibold';
@@ -146,7 +83,7 @@ function MostUsed({
             <Share calls={others} most={most} />
             <span className="relative text-right tabular-nums">
               {formatCount(others)}
-              <span className="sr-only"> {t.calls(others)}</span>
+              <span className="sr-only"> {w.calls(others)}</span>
             </span>
           </li>
         )}
@@ -183,19 +120,19 @@ export function Week({
   if (quiet && !usage.failure && !filled) return null;
   const title = (
     <h2 id={id} className={PANEL_TITLE}>
-      {t.title}
+      {w.title}
     </h2>
   );
   let content;
   if (filled) {
     const reason = reasonText(filled, knownServices, failed);
     content = (
-      <div className="grid @min-[760px]:grid-cols-2 @min-[1020px]:grid-cols-[minmax(210px,.8fr)_minmax(300px,1.35fr)_minmax(250px,1.1fr)]">
+      <div className={GRID}>
         <div className={cn(CELL, 'flex flex-col gap-4')}>
           {title}
           <div className="flex flex-wrap gap-x-8.5 gap-y-2.5">
             <Figure value={calls} label={t.byAgents(calls)} />
-            <Figure value={failed} label={t.didNotWork} />
+            <Figure value={failed} label={w.didNotWork} />
           </div>
           {reason !== null && (
             <p className="text-[0.8125rem] text-muted-foreground">

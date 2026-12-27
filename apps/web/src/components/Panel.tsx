@@ -1,5 +1,6 @@
 import { useId, type ReactNode, type RefObject } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { useHandOverFocus } from '@/lib/focus.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
@@ -13,7 +14,7 @@ export const PANEL_TITLE = 'text-lg leading-[1.3] font-semibold tracking-[-0.02e
 /** An alert between the title of a panel and its content. */
 export const PANEL_ALERT = 'mx-4 mb-5 w-auto md:mx-6';
 
-/** A part of Home. */
+/** A part of a page that is made of cards. */
 export function Part({
   ref,
   heir,
@@ -42,7 +43,7 @@ export function Part({
   );
 }
 
-/** A card of Home with a list in it. */
+/** A card with a list in it. */
 export function Panel({
   title,
   action,
@@ -67,6 +68,33 @@ export function Panel({
       </div>
       {children}
     </Part>
+  );
+}
+
+/** A row that says what waits for somebody, with what can be done about it. */
+export function PanelTask({
+  icon,
+  title,
+  hint,
+  action,
+}: {
+  icon: ReactNode;
+  title: string;
+  hint: ReactNode;
+  action: ReactNode;
+}) {
+  return (
+    <li className={cn(PANEL_ROW, 'not-first:border-t max-md:flex-wrap')}>
+      {icon}
+      {/* On a phone the action goes under the text. */}
+      <div className="min-w-0 flex-1 wrap-anywhere max-md:basis-[calc(100%-3.75rem)]">
+        <p className="font-semibold">
+          <VisibleText text={title} />
+        </p>
+        <p className="text-[0.8125rem] text-muted-foreground">{hint}</p>
+      </div>
+      {action}
+    </li>
   );
 }
 

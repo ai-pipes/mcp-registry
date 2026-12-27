@@ -4,14 +4,14 @@ import { Link } from 'react-router';
 import { useSkillSet } from '@/api/artifacts.ts';
 import { artifactUrl } from '@/artifacts/kinds.ts';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
+import { Panel, PANEL_ALERT, PANEL_ROW, PanelEmpty, PanelLoading } from '@/components/Panel.tsx';
+import { PartAlert } from '@/components/PartAlert.tsx';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { useLoaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
-import { Panel, PANEL_ALERT, PANEL_ROW, PanelEmpty, PanelLoading } from './Panel.tsx';
-import { PartAlert } from './PartAlert.tsx';
 
 const t = strings.home.skills;
 

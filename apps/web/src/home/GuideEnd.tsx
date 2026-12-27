@@ -19,8 +19,8 @@ import type { Service } from '@/tools/services.ts';
 import { signInTexts } from '@/tools/signIn.ts';
 import { needsSignIn } from './guideServiceList.ts';
 import { mainReason } from './overview.ts';
-import { CARD, PANEL_ROW, PANEL_TITLE, Part } from './Panel.tsx';
-import { totals } from './usage.ts';
+import { totals } from '@/components/calls/bar.ts';
+import { CARD, PANEL_ROW, PANEL_TITLE, Part } from '@/components/Panel.tsx';
 
 const t = strings.home.guide.end;
 const SMALL = { variant: 'outline', size: 'sm' } as const;

@@ -48,6 +48,16 @@ export const strings = {
     previous: 'Previous',
     next: 'Next',
   },
+  /** The calls of seven days: one person's on Home, everybody's on Overview. */
+  week: {
+    title: 'Last 7 days',
+    calls: (n: number) => plural(n, { one: 'call', other: 'calls' }),
+    didNotWork: 'did not work',
+    days: 'Calls by day',
+    today: 'Today',
+    day: (day: string, calls: number, failed: number) =>
+      `${day}: ${formatCount(calls)} ${plural(calls, { one: 'call', other: 'calls' })}${failed > 0 ? `, ${formatCount(failed)} did not work` : ''}`,
+  },
   theme: {
     label: 'Theme',
     system: 'System',
@@ -653,20 +663,13 @@ export const strings = {
       reviewsStale: 'Your reviews may be out of date',
     },
     week: {
-      title: 'Last 7 days',
-      calls: (n: number) => plural(n, { one: 'call', other: 'calls' }),
       byAgents: (n: number) => `${plural(n, { one: 'call', other: 'calls' })} by your agents`,
-      didNotWork: 'did not work',
       signInExpired: (n: number, failed: number, name: string) =>
         `${because(n, failed)} your sign-in to ${name} expired.`,
       signInMissing: (n: number, failed: number, name: string) =>
         `${because(n, failed)} you are not signed in to ${name}.`,
       timeout: (n: number, failed: number) =>
         `${because(n, failed)} a service did not answer in time.`,
-      days: 'Calls by day',
-      today: 'Today',
-      day: (day: string, calls: number, failed: number) =>
-        `${day}: ${formatCount(calls)} ${plural(calls, { one: 'call', other: 'calls' })}${failed > 0 ? `, ${formatCount(failed)} did not work` : ''}`,
       mostUsed: 'Most used',
       mostUsedUnknown: 'Not available while your services cannot be loaded.',
       usedAria: (name: string, calls: number) =>

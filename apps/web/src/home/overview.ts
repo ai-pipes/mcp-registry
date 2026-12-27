@@ -1,7 +1,7 @@
 import type { OAuthGrantSummary, ReviewItem, TokenSummary, UsageResponse } from '@mcp/contracts';
 import { signInExpired, type Service } from '../tools/services.ts';
 import { expiringSoon, newestByName } from '../tokens/lifetime.ts';
-import { totals } from './usage.ts';
+import { totals } from '../components/calls/bar.ts';
 
 export interface Agent {
   id: string;

@@ -2,6 +2,15 @@ import type { OAuthGrantSummary, TokenSummary } from '@mcp/contracts';
 import { BotIcon, PlusIcon } from 'lucide-react';
 import { useRef, type RefObject } from 'react';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
+import {
+  Panel,
+  PANEL_ALERT,
+  PANEL_ROW,
+  PanelEmpty,
+  PanelFoot,
+  PanelLoading,
+} from '@/components/Panel.tsx';
+import { PartAlert } from '@/components/PartAlert.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatShortDateTime } from '@/lib/format.ts';
@@ -9,8 +18,6 @@ import type { Loaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { toAgents, type Agent } from './overview.ts';
-import { Panel, PANEL_ALERT, PANEL_ROW, PanelEmpty, PanelFoot, PanelLoading } from './Panel.tsx';
-import { PartAlert } from './PartAlert.tsx';
 
 const t = strings.home.agents;
 

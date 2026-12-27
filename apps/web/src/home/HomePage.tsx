@@ -13,6 +13,7 @@ import {
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { PageHeader } from '@/components/PageHeader.tsx';
+import { PanelLoading } from '@/components/Panel.tsx';
 import { ConnectDialog, type ConnectService } from '@/connections/ConnectDialog.tsx';
 import { useConnectCallback } from '@/connections/ConnectionsTable.tsx';
 import { ownConnections } from '@/connections/mutations.ts';
@@ -32,7 +33,6 @@ import { Guide, WATCH_NOTHING } from './Guide.tsx';
 import { HomeHeader } from './HomeHeader.tsx';
 import { Needs } from './Needs.tsx';
 import { toAgents, toNeeds, view } from './overview.ts';
-import { PanelLoading } from './Panel.tsx';
 import { Unconnected } from './Unconnected.tsx';
 import { useWaitingReviews } from './useWaitingReviews.ts';
 import { Week } from './Week.tsx';
