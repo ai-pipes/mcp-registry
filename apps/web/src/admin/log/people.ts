@@ -34,7 +34,7 @@ export function peopleOptions(
     .toSorted((a, b) => a.label.localeCompare(b.label, LOCALE));
 }
 
-/** The people for the filter and the rows of a log, also those who are no longer there. */
+/** The people for the filter and the rows of a log, also those who are not in the list of people. */
 export function useLogPeople(
   users: Loaded<UserSummary[]>,
   {
@@ -61,6 +61,7 @@ export function useLogPeople(
   const nameOf = (id: string) => names.get(id) ?? (gone ? strings.overview.removedPerson : id);
   /** Tells apart those who have no name. */
   const titleOf = (id: string) => (missing(id) ? id : undefined);
-  if (missing(chosen)) options.unshift({ value: chosen, label: nameOf(chosen), keywords: chosen });
+  // From the address, so most likely mistyped: that somebody was removed only a row can tell.
+  if (missing(chosen)) options.unshift({ value: chosen, label: chosen, keywords: chosen });
   return { options, names, gone, nameOf, titleOf };
 }

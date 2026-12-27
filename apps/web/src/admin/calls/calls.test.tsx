@@ -263,12 +263,16 @@ describe('the filters of the call log', () => {
     ]);
   });
 
-  it('a person who is no longer there stays chosen', async () => {
-    const { seen, user } = open(`?user=${GONE.toUpperCase()}`, { calls: [] });
-    await waitFor(() => expect(shown('Who')).toBe('Someone who was removed'));
+  // Most likely a mistyped address: nobody can be said to have been removed.
+  it('an id that is not among the people stays chosen, as the id', async () => {
+    const { seen, user } = open(`?user=${GONE.toUpperCase()}`, {
+      calls: [row(1, { userId: GONE })],
+    });
+    await waitFor(async () => expect(await cells(1)).toEqual(['Someone who was removed']));
+    expect(shown('Who')).toBe(GONE);
     expect(seen).toEqual([{ user: GONE }]);
     await user.click(filter('Who'));
-    const chosen = { name: 'Someone who was removed', selected: true };
+    const chosen = { name: GONE, selected: true };
     expect(await screen.findByRole('option', chosen)).toBeTruthy();
   });
 

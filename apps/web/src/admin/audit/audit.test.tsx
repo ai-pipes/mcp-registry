@@ -244,9 +244,10 @@ describe('the filters of the audit log', () => {
     expect(seen).toEqual([{ from }]);
   });
 
-  it('a person who is no longer there stays chosen', async () => {
-    const { seen } = open(`?actor=${GONE.toUpperCase()}`, { records: [] });
-    await waitFor(() => expect(shown('Who')).toBe('Someone who was removed'));
+  it('an id that is not among the people stays chosen, as the id', async () => {
+    const { seen } = open(`?actor=${GONE.toUpperCase()}`, { records: [row(1, { actorId: GONE })] });
+    await screen.findByText('Someone who was removed');
+    expect(shown('Who')).toBe(GONE);
     expect(seen).toEqual([{ actor: GONE }]);
   });
 });
