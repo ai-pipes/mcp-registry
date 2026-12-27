@@ -143,7 +143,7 @@ test('a new person goes through the guide to the first call, and nobody else see
   await end.getByRole('button', { name: g.end.home }).click();
 
   // Home, with the call among those of the service, also when it all comes from the server again.
-  const week = page.getByRole('region', { name: h.week.title });
+  const week = page.getByRole('region', { name: strings.week.title });
   const ofService = week.getByRole('link', { name: h.week.usedAria(server.name, 1), exact: true });
   const calls = week.getByRole('paragraph').filter({ hasText: h.week.byAgents(1) });
   const homeHasIt = async () => {
@@ -174,7 +174,7 @@ test('a new person goes through the guide to the first call, and nobody else see
   await expect(
     otherPage.getByRole('heading', { level: 1, name: h.headings.noAgentYet }),
   ).toBeVisible();
-  await expect(otherPage.getByRole('region', { name: h.week.title })).toHaveCount(0);
+  await expect(otherPage.getByRole('region', { name: strings.week.title })).toHaveCount(0);
   await expect(otherPage.getByText(clientName)).toHaveCount(0);
   const theirs = await usageOf(otherPage, base);
   expect(theirs).toMatchObject({ hasCalls: false, servers: [] });
