@@ -168,6 +168,10 @@ func TestGatewayOwnCalls(t *testing.T) {
 		for _, query := range []string{"", "?tz=", "?tz=Local", "?tz=Mars/Olympus", "?tz=../UTC"} {
 			expectZodBodyError(t, "GET /api/usage"+query, alice.c.Do(t, "GET", "/api/usage"+query, nil), 422, "tz")
 		}
+		// Names from before a zone was renamed, which browsers still send.
+		for _, name := range []string{"Asia/Calcutta", "Europe/Kiev"} {
+			gwUsageOf(t, alice.c, "tz="+url.QueryEscape(name))
+		}
 		if r := s.Anonymous().Do(t, "GET", "/api/usage", nil); r.Status != 401 {
 			t.Errorf("anonymous: %d %.200s", r.Status, r.Body)
 		}

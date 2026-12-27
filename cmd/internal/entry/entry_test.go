@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/platform/app"
 )
@@ -54,6 +55,24 @@ func TestUnknownCommandWithBareEnvironmentReportsTheConfiguration(t *testing.T) 
 	}
 	if strings.Contains(errOut.String(), "unknown command") {
 		t.Fatal("the command was looked at before the configuration")
+	}
+}
+
+// Browsers still send the names a zone had before it was renamed.
+func TestOldNamesOfTimeZonesAreKnown(t *testing.T) {
+	for old, now := range map[string]string{"Asia/Calcutta": "Asia/Kolkata", "Europe/Kiev": "Europe/Kyiv", "US/Eastern": "America/New_York"} {
+		at := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+		var offsets [2]int
+		for i, name := range []string{old, now} {
+			zone, err := time.LoadLocation(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, offsets[i] = at.In(zone).Zone()
+		}
+		if offsets[0] != offsets[1] {
+			t.Errorf("%s and %s differ: %v", old, now, offsets)
+		}
 	}
 }
 

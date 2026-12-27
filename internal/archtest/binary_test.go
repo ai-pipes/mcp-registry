@@ -184,3 +184,20 @@ func serverDeps(deps []string) []string {
 	}
 	return bad
 }
+
+// TestServerBinariesCarryTheTimeZones: GET /api/usage takes the zone's name from the browser, and a
+// name the image's own tzdata lacks would be refused for ever. No test on a machine with zone files
+// can notice that the embedded ones are gone.
+func TestServerBinariesCarryTheTimeZones(t *testing.T) {
+	for _, binary := range []string{"./cmd/mcp-registry", "./cmd/mcp-registry-ee"} {
+		cmd := exec.Command("go", "list", "-deps", binary)
+		cmd.Dir = repoRoot
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("go list -deps %s: %v", binary, err)
+		}
+		if !slices.Contains(strings.Fields(string(out)), "time/tzdata") {
+			t.Errorf("%s does not link time/tzdata", binary)
+		}
+	}
+}
