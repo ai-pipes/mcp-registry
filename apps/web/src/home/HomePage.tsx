@@ -11,9 +11,12 @@ import {
   useUsage,
 } from '@/api/queries.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
+import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { PageHeader } from '@/components/PageHeader.tsx';
 import { ConnectDialog, type ConnectService } from '@/connections/ConnectDialog.tsx';
+import { useConnectCallback } from '@/connections/ConnectionsTable.tsx';
 import { ownConnections } from '@/connections/mutations.ts';
+import { forgetSignInPlace, signInPlace } from '@/connections/signInPlace.ts';
 import { notify } from '@/lib/notify.ts';
 import { isGuideSkipped, setGuideSkipped } from '@/lib/guideSkipped.ts';
 import { useIdleStop } from '@/lib/useIdleStop.ts';
@@ -57,6 +60,30 @@ function useDropLoginError() {
 }
 
 /**
+ * The answer of a service to a sign-in that began here, if the page was opened with one. `guide`:
+ * it began in the guide, with the service that is connected now, or null after a refusal.
+ */
+function useSignInReturn(connections: Parameters<typeof useConnectCallback>[0]) {
+  const [params] = useSearchParams();
+  const [guide] = useState(() => {
+    const slug = params.get('connected');
+    const answered = slug !== null || params.has('error');
+    return answered && signInPlace() === 'guide' ? { slug } : undefined;
+  });
+  useEffect(forgetSignInPlace, []);
+  const [seen, setSeen] = useState(false);
+  const error = useConnectCallback(connections);
+  return {
+    guide,
+    error: error !== null && !seen && (
+      <ErrorAlert title={strings.connections.errorTitle} message={error} />
+    ),
+    /** The person went on: the error is no news on the next screen. */
+    onSeen: () => setSeen(true),
+  };
+}
+
+/**
  * `/`: what waits for the person, what their agents did, who the agents are and what they get. A
  * person whose agents have never made a call sees the guide first.
  */
@@ -82,7 +109,9 @@ function Home({ me }: { me: MeResponse }) {
   });
   const pollAgents = watch.agent && !looking.stopped;
   const catalog = useLoaded(useCatalog());
-  const connections = useLoaded(useConnections());
+  const connectionsQuery = useConnections();
+  const connections = useLoaded(connectionsQuery);
+  const signInReturn = useSignInReturn(connectionsQuery);
   const grants = useLoaded(useGrants({ poll: pollAgents }));
   const tokens = useLoaded(useTokens({ poll: pollAgents }));
   const usageQuery = useUsage({ poll: watch.call && !looking.stopped });
@@ -104,6 +133,7 @@ function Home({ me }: { me: MeResponse }) {
     setGuideSkipped(me.userId, next);
     setSkipped(next);
     setGuide(next ? 'left' : 'open');
+    signInReturn.onSeen();
   };
   // Calls may have come since the answer of an earlier visit, so a new one decides.
   const newcomer = usage.known?.hasCalls === false;
@@ -158,6 +188,8 @@ function Home({ me }: { me: MeResponse }) {
         catalog={catalog}
         connections={connections}
         page={page}
+        signInReturn={signInReturn.guide}
+        signInError={signInReturn.error}
         onWatch={setWatch}
         stopped={looking.stopped}
         onCheck={looking.resume}
@@ -188,6 +220,7 @@ function Home({ me }: { me: MeResponse }) {
           onConnectAgent={connectAgent}
           onGuide={() => skip(false)}
         />
+        {signInReturn.error}
         {/* There before its text, or a screen reader may not tell it. Empty, it takes no room. */}
         <p role="status" className="text-sm text-muted-foreground empty:absolute">
           {coming.join(' ')}
@@ -245,6 +278,7 @@ function Home({ me }: { me: MeResponse }) {
       <ConnectDialog
         service={connecting}
         target={ownConnections}
+        place={guide === 'open' ? 'guide' : 'home'}
         fallbackFocus={page}
         onClose={() => setConnecting(null)}
         onSaved={(name) => notify.success(strings.connections.tokenSaved(name))}

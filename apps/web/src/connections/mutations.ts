@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { redirectTo } from '@/lib/navigate.ts';
+import { rememberSignInPlace, type SignInPlace } from './signInPlace.ts';
 
 /**
  * Whose connections are managed: the REST base (`/api/connections` for the signed-in person,
@@ -27,9 +28,13 @@ const always = () => true;
 
 /**
  * Asks for the service's sign-in page and leaves for it, unless `wanted` says by then that the
- * person changed their mind.
+ * person changed their mind. `place`: where on Home that is, to come back there.
  */
-export function useStartConnect(target: ConnectionsTarget, wanted: () => boolean = always) {
+export function useStartConnect(
+  target: ConnectionsTarget,
+  wanted: () => boolean = always,
+  place?: SignInPlace,
+) {
   return useMutation({
     mutationFn: async (server: string) => {
       const { url } = await api.post(
@@ -37,7 +42,9 @@ export function useStartConnect(target: ConnectionsTarget, wanted: () => boolean
         undefined,
         StartConnectResponse,
       );
-      if (wanted()) redirectTo(url);
+      if (!wanted()) return;
+      rememberSignInPlace(place);
+      redirectTo(url);
     },
   });
 }

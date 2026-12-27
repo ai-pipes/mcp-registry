@@ -10,7 +10,8 @@ React 19 SPA on Vite+, served by the Go server. UI kit: **shadcn/ui on Base UI; 
 - Colours, radii and fonts are the theme variables there, with shadcn's names: a component never holds a colour of its own. `test/themeTokens.test.ts` checks their contrast.
 - Light, dark or system is `src/lib/theme.ts`: kept in the browser only, applied before the first render, kept in step by the root route.
 - All texts are English and live in `src/strings.ts` (the enterprise ones in `src/ee/strings.ts`). Success through `notify.success`; form errors under the field.
-- `/connections` stays as a redirect to the Tools page: the server's sign-in callback and the agents' error messages send people there.
+- `/connections` stays as a redirect to the Tools page: the server's sign-in callback and the agents' error messages send people there. The answer to a sign-in that began on Home goes on to Home (`signInPlace.ts`); the server does not know the difference.
+- Every request keeps the session alive (`SESSION_IDLE_HOURS`), so a page that polls stops with `useIdleStop`.
 - Admin pages sit under `RequireAdmin`, and a member's page never calls an admin route.
 
 ## Adding a page

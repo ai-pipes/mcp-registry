@@ -24,6 +24,7 @@ import { useReturnFocus } from '@/lib/focus.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { useSavePat, useStartConnect, type ConnectionsTarget } from './mutations.ts';
+import type { SignInPlace } from './signInPlace.ts';
 
 const t = strings.connections;
 
@@ -43,9 +44,15 @@ interface ContentProps {
   onClose: () => void;
 }
 
-function SignIn({ service, target, isOpen, onClose }: ContentProps) {
+function SignIn({
+  service,
+  target,
+  place,
+  isOpen,
+  onClose,
+}: ContentProps & { place: SignInPlace | undefined }) {
   const { slug, name, status = 'missing' } = service;
-  const start = useStartConnect(target, isOpen);
+  const start = useStartConnect(target, isOpen, place);
   // After the answer too: the browser is on its way to the service.
   const leaving = start.isPending || start.isSuccess;
   // Back from there, the browser may show this very page again, as it was left.
@@ -195,12 +202,15 @@ function TokenForm({
 export function ConnectDialog({
   service,
   target,
+  place,
   onClose,
   onSaved,
   fallbackFocus,
 }: {
   service: ConnectService | null;
   target: ConnectionsTarget;
+  /** Where on Home the dialog is: the browser comes back there. Without it, to Tools. */
+  place?: SignInPlace;
   onClose: () => void;
   onSaved: (name: string, slug: string) => void;
   /** Takes the focus (`tabIndex={-1}`) when the button that opened the dialog is gone by its closing. */
@@ -235,7 +245,9 @@ export function ConnectDialog({
   return (
     <Dialog open={service !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent showCloseButton={false} finalFocus={finalFocus}>
-        {content?.service.authKind === 'oauth_user' && <SignIn key={shown.opening} {...content} />}
+        {content?.service.authKind === 'oauth_user' && (
+          <SignIn key={shown.opening} {...content} place={place} />
+        )}
         {content?.service.authKind === 'pat_user' && (
           <TokenForm key={shown.opening} {...content} onSaved={onSaved} />
         )}

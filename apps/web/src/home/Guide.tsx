@@ -5,7 +5,15 @@ import type {
   UsageResponse,
 } from '@mcp/contracts';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { queryKeys } from '@/api/queries.ts';
 import { PageHeader } from '@/components/PageHeader.tsx';
@@ -72,6 +80,8 @@ export function Guide({
   catalog,
   connections,
   page,
+  signInReturn,
+  signInError,
   onWatch,
   stopped,
   onCheck,
@@ -94,6 +104,9 @@ export function Guide({
   connections: Loaded<ConnectionSummary[]>;
   /** Takes the focus of what goes. */
   page: RefObject<HTMLElement | null>;
+  /** The person comes back from the page of a service, connected to it or not (null). */
+  signInReturn: { slug: string | null } | undefined;
+  signInError: ReactNode;
   onWatch: (watch: Watch) => void;
   /** Nobody uses the page, so it no longer looks for what it waits for; `onCheck` goes on. */
   stopped: boolean;
@@ -125,10 +138,15 @@ export function Guide({
   const servicesDone = services.length > 0 && steps.services;
 
   const [open, setOpen] = useState<readonly Step[]>(() => {
+    if (signInReturn) return ['services'];
     if (!hasAgent) return ['agent'];
     return [servicesDone ? 'questions' : 'services'];
   });
-  const [order] = useState(() => signInOrder(services));
+  // The service of a sign-in that worked is still one of the list.
+  const [order] = useState(() => {
+    const slug = signInReturn?.slug;
+    return typeof slug === 'string' ? [slug, ...signInOrder(services)] : signInOrder(services);
+  });
   const [leftSetup, setLeftSetup] = useState(hasAgent);
   const [said, setSaid] = useState('');
   const [wasStopped, setWasStopped] = useState(stopped);
@@ -318,6 +336,7 @@ export function Guide({
               </HandOverButton>
             }
           />
+          {signInError}
           {note !== null && <p className="max-w-[64ch] text-muted-foreground">{note}</p>}
           <ol role="list" className={CARD}>
             <GuideStep
