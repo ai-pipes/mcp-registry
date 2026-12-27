@@ -31,10 +31,11 @@ it.each<[ServiceState[], string]>([
       view={{ kind: 'noAgent' }}
       services={states.map(service)}
       needs={[]}
-      hasAgent={false}
+      agents={0}
       admin={false}
       page={createRef()}
       onConnectAgent={() => {}}
+      onGuide={() => {}}
     />,
   );
   expect(screen.getByRole('heading', { name: 'No agent connected' })).toBeTruthy();

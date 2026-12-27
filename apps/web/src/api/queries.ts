@@ -62,17 +62,21 @@ export const useUserTokens = (id: string) =>
     queryFn: () => api.get(`/api/users/${encodeURIComponent(id)}/tokens`, z.array(TokenSummary)),
   });
 
-export const useTokens = () =>
+/** `poll` of the queries below: asked again this often while the tab is visible, also after a failure. */
+const POLL_MS = 5_000;
+
+export const useTokens = ({ poll = false }: { poll?: boolean } = {}) =>
   useQuery({
     queryKey: queryKeys.tokens,
     queryFn: () => api.get('/api/tokens', z.array(TokenSummary)),
+    refetchInterval: poll && POLL_MS,
   });
 /**
  * MCP clients the person allowed through the consent page. Null: with `MCP_OAUTH=off` the server has
  * no `/api/oauth/grants` (404). That is an answer, not a failure, and it stays fresh: no page asks
- * again while the cache holds it.
+ * again while the cache holds it, not even with `poll`.
  */
-export const useGrants = () =>
+export const useGrants = ({ poll = false }: { poll?: boolean } = {}) =>
   useQuery({
     queryKey: queryKeys.grants,
     queryFn: async () => {
@@ -84,6 +88,7 @@ export const useGrants = () =>
       }
     },
     staleTime: ({ state }) => (state.data === null ? Infinity : 0),
+    refetchInterval: ({ state }) => poll && state.data !== null && POLL_MS,
   });
 export const useConnections = () =>
   useQuery({
@@ -95,16 +100,13 @@ export const useCatalog = () =>
     queryKey: queryKeys.catalog,
     queryFn: () => api.get('/api/catalog', CatalogResponse),
   });
-/**
- * The person's own calls of the last seven days, in the days of the browser's time zone. `poll` asks
- * again every 5 s while the tab is visible, also after a failure.
- */
+/** The person's own calls of the last seven days, in the days of the browser's time zone. */
 export const useUsage = ({ poll = false }: { poll?: boolean } = {}) => {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return useQuery({
     queryKey: queryKeys.usage(zone),
     queryFn: () => api.get(`/api/usage?tz=${encodeURIComponent(zone)}`, UsageResponse),
-    refetchInterval: poll && 5_000,
+    refetchInterval: poll && POLL_MS,
   });
 };
 export const useServers = () =>

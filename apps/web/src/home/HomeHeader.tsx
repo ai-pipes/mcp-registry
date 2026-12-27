@@ -26,20 +26,24 @@ export function HomeHeader({
   view,
   services,
   needs,
-  hasAgent,
+  agents,
   admin,
   page,
   onConnectAgent,
+  onGuide,
 }: {
   view: View;
   /** What is known of each: empty where the view claims nothing about it. */
   services: Service[];
   needs: Need[];
-  hasAgent: boolean;
+  /** Those the server has seen. */
+  agents: number;
   admin: boolean;
   /** Takes the focus of what goes from the header. */
   page: RefObject<HTMLElement | null>;
   onConnectAgent: () => void;
+  /** Back to the guide the person has left. */
+  onGuide: () => void;
 }) {
   const usable = services.some(isUsable);
   switch (view.kind) {
@@ -58,8 +62,18 @@ export function HomeHeader({
         />
       );
     case 'guide':
+      return (
+        <PageHeader
+          title={agents === 0 ? h.noAgentYet : h.noCallsYet(agents)}
+          description={h.guideLeft}
+          actions={
+            <HandOverButton heir={page} size="default" onClick={onGuide}>
+              {h.goOn}
+            </HandOverButton>
+          }
+        />
+      );
     case 'noAgent':
-      if (hasAgent) return <PageHeader title={t.title} />;
       return (
         <PageHeader
           title={h.noAgent}

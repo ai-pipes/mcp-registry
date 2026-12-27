@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
 export interface PageHeaderProps {
-  title: string;
-  description?: string;
+  title: ReactNode;
+  description?: ReactNode;
   /** Buttons and links on the right; on a phone under the text. */
   actions?: ReactNode;
 }

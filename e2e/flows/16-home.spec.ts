@@ -10,6 +10,7 @@ import {
   signInWith,
   reloadDocument,
   homeReady,
+  leaveGuide,
   openPage,
   findService,
 } from './fixtures.ts';
@@ -31,7 +32,8 @@ test('an agent connected from Home works at /mcp and is listed there, without it
   await signInWith(page, person.link);
 
   // Before: no agent, and the page says so.
-  await expect(page.getByRole('heading', { level: 1, name: h.headings.noAgent })).toBeVisible();
+  await leaveGuide(page);
+  await expect(page.getByRole('heading', { level: 1, name: h.headings.noAgentYet })).toBeVisible();
   const agents = page.getByRole('region', { name: h.agents.title });
   await expect(agents.getByRole('listitem')).toHaveCount(0);
 
@@ -102,6 +104,8 @@ test('an agent connected from Home works at /mcp and is listed there, without it
   await homeReady(page);
   await expect(agent).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: h.headings.noAgent })).toHaveCount(0);
+  // The call was made, so there is nothing to go on with.
+  await expect(page.getByRole('button', { name: h.headings.goOn })).toHaveCount(0);
   await nowhere('the token after a reload');
 });
 
@@ -114,6 +118,7 @@ test('Home leads to the services to sign in to, and one is connected with a pers
   const server = await control.registerServer('plain', 'pat_user');
   const person = await newPerson('plain', 'Token Giver', false);
   await signInWith(page, person.link);
+  await leaveGuide(page);
 
   const { states } = strings.catalog;
   await page.getByRole('link', { name: h.unconnected.see }).click();

@@ -306,7 +306,6 @@ describe('the heading', () => {
       'only expired tokens',
       { grants: [], tokens: [token('ci', { expiresAt: '2020-01-01T00:00:00Z' })] },
     ],
-    ['none, and never a call', { grants: [], usage: { ...NO_CALLS, hasCalls: false } }],
   ])('without an agent: %s', async (_, data) => {
     serve({ ...data, ...EXPIRED });
     const { user } = open();
@@ -337,14 +336,6 @@ describe('the heading', () => {
     open();
     await title('No agent connected');
     expect(screen.getByText(text)).toBeTruthy();
-  });
-
-  it('claims nothing about an agent that has made no call yet', async () => {
-    serve({ usage: { ...NO_CALLS, hasCalls: false } });
-    const app = open();
-    expect(await screen.findByText('No calls in the last 7 days')).toBeTruthy();
-    await settled(app);
-    expect(heading().textContent).toBe('Home');
   });
 
   const PARTS = ['catalog', 'connections', 'grants', 'tokens', 'reviews'] as const;

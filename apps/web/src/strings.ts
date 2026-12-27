@@ -11,6 +11,13 @@ const because = (n: number, failed: number) => {
   return failed === 1 ? 'Because' : 'All of them because';
 };
 
+/** "Jira", "Jira and Linear", "Jira, Linear, Sentry and 2 more". */
+const several = (names: string[]) => {
+  if (names.length < 2) return names.join('');
+  const last = names.length > 3 ? `${names.length - 3} more` : names.at(-1);
+  return `${names.slice(0, Math.min(3, names.length - 1)).join(', ')} and ${last}`;
+};
+
 /** Every user-facing string of the web UI (the UI is English-only). */
 export const strings = {
   app: {
@@ -614,6 +621,14 @@ export const strings = {
       nothingToUse: 'Until you sign in to a service, your agents have none to use.',
       calm: 'Everything works',
       calmHint: 'Every service you use is ready, and nothing waits for you.',
+      /** The guide was left, and there was no call yet. */
+      noAgentYet: 'No agent connected yet',
+      noCallsYet: (agents: number) =>
+        agents === 1
+          ? 'Your agent has not called anything yet'
+          : 'Your agents have not called anything yet',
+      guideLeft: 'You left the guide. You can go on with it at any time.',
+      goOn: 'Go on with the guide',
       notConnected: 'No service connected',
       notConnectedHint: 'Sign in to one, and your agents can use it.',
     },
@@ -663,12 +678,9 @@ export const strings = {
     },
     unconnected: {
       one: (name: string) => `${name} is open to you but not connected.`,
-      /** Of two or more: "Jira and Linear", "Jira, Linear, Sentry and 2 more". */
-      many: (names: string[]) => {
-        const last = names.length > 3 ? `${names.length - 3} more` : names.at(-1);
-        const first = names.slice(0, Math.min(3, names.length - 1));
-        return `${names.length} services are open to you but not connected: ${first.join(', ')} and ${last}.`;
-      },
+      /** Of two or more. */
+      many: (names: string[]) =>
+        `${names.length} services are open to you but not connected: ${several(names)}.`,
       see: 'See services',
     },
     agents: {
@@ -695,6 +707,101 @@ export const strings = {
       emptyHint: 'Add skills in the library, and your agents get them.',
       failed: 'Your skills could not be loaded',
       stale: 'Your skills may be out of date',
+    },
+    /** For a person whose agents have never made a call. `names` of agents are as `agentName` puts them. */
+    guide: {
+      title: 'Getting started',
+      welcome: (name: string) => (name === '' ? 'Welcome' : `Welcome, ${name}`),
+      hint: 'Three steps, and your agent can work with your team’s services.',
+      skip: 'Skip the guide',
+      done: 'Done',
+      skipped: 'Skipped',
+      next: 'Next',
+      agentName: { browser: (name: string) => name, token: (name: string) => `“${name}”` },
+      nowOpen: (step: string) => `Next step: ${step}.`,
+      pressNext: 'Choose Next to go on.',
+      agent: {
+        title: 'Connect your agent',
+        summary: 'Claude Code, Codex, Cursor or another program that speaks MCP',
+        notices: 'This page notices your agent by itself.',
+        waiting: 'Waiting for your agent. This page goes on by itself.',
+        waitingFor: (names: string[]) => `Waiting for ${several(names)}`,
+        notAnswering: 'The last check did not work. This page keeps trying.',
+        connected: (names: string[]) =>
+          `${several(names)} ${names.length === 1 ? 'is' : 'are'} connected`,
+        another: 'Connect another agent',
+        otherWay: 'Connect in another way',
+      },
+      services: {
+        title: 'Sign in to your services',
+        summary: 'Agents act under your name',
+        hint: 'Your agents act in these services under your name, so each asks you to sign in once. Take the ones you use, the others can wait.',
+        nothing: 'None of your services asks you to sign in now.',
+        noServices: 'No services are open to you now.',
+        connected: (names: string[]) => `${several(names)} connected`,
+        freeCount: (n: number) =>
+          `${n} ${plural(n, { one: 'service already works', other: 'services already work' })} without a sign-in`,
+        free: (names: string[]) =>
+          `${several(names)} already ${names.length === 1 ? 'works' : 'work'} without a sign-in.`,
+        alsoConnected: (names: string[]) =>
+          `${several(names)} ${names.length === 1 ? 'is' : 'are'} connected too.`,
+        more: (n: number) =>
+          `${n} more ${plural(n, { one: 'service asks', other: 'services ask' })} for your sign-in.`,
+        skip: 'Skip for now',
+      },
+      questions: {
+        title: 'Ask your agent something',
+        summary: 'See it work',
+        hint: (n: number) =>
+          n === 1 ? 'Paste this to your agent:' : 'Paste one of these to your agent:',
+        /** By the usual short name of a service. */
+        known: {
+          gitlab: 'Which merge requests wait for my review?',
+          github: 'Which pull requests wait for my review?',
+          jira: 'What is assigned to me in Jira?',
+          confluence: 'Find the page about our release process.',
+          sentry: 'Which new errors appeared today?',
+          grafana: 'Which alerts are firing now?',
+          clickhouse: 'Which tables are in the warehouse?',
+        } as Partial<Record<string, string>>,
+        /** Makes the agent call a tool: to list the tools is not a call. */
+        general: (service: string) =>
+          `Call one of the ${service} tools that only read data, and tell me what it returned.`,
+        notices: 'This page shows when the first call arrives.',
+        waiting: 'Waiting for the first call of your agent.',
+        agentFirst: 'Step 1 comes first: connect your agent there.',
+        noServices:
+          'None of your services is ready for a question. Sign in to one in step 2 first.',
+        nothingToAsk: 'None of your services has a tool your agent could call now.',
+        called: 'Your agent has made its first call.',
+        tokenOpen: 'Your new token is still open in step 1, and it is shown only once.',
+        finish: 'Finish',
+      },
+      end: {
+        works: 'Your agent works',
+        connected: 'Your agent is connected',
+        yourAgent: 'Your agent',
+        firstCall: (agent: string, service: string | undefined) =>
+          `${agent} has made its first call through the gateway${service === undefined ? '' : `, to ${service}`}.`,
+        failed: (calls: number, why: string | undefined) =>
+          `${calls === 1 ? 'The call did not work' : 'None of its calls has worked so far'}${why === undefined ? '' : `: ${why}`}.`,
+        why: {
+          expired: (service: string) => `your sign-in to ${service} expired`,
+          missing: (service: string) => `you are not signed in to ${service}`,
+          timeout: 'the service did not answer in time',
+        },
+        next: 'What you can do next',
+        services: 'Connect more services',
+        servicesHint: (names: string[]) =>
+          `${several(names)} ${names.length === 1 ? 'is' : 'are'} waiting for your sign-in.`,
+        openTools: 'Open tools',
+        skills: 'Give your agents skills',
+        skillsHint: 'Short instructions on how your team works.',
+        openLibrary: 'Open the library',
+        agent: 'Connect one more agent',
+        agentHint: 'For example, the editor on your other computer.',
+        home: 'Go to Home',
+      },
     },
   },
   connectAgent: {

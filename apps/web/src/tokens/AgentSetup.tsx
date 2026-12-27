@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { CopyField } from '@/components/CopyField.tsx';
+import type { ComponentType, ReactNode } from 'react';
+import { CopyField, type CopyFieldProps } from '@/components/CopyField.tsx';
 import { strings } from '@/strings.ts';
 import {
   authorizationHeader,
@@ -12,21 +12,31 @@ import {
 const t = strings.connectAgent;
 
 /** What to give the agent: with `token`, or without it for a sign-in through the browser. */
-export function AgentSetup({ agent, token }: { agent: AgentKind; token?: string }): ReactNode {
+export function AgentSetup({
+  agent,
+  token,
+  field: Field = CopyField,
+  onCopied,
+}: {
+  agent: AgentKind;
+  token?: string;
+  /** Shows each value with its copy button. */
+  field?: ComponentType<CopyFieldProps>;
+  onCopied?: (value: string) => void;
+}): ReactNode {
   const address = useGatewayAddress();
+  const field = (key: string, label: string, value: string) => (
+    <Field key={key} label={label} value={value} onCopied={() => onCopied?.(value)} />
+  );
   if (agent === 'claude' || agent === 'codex') {
     return (
       <>
         <p>{token === undefined ? t.commandBrowser[agent] : t.commandToken[agent]}</p>
-        {agent === 'codex' && token !== undefined && (
-          <CopyField key="variable" label={t.variable} value={exportToken(token)} />
-        )}
+        {agent === 'codex' &&
+          token !== undefined &&
+          field('variable', t.variable, exportToken(token))}
         {/* Of one agent only: what the button said about the other's command goes with it. */}
-        <CopyField
-          key={agent}
-          label={strings.tokens.connectCommand}
-          value={connectCommand(agent, address, token)}
-        />
+        {field(agent, strings.tokens.connectCommand, connectCommand(agent, address, token))}
       </>
     );
   }
@@ -34,10 +44,8 @@ export function AgentSetup({ agent, token }: { agent: AgentKind; token?: string 
   return (
     <>
       <p>{token === undefined ? t.addressBrowser(where) : t.addressToken(where)}</p>
-      <CopyField key="address" label={t.address} value={address} />
-      {token !== undefined && (
-        <CopyField key="header" label={t.header} value={authorizationHeader(token)} />
-      )}
+      {field('address', t.address, address)}
+      {token !== undefined && field('header', t.header, authorizationHeader(token))}
     </>
   );
 }

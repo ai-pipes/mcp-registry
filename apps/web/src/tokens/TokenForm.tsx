@@ -45,7 +45,8 @@ export function TokenForm({
   onCancel,
 }: {
   create: ReturnType<typeof useCreateToken>;
-  onCancel: () => void;
+  /** Without it there is no "Cancel". */
+  onCancel?: () => void;
 }) {
   const nameId = useId();
   const errorId = `${nameId}-error`;
@@ -130,9 +131,11 @@ export function TokenForm({
       </div>
       {create.isError && serverDaysError === null && <ErrorAlert error={create.error} />}
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={create.isPending} onClick={onCancel}>
-          {strings.confirm.cancel}
-        </Button>
+        {onCancel && (
+          <Button type="button" variant="outline" disabled={create.isPending} onClick={onCancel}>
+            {strings.confirm.cancel}
+          </Button>
+        )}
         <Button type="submit" disabled={create.isPending}>
           {create.isPending ? t.submitting : t.submit}
         </Button>

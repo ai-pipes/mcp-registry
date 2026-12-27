@@ -406,7 +406,8 @@ export function watchReturns(page: Page): string[] {
 /**
  * Home, with the answer of every part it shows: its title is a headline then, whichever it is, and
  * nothing failed. Without services the statistics show nothing while they load, so they are not
- * waited for.
+ * waited for. A person with services whose agents have never made a call has the guide here, which
+ * comes only when all of its answers are there; `leaveGuide` goes on to the ordinary page.
  */
 export async function homeReady(page: Page): Promise<void> {
   const { home, common } = strings;
@@ -416,6 +417,14 @@ export async function homeReady(page: Page): Promise<void> {
   await expect(headline).not.toHaveText(home.title);
   await expect(content.getByText(common.loading)).toHaveCount(0);
   await expect(content.getByRole('alert')).toHaveCount(0);
+}
+
+/** The guide of a person whose agents have never made a call is left for the ordinary Home. */
+export async function leaveGuide(page: Page): Promise<void> {
+  const { guide, headings } = strings.home;
+  await page.getByRole('button', { name: guide.skip }).click();
+  await expect(page.getByRole('button', { name: headings.goOn })).toBeVisible();
+  await homeReady(page);
 }
 
 /**

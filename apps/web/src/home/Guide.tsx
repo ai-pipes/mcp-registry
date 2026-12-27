@@ -1,0 +1,371 @@
+import type {
+  CatalogServer,
+  ConnectionSummary,
+  CreateTokenResponse,
+  UsageResponse,
+} from '@mcp/contracts';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
+import { queryKeys } from '@/api/queries.ts';
+import { PageHeader } from '@/components/PageHeader.tsx';
+import { HandOverButton } from '@/components/HandOverButton.tsx';
+import { VisibleText } from '@/components/VisibleText.tsx';
+import type { Loaded } from '@/lib/useLoaded.ts';
+import { strings } from '@/strings.ts';
+import { useCreateToken } from '@/tokens/TokenForm.tsx';
+import type { Service } from '@/tools/services.ts';
+import { GuideAgent } from './GuideAgent.tsx';
+import { firstCall, GuideEnd } from './GuideEnd.tsx';
+import { GuideQuestions } from './GuideQuestions.tsx';
+import { needsSignIn, serviceList, signInOrder } from './guideServiceList.ts';
+import { GuideServices } from './GuideServices.tsx';
+import { GuideStep } from './GuideStep.tsx';
+import { guideSteps, type Agent } from './overview.ts';
+import { CARD, Part } from './Panel.tsx';
+import { PartAlert } from './PartAlert.tsx';
+import { questionsFor } from './questions.ts';
+
+const t = strings.home.guide;
+
+type Step = 'agent' | 'services' | 'questions';
+
+/** What the guide waits for: the lists that show an agent, or the first call. */
+export interface Watch {
+  agent: boolean;
+  call: boolean;
+}
+export const WATCH_NOTHING: Watch = { agent: false, call: false };
+
+const label = ({ via, name }: Agent) => t.agentName[via](name);
+
+/** "Anna" of "Anna Petrova"; "Petrova, Anna" stays whole. */
+function shortName(name: string): string {
+  const [first = ''] = name.trim().split(/\s+/);
+  return first.endsWith(',') ? name.trim() : first;
+}
+
+/**
+ * The person is at a control: types in it or came to it with the keyboard. A button that was only
+ * clicked with the mouse keeps the focus long after, and is not in use.
+ */
+const inUse = (element: Element | null, body: HTMLElement | null) =>
+  element !== null &&
+  element !== body &&
+  body?.contains(element) === true &&
+  element.matches(':focus-visible');
+
+/**
+ * Three steps to the first call, for a person whose agents have never made one. It stays from the
+ * moment it is shown until the person leaves it, whatever the requests answer: a token created in
+ * it is shown only once.
+ */
+export function Guide({
+  name,
+  services,
+  servicesKnown,
+  agents,
+  browser,
+  agentsFailing,
+  usage,
+  catalog,
+  connections,
+  page,
+  onWatch,
+  onSignIn,
+  onConnectAgent,
+  onSkip,
+  onHome,
+}: {
+  name: string;
+  /** Of the answers there are, if need be earlier ones; so are the agents. */
+  services: Service[];
+  servicesKnown: boolean;
+  agents: Agent[];
+  /** Whether sign-in through the browser is on. */
+  browser: boolean;
+  /** The last look for an agent failed. */
+  agentsFailing: boolean;
+  usage: Loaded<UsageResponse>;
+  catalog: Loaded<CatalogServer[]>;
+  connections: Loaded<ConnectionSummary[]>;
+  /** Takes the focus of what goes. */
+  page: RefObject<HTMLElement | null>;
+  onWatch: (watch: Watch) => void;
+  /** Both open a dialog outside of the guide. */
+  onSignIn: (service: Service) => void;
+  onConnectAgent: () => void;
+  onSkip: () => void;
+  onHome: () => void;
+}) {
+  const client = useQueryClient();
+  const id = useId();
+  const part = useRef<HTMLElement>(null);
+  const headers = {
+    agent: useRef<HTMLButtonElement>(null),
+    services: useRef<HTMLButtonElement>(null),
+    questions: useRef<HTMLButtonElement>(null),
+  };
+  const bodies = {
+    agent: useRef<HTMLDivElement>(null),
+    services: useRef<HTMLDivElement>(null),
+    questions: useRef<HTMLDivElement>(null),
+  };
+
+  const connected = agents.filter(({ seen }) => seen).map(label);
+  const hasAgent = connected.length > 0;
+  const [leftServices, setLeftServices] = useState(false);
+  const steps = guideSteps({ agents, services, skippedServices: leftServices });
+  const servicesDone = services.length > 0 && steps.services;
+
+  const [open, setOpen] = useState<readonly Step[]>(() => {
+    if (!hasAgent) return ['agent'];
+    return [servicesDone ? 'questions' : 'services'];
+  });
+  const [order] = useState(() => signInOrder(services));
+  const [leftSetup, setLeftSetup] = useState(hasAgent);
+  const [said, setSaid] = useState('');
+
+  // Lives only here: gone with the guide, or as soon as the person has it.
+  const [created, setCreated] = useState<CreateTokenResponse | null>(null);
+  const [tokenCopied, setTokenCopied] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const create = useCreateToken('/api/tokens', queryKeys.tokens, (answer) => {
+    setCreated(answer);
+    setTokenCopied(false);
+    setTyping(false);
+  });
+  const creating = create.isPending && created === null;
+  const tokenOpen = created !== null && !tokenCopied;
+  const forgetToken = () => {
+    setCreated(null);
+    setTokenCopied(false);
+  };
+
+  // The first call ends the guide. While step 1 has something that would be lost, the person ends it.
+  const called = usage.data?.hasCalls === true;
+  const [call, setCall] = useState<'none' | 'held' | 'told'>('none');
+  if (called && call === 'none') {
+    setCall(creating || tokenOpen || (typing && open.includes('agent')) ? 'held' : 'told');
+  }
+  const ended = call === 'told';
+  const end = firstCall(usage.data, connected, services);
+
+  const watchAgent = call === 'none' && open.includes('agent');
+  const watchCall = call === 'none' && open.includes('questions');
+  useEffect(() => {
+    onWatch({ agent: watchAgent, call: watchCall });
+    return () => onWatch(WATCH_NOTHING);
+  }, [onWatch, watchAgent, watchCall]);
+
+  /** By a button of the step before, which goes: the focus is on the step then. */
+  function goTo(step: Step) {
+    if (call === 'held') {
+      setCall('told');
+      return;
+    }
+    flushSync(() => setOpen([step]));
+    headers[step].current?.focus();
+  }
+  function leaveAgent() {
+    setLeftSetup(true);
+    setTyping(false);
+    forgetToken();
+    goTo(servicesDone ? 'questions' : 'services');
+  }
+
+  function agentCame() {
+    const text = `${t.agent.connected(connected)}.`;
+    if (!open.includes('agent')) {
+      setSaid(text);
+      return;
+    }
+    if (creating || tokenOpen) {
+      setSaid(`${text} ${t.pressNext}`);
+      return;
+    }
+    const next = servicesDone ? 'questions' : 'services';
+    const body = bodies.agent.current;
+    const at = document.activeElement;
+    if (typing || inUse(at, body)) {
+      setOpen(['agent', next]);
+    } else {
+      if (body?.contains(at)) headers[next].current?.focus({ preventScroll: true });
+      setLeftSetup(true);
+      forgetToken();
+      setOpen([next]);
+    }
+    setSaid(`${text} ${t.nowOpen(t[next].title)}`);
+  }
+  const hadAgent = useRef(hasAgent);
+  // Before the browser paints: the step that goes is never seen as done and open.
+  useLayoutEffect(() => {
+    if (hadAgent.current === hasAgent) return;
+    hadAgent.current = hasAgent;
+    if (hasAgent && call === 'none') agentCame();
+  });
+
+  useEffect(() => {
+    if (call === 'none') return;
+    // Who called: the lists are not asked while the guide waits for a call. Programs that the
+    // server does not have are never stale, so they are not asked again.
+    void client.refetchQueries({ queryKey: queryKeys.tokens });
+    void client.refetchQueries({ queryKey: queryKeys.grants, stale: true });
+  }, [call, client]);
+  useEffect(() => {
+    if (ended) page.current?.scrollIntoView({ block: 'start' });
+  }, [ended, page]);
+
+  let status = said;
+  if (call === 'held') status = `${t.questions.called} ${t.pressNext}`;
+  if (ended) status = `${end.title}. ${end.text}`;
+
+  const list = serviceList(services, order);
+  const own = services.filter(({ state }) => state === 'ready').map((s) => s.name);
+  const questions = questionsFor(services);
+  let nothing = null;
+  if (servicesKnown) {
+    if (services.length === 0) nothing = t.services.noServices;
+    else nothing = list.waiting ? t.questions.noServices : t.questions.nothingToAsk;
+  }
+
+  const unused = agents.filter(({ seen }) => !seen).map(label);
+  let agentSummary: string = t.agent.summary;
+  if (hasAgent) agentSummary = t.agent.connected(connected);
+  else if (unused.length > 0) agentSummary = t.agent.waitingFor(unused);
+  let servicesSummary: string = t.services.summary;
+  if (own.length > 0) servicesSummary = t.services.connected(own);
+  else if (list.free.length > 0) servicesSummary = t.services.freeCount(list.free.length);
+
+  const step = (which: Step) => ({
+    id: `${id}-${which}`,
+    title: t[which].title,
+    open: open.includes(which),
+    header: headers[which],
+    body: bodies[which],
+    onToggle: () => setOpen(open.includes(which) ? open.filter((s) => s !== which) : [which]),
+  });
+  const alerts = (heir: RefObject<HTMLElement | null>) => (
+    <>
+      <PartAlert
+        part={catalog}
+        failed={strings.home.needs.servicesFailed}
+        stale={strings.home.needs.servicesStale}
+        heir={heir}
+      />
+      <PartAlert
+        part={connections}
+        failed={strings.catalog.signInsFailed}
+        stale={strings.catalog.signInsStale}
+        heir={heir}
+      />
+    </>
+  );
+
+  return (
+    <div className="mx-auto w-full max-w-[820px]">
+      {/* There before its text, or a screen reader may not tell it. */}
+      <p role="status" data-testid="guide-said" className="sr-only">
+        <VisibleText text={status} />
+      </p>
+      {ended ? (
+        <GuideEnd
+          {...end}
+          waiting={services.filter(needsSignIn)}
+          page={page}
+          onConnectAgent={onConnectAgent}
+          onHome={onHome}
+        />
+      ) : (
+        <Part ref={part} heir={page} aria-label={t.title} className="flex flex-col gap-7">
+          <PageHeader
+            title={<VisibleText text={t.welcome(shortName(name))} />}
+            description={t.hint}
+            actions={
+              <HandOverButton
+                heir={page}
+                variant="outline"
+                disabled={creating}
+                focusableWhenDisabled
+                onClick={onSkip}
+              >
+                {t.skip}
+              </HandOverButton>
+            }
+          />
+          <ol role="list" className={CARD}>
+            <GuideStep
+              {...step('agent')}
+              number={1}
+              summary={agentSummary}
+              status={hasAgent ? 'done' : null}
+            >
+              <GuideAgent
+                connected={connected}
+                waitingFor={unused}
+                leftSetup={leftSetup}
+                called={call === 'held'}
+                failing={agentsFailing}
+                browser={browser}
+                token={created?.token ?? null}
+                create={create}
+                body={bodies.agent}
+                onTokenCopied={() => setTokenCopied(true)}
+                onTokenDone={forgetToken}
+                onTyping={setTyping}
+                onNext={leaveAgent}
+                onConnectAnother={onConnectAgent}
+              />
+            </GuideStep>
+            <GuideStep
+              {...step('services')}
+              number={2}
+              summary={servicesSummary}
+              status={servicesDone ? (list.waiting && own.length === 0 ? 'skipped' : 'done') : null}
+            >
+              {open.includes('services') && (
+                <>
+                  {alerts(bodies.services)}
+                  <GuideServices
+                    list={list}
+                    known={servicesKnown}
+                    empty={services.length === 0}
+                    signedIn={own.length > 0 || !list.waiting}
+                    body={bodies.services}
+                    onSignIn={onSignIn}
+                    onNext={() => {
+                      setLeftServices(true);
+                      goTo('questions');
+                    }}
+                  />
+                </>
+              )}
+            </GuideStep>
+            <GuideStep
+              {...step('questions')}
+              number={3}
+              summary={t.questions.summary}
+              status={null}
+            >
+              {open.includes('questions') && (
+                <>
+                  {questions.length === 0 && alerts(bodies.questions)}
+                  <GuideQuestions
+                    questions={questions}
+                    nothing={nothing}
+                    hasAgent={hasAgent}
+                    called={call === 'held'}
+                    tokenOpen={tokenOpen}
+                    failing={usage.failure !== null}
+                    body={bodies.questions}
+                    onFinish={() => setCall('told')}
+                  />
+                </>
+              )}
+            </GuideStep>
+          </ol>
+        </Part>
+      )}
+    </div>
+  );
+}

@@ -1,11 +1,11 @@
 import type { UsageResponse } from '@mcp/contracts';
-import { focusManager, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClientProvider, type UseQueryResult } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { errorResponse, server } from '../../test/msw/handlers.ts';
-import { queryKeys, useGrants, useUsage } from './queries.ts';
+import { queryKeys, useGrants, useTokens, useUsage } from './queries.ts';
 import { createQueryClient } from './queryClient.ts';
 
 /** The app's client, without the wait before a retry. */
@@ -145,5 +145,66 @@ describe('useUsage', () => {
     failing = false;
     await pass(5_500);
     await waitFor(() => expect(result.current.data).toEqual(USAGE));
+  });
+});
+
+describe('the lists that show an agent', () => {
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['tokens', '/api/tokens', () => useTokens({ poll: true })],
+    ['programs', '/api/oauth/grants', () => useGrants({ poll: true })],
+  ] as const)(
+    '%s: polled every 5 s while the tab is visible, also after an error',
+    async (_, path, hook) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let failing = false;
+      const asked = countingHandler(path, () =>
+        failing ? errorResponse(422, 'validation') : HttpResponse.json([]),
+      );
+      const { result } = renderHook<Pick<UseQueryResult, 'isSuccess' | 'isError'>, unknown>(hook, {
+        wrapper: setup().wrapper,
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      await pass(4_000);
+      expect(asked).toHaveLength(1);
+      failing = true;
+      await pass(1_500);
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      failing = false;
+      await pass(5_500);
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+      const before = asked.length;
+      act(() => focusManager.setFocused(false));
+      await pass(20_000);
+      expect(asked).toHaveLength(before);
+    },
+  );
+
+  it.each([
+    ['tokens', '/api/tokens', () => useTokens()],
+    ['programs', '/api/oauth/grants', () => useGrants()],
+  ] as const)('%s: asked once unless told to poll', async (_, path, hook) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const asked = countingHandler(path, () => HttpResponse.json([]));
+    const { result } = renderHook<Pick<UseQueryResult, 'isSuccess' | 'isError'>, unknown>(hook, {
+      wrapper: setup().wrapper,
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await pass(20_000);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('programs that the server does not have (404) are not polled', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const asked = countingHandler('/api/oauth/grants', () => errorResponse(404, 'not_found'));
+    const { result } = renderHook(() => useGrants({ poll: true }), { wrapper: setup().wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await pass(20_000);
+    expect(asked).toHaveLength(1);
   });
 });

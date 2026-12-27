@@ -1,3 +1,4 @@
+import type { MeResponse } from '@mcp/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
@@ -9,9 +10,11 @@ import {
   useUsage,
 } from '@/api/queries.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
+import { PageHeader } from '@/components/PageHeader.tsx';
 import { ConnectDialog, type ConnectService } from '@/connections/ConnectDialog.tsx';
 import { ownConnections } from '@/connections/mutations.ts';
 import { notify } from '@/lib/notify.ts';
+import { isGuideSkipped, setGuideSkipped } from '@/lib/guideSkipped.ts';
 import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { useTokenRotation } from '@/tokens/RotateTokenDialog.tsx';
@@ -20,9 +23,11 @@ import { toConnect } from '@/tools/signIn.ts';
 import { Agents } from './Agents.tsx';
 import { AgentSkills } from './AgentSkills.tsx';
 import { ConnectAgentDialog } from './ConnectAgentDialog.tsx';
+import { Guide, WATCH_NOTHING } from './Guide.tsx';
 import { HomeHeader } from './HomeHeader.tsx';
 import { Needs } from './Needs.tsx';
 import { toAgents, toNeeds, view } from './overview.ts';
+import { PanelLoading } from './Panel.tsx';
 import { Unconnected } from './Unconnected.tsx';
 import { useWaitingReviews } from './useWaitingReviews.ts';
 import { Week } from './Week.tsx';
@@ -49,15 +54,25 @@ function useDropLoginError() {
   }, [present, setParams]);
 }
 
-/** `/`: what waits for the person, what their agents did, who the agents are and what they get. */
+/**
+ * `/`: what waits for the person, what their agents did, who the agents are and what they get. A
+ * person whose agents have never made a call sees the guide first.
+ */
 export function HomePage() {
   const { me } = useAuth();
   useDropLoginError();
+  // What a person has begun here, such as a new token, is never another person's.
+  return me && <Home key={me.userId} me={me} />;
+}
+
+function Home({ me }: { me: MeResponse }) {
+  const [watch, setWatch] = useState(WATCH_NOTHING);
   const catalog = useLoaded(useCatalog());
   const connections = useLoaded(useConnections());
-  const grants = useLoaded(useGrants());
-  const tokens = useLoaded(useTokens());
-  const usage = useLoaded(useUsage());
+  const grants = useLoaded(useGrants({ poll: watch.agent }));
+  const tokens = useLoaded(useTokens({ poll: watch.agent }));
+  const usageQuery = useUsage({ poll: watch.call });
+  const usage = useLoaded(usageQuery);
   const reviews = useWaitingReviews();
   const now = new Date();
 
@@ -68,6 +83,17 @@ export function HomePage() {
   const rotation = useTokenRotation(queryKeys.tokens, () => true, page);
   const signIn = (service: Service) => setConnecting(toConnect(service));
   const connectAgent = () => setAddingAgent(true);
+
+  const [skipped, setSkipped] = useState(() => isGuideSkipped(me.userId));
+  const [guide, setGuide] = useState<'waits' | 'open' | 'left'>('waits');
+  const skip = (next: boolean) => {
+    setGuideSkipped(me.userId, next);
+    setSkipped(next);
+    setGuide(next ? 'left' : 'open');
+  };
+  // Calls may have come since the answer of an earlier visit, so a new one decides.
+  const newcomer = usage.known?.hasCalls === false;
+  const unsure = newcomer && !usageQuery.isFetchedAfterMount;
 
   // The parts show what there is. What the page claims rests on what is known, which is less.
   const services = toServices(catalog.data, connections.data);
@@ -94,13 +120,101 @@ export function HomePage() {
     agents: knownAgents,
     usage: usage.known,
     needs: knownNeeds,
-    loading: [catalog, connections, grants, tokens, usage, reviews].some((part) => part.loading),
+    loading:
+      unsure || [catalog, connections, grants, tokens, usage, reviews].some((part) => part.loading),
   });
+  if (guide === 'waits' && !skipped && claim.kind === 'guide') setGuide('open');
 
   const coming: string[] = [];
   if (catalog.retrying) coming.push(t.needs.servicesComing);
   if (connections.retrying) coming.push(strings.catalog.signInsComing);
   if (reviews.retrying) coming.push(t.needs.reviewsComing);
+
+  let content;
+  if (guide === 'open') {
+    content = (
+      <Guide
+        name={me.name}
+        services={services}
+        servicesKnown={knownServices !== undefined}
+        agents={toAgents(grants.data ?? undefined, tokens.data, now)}
+        browser={grants.data !== null}
+        agentsFailing={(grants.failure ?? tokens.failure) !== null}
+        usage={usage}
+        catalog={catalog}
+        connections={connections}
+        page={page}
+        onWatch={setWatch}
+        onSignIn={signIn}
+        onConnectAgent={connectAgent}
+        onSkip={() => skip(true)}
+        onHome={() => setGuide('left')}
+      />
+    );
+  } else if (unsure && !skipped && usageQuery.failureCount === 0) {
+    // Most likely the guide comes back: the other parts would only flash.
+    content = (
+      <>
+        <PageHeader title={t.title} />
+        <PanelLoading />
+      </>
+    );
+  } else {
+    content = (
+      <>
+        <HomeHeader
+          view={claim}
+          services={knownServices ?? []}
+          needs={knownNeeds ?? []}
+          agents={knownAgents?.filter(({ seen }) => seen).length ?? 0}
+          admin={me.role === 'admin'}
+          page={page}
+          onConnectAgent={connectAgent}
+          onGuide={() => skip(false)}
+        />
+        {/* There before its text, or a screen reader may not tell it. Empty, it takes no room. */}
+        <p role="status" className="text-sm text-muted-foreground empty:absolute">
+          {coming.join(' ')}
+        </p>
+        <Needs
+          needs={needs}
+          now={now}
+          catalog={catalog}
+          connections={connections}
+          reviews={reviews}
+          page={page}
+          onSignIn={signIn}
+          onRenew={rotation.rotate}
+        />
+        <Week
+          usage={usage}
+          services={catalog.data && services}
+          knownServices={knownServices ?? []}
+          servicesLoading={catalog.loading}
+          quiet={claim.kind === 'noServices' || claim.kind === 'guide'}
+          page={page}
+        />
+        <Unconnected
+          services={toServices(catalog.data, connections.known).filter(
+            (s) => s.state === 'missing',
+          )}
+          page={page}
+          onSignIn={signIn}
+        />
+        <div className="grid gap-4 @min-[760px]:grid-cols-2">
+          <Agents
+            grants={grants}
+            tokens={tokens}
+            known={knownAgents}
+            now={now}
+            page={page}
+            onConnect={connectAgent}
+          />
+          <AgentSkills page={page} />
+        </div>
+      </>
+    );
+  }
 
   return (
     <div
@@ -111,53 +225,7 @@ export function HomePage() {
       // Not a control: it only takes the focus of what goes from the page.
       className="@container flex w-full flex-col gap-7 outline-none"
     >
-      <HomeHeader
-        view={claim}
-        services={knownServices ?? []}
-        needs={knownNeeds ?? []}
-        hasAgent={knownAgents !== undefined && knownAgents.length > 0}
-        admin={me?.role === 'admin'}
-        page={page}
-        onConnectAgent={connectAgent}
-      />
-      {/* There before its text, or a screen reader may not tell it. Empty, it takes no room. */}
-      <p role="status" className="text-sm text-muted-foreground empty:absolute">
-        {coming.join(' ')}
-      </p>
-      <Needs
-        needs={needs}
-        now={now}
-        catalog={catalog}
-        connections={connections}
-        reviews={reviews}
-        page={page}
-        onSignIn={signIn}
-        onRenew={rotation.rotate}
-      />
-      <Week
-        usage={usage}
-        services={catalog.data && services}
-        knownServices={knownServices ?? []}
-        servicesLoading={catalog.loading}
-        quiet={claim.kind === 'noServices'}
-        page={page}
-      />
-      <Unconnected
-        services={toServices(catalog.data, connections.known).filter((s) => s.state === 'missing')}
-        page={page}
-        onSignIn={signIn}
-      />
-      <div className="grid gap-4 @min-[760px]:grid-cols-2">
-        <Agents
-          grants={grants}
-          tokens={tokens}
-          known={knownAgents}
-          now={now}
-          page={page}
-          onConnect={connectAgent}
-        />
-        <AgentSkills page={page} />
-      </div>
+      {content}
       <ConnectDialog
         service={connecting}
         target={ownConnections}

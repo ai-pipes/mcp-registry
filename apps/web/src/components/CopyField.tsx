@@ -9,13 +9,15 @@ import { strings } from '@/strings.ts';
 export interface CopyFieldProps {
   label: string;
   value: string;
+  /** The value is in the clipboard. */
+  onCopied?: () => void;
 }
 
 /**
  * Read-only value with a copy button. `navigator.clipboard` needs a secure context (HTTPS or
  * localhost); where it is missing or refuses, the text is selected and a hint says to copy it.
  */
-export function CopyField({ label, value }: CopyFieldProps) {
+export function CopyField({ label, value, onCopied }: CopyFieldProps) {
   const id = useId();
   const hintId = `${id}-hint`;
   const input = useRef<HTMLInputElement>(null);
@@ -27,6 +29,7 @@ export function CopyField({ label, value }: CopyFieldProps) {
       await navigator.clipboard.writeText(value);
       setFailed(false);
       notify.success(strings.copy.copied);
+      onCopied?.();
     } catch {
       input.current?.focus();
       input.current?.select();
