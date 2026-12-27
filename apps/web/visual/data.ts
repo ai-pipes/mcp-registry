@@ -3,6 +3,7 @@
 import {
   SYNC_NEEDS_CONNECTION,
   type AuditEntry,
+  type CallEntry,
   type CallsSummary,
   type CatalogServer,
   type CatalogTool,
@@ -617,3 +618,273 @@ export const FIRST_CHANGES: AuditEntry[] = [
     meta: { auth: 'oauth_user' },
   }),
 ];
+
+// The logs of Activity. Whom a record names is an id, as the server writes it.
+const personId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const REMOVED = personId(99);
+const LONG_NAME = 'Maximiliana Konstantinopolskaya-Featherstonehaugh';
+const LOG_NAMES = {
+  anna: ADMIN.name,
+  daniel: MEMBER.name,
+  viktor: 'Viktor Lindqvist',
+  mei: 'Mei Tanaka',
+  lucas: 'Lucas Moreau',
+  maximiliana: LONG_NAME,
+  deploy: 'deploy-bot',
+  triage: 'triage-bot',
+  docs: 'docs-bot',
+  elena: 'Elena Orlova',
+};
+type Known = keyof typeof LOG_NAMES;
+const KNOWN = Object.keys(LOG_NAMES);
+const idOf = (who: Known) => personId(KNOWN.indexOf(who) + 11);
+export const LOG_USERS: UserSummary[] = [
+  ...Object.entries(LOG_NAMES).map(([sub, name], i) =>
+    userSummary({
+      id: personId(i + 11),
+      sub,
+      name,
+      role: sub === 'anna' ? 'admin' : 'member',
+      kind: name.endsWith('-bot') ? 'service' : 'person',
+    }),
+  ),
+  SERVICE_ACCOUNT,
+];
+
+type CallRow = [
+  startedAt: string,
+  userId: string,
+  server: string,
+  tool: string,
+  durationMs: number,
+  outcome?: CallEntry['outcome'],
+];
+/** Newest first. */
+const callLog = (rows: CallRow[]): CallEntry[] =>
+  rows.map(([startedAt, userId, server, tool, durationMs, outcome = 'ok'], i) => ({
+    id: String(9000 - i),
+    userId,
+    tokenId: null,
+    server,
+    tool,
+    startedAt,
+    durationMs,
+    outcome,
+  }));
+
+/** An ordinary afternoon and the night before it. */
+export const CALLS: CallEntry[] = callLog([
+  ['2026-12-25T18:14:22Z', idOf('anna'), 'gitlab', 'list_merge_requests', 842],
+  ['2026-12-25T18:13:57Z', idOf('anna'), 'gitlab', 'get_merge_request_diff', 1310],
+  ['2026-12-25T18:12:05Z', idOf('deploy'), 'kubernetes', 'get_rollout_status', 264],
+  ['2026-12-25T18:11:48Z', idOf('mei'), 'jira', 'search_issues', 517],
+  ['2026-12-25T18:09:31Z', idOf('daniel'), 'confluence', 'search_pages', 30_004, 'timeout'],
+  ['2026-12-25T18:08:12Z', idOf('daniel'), 'sentry', 'search_errors', 420],
+  ['2026-12-25T18:05:40Z', idOf('triage'), 'jira', 'transition_issue', 388],
+  ['2026-12-25T18:05:02Z', idOf('triage'), 'jira', 'get_issue', 203],
+  ['2026-12-25T17:58:19Z', idOf('lucas'), 'figma', 'get_file', 9, 'denied:expired'],
+  ['2026-12-25T17:52:44Z', idOf('mei'), 'postgres', 'run_select_query', 96, 'upstream_error'],
+  ['2026-12-25T17:52:10Z', idOf('mei'), 'postgres', 'list_tables', 71],
+  ['2026-12-25T17:40:36Z', idOf('viktor'), 'grafana', 'query_metrics', 655],
+  ['2026-12-25T17:31:08Z', idOf('lucas'), 'notion', 'search', 1874],
+  ['2026-12-25T17:12:53Z', idOf('viktor'), 'pagerduty', 'list_incidents', 12, 'denied:quota'],
+  ['2026-12-25T16:47:29Z', idOf('daniel'), 'gitlab', 'create_merge_request', 1102],
+  ['2026-12-25T03:00:41Z', SERVICE_ACCOUNT.id, 'postgres', 'run_select_query', 12_480],
+  ['2026-12-25T03:00:12Z', SERVICE_ACCOUNT.id, 'grafana', 'query_metrics', 908],
+  ['2026-12-24T21:15:33Z', idOf('deploy'), 'gitlab', 'list_pipelines', 188],
+]);
+
+/** The server Overview calls failing, as "See calls" shows it: those 18 of the last 24 hours. */
+export const CALLS_THAT_FAILED: CallEntry[] = callLog(
+  Array.from({ length: 18 }, (_, i): CallRow => {
+    const timedOut = i % 5 === 3;
+    return [
+      new Date(Date.parse('2026-12-25T18:10:26Z') - i * 1_517_000).toISOString(),
+      idOf((['triage', 'mei', 'viktor'] as const)[i % 3]!),
+      'data-warehouse',
+      i % 3 === 1 ? 'list_tables' : 'run_query',
+      timedOut ? 30_002 : 1040 + i * 37,
+      timedOut ? 'timeout' : 'transport_error',
+    ];
+  }),
+);
+
+/** `count` calls of the days before, a few minutes apart, after `skip` newer ones. */
+const earlierCalls = (count: number, skip = 0): CallEntry[] =>
+  Array.from({ length: count }, (_, i) => {
+    const n = i + skip;
+    return {
+      ...CALLS[n % CALLS.length]!,
+      id: String(8000 - n),
+      startedAt: new Date(Date.parse('2026-12-24T17:58:21Z') - n * 437_000).toISOString(),
+    };
+  });
+/** A page of 50 and one more, which tells that there are older ones, and the last page. */
+export const FIRST_PAGE_OF_CALLS = earlierCalls(51);
+export const LAST_PAGE_OF_CALLS = earlierCalls(12, 50);
+
+/** What is hard to fit or to show: names, a hidden character, who and what is no longer there. */
+export const HARD_CALLS: CallEntry[] = callLog([
+  [
+    '2026-12-25T12:59:59Z',
+    idOf('maximiliana'),
+    'customer-support-knowledge-base-and-ticket-search-for-a-team',
+    'search_repository_files_by_content_and_path_across_all_projects',
+    59_940,
+    'upstream_error',
+  ],
+  ['2026-12-25T12:40:10Z', REMOVED, 'old-tracker', 'get_issue', 310],
+  ['2026-12-25T12:31:00Z', idOf('daniel'), '', 'run\u202E_query', 3, 'denied:not_found'],
+  ['2026-12-25T12:20:45Z', idOf('anna'), 'linear', 'update_issue', 5021, 'input_required'],
+  ['2026-12-25T12:02:08Z', idOf('anna'), 'jira', 'search_issues', 7, 'denied:needs_connection'],
+]);
+
+const ANNA_AT = '10.4.12.7';
+type RecordRow = Pick<AuditEntry, 'at' | 'action'> & Partial<AuditEntry>;
+/** Newest first; what a person did in the web UI unless a row says otherwise. */
+const auditLog = (rows: RecordRow[]): AuditEntry[] =>
+  rows.map((row, i) =>
+    auditEntry({
+      id: String(700 - i),
+      actorId: idOf('anna'),
+      ip: ANNA_AT,
+      requestId: `5f0c7a1e-3b52-4d8e-9a64-${String(700 - i).padStart(12, '0')}`,
+      ...row,
+    }),
+  );
+/** Written by the gateway itself, outside a request. */
+const byGateway = { actorId: null, ip: null, requestId: null, via: 'scheduler' } as const;
+
+/** An ordinary day of a gateway: a few changes among sign-ins and tokens. */
+export const RECORDS: AuditEntry[] = auditLog([
+  {
+    at: '2026-12-25T18:02:14Z',
+    action: 'tool.access',
+    target: 'jira.delete_issue',
+    meta: { from: null, to: { kind: 'groups', groups: ['developers'], users: [idOf('mei')] } },
+  },
+  { at: '2026-12-25T17:50:34Z', action: 'auth.login', meta: { via: 'oidc' }, via: null },
+  {
+    at: '2026-12-25T17:38:54Z',
+    actorId: idOf('daniel'),
+    action: 'connection.connect',
+    target: 'gitlab',
+    ip: '10.4.13.22',
+  },
+  {
+    at: '2026-12-25T17:27:09Z',
+    actorId: null,
+    action: 'auth.login_failed',
+    meta: { reason: 'not_allowed', sub: 'n.berg' },
+    ip: '203.0.113.40',
+    via: null,
+  },
+  {
+    at: '2026-12-25T16:15:00Z',
+    action: 'server.sync',
+    target: 'gitlab',
+    meta: { added: 2, changed: 1, removed: 0 },
+    ...byGateway,
+  },
+  {
+    at: '2026-12-25T15:03:41Z',
+    actorId: idOf('lucas'),
+    action: 'token.create',
+    target: personId(501),
+    meta: { name: 'laptop', prefix: 'sk_example', expiresAt: '2027-03-25T15:03:41.000Z' },
+    ip: '10.4.13.9',
+  },
+  {
+    at: '2026-12-25T14:32:20Z',
+    action: 'user.service_account_create',
+    target: idOf('docs'),
+  },
+  {
+    at: '2026-12-25T13:57:46Z',
+    actorId: null,
+    action: 'auth.access_suspended',
+    target: idOf('elena'),
+    meta: { reason: 'scim' },
+    ip: '10.4.1.3',
+    via: 'scim',
+  },
+  {
+    at: '2026-12-25T11:22:08Z',
+    actorId: idOf('mei'),
+    action: 'artifact.publish',
+    target: 'skill/release-notes',
+    meta: { version: 3 },
+    ip: '10.4.13.31',
+  },
+  {
+    at: '2026-12-25T10:47:52Z',
+    actorId: idOf('daniel'),
+    action: 'oauth.grant',
+    target: personId(502),
+    meta: { clientId: personId(503), clientName: 'Claude Code' },
+    ip: '10.4.13.22',
+  },
+  {
+    at: '2026-12-25T09:40:15Z',
+    action: 'server.create',
+    target: 'pagerduty',
+    meta: { auth: 'shared_secret' },
+  },
+  {
+    at: '2026-12-25T09:12:33Z',
+    action: 'group.members',
+    target: personId(504),
+    meta: { name: 'local:oncall', added: [idOf('mei')], removed: [] },
+  },
+  {
+    at: '2026-12-25T04:15:00Z',
+    action: 'server.sync',
+    target: 'confluence',
+    meta: { error: 'Upstream did not respond in time' },
+    ...byGateway,
+  },
+  {
+    at: '2026-12-24T18:06:27Z',
+    actorId: idOf('viktor'),
+    action: 'token.rotate',
+    target: personId(505),
+    meta: { name: 'build-server', replaced: 1 },
+    ip: '10.4.13.17',
+  },
+  {
+    at: '2026-12-24T16:44:03Z',
+    actorId: idOf('lucas'),
+    action: 'auth.logout',
+    ip: '10.4.13.9',
+  },
+]);
+/** Those of them that "All changes" leaves. */
+export const CHANGE_RECORDS = RECORDS.filter(({ action }) =>
+  /^(server|tool|artifact|group|user)\.|^auth\.access_/.test(action),
+);
+
+/** What is hard to fit or to show; the last one is of an action the page has no words for. */
+export const HARD_RECORDS: AuditEntry[] = auditLog([
+  {
+    at: '2026-12-25T12:47:14Z',
+    actorId: idOf('maximiliana'),
+    action: 'oauth.grant',
+    target: personId(601),
+    meta: { clientId: personId(602), clientName: 'Claude\u200B Code' },
+    ip: '2001:db8:85a3:8d3:1319:8a2e:370:7348',
+  },
+  {
+    at: '2026-12-25T12:30:00Z',
+    action: 'connection.pat_saved',
+    target: 'customer-support-knowledge-base-and-ticket-search-for-a-team',
+    meta: { userId: idOf('deploy') },
+  },
+  {
+    at: '2026-12-25T12:12:14Z',
+    actorId: REMOVED,
+    action: 'token.revoke',
+    target: personId(603),
+    ip: '10.4.13.77',
+  },
+  { at: '2026-12-25T12:02:14Z', action: 'thing.done', target: 'x', ...byGateway, via: 'cli' },
+]);
