@@ -1,221 +1,465 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { AuditEntry, ServerView, UserSummary } from '@mcp/contracts';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { auditEntry, serverView, userSummary } from '../../../test/fixtures.ts';
 import { errorResponse, server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
+import { CHANGE_ACTIONS, GROUPS } from './actions.ts';
 import { AuditPage } from './AuditPage.tsx';
 
-const ADA = '0b6f1c1e-3d2a-4c5b-9e8f-1a2b3c4d5e6f';
+const ANNA = '11111111-1111-4111-8111-111111111111';
+const BOT = '22222222-2222-4222-8222-222222222222';
+const GONE = 'cccccccc-3333-4333-8333-333333333333';
+const YEAR = new Date().getFullYear();
 
-const person = (id: string, name: string) => ({
-  id,
-  name,
-  email: null,
-  role: 'admin',
-  groups: [],
-  disabled: false,
-  createdAt: '2026-10-01T00:00:00.000Z',
-  lastLoginAt: null,
-  accessSuspendedAt: null,
-  kind: 'person',
-  sub: name.toLowerCase(),
-});
+const GITEA = serverView({ slug: 'gitea', name: 'Gitea' });
+const PEOPLE = [
+  userSummary({ id: ANNA, name: 'Anna', email: 'anna@example.com' }),
+  userSummary({ id: BOT, name: 'ci-bot', sub: 'svc-ci', kind: 'service' }),
+];
 
-const entry = (id: string, extra: Record<string, unknown> = {}) => ({
-  id,
-  at: '2026-10-30T10:00:00.000Z',
-  actorId: ADA,
-  action: 'server.create',
-  target: 'gitea',
-  meta: {},
-  ip: null,
-  requestId: null,
-  via: null,
-  ...extra,
-});
+const row = (n: number, rest: Partial<AuditEntry> = {}): AuditEntry =>
+  auditEntry({ id: String(1000 - n), actorId: ANNA, target: `server-${n}`, ...rest });
+const rowsOf = (count: number, from = 1) => Array.from({ length: count }, (_, i) => row(from + i));
 
-/** Serves `GET /api/users` with Ada and records every `GET /api/audit` query. */
-function serve(answer: (q: URLSearchParams) => Response = () => HttpResponse.json([])) {
-  const queries: URLSearchParams[] = [];
-  server.use(
-    http.get('/api/users', () => HttpResponse.json([person(ADA, 'Ada')])),
-    http.get('/api/audit', ({ request }) => {
-      const q = new URL(request.url).searchParams;
-      queries.push(q);
-      return answer(q);
-    }),
-  );
-  return queries;
+type Answer<T> = T[] | (() => Response | Promise<Response>);
+const answer = <T,>(body: Answer<T>) =>
+  typeof body === 'function' ? body() : HttpResponse.json(body);
+const failed = () => errorResponse(500, 'internal', 'boom');
+const never = () => new Promise<Response>(() => {});
+
+interface Serve {
+  servers?: Answer<ServerView>;
+  users?: Answer<UserSummary>;
+  /** By the query without `limit`. */
+  records?: AuditEntry[] | ((query: Record<string, string>) => Answer<AuditEntry>);
 }
 
-/** The ISO UTC instant of a local wall-clock time (the test runs in the machine's zone). */
-const utc = (v: string) => new Date(v).toISOString();
+/** Opens the page and records the query of every `GET /api/audit`, without its `limit`. */
+function open(search = '', { servers = [GITEA], users = PEOPLE, records = [row(1)] }: Serve = {}) {
+  const seen: Record<string, string>[] = [];
+  const now = { servers, users, records };
+  server.use(
+    http.get('/api/servers', () => answer(now.servers)),
+    http.get('/api/users', () => answer(now.users)),
+    http.get('/api/audit', ({ request }) => {
+      const { limit, ...query } = Object.fromEntries(new URL(request.url).searchParams);
+      expect(limit).toBe('51');
+      seen.push(query);
+      return answer(typeof now.records === 'function' ? now.records(query) : now.records);
+    }),
+  );
+  const app = renderWithApp(<AuditPage />, { route: `/admin/audit${search}` });
+  return {
+    ...app,
+    seen,
+    /** What the server answers from now on. */
+    now,
+    address: () => Object.fromEntries(new URLSearchParams(app.router.state.location.search)),
+    choose: async (name: string, option: string) => {
+      await app.user.click(filter(name));
+      await app.user.click(await screen.findByRole('option', { name: option }));
+    },
+  };
+}
 
-describe('AuditPage', () => {
-  it('shows the IP and how the request came in, a dash where there was none', async () => {
-    serve(() =>
-      HttpResponse.json([
-        entry('2', { ip: '203.0.113.7', via: 'session', requestId: 'req-2' }),
-        entry('1', { action: 'auth.login' }),
-      ]),
+const filter = (name: string) => screen.getByRole('combobox', { name });
+/** The choice a filter shows, without the arrow. */
+const shown = (name: string) => filter(name).textContent.replace('▼', '');
+const button = (name: string) => screen.getByRole('button', { name });
+/** The texts of the rows without the time, cell by cell. */
+const table = () =>
+  screen
+    .getAllByRole('row')
+    .slice(1)
+    .map((r) =>
+      within(r)
+        .getAllByRole('cell')
+        .slice(1)
+        .map((cell) => cell.textContent),
     );
-    renderWithApp(<AuditPage />, { route: '/admin/audit' });
-    const table = within(await screen.findByRole('table'));
-    const headers = table.getAllByRole('columnheader').map((h) => h.textContent);
-    const ip = headers.indexOf('IP');
-    const via = headers.indexOf('Via');
-    expect(ip).toBeGreaterThan(-1);
-    expect(via).toBeGreaterThan(-1);
-    const cells = table
-      .getAllByRole('row')
-      .slice(1)
-      .map((row) =>
-        within(row)
-          .getAllByRole('cell')
-          .map((c) => c.textContent),
-      );
-    expect(cells[0]?.[ip]).toBe('203.0.113.7');
-    expect(cells[0]?.[via]).toBe('Web session');
-    expect(cells[1]?.[ip]).toBe('—');
-    expect(cells[1]?.[via]).toBe('—');
+const options = async () => (await screen.findAllByRole('option')).map((o) => o.textContent);
+/** What an open record says, by the names of its fields. */
+const record = async () => {
+  const dialog = await screen.findByRole('dialog');
+  const fields: Record<string, string | undefined> = {};
+  for (const term of dialog.querySelectorAll('dt')) {
+    fields[term.textContent] = term.nextElementSibling?.textContent;
+  }
+  return fields;
+};
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('the filters of the audit log', () => {
+  it('from the menu there are none', async () => {
+    const { seen } = open();
+    expect(await screen.findByText('Added a server')).toBeTruthy();
+    expect(seen).toEqual([{}]);
+    expect(['Who', 'What', 'Time'].map(shown)).toEqual(['Anyone', 'All records', 'Any time']);
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
   });
 
-  it("reads records made through an MCP client's OAuth sign-in and through SCIM", async () => {
-    serve(() =>
-      HttpResponse.json([
-        entry('2', { action: 'user.create', via: 'scim' }),
-        entry('1', { action: 'oauth.grant', via: 'oauth' }),
-      ]),
-    );
-    renderWithApp(<AuditPage />, { route: '/admin/audit' });
-    const table = within(await screen.findByRole('table'));
-    const via = table
-      .getAllByRole('columnheader')
-      .map((h) => h.textContent)
-      .indexOf('Via');
-    const cells = table
-      .getAllByRole('row')
-      .slice(1)
-      .map((row) =>
-        within(row)
-          .getAllByRole('cell')
-          .map((c) => c.textContent),
-      );
-    expect(cells[0]?.[via]).toBe('SCIM');
-    expect(cells[1]?.[via]).toBe('MCP client (OAuth)');
-  });
-
-  it('shows the request id of a row in its tooltip', async () => {
-    serve(() => HttpResponse.json([entry('2', { requestId: 'req-7f3a' })]));
-    const { user } = renderWithApp(<AuditPage />, { route: '/admin/audit' });
-    const table = within(await screen.findByRole('table'));
-    expect(screen.queryByText(/req-7f3a/)).toBeNull();
-    await user.hover(table.getByText('server.create'));
-    expect(await screen.findByText('Request ID: req-7f3a')).toBeTruthy();
-  });
-
-  it('choosing a person sends actor and keeps it in the address', async () => {
-    const queries = serve();
-    const { user, router } = renderWithApp(<AuditPage />, { route: '/admin/audit' });
-    await waitFor(() => expect(queries).toHaveLength(1));
-    expect(queries[0]?.has('actor')).toBe(false);
-    await user.click(await screen.findByRole('combobox', { name: 'Person' }));
-    await user.click(await screen.findByRole('option', { name: 'Ada' }));
-    await waitFor(() => expect(queries.at(-1)?.get('actor')).toBe(ADA));
-    expect(new URLSearchParams(router.state.location.search).get('actor')).toBe(ADA);
-  });
-
-  it('applies the action and the time range, the dates as ISO UTC', async () => {
-    const queries = serve();
-    const { user, router } = renderWithApp(<AuditPage />, { route: '/admin/audit' });
-    await waitFor(() => expect(queries).toHaveLength(1));
-    await user.type(screen.getByLabelText('Action'), 'token.create');
-    fireEvent.change(screen.getByLabelText('From'), {
-      target: { value: '2026-12-01T09:30' },
-    });
-    fireEvent.change(screen.getByLabelText('To'), {
-      target: { value: '2026-12-02T18:00' },
-    });
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(queries).toHaveLength(2));
-    const q = queries[1];
-    expect(q?.get('action')).toBe('token.create');
-    expect(q?.get('from')).toBe(utc('2026-12-01T09:30:00.000'));
-    // The minute the "To" field names is included whole.
-    expect(q?.get('to')).toBe(utc('2026-12-02T18:00:59.999'));
-    const search = new URLSearchParams(router.state.location.search);
-    expect(search.get('action')).toBe('token.create');
-    expect(search.get('from')).toBe(utc('2026-12-01T09:30:00.000'));
-  });
-
-  it('reads the filters from the address and "Clear filters" removes them', async () => {
+  it('an older link with all of them works', async () => {
     const from = '2026-12-01T08:00:00.000Z';
     const to = '2026-12-02T08:00:59.999Z';
-    const queries = serve();
-    const { user, router } = renderWithApp(<AuditPage />, {
-      route: `/admin/audit?actor=${ADA}&action=server.create&from=${from}&to=${to}`,
-    });
-    await waitFor(() => expect(queries).toHaveLength(1));
-    expect(queries[0]?.get('actor')).toBe(ADA);
-    expect(queries[0]?.get('action')).toBe('server.create');
-    expect(queries[0]?.get('from')).toBe(from);
-    expect(queries[0]?.get('to')).toBe(to);
-    expect(screen.getByLabelText<HTMLInputElement>('Action').value).toBe('server.create');
-    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
-    await waitFor(() => expect(queries).toHaveLength(2));
-    for (const name of ['actor', 'action', 'from', 'to']) {
-      expect(queries[1]?.has(name)).toBe(false);
-    }
-    expect(router.state.location.search).toBe('');
-    expect(screen.getByLabelText<HTMLInputElement>('Action').value).toBe('');
+    const { seen } = open(`?actor=${ANNA}&action=server.create&from=${from}&to=${to}`);
+    await waitFor(() => expect(shown('Who')).toBe('Anna'));
+    expect(shown('What')).toBe('Added a server');
+    expect(shown('Time')).toBe('Choose dates');
+    expect(seen).toEqual([{ actor: ANNA, action: 'server.create', from, to }]);
   });
 
-  it('shows a 422 under the field it names, with the server text', async () => {
-    serve(() => errorResponse(422, 'invalid_request', 'to: must not be before from'));
-    renderWithApp(<AuditPage />, {
-      route: '/admin/audit?from=2026-12-02T00:00:00.000Z&to=2026-12-01T00:00:00.000Z',
-    });
-    const message = await screen.findByText('to: must not be before from');
-    const field = screen.getByLabelText('To');
-    expect(field.getAttribute('aria-invalid')).toBe('true');
-    expect(field.getAttribute('aria-describedby')).toContain(message.id);
-    expect(screen.queryByRole('alert')).toBeNull();
+  it.each([
+    ['changes', 'All changes', CHANGE_ACTIONS],
+    ['signIns', 'Sign-ins to the gateway', GROUPS.signIns],
+  ])('%s asks for its actions', async (value, label, actions) => {
+    const { seen } = open(`?action=${value}`);
+    expect(await screen.findByText('Added a server')).toBeTruthy();
+    expect(seen).toEqual([{ actions: actions.join(',') }]);
+    expect(shown('What')).toBe(label);
   });
 
-  it('shows a 422 about the person under the person picker', async () => {
-    serve(() => errorResponse(422, 'invalid_request', 'actor: must be a UUID'));
-    renderWithApp(<AuditPage />, { route: '/admin/audit?actor=x' });
-    const message = await screen.findByText('actor: must be a UUID');
-    const picker = screen.getByRole('combobox', { name: 'Person' });
-    expect(picker.getAttribute('aria-describedby')).toContain(message.id);
-  });
-
-  it('an unreadable date of the address is dropped by Apply', async () => {
-    const queries = serve((q) =>
-      q.has('from')
-        ? errorResponse(422, 'invalid_request', 'from: must be an ISO date-time with an offset')
-        : HttpResponse.json([]),
+  it('a choice goes to the address and to the server, and Back returns the one before', async () => {
+    const { seen, address, choose, router } = open();
+    await screen.findByText('Added a server');
+    await choose('What', 'Servers and tools');
+    await waitFor(() => expect(seen.at(-1)).toEqual({ actions: GROUPS.servers.join(',') }));
+    expect(address()).toEqual({ action: 'servers' });
+    await choose('Who', 'ci-bot');
+    await waitFor(() =>
+      expect(seen.at(-1)).toEqual({ actor: BOT, actions: GROUPS.servers.join(',') }),
     );
-    const { user } = renderWithApp(<AuditPage />, { route: '/admin/audit?from=yesterday' });
-    expect(await screen.findByText('from: must be an ISO date-time with an offset')).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>('From').value).toBe('');
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(queries.at(-1)?.has('from')).toBe(false));
-    expect(await screen.findByText('No entries yet')).toBeTruthy();
+    expect(address()).toEqual({ actor: BOT, action: 'servers' });
+    await choose('Time', 'Last 24 hours');
+    await waitFor(() => expect(address()).toEqual({ actor: BOT, action: 'servers', time: '24h' }));
+    await act(() => router.navigate(-2));
+    await waitFor(() => expect(shown('Who')).toBe('Anyone'));
+    expect(shown('What')).toBe('Servers and tools');
+    await choose('What', 'All records');
+    await waitFor(() => expect(address()).toEqual({}));
   });
 
-  it('"Show more" sends before together with the filters', async () => {
-    const queries = serve((q) =>
-      HttpResponse.json(
-        q.has('before') ? [] : Array.from({ length: 100 }, (_, n) => entry(String(500 - n))),
-      ),
+  it('"What" finds an action by its words and by its code', async () => {
+    const { user, seen, address } = open();
+    await screen.findByText('Added a server');
+    await user.click(filter('What'));
+    const all = await options();
+    expect(all.slice(0, 8)).toEqual([
+      'All records',
+      'All changes',
+      'Servers and tools',
+      'People and groups',
+      'Skills and folders',
+      'Sign-ins to the gateway',
+      'Tokens and sign-ins to services',
+      'Keys and the log itself',
+    ]);
+    const search = filter('Search');
+    await user.type(search, 'added a server');
+    expect(await options()).toEqual(['Added a server']);
+    await user.clear(search);
+    await user.type(search, 'server.create');
+    expect(await options()).toEqual(['Added a server']);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(seen.at(-1)).toEqual({ action: 'server.create' }));
+    expect(address()).toEqual({ action: 'server.create' });
+  });
+
+  it('a code that is not in the list is taken as typed', async () => {
+    const { user, seen } = open();
+    await screen.findByText('Added a server');
+    await user.click(filter('What'));
+    await user.type(await screen.findByRole('combobox', { name: 'Search' }), 'x.y');
+    expect(await options()).toEqual(['x.y']);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(seen.at(-1)).toEqual({ action: 'x.y' }));
+    expect(shown('What')).toBe('x.y');
+  });
+
+  it('dates are taken when the field is left, the end with its whole minute', async () => {
+    const { seen, address, choose } = open();
+    await screen.findByText('Added a server');
+    await choose('Time', 'Choose dates');
+    const from = await screen.findByLabelText('From');
+    fireEvent.change(from, { target: { value: '2026-12-01T09:30' } });
+    fireEvent.blur(from);
+    const start = new Date('2026-12-01T09:30:00.000').toISOString();
+    await waitFor(() => expect(seen.at(-1)).toEqual({ from: start }));
+    const to = screen.getByLabelText('To');
+    fireEvent.change(to, { target: { value: '2026-12-02T18:00' } });
+    fireEvent.blur(to);
+    const bounds = { from: start, to: new Date('2026-12-02T18:00:59.999').toISOString() };
+    await waitFor(() => expect(seen.at(-1)).toEqual(bounds));
+    expect(address()).toEqual(bounds);
+  });
+
+  it('the last 24 hours are counted back from every request', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-27T09:20:30.400Z'), toFake: ['Date'] });
+    const { seen, queryClient } = open('?time=24h');
+    await screen.findByText('Added a server');
+    vi.setSystemTime(new Date('2026-12-27T10:00:00Z'));
+    await act(() => queryClient.refetchQueries({ queryKey: ['audit'] }));
+    expect(seen).toEqual([
+      { from: '2026-12-26T09:20:30.400Z' },
+      { from: '2026-12-26T10:00:00.000Z' },
+    ]);
+  });
+
+  it('Clear takes all of them away', async () => {
+    const { seen, address, user } = open(
+      `?actor=${ANNA}&action=changes&from=2026-12-01T09:00:00Z&to=2026-12-02T09:00:00Z`,
     );
-    const { user } = renderWithApp(<AuditPage />, {
-      route: '/admin/audit?action=server.create',
+    await screen.findByText('Added a server');
+    await user.click(button('Clear'));
+    await waitFor(() => expect(seen.at(-1)).toEqual({}));
+    expect(address()).toEqual({});
+  });
+
+  it.each([
+    ['somebody who is no id', 'actor=x'],
+    ['neither a group nor a code', 'action=nonsense'],
+    ['a code longer than the server takes', `action=a.${'x'.repeat(100)}`],
+    ['an unreadable date', 'from=yesterday'],
+  ])('%s in the address means any', async (_, query) => {
+    const { seen } = open(`?${query}`);
+    expect(await screen.findByText('Added a server')).toBeTruthy();
+    expect(seen).toEqual([{}]);
+    expect(['Who', 'What', 'Time'].map(shown)).toEqual(['Anyone', 'All records', 'Any time']);
+  });
+
+  it('an end before the start never reaches the server', async () => {
+    const from = '2026-12-02T00:00:00.000Z';
+    const { seen } = open(`?from=${from}&to=2026-12-01T00:00:00.000Z`);
+    await screen.findByText('Added a server');
+    expect(seen).toEqual([{ from }]);
+  });
+
+  it('a person who is no longer there stays chosen', async () => {
+    const { seen } = open(`?actor=${GONE.toUpperCase()}`, { records: [] });
+    await waitFor(() => expect(shown('Who')).toBe('Someone who was removed'));
+    expect(seen).toEqual([{ actor: GONE }]);
+  });
+});
+
+describe('the rows of the audit log', () => {
+  it('are in words: who, what and through what', async () => {
+    open('', {
+      records: [
+        row(1, { target: 'gitea', ip: '203.0.113.7' }),
+        row(2, { action: 'auth.login', target: null, via: null, ip: '203.0.113.8' }),
+        row(3, { action: 'auth.login_failed', target: null, actorId: null, via: null }),
+        row(4, {
+          action: 'server.sync',
+          target: 'gitea',
+          actorId: null,
+          via: 'scheduler',
+          meta: { added: 2, changed: 1, removed: 0 },
+        }),
+        row(5, { action: 'user.block', target: BOT, actorId: null, via: 'scim' }),
+        row(6, {
+          action: 'oauth.grant',
+          target: GONE,
+          via: 'oauth',
+          meta: { clientName: 'Cu\u200brsor' },
+        }),
+        row(7, { action: 'token.revoke', target: GONE, actorId: GONE, via: 'token' }),
+        row(8, { action: 'thing.done', target: 'what', actorId: null, via: 'cli' }),
+      ],
     });
-    await user.click(await screen.findByRole('button', { name: 'Show more' }));
-    await waitFor(() => expect(queries).toHaveLength(2));
-    expect(queries[1]?.get('before')).toBe('401');
-    expect(queries[1]?.get('action')).toBe('server.create');
+    await screen.findByText('Someone who was removed');
+    await screen.findAllByText(/Gitea/);
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+      'Time',
+      'Who',
+      'What',
+      'Through',
+    ]);
+    expect(table()).toEqual([
+      ['Anna', 'Added a server Gitea', 'Web session, 203.0.113.7'],
+      ['Anna', 'Signed in', '203.0.113.8'],
+      ['Not known', 'Could not sign in', '—'],
+      ['System', 'Tools updated: 2 added, 1 changed Gitea', 'Scheduler'],
+      ['Identity provider', 'Blocked a person ci-bot', 'SCIM'],
+      ['Anna', 'Allowed an agent CuU+200Brsor', 'MCP client (OAuth)'],
+      ['Someone who was removed', 'Revoked a token', 'API token'],
+      ['System', 'thing.done', 'CLI'],
+    ]);
+    expect(screen.getByTitle(GONE)).toBeTruthy();
+    expect(screen.getByText('8 records')).toBeTruthy();
+  });
+
+  it('are there without the names, which can be asked for again', async () => {
+    const { user, now } = open('', {
+      users: failed,
+      servers: failed,
+      records: [row(1, { target: 'gitea' })],
+    });
+    const message = await screen.findByText('People and service accounts could not be loaded');
+    expect(await screen.findByText('The servers could not be loaded')).toBeTruthy();
+    expect(table()).toEqual([[ANNA, 'Added a server gitea', 'Web session']]);
+    now.users = PEOPLE;
+    const alert = within(message.closest<HTMLElement>('[role=alert]')!);
+    await user.click(alert.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(table()[0]![0]).toBe('Anna'));
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
+  });
+});
+
+describe('a record', () => {
+  const FULL = row(1, {
+    at: `${YEAR}-06-05T12:00:07Z`,
+    action: 'tool.access',
+    target: 'gitea.delete_issue',
+    ip: '203.0.113.7',
+    requestId: 'req-7f3a',
+    meta: { from: null, to: ['develop\u200bers'] },
+  });
+  const WORDS = 'Changed who can use a tool';
+
+  it('opens whole by its button, and Escape brings the focus back to it', async () => {
+    const { user } = open('', { records: [FULL] });
+    await screen.findByText('delete_issue (Gitea)', { exact: false });
+    await user.click(button(WORDS));
+    const dialog = await screen.findByRole('dialog', { name: WORDS });
+    const { When, ...rest } = await record();
+    expect(When).toContain(String(YEAR));
+    expect(When).toMatch(/:07/);
+    expect(rest).toEqual({
+      Who: 'Anna',
+      About: 'delete_issue (Gitea) gitea.delete_issue',
+      Through: 'Web session',
+      'IP address': '203.0.113.7',
+      'Request ID': 'req-7f3a',
+      Action: 'tool.access',
+      Details: '{\n  "from": null,\n  "to": [\n    "developU+200Bers"\n  ]\n}',
+    });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(document.activeElement).toBe(button(WORDS));
+  });
+
+  it('opens by its row too, and closes to its button', async () => {
+    const { user } = open('', { records: [FULL, row(2)] });
+    await user.click(await screen.findByText(/203\.0\.113\.7/));
+    const dialog = await screen.findByRole('dialog', { name: WORDS });
+    await user.click(within(dialog).getAllByRole('button', { name: 'Close' })[0]!);
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(document.activeElement).toBe(button(WORDS));
+  });
+
+  it('does not open when text in its row is selected', async () => {
+    open('', { records: [FULL] });
+    const cell = await screen.findByText(/203\.0\.113\.7/);
+    window.getSelection()!.selectAllChildren(cell);
+    fireEvent.click(cell);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    window.getSelection()!.removeAllRanges();
+    fireEvent.click(cell);
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('of before 2.3 has none of what it does not know', async () => {
+    const { user } = open('', {
+      records: [row(1, { action: 'auth.login', target: null, via: null })],
+    });
+    await screen.findByText('Anna');
+    expect(table()).toEqual([['Anna', 'Signed in', '—']]);
+    await user.click(button('Signed in'));
+    const { When: _, ...rest } = await record();
+    expect(rest).toEqual({
+      Who: 'Anna',
+      About: 'None',
+      Through: 'None',
+      'IP address': 'None',
+      'Request ID': 'None',
+      Action: 'auth.login',
+      Details: 'None',
+    });
+  });
+
+  it('of an action without words has the code, and the target as recorded', async () => {
+    const { user } = open('', { records: [row(1, { action: 'thing.done', target: GONE })] });
+    await user.click(await screen.findByRole('button', { name: 'thing.done' }));
+    expect(await screen.findByRole('dialog', { name: 'thing.done' })).toBeTruthy();
+    expect(await record()).toMatchObject({ About: GONE, Action: 'thing.done' });
+  });
+
+  it('names whom it is about beside the id, and tells the id of who is gone', async () => {
+    const { user } = open('', {
+      records: [row(1, { action: 'user.block', target: BOT, actorId: GONE })],
+    });
+    await screen.findByText('Someone who was removed');
+    await user.click(button('Blocked a person'));
+    expect(await record()).toMatchObject({
+      Who: `Someone who was removed ${GONE}`,
+      About: `ci-bot ${BOT}`,
+    });
+  });
+});
+
+describe('the pages of the audit log', () => {
+  it('Older goes on after the last row with the same filters, from the top', async () => {
+    const scrolled = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const { seen, user, address } = open('?action=server.create', {
+      records: (query) => ('before' in query ? rowsOf(3, 51) : rowsOf(51)),
+    });
+    await screen.findByText(/server-50/);
+    expect(screen.queryByText(/server-51/)).toBeNull();
+    scrolled.mockClear();
+    await user.click(button('Older'));
+    expect(await screen.findByText(/server-51/)).toBeTruthy();
+    expect(seen.at(-1)).toEqual({ action: 'server.create', before: '950' });
+    expect(screen.getByText('Page 2')).toBeTruthy();
+    expect(scrolled.mock.calls).toEqual([[0, 0]]);
+    expect(address()).toEqual({ action: 'server.create' });
+    scrolled.mockRestore();
+  });
+});
+
+const nothingIsClaimed = () => {
+  expect(screen.queryByText(/\d records?/)).toBeNull();
+  expect(screen.queryByText('No records yet')).toBeNull();
+  expect(screen.queryByText('Nothing found')).toBeNull();
+  expect(screen.queryByRole('table')).toBeNull();
+};
+
+describe('an audit log without rows', () => {
+  it('claims nothing before the first answer', async () => {
+    open('', { records: () => never });
+    expect(await screen.findByText('Loading…')).toBeTruthy();
+    nothingIsClaimed();
+  });
+
+  it.each([
+    ['a failure', failed],
+    ['a refusal of the filters', () => errorResponse(422, 'invalid_request', 'to: wrong')],
+  ])('after %s claims nothing; the filters stay, and one can try again', async (_, broken) => {
+    const { user, now } = open('?action=changes', { records: () => broken });
+    expect(await screen.findByText('The records could not be loaded')).toBeTruthy();
+    nothingIsClaimed();
+    expect(shown('What')).toBe('All changes');
+    now.records = [row(1)];
+    await user.click(button('Try again'));
+    expect(await screen.findByText('Added a server')).toBeTruthy();
+  });
+
+  it('says that there are none yet', async () => {
+    open('', { records: [] });
+    expect(await screen.findByText('No records yet')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+  });
+
+  it('with filters offers to clear them', async () => {
+    const { user, address } = open('?time=7d', {
+      records: (query) => ('from' in query ? [] : [row(1)]),
+    });
+    expect(await screen.findByText('Nothing found')).toBeTruthy();
+    await user.click(button('Clear filters'));
+    expect(await screen.findByText('Added a server')).toBeTruthy();
+    expect(address()).toEqual({});
   });
 });

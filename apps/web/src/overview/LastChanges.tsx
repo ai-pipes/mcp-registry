@@ -52,7 +52,7 @@ export function LastChanges({
       action={
         <HandOverLink
           heir={panel}
-          to="/admin/audit"
+          to="/admin/audit?action=changes"
           className={buttonVariants({ variant: 'outline', size: 'sm' })}
         >
           {t.all}

@@ -1,8 +1,8 @@
 import type { AuditEntry } from '@mcp/contracts';
 import { describe, expect, it } from 'vite-plus/test';
 import { auditEntry } from '../../../test/fixtures.ts';
-import { CHANGE_ACTIONS } from './actions.ts';
-import { recordText } from './records.ts';
+import { GROUPS } from './actions.ts';
+import { actorOf, recordText } from './records.ts';
 
 const ANNA = '00000000-0000-4000-8000-000000000001';
 const GONE = '00000000-0000-4000-8000-000000000002';
@@ -15,6 +15,9 @@ const told = (action: string, over: Partial<AuditEntry> = {}) => {
   const { what, target } = recordText(auditEntry({ action, ...over }), names);
   return [what, target];
 };
+
+const who = (over: Partial<AuditEntry>, gone = false) =>
+  actorOf(auditEntry(over), names.people, gone);
 
 describe('recordText', () => {
   // The records as the server writes them: action, target, meta.
@@ -217,6 +220,122 @@ describe('recordText', () => {
       null,
     ],
     ['scim.token_create', GROUP, { name: 'okta' }, 'Created a SCIM token', 'okta'],
+    [
+      'scim.change_refused',
+      ANNA,
+      { reason: 'last_admin' },
+      'Change by the identity provider refused',
+      'Anna Petrova',
+    ],
+    [
+      'user.rekey',
+      ANNA,
+      { from: 'a', to: 'b' },
+      'Changed the sign-in ID of a person',
+      'Anna Petrova',
+    ],
+    [
+      'user.groups_changed',
+      ANNA,
+      { added: ['ops'], removed: [] },
+      'Groups changed',
+      'Anna Petrova',
+    ],
+    ['user.profile_changed', ANNA, { fields: ['name'] }, 'Name or email changed', 'Anna Petrova'],
+    [
+      'artifact.submit',
+      'subagent/qa',
+      { versionId: GROUP },
+      'Submitted a change of a subagent for review',
+      'qa',
+    ],
+    ['auth.login', null, { via: 'oidc' }, 'Signed in', null],
+    // A service account the provider sent: only this refusal names whom it is about.
+    ['auth.login_failed', ANNA, { reason: 'service_account' }, 'Could not sign in', 'Anna Petrova'],
+    ['auth.login_failed', null, { reason: 'not_allowed', sub: 'x' }, 'Could not sign in', null],
+    ['auth.link_issued', ANNA, {}, 'Created a sign-in link for a person', 'Anna Petrova'],
+    [
+      'auth.token_ip_locked',
+      null,
+      { retryAfterSec: 60 },
+      'Blocked an address after wrong tokens',
+      null,
+    ],
+    ['token.create', GROUP, { name: 'laptop', prefix: 'sk_a' }, 'Created a token', 'laptop'],
+    [
+      'token.create',
+      GROUP,
+      { name: 'ci', prefix: 'sk_a', for: ANNA },
+      'Created a token for a service account',
+      'ci',
+    ],
+    ['token.rotate', GROUP, { name: 'laptop', replaced: 1 }, 'Renewed a token', 'laptop'],
+    ['token.revoke', GROUP, {}, 'Revoked a token', null],
+    [
+      'oauth.grant',
+      GROUP,
+      { clientId: GROUP, clientName: 'Claude Code' },
+      'Allowed an agent',
+      'Claude Code',
+    ],
+    ['oauth.deny', GROUP, { clientId: GROUP, clientName: '' }, 'Refused an agent', null],
+    ['oauth.revoke', GROUP, { reason: 'user' }, 'Disconnected an agent', null],
+    ['connection.connect', 'gitlab', {}, 'Signed in to a service', 'GitLab'],
+    [
+      'connection.connect',
+      'gitlab',
+      { userId: ANNA },
+      'Signed a service account in to a service',
+      'GitLab',
+    ],
+    ['connection.pat_saved', 'gitlab', {}, 'Saved an access token for a service', 'GitLab'],
+    [
+      'connection.pat_saved',
+      'gitlab',
+      { userId: ANNA },
+      'Saved an access token of a service account for a service',
+      'GitLab',
+    ],
+    ['connection.disconnect', 'jira', {}, 'Disconnected a service', 'jira'],
+    [
+      'connection.disconnect',
+      'gitlab',
+      { userId: ANNA },
+      'Disconnected a service account from a service',
+      'GitLab',
+    ],
+    // By the gateway: the account need not be a service account.
+    [
+      'connection.disconnect',
+      'gitlab',
+      { via: 'user_disabled', userId: ANNA },
+      'Disconnected a service of an account that was disabled',
+      'GitLab',
+    ],
+    [
+      'connection.disconnect',
+      'gitlab',
+      { via: 'connect_check', userId: ANNA },
+      'Disconnected a service',
+      'GitLab',
+    ],
+    [
+      'connection.expired',
+      'gitlab',
+      { reason: 'token_expired' },
+      'Sign-in to a service expired',
+      'GitLab',
+    ],
+    [
+      'audit.sink_failing',
+      null,
+      { sink: 'webhook', reason: 'timeout' },
+      'Audit records could not be sent',
+      'webhook',
+    ],
+    ['audit.verified', null, { problems: 2 }, 'Checked the audit log', null],
+    ['server.renamed', 'gitlab', {}, 'server.renamed', 'GitLab'],
+    ['thing.done', GROUP, {}, 'thing.done', null],
   ])('%s of %s with %j', (action, target, meta, what, name) => {
     expect(told(action, { target, meta })).toEqual([what, name]);
   });
@@ -237,17 +356,48 @@ describe('recordText', () => {
     expect(told('group.delete', { target: GROUP })).toEqual(['Deleted a group', null]);
   });
 
-  it.each(CHANGE_ACTIONS)(
+  it.each(Object.values(GROUPS).flat())(
     '%s has words for a record without details, and no id in them',
     (action) => {
       const { what, target } = recordText(auditEntry({ action, target: GONE }), names);
       expect(what).toMatch(/^[A-Z][^.{}]+$/);
-      if (/^(user|auth|group|scim|secrets)\./.test(action)) expect(target).toBeNull();
+      if (/^(user|auth|group|scim|token|oauth|secrets|audit)\./.test(action))
+        expect(target).toBeNull();
     },
   );
 
-  // The limit of `actions` in GET /api/audit.
-  it('asks for as many actions as the server takes', () => {
-    expect(CHANGE_ACTIONS.length).toBeLessThanOrEqual(60);
+  it.each(Object.values(GROUPS).flat())('%s: details of another kind do no harm', (action) => {
+    const odd = {
+      name: 7,
+      for: {},
+      userId: 1,
+      clientName: [],
+      sink: null,
+      via: 3,
+      to: [],
+      servers: 1,
+    };
+    expect(told(action, { target: null, meta: odd })).toEqual([expect.any(String), null]);
+  });
+});
+
+describe('actorOf', () => {
+  it('a person has a name, or none that is known', () => {
+    expect(who({ actorId: ANNA, via: 'scim' })).toEqual({ name: 'Anna Petrova', person: true });
+    expect(who({ actorId: GONE })).toEqual({ name: null, person: true });
+    expect(who({ actorId: GONE }, true)).toEqual({ name: 'Someone who was removed', person: true });
+    expect(who({ actorId: ANNA, action: 'auth.login_failed' }).name).toBe('Anna Petrova');
+  });
+
+  it.each([
+    ['server.sync', 'scheduler', 'System'],
+    ['user.provision', 'cli', 'System'],
+    ['user.disable', 'scim', 'Identity provider'],
+    ['auth.login_failed', null, 'Not known'],
+    ['auth.token_ip_locked', null, 'Not known'],
+    ['scim.token_ip_locked', 'scim', 'Not known'],
+    ['server.create', null, 'System'],
+  ] as const)('without a person %s through %s is by: %s', (action, via, name) => {
+    expect(who({ actorId: null, action, via })).toEqual({ name, person: false });
   });
 });

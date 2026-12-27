@@ -1,22 +1,10 @@
-import { AuditList, type AuditEntry, type UserSummary } from '@mcp/contracts';
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { type FormEvent, useId, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { AuditList, AuditQuery, type AuditEntry } from '@mcp/contracts';
+import { useRef, useState } from 'react';
 import { api } from '@/api/client.ts';
-import { isApiError } from '@/api/errors.ts';
-import { useUsers } from '@/api/queries.ts';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Skeleton } from '@/components/ui/skeleton';
+import { useServers, useUsers } from '@/api/queries.ts';
+import { ListFilters } from '@/components/ListFilters.tsx';
+import { PageHeader } from '@/components/PageHeader.tsx';
+import { PartAlert } from '@/components/PartAlert.tsx';
 import {
   Table,
   TableBody,
@@ -25,284 +13,260 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { formatDateTime } from '@/lib/format.ts';
+import { VisibleText } from '@/components/VisibleText.tsx';
+import { put, useAddress } from '@/lib/address.ts';
+import { focusAfterDialog } from '@/lib/focus.ts';
+import { formatDateTime, formatLogTime } from '@/lib/format.ts';
+import { isRowClick } from '@/lib/rowClick.ts';
+import { useLoaded } from '@/lib/useLoaded.ts';
+import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
+import { FilterCombobox } from '../log/FilterCombobox.tsx';
+import { LogCard } from '../log/LogCard.tsx';
+import { LogResults } from '../log/LogResults.tsx';
+import { readTime, timeBounds, writeTime, type TimeChoice } from '../log/logTime.ts';
+import { useLogPeople } from '../log/people.ts';
+import { TimeFilter } from '../log/TimeFilter.tsx';
+import { useLogPages } from '../log/useLogPages.ts';
+import { actionQuery, isCode, WHAT } from './actions.ts';
+import { RecordDialog, type Told } from './RecordDialog.tsx';
+import { actorOf, recordText } from './records.ts';
 
 const t = strings.audit;
-const PAGE = 100;
-const ANYONE = '__anyone__';
 
-/** The filters of `GET /api/audit`, kept in the page's query string under the same names. */
-const FILTERS = ['actor', 'action', 'from', 'to'] as const;
-type FilterName = (typeof FILTERS)[number];
-type Filters = Record<FilterName, string>;
+/** An empty string means any. */
+interface Filters {
+  actor: string;
+  /** As `actionQuery` takes it. */
+  action: string;
+  time: TimeChoice;
+}
+const NAMES = ['actor', 'action'] as const;
 
-function filtersOf(params: URLSearchParams): Filters {
+/** What the server would refuse means any. */
+function readFilters(params: URLSearchParams): Filters {
+  const action = params.get('action') ?? '';
   return {
-    actor: params.get('actor') ?? '',
-    action: params.get('action') ?? '',
-    from: params.get('from') ?? '',
-    to: params.get('to') ?? '',
+    // The server writes ids in lower case.
+    actor: (AuditQuery.shape.actor.safeParse(params.get('actor')).data ?? '').toLowerCase(),
+    action: Object.keys(actionQuery(action)).length > 0 ? action : '',
+    time: readTime(params),
   };
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-
-/** An ISO instant as the local wall-clock value of a `datetime-local` input; '' when unreadable. */
-function toLocalInput(iso: string): string {
-  const d = new Date(iso);
-  if (iso === '' || Number.isNaN(d.getTime())) return '';
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function fetchRecords({ actor, action, time }: Filters) {
+  return (cursor: AuditEntry | undefined, limit: number): Promise<AuditEntry[]> => {
+    const query = new URLSearchParams({
+      limit: String(limit),
+      ...(actor && { actor }),
+      ...actionQuery(action),
+      ...timeBounds(time, new Date()),
+      ...(cursor && { before: cursor.id }),
+    });
+    return api.get(`/api/audit?${query}`, AuditList);
+  };
 }
 
-/**
- * A `datetime-local` value (local time, to the minute) as an ISO UTC instant; '' when empty. The
- * end of a range takes the whole minute it names, since the server's `to` is inclusive.
- */
-function fromLocalInput(value: string, endOfMinute: boolean): string {
-  if (value === '') return '';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '';
-  if (endOfMinute) d.setSeconds(59, 999);
-  return d.toISOString();
-}
-
-/** The field a 422 of `GET /api/audit` names (`<field>: <reason>`), or null for any other error. */
-function fieldOf(error: unknown): FilterName | null {
-  if (!isApiError(error) || error.status !== 422) return null;
-  return FILTERS.find((name) => error.message.startsWith(`${name}:`)) ?? null;
-}
-
-/**
- * The filter bar. Its drafts start from the address (the page remounts it whenever the address
- * changes); the person applies at once, the action and the dates with "Apply".
- */
-function AuditFilters({
-  applied,
-  people,
-  errorField,
-  errorText,
-  onApply,
+function RecordRow({
+  entry,
+  told: { what, target, who },
+  onOpen,
 }: {
-  applied: Filters;
-  people: UserSummary[];
-  errorField: FilterName | null;
-  errorText: string;
-  onApply: (next: Filters) => void;
+  entry: AuditEntry;
+  told: Told;
+  /** `button` is what takes the focus when the record is closed. */
+  onOpen: (button: HTMLElement | null) => void;
 }) {
-  const id = useId();
-  const [action, setAction] = useState(applied.action);
-  const [from, setFrom] = useState(toLocalInput(applied.from));
-  const [to, setTo] = useState(toLocalInput(applied.to));
-  const draft = (actor: string): Filters => ({
-    actor,
-    action: action.trim(),
-    // An untouched date keeps the exact instant of the address; an empty field (also one whose
-    // address value was unreadable) drops it.
-    from:
-      from !== '' && from === toLocalInput(applied.from)
-        ? applied.from
-        : fromLocalInput(from, false),
-    to: to !== '' && to === toLocalInput(applied.to) ? applied.to : fromLocalInput(to, true),
-  });
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    onApply(draft(applied.actor));
-  };
-  const errorId = (name: FilterName) => `${id}-${name}-error`;
-  const invalid = (name: FilterName) =>
-    errorField === name ? { 'aria-invalid': true as const, 'aria-describedby': errorId(name) } : {};
-  const fieldError = (name: FilterName) =>
-    errorField === name && (
-      <p id={errorId(name)} className="text-sm text-destructive">
-        {errorText}
-      </p>
-    );
-  const items = [
-    { value: ANYONE, label: t.anyone },
-    ...people.map((p) => ({ value: p.id, label: p.name })),
-  ];
-
+  const button = useRef<HTMLButtonElement>(null);
+  const open = () => onOpen(button.current);
+  const through = [entry.via && t.via[entry.via], entry.ip].filter(Boolean).join(', ');
   return (
-    <form className="flex flex-wrap items-start gap-4" noValidate onSubmit={submit}>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-actor`}>{t.filterActor}</Label>
-        <Select
-          value={applied.actor === '' ? ANYONE : applied.actor}
-          onValueChange={(v) => onApply(draft(v === ANYONE || v === null ? '' : v))}
-          items={items}
-        >
-          <SelectTrigger id={`${id}-actor`} size="sm" className="min-w-40" {...invalid('actor')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {items.map((i) => (
-              <SelectItem key={i.value} value={i.value}>
-                {i.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {fieldError('actor')}
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-action`}>{t.filterAction}</Label>
-        <Input
-          id={`${id}-action`}
-          size="sm"
-          className="w-48"
-          value={action}
-          placeholder={t.actionPlaceholder}
-          onChange={(e) => setAction(e.target.value)}
-          {...invalid('action')}
-        />
-        {fieldError('action')}
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-from`}>{t.filterFrom}</Label>
-        <Input
-          id={`${id}-from`}
-          type="datetime-local"
-          size="sm"
-          className="w-auto"
-          value={from}
-          onChange={(e) => setFrom(e.target.value)}
-          {...invalid('from')}
-        />
-        {fieldError('from')}
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-to`}>{t.filterTo}</Label>
-        <Input
-          id={`${id}-to`}
-          type="datetime-local"
-          size="sm"
-          className="w-auto"
-          value={to}
-          onChange={(e) => setTo(e.target.value)}
-          {...invalid('to')}
-        />
-        {fieldError('to')}
-      </div>
-      <div className="flex gap-2 self-end">
-        <Button type="submit" size="sm">
-          {t.apply}
-        </Button>
-        <Button
+    // The button is the way in for everyone; the row itself is only a larger target.
+    <TableRow
+      className="cursor-pointer"
+      onClick={(e) => {
+        if (isRowClick(e)) open();
+      }}
+    >
+      <TableCell className="text-muted-foreground">
+        <time dateTime={entry.at} title={formatDateTime(entry.at)}>
+          {formatLogTime(entry.at)}
+        </time>
+      </TableCell>
+      <TableCell
+        title={who.id}
+        className={cn(
+          'whitespace-normal wrap-anywhere @min-[860px]:min-w-40',
+          !who.person && 'text-muted-foreground',
+        )}
+      >
+        <VisibleText text={who.name ?? who.id ?? ''} />
+      </TableCell>
+      <TableCell className="whitespace-normal wrap-anywhere @min-[860px]:min-w-72 @min-[1060px]:min-w-105">
+        <button
+          ref={button}
           type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => onApply({ actor: '', action: '', from: '', to: '' })}
+          aria-haspopup="dialog"
+          className="text-left font-semibold underline-offset-4 hover:underline"
+          onClick={open}
         >
-          {t.clear}
-        </Button>
-      </div>
-    </form>
+          <VisibleText text={what} />
+        </button>
+        {target !== null && (
+          <>
+            {' '}
+            <VisibleText text={target} />
+          </>
+        )}
+      </TableCell>
+      <TableCell
+        data-label={t.columns.through}
+        className="whitespace-normal wrap-anywhere text-muted-foreground"
+      >
+        {through || strings.common.empty}
+      </TableCell>
+    </TableRow>
   );
 }
 
-/** One record; the row's tooltip names the request id it was written under, when there is one. */
-function AuditRow({ e, names }: { e: AuditEntry; names: Map<string, string> }) {
-  const cells = (
-    <>
-      <TableCell>
-        <time dateTime={e.at}>{formatDateTime(e.at)}</time>
-      </TableCell>
-      <TableCell>{e.actorId === null ? t.system : (names.get(e.actorId) ?? e.actorId)}</TableCell>
-      <TableCell className="font-mono text-xs">{e.action}</TableCell>
-      <TableCell className="font-mono text-xs">{e.target ?? strings.common.empty}</TableCell>
-      <TableCell className="whitespace-normal font-mono text-xs">
-        {Object.keys(e.meta).length === 0 ? strings.common.empty : JSON.stringify(e.meta)}
-      </TableCell>
-      <TableCell className="font-mono text-xs">{e.ip ?? strings.common.empty}</TableCell>
-      <TableCell>{e.via === null ? strings.common.empty : t.via[e.via]}</TableCell>
-    </>
-  );
-  if (e.requestId === null) return <TableRow>{cells}</TableRow>;
+function RecordTable({
+  records,
+  tell,
+  moving,
+  onOpen,
+}: {
+  records: AuditEntry[];
+  tell: (entry: AuditEntry) => Told;
+  moving: boolean;
+  onOpen: (entry: AuditEntry, button: HTMLElement | null) => void;
+}) {
   return (
-    <Tooltip>
-      <TooltipTrigger render={<TableRow tabIndex={0} />}>{cells}</TooltipTrigger>
-      <TooltipContent className="font-mono">{t.requestId(e.requestId)}</TooltipContent>
-    </Tooltip>
+    <LogCard moving={moving}>
+      <Table className="@min-[640px]:[--card-columns:2] @max-[860px]:table-stacked">
+        <TableHeader>
+          <TableRow>
+            <TableHead>{t.columns.time}</TableHead>
+            <TableHead>{t.columns.who}</TableHead>
+            <TableHead>{t.columns.what}</TableHead>
+            <TableHead>{t.columns.through}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {records.map((entry) => (
+            <RecordRow
+              key={entry.id}
+              entry={entry}
+              told={tell(entry)}
+              onOpen={(button) => onOpen(entry, button)}
+            />
+          ))}
+        </TableBody>
+      </Table>
+    </LogCard>
   );
 }
 
-/** `/admin/audit`: administrator actions, newest first, filtered through the query string. */
+/**
+ * `/admin/audit`: the audit log, newest first. The filters are in the address: `actor`, `action` (all
+ * changes, a group of actions or the code of one) and the time.
+ */
 export function AuditPage() {
-  const [params, setParams] = useSearchParams();
-  const applied = filtersOf(params);
-  const key = FILTERS.map((name) => applied[name]).join('\n');
-  const users = useUsers();
-  const audit = useInfiniteQuery({
-    queryKey: ['audit', applied],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => {
-      const q = new URLSearchParams({ limit: String(PAGE) });
-      for (const name of FILTERS) if (applied[name] !== '') q.set(name, applied[name]);
-      if (pageParam) q.set('before', pageParam);
-      return api.get(`/api/audit?${q.toString()}`, AuditList);
-    },
-    getNextPageParam: (last) => (last.length < PAGE ? undefined : last[last.length - 1]?.id),
+  const { params, change } = useAddress();
+  const filters = readFilters(params);
+  const { actor, action, time } = filters;
+  const edit = (to: (params: URLSearchParams) => void) =>
+    change(to, { replace: false, preventScrollReset: true });
+  const setFilter = (name: (typeof NAMES)[number], value: string) =>
+    edit((p) => put(p, name, value));
+  const clear = () =>
+    edit((p) => {
+      for (const name of NAMES) p.delete(name);
+      writeTime(p, { time: '', from: '', to: '' });
+    });
+  const active = [actor, action, time.time].some((value) => value !== '');
+
+  const users = useLoaded(useUsers());
+  const servers = useLoaded(useServers());
+  const log = useLogPages({
+    // The choice of the time, not its bounds: they move with every request.
+    queryKey: ['audit', filters],
+    fetchPage: fetchRecords(filters),
   });
-  const names = new Map((users.data ?? []).map((u) => [u.id, u.name]));
-  const rows = audit.data?.pages.flat() ?? [];
-  const errorField = audit.isError ? fieldOf(audit.error) : null;
-
-  const apply = (next: Filters) => {
-    const q = new URLSearchParams();
-    for (const name of FILTERS) if (next[name] !== '') q.set(name, next[name]);
-    setParams(q);
+  const people = useLogPeople(users, {
+    chosen: actor,
+    ids: (log.rows ?? []).flatMap(({ actorId }) => actorId ?? []),
+    answeredAt: log.loaded.updatedAt,
+  });
+  const names = {
+    servers: new Map(servers.data?.map(({ slug, name }) => [slug, name])),
+    people: people.names,
   };
+  const tell = (entry: AuditEntry): Told => ({
+    ...recordText(entry, names),
+    who: {
+      ...actorOf(entry, people.names, people.gone),
+      id: entry.actorId === null ? undefined : people.titleOf(entry.actorId),
+    },
+  });
 
+  // The record stays while its dialog goes.
+  const [record, setRecord] = useState<{
+    entry: AuditEntry;
+    button: HTMLElement | null;
+    open: boolean;
+  } | null>(null);
+  const results = useRef<HTMLDivElement>(null);
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
-      <h1 className="text-2xl font-semibold">{t.title}</h1>
-      <p className="text-sm text-muted-foreground">{t.hint}</p>
-      <AuditFilters
-        key={key}
-        applied={applied}
-        people={users.data ?? []}
-        errorField={errorField}
-        errorText={audit.error?.message ?? ''}
-        onApply={apply}
+    <div className="mx-auto flex w-full max-w-[1132px] flex-col gap-7">
+      <PageHeader title={t.title} description={t.hint} />
+      <PartAlert
+        part={users}
+        failed={strings.overview.usersFailed}
+        stale={strings.overview.usersStale}
+        heir={results}
       />
-      {errorField !== null ? null : audit.isError ? (
-        <ErrorAlert error={audit.error} />
-      ) : audit.data === undefined ? (
-        <Skeleton className="h-32 w-full" />
-      ) : rows.length === 0 ? (
-        <p className="text-muted-foreground">{t.empty}</p>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t.columns.at}</TableHead>
-              <TableHead>{t.columns.actor}</TableHead>
-              <TableHead>{t.columns.action}</TableHead>
-              <TableHead>{t.columns.target}</TableHead>
-              <TableHead>{t.columns.meta}</TableHead>
-              <TableHead>{t.columns.ip}</TableHead>
-              <TableHead>{t.columns.via}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((e) => (
-              <AuditRow key={e.id} e={e} names={names} />
-            ))}
-          </TableBody>
-        </Table>
-      )}
-      {audit.hasNextPage && (
-        <div>
-          <Button
-            variant="outline"
-            disabled={audit.isFetchingNextPage}
-            onClick={() => void audit.fetchNextPage()}
-          >
-            {t.loadMore}
-          </Button>
-        </div>
+      <PartAlert
+        part={servers}
+        failed={strings.overview.problems.serversFailed}
+        stale={strings.overview.problems.serversStale}
+        heir={results}
+      />
+      <ListFilters filters={[]} active={active} onClear={clear}>
+        <FilterCombobox
+          label={t.columns.who}
+          any={strings.log.anyone}
+          value={actor}
+          options={people.options}
+          onChange={(v) => setFilter('actor', v)}
+        />
+        <FilterCombobox
+          label={t.columns.what}
+          any={t.anything}
+          value={action}
+          options={WHAT}
+          onChange={(v) => setFilter('action', v)}
+          custom={(typed) => (isCode(typed) ? { value: typed, label: typed } : null)}
+        />
+        <TimeFilter value={time} onChange={(choice) => edit((p) => writeTime(p, choice))} />
+      </ListFilters>
+      <LogResults log={log} results={results} active={active} onClear={clear} texts={t}>
+        {(records) => (
+          <RecordTable
+            records={records}
+            tell={tell}
+            moving={log.moving}
+            onOpen={(entry, button) => setRecord({ entry, button, open: true })}
+          />
+        )}
+      </LogResults>
+      {record && (
+        <RecordDialog
+          entry={record.entry}
+          told={tell(record.entry)}
+          open={record.open}
+          onClose={() => setRecord({ ...record, open: false })}
+          finalFocus={() => focusAfterDialog(record.button, results)}
+        />
       )}
     </div>
   );

@@ -6,7 +6,6 @@ import { serverView, userSummary } from '../../../test/fixtures.ts';
 import { errorResponse, server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
 import { strings } from '../../strings.ts';
-import { AuditPage } from '../audit/AuditPage.tsx';
 import { CallsPage } from './CallsPage.tsx';
 
 const { outcome: outcomes } = strings.calls;
@@ -510,31 +509,5 @@ describe('a call log without rows', () => {
     expect(await screen.findByText('tool_1')).toBeTruthy();
     expect(address()).toEqual({});
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
-  });
-});
-
-describe('AuditPage', () => {
-  it('the audit log lists actions', async () => {
-    server.use(
-      http.get('/api/users', () => HttpResponse.json([])),
-      http.get('/api/audit', () =>
-        HttpResponse.json([
-          {
-            id: '5',
-            at: '2026-10-30T10:00:00Z',
-            actorId: null,
-            action: 'server.created',
-            target: 'gitea',
-            meta: {},
-            ip: null,
-            requestId: null,
-            via: null,
-          },
-        ]),
-      ),
-    );
-    renderWithApp(<AuditPage />, { route: '/admin/audit' });
-    expect(await screen.findByText('server.created')).toBeTruthy();
-    expect(screen.getByText('System')).toBeTruthy();
   });
 });

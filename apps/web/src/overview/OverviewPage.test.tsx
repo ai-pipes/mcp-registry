@@ -503,7 +503,7 @@ describe('the last changes', () => {
       `Tools updated WikiSystem, ${date}`,
       `Disabled an account BorisIdentity provider, ${date}`,
     ]);
-    expect(links(part)).toEqual([['All changes', '/admin/audit']]);
+    expect(links(part)).toEqual([['All changes', '/admin/audit?action=changes']]);
   });
 
   it('asks for changes only, five of them', async () => {

@@ -67,6 +67,19 @@ function detail(action: string, meta: Meta, kind: string): string | undefined {
       return isId(meta['versionId']) ? details.restoredForReview(kind) : undefined;
     case 'secrets.rotate':
       return rotation(meta);
+    // An administrator for a service account; without `for` and `userId` it is one's own.
+    case 'token.create':
+      return isId(meta['for']) ? details.tokenForAccount : undefined;
+    case 'connection.connect':
+      return isId(meta['userId']) ? details.connectedAccount : undefined;
+    case 'connection.pat_saved':
+      return isId(meta['userId']) ? details.savedForAccount : undefined;
+    case 'connection.disconnect':
+      // With `via` it is the gateway's doing, for an account of any kind.
+      if (meta['via'] === 'user_disabled') return details.disconnectedDisabled;
+      return meta['via'] === undefined && isId(meta['userId'])
+        ? details.disconnectedAccount
+        : undefined;
     default:
       return undefined;
   }
@@ -78,8 +91,15 @@ function targetName(
   names: { servers: Map<string, string>; people: Map<string, string> },
 ): string | null {
   const serverName = (slug: string) => names.servers.get(slug) ?? slug;
+  const said = (field: string) => {
+    const name = meta[field];
+    return typeof name === 'string' && name !== '' ? name : null;
+  };
+  // The only record of its kind about a person.
+  if (action === 'scim.change_refused') return names.people.get(target ?? '') ?? null;
   switch (action.split('.')[0] ?? '') {
     case 'server':
+    case 'connection':
       return target && serverName(target);
     case 'tool': {
       // `<server>.<tool>`: the name of a tool may have dots of its own.
@@ -96,7 +116,12 @@ function targetName(
       );
     case 'group':
     case 'scim':
-      return typeof meta['name'] === 'string' ? meta['name'] : null;
+    case 'token':
+      return said('name');
+    case 'oauth':
+      return said('clientName');
+    case 'audit':
+      return said('sink');
     case 'folder':
     case 'skillset':
       return target;
@@ -123,16 +148,24 @@ export function recordText(
   };
 }
 
+/** Records of what somebody tried whom the gateway did not recognize. */
+const UNKNOWN_ACTOR = new Set([
+  'auth.login_failed',
+  'auth.token_ip_locked',
+  'scim.token_ip_locked',
+]);
+
 /**
- * Who made a change; the name is null for a person whose name is not known. `gone`: who is not among
- * the people was removed.
+ * Who did what a record tells; the name is null for a person whose name is not known. `gone`: who is
+ * not among the people was removed.
  */
 export function actorOf(
-  { actorId, via }: AuditEntry,
+  { action, actorId, via }: AuditEntry,
   people: Map<string, string>,
   gone: boolean,
 ): { name: string | null; person: boolean } {
   if (actorId === null) {
+    if (UNKNOWN_ACTOR.has(action)) return { name: t.unknownActor, person: false };
     return { name: via === 'scim' ? t.identityProvider : t.system, person: false };
   }
   return {

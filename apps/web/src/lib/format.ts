@@ -7,6 +7,13 @@ export function formatDateTime(iso: string): string {
   );
 }
 
+/** For one record: the date and time with the seconds. */
+export function formatExactDateTime(iso: string): string {
+  return new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'medium' }).format(
+    new Date(iso),
+  );
+}
+
 function formatShort(iso: string, seconds?: Intl.DateTimeFormatOptions): string {
   const date = new Date(iso);
   const thisYear = date.getFullYear() === new Date().getFullYear();

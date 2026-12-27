@@ -434,7 +434,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/admin/service-accounts/s1', 'People', 'CI Bot'],
   ['/admin/groups', 'People', 'Groups'],
   ['/admin/calls', 'Activity', 'Call log', 'create_issue'],
-  ['/admin/audit', 'Activity', 'Audit'],
+  ['/admin/audit', 'Activity', 'Audit', 'Added a server'],
   ['/skills', 'Library', 'Skills', 'Deploy with Docker'],
   ['/skills/deploy-docker', 'Library', 'deploy-docker', 'it is waiting for review'],
   ['/skills/deploy-docker?file=scripts%2Frun.sh', 'Library', 'deploy-docker', 'echo deploy'],
@@ -516,8 +516,6 @@ test('the Tools page opens its tools and dialogs under the strict CSP', async ({
   await checkCsp();
 });
 
-// The audit row's tooltip (request id) is a Base UI popup positioned by script: opening it and
-// filling the date filters must not trip the policy either.
 test('hidden characters are marked in the file, the diff and the editor under the CSP', async ({
   page,
 }) => {
@@ -540,15 +538,29 @@ test('hidden characters are marked in the file, the diff and the editor under th
   await checkCsp();
 });
 
-test('/admin/audit opens a row tooltip and takes dates under the strict CSP', async ({ page }) => {
+// A record is a dialog, "What" a popup with a search: both placed by script.
+test('a record and the filters of the audit log work under the strict CSP', async ({ page }) => {
   const checkCsp = await watchCsp(page);
   await stubApi(page);
   await page.goto('/admin/audit');
-  await page.getByRole('cell', { name: 'server.create' }).hover();
-  await expect(page.getByText('Request ID: req-7f3a')).toBeVisible();
+  await page.getByRole('button', { name: 'Added a server' }).click();
+  const record = page.getByRole('dialog', { name: 'Added a server' });
+  await expect(record.getByText('req-7f3a')).toBeVisible();
+  await expect(record.getByText('server.create')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(record).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Added a server' })).toBeFocused();
+  await page.getByRole('combobox', { name: 'What' }).click();
+  await page.getByRole('combobox', { name: 'Search' }).fill('server.create');
+  await page.getByRole('option', { name: 'Added a server' }).click();
+  await expect(page).toHaveURL(/\?action=server\.create$/);
+  await page.getByRole('combobox', { name: 'Time' }).click();
+  await page.getByRole('option', { name: 'Choose dates' }).click();
   await page.getByLabel('From').fill('2026-12-01T09:30');
-  await page.getByRole('button', { name: 'Apply' }).click();
-  await expect(page).toHaveURL(/from=2026-12-01T/);
+  await page.getByLabel('From').press('Enter');
+  await page.getByLabel('To', { exact: true }).fill('2026-12-02T18:00');
+  await page.getByLabel('To', { exact: true }).press('Enter');
+  await expect(page).toHaveURL(/from=2026-12-01T.*to=2026-12-02T/);
   await checkCsp();
 });
 
