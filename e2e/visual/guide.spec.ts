@@ -84,6 +84,11 @@ const createToken = async (page: Page, api: Api) => {
   await expect(page.getByText('The token is shown only once')).toBeVisible();
   await expect(page.getByText('Waiting for “laptop”')).toBeVisible();
 };
+const tokenIsUsed = async (page: Page, api: Api) => {
+  api['GET /api/tokens'] = send([token('laptop', { lastUsedAt: '2026-12-25T18:16:00Z' })]);
+  await comeBack(page);
+  await expect(page.getByText('“laptop” is connected.', { exact: true })).toBeVisible();
+};
 const firstCall = async (page: Page, api: Api, usage = FIRST_CALL) => {
   await goTo(page, 'questions');
   api['GET /api/usage'] = send(usage);
@@ -163,9 +168,7 @@ const OTHERS: State[] = [
     api: withNewToken,
     reach: async (page, api) => {
       await createToken(page, api);
-      api['GET /api/tokens'] = send([token('laptop', { lastUsedAt: '2026-12-25T18:16:00Z' })]);
-      await comeBack(page);
-      await expect(page.getByText('“laptop” is connected.', { exact: true })).toBeVisible();
+      await tokenIsUsed(page, api);
     },
   },
   {
@@ -181,8 +184,10 @@ const OTHERS: State[] = [
     api: withNewToken,
     reach: async (page, api) => {
       await createToken(page, api);
+      await tokenIsUsed(page, api);
       await firstCall(page, api);
       await expect(page.getByRole('button', { name: 'Finish' })).toBeVisible();
+      await expect(header(page, 'agent')).toContainText('“laptop” is connected');
     },
   },
   {
@@ -193,6 +198,35 @@ const OTHERS: State[] = [
       api['GET /api/tokens'] = broken;
       await comeBack(page);
       await expect(page.getByText(/^The last check did not work/)).toBeVisible();
+    },
+  },
+  {
+    // Nobody used the page for ten minutes.
+    name: 'stopped',
+    api: fresh,
+    reach: async (page) => {
+      await opened(page, 'agent');
+      await page.mouse.move(0, 0);
+      await page.clock.fastForward('10:01');
+      await expect(page.getByRole('button', { name: 'Check now' })).toBeVisible();
+    },
+  },
+  {
+    // The person went on from step 1 before the answer.
+    name: 'token-failed',
+    api: { ...fresh, 'POST /api/tokens': broken },
+    reach: async (page, api) => {
+      let refuse!: () => void;
+      const asked = new Promise<void>((resolve) => (refuse = resolve));
+      api['POST /api/tokens'] = async (route) => {
+        await asked;
+        await broken(route);
+      };
+      await typeName(page);
+      await press(page, 'Create');
+      await goTo(page, 'services');
+      refuse();
+      await expect(page.getByText(/^Your token could not be created/).last()).toBeVisible();
     },
   },
   {
@@ -222,6 +256,15 @@ const OTHERS: State[] = [
   },
   { name: 'questions-no-agent', api: fresh, reach: (page) => goTo(page, 'questions') },
   {
+    // No service has a tool that says it only reads.
+    name: 'questions-no-reading',
+    api: { ...withAgent, ...only('slack') },
+    reach: async (page) => {
+      await opened(page, 'questions');
+      await expect(page.getByText(/^Call one of the Slack tools and tell me/)).toBeVisible();
+    },
+  },
+  {
     name: 'questions-no-service',
     api: { ...withAgent, ...only('jira', 'confluence') },
     reach: (page) => goTo(page, 'questions'),
@@ -232,7 +275,10 @@ const OTHERS: State[] = [
     reach: async (page, api) => {
       await firstCall(page, api, FIRST_CALL_FAILED);
       await expect(
-        page.getByText(/^The call did not work|The call did not work: /).last(),
+        page.getByText(
+          'Claude Code has made its first call through the gateway, to Jira. The call did not work: you are not signed in to Jira.',
+          { exact: true },
+        ),
       ).toBeVisible();
     },
   },

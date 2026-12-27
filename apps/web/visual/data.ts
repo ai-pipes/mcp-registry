@@ -274,7 +274,14 @@ export const SIGN_INS: ConnectionSummary[] = [
 
 /** One sign-in has expired, two services were never connected. */
 const forHome = (slug: string) => slug !== 'linear' && slug !== 'sentry';
-export const HOME_SERVICES = SERVICES.filter(({ slug }) => forHome(slug));
+export const HOME_SERVICES = [
+  ...SERVICES.filter(({ slug }) => forHome(slug) && slug !== 'slack'),
+  // It has a tool that only reads here, so there is something to ask about it.
+  service('slack', 'Slack', 'Channels and messages', [
+    ['list_channels', 'List the channels you are in', READS],
+    ['post_message', 'Post a message'],
+  ]),
+];
 export const HOME_SIGN_INS = SIGN_INS.filter(({ server }) => forHome(server));
 
 const program = (id: string, clientName: string, lastUsedAt: string): OAuthGrantSummary => ({
@@ -356,6 +363,12 @@ export const USAGE: UsageResponse = week(
     used('notion', 22, 1),
     used('customer-support-knowledge-base-and-ticket-search', 43),
   ],
+);
+/** The same week when nothing failed. */
+export const USAGE_WITHOUT_FAILURES: UsageResponse = week(
+  USAGE.days.map(({ calls }) => calls),
+  [],
+  USAGE.servers.map(({ server, calls }) => used(server, calls)),
 );
 export const NO_CALLS = week([], [], []);
 /** Nothing in the log at all: a newcomer. */

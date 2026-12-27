@@ -15,6 +15,7 @@ import {
   token,
   TOKENS,
   USAGE,
+  USAGE_WITHOUT_FAILURES,
 } from '../../apps/web/visual/data.ts';
 import {
   broken,
@@ -48,6 +49,7 @@ const calm: Api = {
   'GET /api/connections': send(HOME_SIGN_INS.filter(({ status }) => status === 'ready')),
   'GET /api/tokens': send(TOKENS.slice(1)),
   'GET /api/reviews': send([]),
+  'GET /api/usage': send(USAGE_WITHOUT_FAILURES),
 };
 /** More of everything than the page lists. */
 const many: Api = {
