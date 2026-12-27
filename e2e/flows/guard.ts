@@ -39,7 +39,8 @@
 // (H: those of `Network.responseReceived` and the raw ones of `Network.responseReceivedExtraInfo`,
 // which include Set-Cookie) and its body (S). The only exemption is the body of the one response that
 // legitimately carries a secret, declared when it is registered (page + method + path, at most one
-// response); the generic `sk_` shape is allowed in the body of a `POST /api/tokens`.
+// response); the generic `sk_` shape is allowed in the body of an answer that creates a token
+// (CREATES_TOKEN).
 //
 // What cannot be made reliable in Chromium, stated plainly: a body that a navigation drops while the
 // read is in flight cannot be recovered, so T5 and T6 are a blind spot by nature; they are listed,
@@ -56,6 +57,8 @@ import type { BrowserContext, CDPSession, Page } from '@playwright/test';
 // characters is not a credential of this shape; the registered secrets of the flows are matched exactly.
 const LINK_CODE = /(?<![A-Za-z0-9_-])ll_[A-Za-z0-9_-]{41,}/;
 const API_TOKEN = /(?<![A-Za-z0-9_-])sk_[A-Za-z0-9_-]{41,}/;
+/** Where a POST makes a token: a person's own, one of a service account, a new one for an old one. */
+const CREATES_TOKEN = /^\/api\/(tokens(\/[^/]+\/rotate)?|users\/[^/]+\/tokens)$/;
 
 /** The bounded wait for captures, reads in flight and a page's close event. */
 const GRACE_MS = 5000;
@@ -777,7 +780,7 @@ export async function verdict(w: Watched, final: boolean, graceMs = GRACE_MS): P
       }
     }
     if (outcome.kind === 'scanned') {
-      const created = rec.method === 'POST' && path === '/api/tokens';
+      const created = rec.method === 'POST' && CREATES_TOKEN.test(path);
       scanPart(
         problems,
         w,

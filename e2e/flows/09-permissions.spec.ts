@@ -17,6 +17,7 @@ import {
 const { nav } = strings;
 /** Everything the menu has only in Manage. */
 const adminLinks = [
+  nav.overview,
   nav.servers,
   nav.people,
   nav.users,
@@ -62,6 +63,7 @@ test('a member sees no administration and is denied /admin/calls and /admin/audi
     await expect(page.getByText(strings.access.forbiddenHint)).toBeVisible();
     await noAdministration();
   };
+  await denied('/admin');
   await denied('/admin/calls');
   await denied('/admin/audit');
   await denied('/admin/servers');

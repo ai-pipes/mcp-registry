@@ -79,6 +79,7 @@ func TestControlRefusesEveryRequestWithoutTheRunToken(t *testing.T) {
 		{"POST", "/idp/next-login"},
 		{"POST", "/servers"},
 		{"GET", "/upstream/calls?slug=x"},
+		{"POST", "/upstream/stop"},
 		{"POST", "/sessions/expire"},
 		{"GET", "/audit?stack=x"},
 		{"POST", "/oauth/client"},
@@ -150,6 +151,8 @@ func TestControlRefusesBadParametersBeforeTouchingAnything(t *testing.T) {
 		{"an action that is not a name", "GET", "/audit?stack=x&action=DROP%20TABLE", nil, 400},
 		{"audit of an unknown stack", "GET", "/audit?stack=x", nil, 404},
 		{"calls of an unknown server", "GET", "/upstream/calls?slug=nope", nil, 404},
+		{"the stop of an unknown server", "POST", "/upstream/stop", map[string]any{"slug": "nope"}, 404},
+		{"a stop with an unknown field", "POST", "/upstream/stop", map[string]any{"slug": "nope", "status": 500}, 400},
 		{"a client with an unknown field", "POST", "/oauth/client", map[string]any{"stack": "x", "name": "c", "redirectUri": "http://evil.test/"}, 400},
 		{"a client name that is not a word", "POST", "/oauth/client", map[string]any{"stack": "x", "name": "<script>"}, 400},
 		{"a client of an unknown stack", "POST", "/oauth/client", map[string]any{"stack": "x", "name": "c"}, 404},
@@ -373,6 +376,17 @@ func TestControlOperationsAgainstARealStack(t *testing.T) {
 		for _, h := range seen.Calls[0].HeaderNames {
 			if strings.EqualFold(h, "authorization") {
 				t.Errorf("an Authorization header reached a server of kind none: %v", seen.Calls[0].HeaderNames)
+			}
+		}
+
+		// upstream/stop: that server answers no call from now on, another one still does.
+		call("POST", "/servers", map[string]any{"stack": "plain", "kind": "none", "slug": "ctl-stopped", "tools": []string{"alpha"}}, 200, nil)
+		call("POST", "/upstream/stop", map[string]string{"slug": "ctl-stopped"}, 200, nil)
+		agent := plain.MCP(t, admin.Token(t, harness.Unique("tok")))
+		for tool, fails := range map[string]bool{"ctl-stopped.alpha": true, "ctl-none.alpha": false} {
+			res, err := agent.CallTool(t.Context(), &mcp.CallToolParams{Name: "call_tool", Arguments: map[string]any{"tool": tool}})
+			if err != nil || res.IsError != fails {
+				t.Errorf("%s after the stop of ctl-stopped: %v %+v", tool, err, res)
 			}
 		}
 

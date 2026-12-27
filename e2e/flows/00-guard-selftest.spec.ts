@@ -150,6 +150,8 @@ const SECRET = 'a-secret-value-that-must-not-come-back';
 
 // A value of the product's sign-in link code shape: `ll_` and the base64url of 32 bytes (43 characters).
 const LINK_SHAPED = `ll_${'abcdefghij'.repeat(4)}xyz`;
+// And one of an API token.
+const TOKEN_SHAPED = `sk_${'abcdefghij'.repeat(4)}xyz`;
 
 interface Tiny {
   origin: string;
@@ -201,6 +203,9 @@ async function tinyServer(): Promise<Tiny> {
     } else if (url === '/early' || url === '/api/tokens') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ token: SECRET }));
+    } else if (/^\/api\/(tokens|users)\//.test(url)) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ token: TOKEN_SHAPED }));
     } else if (url === '/redir-secret') {
       res.writeHead(302, { Location: `/ok?to=${SECRET}` }).end();
     } else if (url === '/cookie') {
@@ -963,6 +968,35 @@ test('a link code or token of any length from 44 characters on is caught, a shor
     await fetchOf(page, `/ok?q=ll_${'Ab3-_xYz9k'.repeat(4)}`);
     await fetchOf(page, '/ok');
     expect((await guard.settle(1000)).problems).toEqual([]);
+    guard.reset();
+  });
+});
+
+test('a token may be in the answer that creates it, and in no other answer', async ({
+  page,
+  guard,
+}) => {
+  await withTiny(async ({ origin }) => {
+    await page.goto(`${origin}/ok`);
+    await fetchOf(page, '/api/users/1/tokens', 'POST');
+    await fetchOf(page, '/api/tokens/1/rotate', 'POST');
+    expect((await guard.settle(1000)).problems).toEqual([]);
+    const others = [
+      ['GET', '/api/users/1/tokens'],
+      ['GET', '/api/tokens/1/rotate'],
+      ['POST', '/api/users/1/tokens/2'],
+      ['POST', '/api/tokens/1'],
+    ] as const;
+    await Promise.all(others.map(([method, target]) => fetchOf(page, target, method)));
+    await expect
+      .poll(async () => (await guard.problems()).toSorted())
+      .toEqual(
+        others
+          .map(
+            ([method, target]) => `an API token is in the response to ${method} ${origin}${target}`,
+          )
+          .toSorted(),
+      );
     guard.reset();
   });
 });

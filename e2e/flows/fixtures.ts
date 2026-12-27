@@ -337,6 +337,7 @@ const MENU: Record<keyof typeof nav.modes, Record<string, string[]>> = {
     [nav.agents]: [nav.tokens],
   },
   manage: {
+    [nav.overview]: [nav.overview],
     [nav.servers]: [nav.servers],
     [nav.people]: [nav.users, nav.groups],
     [nav.teamSkills]: [nav.baselines],

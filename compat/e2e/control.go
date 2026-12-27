@@ -3,7 +3,8 @@
 // Package e2e runs the browser flows (e2e/flows, Playwright) against the application image under
 // test. The Go side boots the stacks and the fakes, and answers a small control API the specs call
 // for the few things a browser cannot do: run a fixed operator command, queue the next IdP login,
-// register a server on a fake upstream, move a session's expiry, play an MCP client's redirect URI.
+// register a server on a fake upstream or stop that upstream, move a session's expiry, play an MCP
+// client's redirect URI.
 //
 // The control API is a test tool, not a product surface, and is kept narrow on purpose: it listens
 // on 127.0.0.1 only, every request must carry the random bearer token of this run, and it knows
@@ -111,6 +112,7 @@ func (c *Control) Handler() http.Handler {
 	mux.HandleFunc("POST /idp/next-login", c.nextLogin)
 	mux.HandleFunc("POST /servers", c.registerServer)
 	mux.HandleFunc("GET /upstream/calls", c.upstreamCalls)
+	mux.HandleFunc("POST /upstream/stop", c.stopUpstream)
 	mux.HandleFunc("POST /sessions/expire", c.expireSession)
 	mux.HandleFunc("GET /audit", c.auditRows)
 	mux.HandleFunc("POST /oauth/client", c.oauthClient)
@@ -557,6 +559,28 @@ func (c *Control) upstreamCalls(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, UpstreamCall{Tool: call.Tool, Arguments: args, HeaderNames: names})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"calls": calls, "listRequests": up.ListRequests()})
+}
+
+type slugBody struct {
+	Slug string `json:"slug"`
+}
+
+// stopUpstream makes the fake upstream of a server refuse every request from now on, as a server
+// that is down behind its proxy does. It belongs to that one server, so nothing else notices.
+func (c *Control) stopUpstream(w http.ResponseWriter, r *http.Request) {
+	var b slugBody
+	if !decode(w, r, &b) {
+		return
+	}
+	c.mu.Lock()
+	up, ok := c.upstreams[b.Slug]
+	c.mu.Unlock()
+	if !ok {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("no upstream registered for %q", b.Slug))
+		return
+	}
+	up.FailWith(http.StatusServiceUnavailable)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // --- sessions --------------------------------------------------------------------------------

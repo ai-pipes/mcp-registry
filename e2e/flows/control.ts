@@ -131,6 +131,11 @@ class Control {
     });
   }
 
+  /** The upstream of a registered server answers nothing from now on: it is up only for its proxy. */
+  async stopUpstream(slug: string): Promise<void> {
+    await this.call('POST', '/upstream/stop', { slug });
+  }
+
   /**
    * Rows of the audit table (read-only), newest first, filtered by the sub of the actor and/or the
    * action. For a flow that needs a specific record: the image's audit list is ordered by the text
