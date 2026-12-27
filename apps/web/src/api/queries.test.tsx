@@ -18,12 +18,12 @@ function setup() {
   return { client, wrapper };
 }
 
-function countingHandler(path: string, answer: () => Response) {
+function countingHandler(path: string, answer: (url: URL) => Response) {
   const asked: string[] = [];
   server.use(
     http.get(path, ({ request }) => {
       asked.push(request.url);
-      return answer();
+      return answer(new URL(request.url));
     }),
   );
   return asked;
@@ -130,8 +130,37 @@ describe('useUsage', () => {
     await pass(20_000);
     expect(asked).toHaveLength(2);
 
+    // The return itself asks once; then it goes on every 5 s.
     act(() => focusManager.setFocused(true));
-    await waitFor(() => expect(asked.length).toBeGreaterThan(2));
+    await waitFor(() => expect(asked).toHaveLength(3));
+    await pass(5_500);
+    await waitFor(() => expect(asked).toHaveLength(4));
+    await pass(5_000);
+    await waitFor(() => expect(asked).toHaveLength(5));
+  });
+
+  it('a zone the server does not know: the days are those of UTC', async () => {
+    inZone('Etc/Unknown');
+    const asked = countingHandler('/api/usage', ({ searchParams }) =>
+      searchParams.get('tz') === 'UTC'
+        ? HttpResponse.json(USAGE)
+        : errorResponse(422, 'invalid_request'),
+    );
+    const { result } = renderHook(() => useUsage(), { wrapper: setup().wrapper });
+    await waitFor(() => expect(result.current.data).toEqual(USAGE));
+    expect(asked.map((url) => new URL(url).searchParams.get('tz'))).toEqual(['Etc/Unknown', 'UTC']);
+  });
+
+  it.each([
+    ['UTC itself refused', 'UTC', 422, 1],
+    ['another failure', 'Europe/Belgrade', 400, 1],
+    ['both refused', 'Etc/Unknown', 422, 2],
+  ])('%s is a failure', async (_, zone, status, requests) => {
+    inZone(zone);
+    const asked = countingHandler('/api/usage', () => errorResponse(status, 'invalid_request'));
+    const { result } = renderHook(() => useUsage(), { wrapper: setup().wrapper });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(asked).toHaveLength(requests);
   });
 
   it('goes on polling after an error', async () => {

@@ -100,12 +100,22 @@ export const useCatalog = () =>
     queryKey: queryKeys.catalog,
     queryFn: () => api.get('/api/catalog', CatalogResponse),
   });
-/** The person's own calls of the last seven days, in the days of the browser's time zone. */
+const usageOf = (zone: string) =>
+  api.get(`/api/usage?tz=${encodeURIComponent(zone)}`, UsageResponse);
+/** The person's own calls of the last seven days, in the days of the browser's time zone, or of UTC. */
 export const useUsage = ({ poll = false }: { poll?: boolean } = {}) => {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return useQuery({
     queryKey: queryKeys.usage(zone),
-    queryFn: () => api.get(`/api/usage?tz=${encodeURIComponent(zone)}`, UsageResponse),
+    queryFn: async () => {
+      try {
+        return await usageOf(zone);
+      } catch (error) {
+        // A browser may name a zone that the server does not know, and would do so for ever.
+        if (zone !== 'UTC' && isApiError(error) && error.status === 422) return usageOf('UTC');
+        throw error;
+      }
+    },
     refetchInterval: poll && POLL_MS,
   });
 };
