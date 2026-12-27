@@ -1,8 +1,12 @@
 import {
   AdminToolList,
+  AuditList,
   AuthMethods,
+  CallsSummary,
   CatalogResponse,
   ConnectionSummary,
+  ExpiringServiceTokens,
+  FailingServers,
   KnownGroups,
   LocalGroupList,
   OAuthGrantList,
@@ -13,7 +17,7 @@ import {
   UserSummary,
 } from '@mcp/contracts';
 import { useQuery } from '@tanstack/react-query';
-import { z } from 'zod';
+import { z, type ZodType } from 'zod';
 import { api } from './client.ts';
 import { isApiError } from './errors.ts';
 
@@ -26,11 +30,18 @@ export const queryKeys = {
   /** In whatever time zone. */
   anyUsage: ['usage'] as const,
   usage: (zone: string) => ['usage', zone] as const,
+  callsSummary: (zone: string) => ['callsSummary', zone] as const,
+  lastChanges: (actions: readonly string[]) => ['audit', 'last', actions] as const,
   servers: ['servers'] as const,
+  /** Falls with `servers`. Null is no slug, so this is the key of no server. */
+  failingServers: ['servers', null, 'failing'] as const,
   server: (slug: string) => ['servers', slug] as const,
   tools: (slug: string) => ['servers', slug, 'tools'] as const,
   users: ['users'] as const,
-  userTokens: (id: string) => ['users', id, 'tokens'] as const,
+  /** The tokens of whatever person or service account, and those that expire soon. */
+  anyUserTokens: ['users', 'tokens'] as const,
+  userTokens: (id: string) => ['users', 'tokens', id] as const,
+  expiringTokens: ['users', 'tokens', 'expiring'] as const,
   userConnections: (id: string) => ['users', id, 'connections'] as const,
   groups: ['groups'] as const,
   knownGroups: ['groups', 'known'] as const,
@@ -105,27 +116,80 @@ export const useCatalog = () =>
     queryKey: queryKeys.catalog,
     queryFn: () => api.get('/api/catalog', CatalogResponse),
   });
-const usageOf = (zone: string) =>
-  api.get(`/api/usage?tz=${encodeURIComponent(zone)}`, UsageResponse);
+
+const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** Calls counted by the days of `zone`, or of UTC. */
+async function byDays<T>(path: string, schema: ZodType<T>, zone: string): Promise<T> {
+  const daysOf = (tz: string) => api.get(`${path}?tz=${encodeURIComponent(tz)}`, schema);
+  try {
+    return await daysOf(zone);
+  } catch (error) {
+    // A browser may name a zone that the server does not know, and would do so for ever.
+    if (zone !== 'UTC' && isApiError(error) && error.status === 422) return daysOf('UTC');
+    throw error;
+  }
+}
 /** The person's own calls of the last seven days, in the days of the browser's time zone, or of UTC. */
 export const useUsage = ({ poll = false }: { poll?: boolean } = {}) => {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = browserZone();
   return useQuery({
     queryKey: queryKeys.usage(zone),
-    queryFn: async () => {
-      try {
-        return await usageOf(zone);
-      } catch (error) {
-        // A browser may name a zone that the server does not know, and would do so for ever.
-        if (zone !== 'UTC' && isApiError(error) && error.status === 422) return usageOf('UTC');
-        throw error;
-      }
-    },
+    queryFn: () => byDays('/api/usage', UsageResponse, zone),
     refetchInterval: poll && POLL_MS,
   });
 };
-export const useServers = () =>
-  useQuery({ queryKey: queryKeys.servers, queryFn: () => api.get('/api/servers', ServerList) });
+
+/** What an overview of the gateway is asked for stays fresh this long: it need not be exact to the second. */
+const OVERVIEW_FRESH_MS = 60_000;
+
+/** Everyone's calls of the last seven days (admin), in days as `useUsage` has them. */
+export const useCallsSummary = () => {
+  const zone = browserZone();
+  return useQuery({
+    queryKey: queryKeys.callsSummary(zone),
+    queryFn: () => byDays('/api/calls/summary', CallsSummary, zone),
+    staleTime: OVERVIEW_FRESH_MS,
+  });
+};
+/** The servers whose calls fail (admin). */
+export const useFailingServers = ({ enabled = true }: { enabled?: boolean } = {}) =>
+  useQuery({
+    queryKey: queryKeys.failingServers,
+    queryFn: () => api.get('/api/calls/failing', FailingServers),
+    staleTime: OVERVIEW_FRESH_MS,
+    enabled,
+  });
+/** The tokens of service accounts that expire soon or have expired lately (admin). */
+export const useExpiringTokens = ({ enabled = true }: { enabled?: boolean } = {}) =>
+  useQuery({
+    queryKey: queryKeys.expiringTokens,
+    queryFn: () => api.get('/api/users/expiring-tokens', ExpiringServiceTokens),
+    staleTime: OVERVIEW_FRESH_MS,
+    enabled,
+  });
+
+const LAST_CHANGES = 5;
+/**
+ * The last records of the audit log with one of the `actions` (admin). Any page may add one, so they
+ * are asked for at every visit.
+ */
+export const useLastChanges = (actions: readonly string[]) =>
+  useQuery({
+    queryKey: queryKeys.lastChanges(actions),
+    queryFn: () => {
+      const q = new URLSearchParams({ actions: actions.join(','), limit: String(LAST_CHANGES) });
+      return api.get(`/api/audit?${q.toString()}`, AuditList);
+    },
+    staleTime: OVERVIEW_FRESH_MS,
+    refetchOnMount: 'always',
+  });
+
+export const useServers = ({ enabled = true }: { enabled?: boolean } = {}) =>
+  useQuery({
+    queryKey: queryKeys.servers,
+    queryFn: () => api.get('/api/servers', ServerList),
+    enabled,
+  });
 export const useServer = (slug: string) =>
   useQuery({
     queryKey: queryKeys.server(slug),

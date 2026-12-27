@@ -2,8 +2,9 @@ import { SYNC_NEEDS_CONNECTION } from '@mcp/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
+import { queryKeys } from '@/api/queries.ts';
 import { serverView } from '../../../test/fixtures.ts';
-import { server } from '../../../test/msw/handlers.ts';
+import { errorResponse, server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
 import { silentConnections } from '../../../test/silentConnections.ts';
 import { ServerPage } from './ServerPage.tsx';
@@ -164,6 +165,28 @@ describe('ServerPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Disable' }));
     await waitFor(() =>
       expect(queryClient.getQueryState(['connections'])?.isInvalidated).toBe(true),
+    );
+  });
+
+  it.each([
+    ['Sync now', 'is done', () => HttpResponse.json({ added: 0, changed: 0, removed: 0 })],
+    ['Sync now', 'fails', () => errorResponse(502, 'upstream')],
+    ['Disable', 'is done', () => new HttpResponse(null, { status: 204 })],
+  ])('"%s" that %s makes the servers and their failures out of date', async (name, _, answer) => {
+    server.use(
+      http.post('/api/servers/gitea/sync', answer),
+      http.post('/api/servers/gitea/status', answer),
+    );
+    const { user, queryClient } = mount();
+    await screen.findByText('create_issue');
+    const keys = [queryKeys.servers, queryKeys.failingServers];
+    for (const key of keys) queryClient.setQueryData(key, []);
+    await user.click(screen.getByRole('button', { name }));
+    await waitFor(() =>
+      expect(keys.map((key) => queryClient.getQueryState(key)?.isInvalidated)).toEqual([
+        true,
+        true,
+      ]),
     );
   });
 

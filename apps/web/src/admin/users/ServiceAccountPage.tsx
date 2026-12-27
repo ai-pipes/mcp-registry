@@ -88,10 +88,10 @@ function GroupsEditor({ account }: { account: UserSummary }) {
 /** The account's tokens: the list (revocable) and "Create token", whose value is shown once. */
 function ServiceAccountTokens({ account }: { account: UserSummary }) {
   const tokens = useUserTokens(account.id);
-  const revoke = useRevokeUserToken(account.id);
+  const revoke = useRevokeUserToken();
   const now = new Date();
   const rotation = useTokenRotation(
-    queryKeys.userTokens(account.id),
+    queryKeys.anyUserTokens,
     (token) => !account.disabled && isLive(token, now),
   );
   const [open, setOpen] = useState(false);
@@ -131,7 +131,7 @@ function ServiceAccountTokens({ account }: { account: UserSummary }) {
         open={open}
         onOpenChange={setOpen}
         path={`/api/users/${encodeURIComponent(account.id)}/tokens`}
-        listKey={queryKeys.userTokens(account.id)}
+        listKey={queryKeys.anyUserTokens}
       />
     </section>
   );

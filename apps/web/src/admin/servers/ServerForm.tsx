@@ -93,8 +93,7 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
     onError: async (e) => {
       if (server) {
         // The server PUT may have succeeded before /secret failed: show the real state.
-        await client.invalidateQueries({ queryKey: queryKeys.server(server.slug) });
-        await client.invalidateQueries({ queryKey: queryKeys.tools(server.slug) });
+        await client.invalidateQueries({ queryKey: queryKeys.servers });
         refreshMenu();
       }
       if (isApiError(e)) {

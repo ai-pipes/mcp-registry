@@ -2,6 +2,7 @@ import type { UserSummary } from '@mcp/contracts';
 import { screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
+import { queryKeys } from '@/api/queries.ts';
 import { cached } from '../../../test/cached.ts';
 import { serverView } from '../../../test/fixtures.ts';
 import { errorResponse, server } from '../../../test/msw/handlers.ts';
@@ -231,7 +232,7 @@ describe('ServerForm', () => {
     });
   });
 
-  it('a failing /secret after a successful PUT invalidates the server and its tools', async () => {
+  it('a failing /secret after a successful PUT invalidates the servers, this one and its tools', async () => {
     server.use(
       http.put('/api/servers/gitea', () => HttpResponse.json(serverView())),
       http.put('/api/servers/gitea/secret', () => errorResponse(500, 'boom')),
@@ -244,11 +245,15 @@ describe('ServerForm', () => {
         onSaved={noop}
       />,
     );
+    queryClient.setQueryData(queryKeys.servers, []);
+    queryClient.setQueryData(queryKeys.failingServers, []);
     queryClient.setQueryData(['servers', 'gitea'], serverView());
     queryClient.setQueryData(['servers', 'gitea', 'tools'], []);
     await user.type(screen.getByLabelText('Secret value'), 'new');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByRole('alert');
+    expect(queryClient.getQueryState(queryKeys.servers)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(queryKeys.failingServers)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(['servers', 'gitea'])?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(['servers', 'gitea', 'tools'])?.isInvalidated).toBe(true);
   });
@@ -508,6 +513,18 @@ describe('ServerForm', () => {
           ?.textContent,
       ).toBe(`unknown user ${ghost}`);
     });
+  });
+
+  it('a saved server makes the servers and their failures out of date', async () => {
+    server.use(http.put('/api/servers/gitea', () => HttpResponse.json(serverView())));
+    const { user, queryClient } = renderWithApp(
+      <ServerForm server={serverView()} onSaved={noop} />,
+    );
+    const keys = [queryKeys.servers, queryKeys.failingServers];
+    for (const key of keys) queryClient.setQueryData(key, []);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Server saved');
+    expect(keys.map((key) => queryClient.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
   });
 
   it('saving a server asks for the connections again', async () => {

@@ -1,11 +1,18 @@
-import type { UsageResponse } from '@mcp/contracts';
+import type { AuditEntry, CallsSummary, UsageResponse } from '@mcp/contracts';
 import { focusManager, QueryClientProvider, type UseQueryResult } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { errorResponse, server } from '../../test/msw/handlers.ts';
-import { queryKeys, useGrants, useTokens, useUsage } from './queries.ts';
+import {
+  queryKeys,
+  useCallsSummary,
+  useGrants,
+  useLastChanges,
+  useTokens,
+  useUsage,
+} from './queries.ts';
 import { createQueryClient } from './queryClient.ts';
 
 /** The app's client, without the wait before a retry. */
@@ -235,5 +242,67 @@ describe('the lists that show an agent', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     await pass(20_000);
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe('useCallsSummary', () => {
+  const SUMMARY: CallsSummary = { days: [], outcomes: [], servers: [], callers: [] };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("asks for the days of the browser's zone, once in a minute", async () => {
+    inZone('Europe/Belgrade');
+    const asked = countingHandler('/api/calls/summary', () => HttpResponse.json(SUMMARY));
+    const { wrapper } = setup();
+    const first = renderHook(() => useCallsSummary(), { wrapper });
+    await waitFor(() => expect(first.result.current.data).toEqual(SUMMARY));
+    first.unmount();
+    const second = renderHook(() => useCallsSummary(), { wrapper });
+    expect(second.result.current.isFetching).toBe(false);
+    expect(asked.map((url) => new URL(url).searchParams.get('tz'))).toEqual(['Europe/Belgrade']);
+  });
+
+  it('counts in UTC when the server does not know the zone', async () => {
+    inZone('Mars/Olympus');
+    const asked = countingHandler('/api/calls/summary', (url) =>
+      url.searchParams.get('tz') === 'UTC'
+        ? HttpResponse.json(SUMMARY)
+        : errorResponse(422, 'validation'),
+    );
+    const { result } = renderHook(() => useCallsSummary(), { wrapper: setup().wrapper });
+    await waitFor(() => expect(result.current.data).toEqual(SUMMARY));
+    expect(asked).toHaveLength(2);
+  });
+});
+
+describe('useLastChanges', () => {
+  it('asks for the last five records of the actions, again at every visit', async () => {
+    const entry: AuditEntry = {
+      id: '1',
+      at: '2026-12-10T10:00:00Z',
+      actorId: 'u1',
+      action: 'server.create',
+      target: 'jira',
+      meta: {},
+      ip: null,
+      requestId: null,
+      via: 'session',
+    };
+    const asked = countingHandler('/api/audit', () => HttpResponse.json([entry]));
+    const { wrapper } = setup();
+    const visitPage = () =>
+      renderHook(() => useLastChanges(['server.create', 'tool.hide']), { wrapper });
+    const first = visitPage();
+    await waitFor(() => expect(first.result.current.data).toEqual([entry]));
+    first.unmount();
+    // The administrator has changed something meanwhile, on any page.
+    visitPage();
+    await waitFor(() => expect(asked).toHaveLength(2));
+    expect(Object.fromEntries(new URL(asked[0]!).searchParams)).toEqual({
+      actions: 'server.create,tool.hide',
+      limit: '5',
+    });
   });
 });

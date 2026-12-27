@@ -1,4 +1,12 @@
-import type { ErrorBody, FolderView, MeResponse, SkillSetChoices } from '@mcp/contracts';
+import type {
+  ErrorBody,
+  ExpiringServiceTokens,
+  FailingServers,
+  FolderView,
+  MeResponse,
+  ServerView,
+  SkillSetChoices,
+} from '@mcp/contracts';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { artifactAccess, folderView } from '../fixtures.ts';
@@ -50,6 +58,19 @@ export function homeHandlers() {
       http.get(path, () => HttpResponse.json([])),
     ),
     http.get('/api/usage', () => HttpResponse.json({ hasCalls: false, days: [], servers: [] })),
+  ];
+}
+
+/** What the problems of the gateway are read from: nothing is wrong, and there is no server. */
+export function problemHandlers({
+  servers = [],
+  failing = [],
+  tokens = [],
+}: { servers?: ServerView[]; failing?: FailingServers; tokens?: ExpiringServiceTokens } = {}) {
+  return [
+    http.get('/api/servers', () => HttpResponse.json(servers)),
+    http.get('/api/calls/failing', () => HttpResponse.json(failing)),
+    http.get('/api/users/expiring-tokens', () => HttpResponse.json(tokens)),
   ];
 }
 

@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { redirectTo } from '@/lib/navigate.ts';
+import { queryKeys } from '@/api/queries.ts';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { errorResponse, server, signIn } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
@@ -41,6 +42,13 @@ const bot: UserSummary = {
 vi.mock('@/lib/navigate.ts', () => ({ redirectTo: vi.fn() }));
 
 const SECRET = 'sk_abcdSECRETSECRET';
+
+const newToken = () =>
+  HttpResponse.json(
+    { id: 't2', prefix: 'sk_efgh', token: SECRET, expiresAt: '2099-01-01T00:00:00Z' },
+    { status: 201 },
+  );
+const noContent = () => new HttpResponse(null, { status: 204 });
 
 const botConnections: ConnectionSummary[] = [
   { server: 'gitea', name: 'Gitea', authKind: 'oauth_user', status: 'missing' },
@@ -276,6 +284,49 @@ describe('ServiceAccountPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
     expect(await within(dialog).findByLabelText('Token')).toHaveProperty('value', SECRET);
     expect(posted).toEqual({ graceHours: 2 });
+  });
+
+  it.each([
+    ['Create token', 'Create', 'dialog'],
+    ['Rotate token ci', 'Rotate', 'dialog'],
+    ['Revoke', 'Revoke', 'alertdialog'],
+    ['Disable', 'Disable', 'alertdialog'],
+  ])('"%s" makes the tokens that expire soon out of date', async (open, confirm, role) => {
+    const live: TokenSummary = {
+      id: 't1',
+      name: 'ci',
+      prefix: 'sk_abcd',
+      createdAt: '2026-10-01T10:00:00Z',
+      lastUsedAt: null,
+      revokedAt: null,
+      expiresAt: '2099-01-01T00:00:00Z',
+    };
+    let asked = 0;
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([bot])),
+      http.get('/api/users/s1/tokens', () => {
+        asked += 1;
+        return HttpResponse.json([live]);
+      }),
+      http.get('/api/users/s1/connections', () => HttpResponse.json([])),
+      http.post('/api/users/s1/tokens', newToken),
+      http.post('/api/tokens/t1/rotate', newToken),
+      http.delete('/api/tokens/t1', noContent),
+      http.post('/api/users/s1/disabled', noContent),
+    );
+    const { user, queryClient } = renderAccountPage();
+    await screen.findByText('sk_abcd…');
+    queryClient.setQueryData(queryKeys.expiringTokens, []);
+    await user.click(screen.getByRole('button', { name: open }));
+    const dialog = await screen.findByRole(role);
+    const name = within(dialog).queryByLabelText('Name');
+    if (name) await user.type(name, 'deploy');
+    await user.click(within(dialog).getByRole('button', { name: confirm }));
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKeys.expiringTokens)?.isInvalidated).toBe(true),
+    );
+    // And the list on the page is read again.
+    await waitFor(() => expect(asked).toBe(2));
   });
 
   it('disables it after confirmation', async () => {

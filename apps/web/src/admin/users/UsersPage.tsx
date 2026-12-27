@@ -25,7 +25,7 @@ const t = strings.users;
 /** One person's tokens for an admin; the values are never known, only the summaries. */
 function UserTokens({ user }: { user: UserSummary }) {
   const tokens = useUserTokens(user.id);
-  const revoke = useRevokeUserToken(user.id);
+  const revoke = useRevokeUserToken();
   if (tokens.isError) return <ErrorAlert error={tokens.error} />;
   if (tokens.data === undefined) return <Skeleton className="h-16 w-full" />;
   if (tokens.data.length === 0) return <p className="text-muted-foreground">{t.noTokens}</p>;

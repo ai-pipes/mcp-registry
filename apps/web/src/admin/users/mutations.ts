@@ -10,10 +10,9 @@ export function useSetDisabled(toasts: { disabled: string; enabled: string }) {
   return useMutation({
     mutationFn: ({ id, disabled }: { id: string; disabled: boolean }) =>
       api.post(`/api/users/${encodeURIComponent(id)}/disabled`, { disabled }),
-    onSuccess: (_, { id, disabled }) => {
+    onSuccess: (_, { disabled }) => {
       notify.success(disabled ? toasts.disabled : toasts.enabled);
-      // Disabling revokes the tokens too.
-      void client.invalidateQueries({ queryKey: queryKeys.userTokens(id) });
+      // The tokens fall with the users: disabling revokes them too.
       return client.invalidateQueries({ queryKey: queryKeys.users });
     },
   });
@@ -31,14 +30,14 @@ export function useUnlink() {
   });
 }
 
-/** An admin revokes one of `userId`'s tokens (`DELETE /api/tokens/:id`). */
-export function useRevokeUserToken(userId: string) {
+/** An admin revokes a token of a person or a service account (`DELETE /api/tokens/:id`). */
+export function useRevokeUserToken() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.delete(`/api/tokens/${encodeURIComponent(id)}`),
     onSuccess: () => {
       notify.success(strings.tokens.revokedToast);
-      return client.invalidateQueries({ queryKey: queryKeys.userTokens(userId) });
+      return client.invalidateQueries({ queryKey: queryKeys.anyUserTokens });
     },
   });
 }
