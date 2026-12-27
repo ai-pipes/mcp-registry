@@ -20,7 +20,14 @@ export interface FilterSelectProps {
 export function FilterSelect({ label, any, value, options, onChange }: FilterSelectProps) {
   const items = [{ value: '', label: any }, ...options];
   return (
-    <Select items={items} value={value} onValueChange={(v) => onChange(v ?? '')}>
+    <Select
+      items={items}
+      value={value}
+      onValueChange={(v) => {
+        // Base UI also tells of the choice that is already made.
+        if ((v ?? '') !== value) onChange(v ?? '');
+      }}
+    >
       {/* "Any" is a choice here, not a missing value: no placeholder colour. */}
       <SelectTrigger aria-label={label} className="max-w-full data-placeholder:text-foreground">
         <SelectValue>

@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { ListFilters } from '@/components/ListFilters.tsx';
@@ -77,6 +77,22 @@ describe('TimeFilter', () => {
     await user.click(await screen.findByRole('option', { name: 'Last 7 days' }));
     expect(onChange).toHaveBeenLastCalledWith({ time: '7d', from: '', to: '' });
     expect(screen.queryByLabelText('From')).toBeNull();
+  });
+
+  it.each(['a click', 'Enter'])('"Choose dates" once more keeps the dates, by %s', async (by) => {
+    const { user, onChange } = renderTime(EXACT);
+    const select = screen.getByRole('combobox', { name: 'Time' });
+    if (by === 'Enter') act(() => select.focus());
+    await (by === 'Enter' ? user.keyboard('{Enter}') : user.click(select));
+    const option = await screen.findByRole('option', { name: 'Choose dates', selected: true });
+    await waitFor(() => expect(document.activeElement).toBe(option));
+    await (by === 'Enter' ? user.keyboard('{Enter}') : user.click(option));
+    await waitFor(() => expect(screen.queryByRole('option')).toBeNull());
+    expect(onChange).not.toHaveBeenCalled();
+    expect([field('From').value, field('To').value]).toEqual([
+      '2026-12-01T09:00',
+      '2026-12-02T18:00',
+    ]);
   });
 
   it('takes a date when the field is left, not while it is typed', () => {
