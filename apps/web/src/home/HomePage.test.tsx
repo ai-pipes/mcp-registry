@@ -769,13 +769,16 @@ describe('the last 7 days', () => {
     await title('Everything works');
   });
 
-  it('without the catalog nothing is said to be the most used', async () => {
+  it('without the catalog the card says that the most used cannot be told', async () => {
     answers.catalog = broken;
     open();
     const panel = await stats();
     expect(await within(panel).findByText('75')).toBeTruthy();
     await waitFor(() => expect(within(panel).queryByText('Loading…')).toBeNull());
-    expect(within(panel).queryByText('Most used')).toBeNull();
+    expect(within(panel).getByRole('heading', { name: 'Most used' })).toBeTruthy();
+    expect(
+      within(panel).getByText('Not available while your services cannot be loaded.'),
+    ).toBeTruthy();
     expect(within(panel).queryByText('Others')).toBeNull();
   });
 });
@@ -1111,7 +1114,9 @@ describe('when a request fails', () => {
     serve(all);
     const app = open();
     await title('3 things need you');
-    const shown = () => screen.queryByText(text) ?? screen.queryByRole('list', { name: text });
+    // A heading may stay, without its list.
+    const shown = () =>
+      screen.queryByText(text, { ignore: 'h3' }) ?? screen.queryByRole('list', { name: text });
     await waitFor(() => expect(shown()).toBeTruthy());
     answers[name] = () => errorResponse(status, 'x');
     await refresh(app);

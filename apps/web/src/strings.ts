@@ -668,6 +668,7 @@ export const strings = {
       day: (day: string, calls: number, failed: number) =>
         `${day}: ${formatCount(calls)} ${plural(calls, { one: 'call', other: 'calls' })}${failed > 0 ? `, ${formatCount(failed)} did not work` : ''}`,
       mostUsed: 'Most used',
+      mostUsedUnknown: 'Not available while your services cannot be loaded.',
       usedAria: (name: string, calls: number) =>
         `${name}, ${formatCount(calls)} ${plural(calls, { one: 'call', other: 'calls' })}`,
       others: 'Others',

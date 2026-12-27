@@ -99,6 +99,7 @@ function Share({ calls, most }: { calls: number; most: number }) {
   );
 }
 
+const USED_TITLE = 'mb-2.5 font-semibold';
 const USED_ROW = 'col-span-3 grid grid-cols-subgrid items-center';
 
 function MostUsed({
@@ -115,7 +116,7 @@ function MostUsed({
   const most = Math.max(others, ...top.map(({ calls }) => calls));
   return (
     <div className={CELL}>
-      <h3 id={id} className="mb-2.5 font-semibold">
+      <h3 id={id} className={USED_TITLE}>
         {t.mostUsed}
       </h3>
       <ul
@@ -208,6 +209,12 @@ export function Week({
           <div role="status" className={CELL}>
             <span className="sr-only">{strings.common.loading}</span>
             <Skeleton className="h-28 w-full" />
+          </div>
+        )}
+        {!services && !servicesLoading && (
+          <div className={CELL}>
+            <h3 className={USED_TITLE}>{t.mostUsed}</h3>
+            <p className="text-[0.8125rem] text-muted-foreground">{t.mostUsedUnknown}</p>
           </div>
         )}
       </div>
