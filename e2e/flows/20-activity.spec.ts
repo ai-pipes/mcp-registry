@@ -114,7 +114,7 @@ test('an administrator opens a record, and finds the refused sign-in of somebody
   await expect(record.getByText('server.create', { exact: true })).toBeVisible();
   await expect(record.getByText(server.slug, { exact: true })).toBeVisible();
   await expect(record.getByText(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)).toBeVisible();
-  await record.getByRole('button', { name: strings.common.close }).click();
+  await page.keyboard.press('Escape');
   await expect(record).toBeHidden();
 
   // Among the sign-ins the newest that was refused: nobody the gateway knows, but the record says who.
