@@ -65,7 +65,7 @@ function Reasons({
               <li key={outcome}>
                 <HandOverLink
                   heir={heir}
-                  to={`/admin/calls?${new URLSearchParams({ outcome })}`}
+                  to={`/admin/calls?${new URLSearchParams({ outcome, time: '7d' })}`}
                   aria-label={t.whyAria(name, calls)}
                   className={cn(REASON, 'group rounded-sm')}
                 >

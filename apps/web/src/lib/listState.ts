@@ -1,5 +1,4 @@
-import { startTransition, use, useLayoutEffect, useOptimistic, useRef } from 'react';
-import { UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router';
+import { put, useAddress } from './address.ts';
 
 export const PAGE_SIZE = 20;
 
@@ -44,40 +43,7 @@ function readPage(params: URLSearchParams): number {
 export function useListState<F extends string>(
   allowed: Record<F, readonly string[]>,
 ): ListState<F> {
-  const location = useLocation();
-  const navigate = useNavigate();
-  // The only way to the router's own location, which is ahead of the rendered one.
-  const router = use(UNSAFE_DataRouterContext)?.router;
-  // The router applies a change in a transition, too late for a controlled field: it would lose
-  // letters and move the caret. So our own changes show at once, until the address has caught up;
-  // everything else (Back, a link) comes from the address.
-  const [search, setSearch] = useOptimistic(location.search);
-  // Several changes may come before the next render: each one builds on the one before it.
-  const latest = useRef(search);
-  useLayoutEffect(() => {
-    latest.current = search;
-  });
-
-  function change(
-    edit: (params: URLSearchParams) => void,
-    options: { replace: boolean; preventScrollReset: boolean },
-  ) {
-    // Another page is on its way: the change would land in its address. The router's own pathname
-    // has the `basename`, `useLocation` does not: with one set, this would stop every change.
-    if (router && router.state.location.pathname !== location.pathname) return;
-    const params = new URLSearchParams(latest.current);
-    const before = params.toString();
-    edit(params);
-    const after = params.toString();
-    if (after === before) return;
-    latest.current = after === '' ? '' : `?${after}`;
-    startTransition(() => {
-      setSearch(latest.current);
-      void navigate({ search: after }, options);
-    });
-  }
-
-  const params = new URLSearchParams(search);
+  const { params, change } = useAddress();
   const q = params.get('q') ?? '';
   const filters = readFilters(allowed, params);
 
@@ -113,12 +79,6 @@ export function useListState<F extends string>(
         preventScrollReset: true,
       }),
   };
-}
-
-/** An empty value is not written. */
-function put(params: URLSearchParams, name: string, value: string): void {
-  if (value === '') params.delete(name);
-  else params.set(name, value);
 }
 
 export interface Paged<T> {

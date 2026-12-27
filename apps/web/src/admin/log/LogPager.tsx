@@ -7,8 +7,8 @@ const t = strings.log;
 interface LogPagerProps {
   /** From 1, the newest. */
   page: number;
-  /** The rows on this page. */
-  count: number;
+  /** The rows on this page; undefined while it is not known, and then nothing is said. */
+  count: number | undefined;
   hasOlder: boolean;
   onNewer: () => void;
   onOlder: () => void;
@@ -16,18 +16,14 @@ interface LogPagerProps {
 
 /**
  * Under a log, which has no total: how many records there are when they fit on one page, else its
- * number. Keep it mounted when nothing is found, as `ListPager`.
+ * number. Keep it mounted while the log loads and when nothing is found, as `ListPager`.
  */
 export function LogPager({ page, count, hasOlder, onNewer, onOlder }: LogPagerProps) {
   const single = page === 1 && !hasOlder;
   return (
-    <div
-      className={
-        single && count === 0 ? 'sr-only' : 'flex min-h-8.5 flex-wrap items-center gap-2.5'
-      }
-    >
+    <div className={single && !count ? 'sr-only' : 'flex min-h-8.5 flex-wrap items-center gap-2.5'}>
       <span role="status" className="flex-1 text-[0.8125rem] text-muted-foreground">
-        {single ? t.records(count) : t.page(page)}
+        {!single ? t.page(page) : count !== undefined && t.records(count)}
       </span>
       {!single && (
         // On the first and the last page a button goes off under the finger: it keeps the focus.

@@ -251,7 +251,7 @@ export function MostActiveCallers({
 }) {
   const rows = useCallerRows(callers, answeredAt, users);
   return (
-    <RankingPanel title={t.callers} all={t.allCalls} to="/admin/calls" page={page}>
+    <RankingPanel title={t.callers} all={t.allCalls} to="/admin/calls?time=7d" page={page}>
       {(panel) => (
         <>
           <PartAlert

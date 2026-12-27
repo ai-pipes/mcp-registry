@@ -255,7 +255,7 @@ describe('the problems', () => {
       ['Open server Empty', '/admin/servers/empty'],
       ['Open server Jira', '/admin/servers/jira'],
       ['Open server Confluence', '/admin/servers/confluence'],
-      ['See calls of Airflow', '/admin/calls?server=airflow&outcome=transport_error'],
+      ['See calls of Airflow', '/admin/calls?server=airflow&outcome=failed&time=24h'],
       ['Open account ci-bot', '/admin/service-accounts/s2'],
       ['Open server New', '/admin/servers/new'],
       ['Open account deploy-bot', '/admin/service-accounts/s1'],
@@ -323,11 +323,14 @@ describe('the last seven days', () => {
     open({ summary: week(1500, 155, { outcomes }) });
     const list = await screen.findByRole('list', { name: 'Why calls did not work' });
     expect(links(list)).toEqual([
-      ['Sign-in to the service expired, 61 calls', '/admin/calls?outcome=denied%3Aexpired'],
-      ['No answer from the server, 36 calls', '/admin/calls?outcome=transport_error'],
-      ['Timed out, 23 calls', '/admin/calls?outcome=timeout'],
-      ['The server answered with an error, 18 calls', '/admin/calls?outcome=upstream_error'],
-      ['Wrong arguments, 12 calls', '/admin/calls?outcome=denied%3Ainvalid_arguments'],
+      ['Sign-in to the service expired, 61 calls', '/admin/calls?outcome=denied%3Aexpired&time=7d'],
+      ['No answer from the server, 36 calls', '/admin/calls?outcome=transport_error&time=7d'],
+      ['Timed out, 23 calls', '/admin/calls?outcome=timeout&time=7d'],
+      [
+        'The server answered with an error, 18 calls',
+        '/admin/calls?outcome=upstream_error&time=7d',
+      ],
+      ['Wrong arguments, 12 calls', '/admin/calls?outcome=denied%3Ainvalid_arguments&time=7d'],
     ]);
     expect(rows(list).at(-1)).toBe('Other reasons5');
   });
@@ -360,7 +363,7 @@ describe('the rankings', () => {
     const callers = await region('Who calls the most');
     await within(callers).findByRole('list');
     expect(links(callers)).toEqual([
-      ['All calls', '/admin/calls'],
+      ['All calls', '/admin/calls?time=7d'],
       ['deploy-bot, 1,000 calls, service account', '/admin/service-accounts/s1'],
       ['Boris, 500 calls', '/admin/users'],
     ]);

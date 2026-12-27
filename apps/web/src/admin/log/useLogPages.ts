@@ -1,5 +1,5 @@
 import { hashKey, useQuery, type QueryKey } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { closesPage } from '@/api/queryClient.ts';
 import { useLoaded, type Loaded } from '@/lib/useLoaded.ts';
 
@@ -35,6 +35,8 @@ export interface LogPages<T> {
   loaded: Loaded<T[]>;
   /** Another page is on its way; `rows` are still those of `page`. */
   moving: boolean;
+  /** Another page could not be loaded; `rows` are still those of `page`. */
+  stuck: boolean;
 }
 
 /**
@@ -85,17 +87,28 @@ export function useLogPages<T>({
   const away = rows !== undefined && shown?.way !== way;
   const moving = away && (failure === null || asked.retry.retrying);
 
-  const go = (to: Way<T>) => setState({ log, way: to, shown });
+  const page = (shown?.way.length ?? 0) + 1;
+  // As the pages of the other lists: a turned page begins at the top, other filters stay in view.
+  const turned = useRef({ log, page });
+  useLayoutEffect(() => {
+    const last = turned.current;
+    turned.current = { log, page };
+    if (last.log === log && last.page !== page) window.scrollTo(0, 0);
+  }, [log, page]);
+
+  /** A page that failed is asked for again by the same button. */
+  const go = (to: Way<T>) => {
+    if (!away || to.length !== way.length) setState({ log, way: to, shown });
+    else if (!moving) asked.retry.onRetry();
+  };
 
   return {
-    page: (shown?.way.length ?? 0) + 1,
+    page,
     rows,
     hasOlder,
     older: () => {
       const last = rows?.at(-1);
-      if (!shown || !hasOlder || last === undefined || moving) return;
-      if (away) asked.retry.onRetry();
-      else go([...shown.way, last]);
+      if (shown && hasOlder && last !== undefined && !moving) go([...shown.way, last]);
     },
     newer: () => {
       if (shown && shown.way.length > 0) go(shown.way.slice(0, -1));
@@ -109,5 +122,6 @@ export function useLogPages<T>({
       retrying: asked.retrying && !away,
     },
     moving,
+    stuck: away && failure !== null,
   };
 }

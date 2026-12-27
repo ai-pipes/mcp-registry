@@ -64,7 +64,8 @@ function textsOf(problem: Problem, now: Date): Texts {
         icon: BROKEN,
         title: t.calls(server.name, failed, calls),
         hint: t.reasons[reason] ?? '',
-        to: `/admin/calls?${new URLSearchParams({ server: server.slug, outcome: reason })}`,
+        // Whatever the reason. Also what the gateway refused, which the title does not count.
+        to: `/admin/calls?${new URLSearchParams({ server: server.slug, outcome: 'failed', time: '24h' })}`,
         label: t.seeCalls,
         aria: t.seeCallsAria(server.name),
       };

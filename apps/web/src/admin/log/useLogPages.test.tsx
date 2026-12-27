@@ -187,6 +187,33 @@ describe('useLogPages', () => {
     await shows(3, 60, 11);
   });
 
+  it('a failure on the way back is tried again by Newer, and Older goes on from the rows', async () => {
+    const { result, server, asked, shows, older, newer } = setup(220);
+    await shows(1, 220, 171);
+    older();
+    await shows(2, 170, 121);
+    older();
+    await shows(3, 120, 71);
+    const failsBack = async () => {
+      server.fail = new ApiError(500, 'internal', 'x');
+      newer();
+      await waitFor(() => expect(result.current.stuck).toBe(true));
+      server.fail = null;
+      await shows(3, 120, 71);
+    };
+    await failsBack();
+    newer();
+    await shows(2, 170, 121);
+    expect(result.current.stuck).toBe(false);
+
+    older();
+    await shows(3, 120, 71);
+    await failsBack();
+    older();
+    await shows(4, 70, 21);
+    expect(asked.at(-1)?.[0]).toBe(71);
+  });
+
   it.each(['Try again', 'Older'])('after a failure %s asks for the same page', async (way) => {
     const { result, server, hold, asked, shows, older } = setup(120);
     await shows(1, 120, 71);

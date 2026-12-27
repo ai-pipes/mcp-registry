@@ -303,7 +303,18 @@ const stubs: Record<string, unknown> = {
     },
   ],
   '/api/groups/known': ['local:ops', 'mcp-users'],
-  '/api/calls': [],
+  '/api/calls': [
+    {
+      id: '9',
+      userId: 'u1',
+      tokenId: null,
+      server: 'gitea',
+      tool: 'create_issue',
+      startedAt: '2026-12-09T10:00:00.000Z',
+      durationMs: 30012,
+      outcome: 'timeout',
+    },
+  ],
   '/api/audit': [
     {
       id: '7',
@@ -422,7 +433,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/admin/users', 'People', 'Users'],
   ['/admin/service-accounts/s1', 'People', 'CI Bot'],
   ['/admin/groups', 'People', 'Groups'],
-  ['/admin/calls', 'Activity', 'Call log'],
+  ['/admin/calls', 'Activity', 'Call log', 'create_issue'],
   ['/admin/audit', 'Activity', 'Audit'],
   ['/skills', 'Library', 'Skills', 'Deploy with Docker'],
   ['/skills/deploy-docker', 'Library', 'deploy-docker', 'it is waiting for review'],
@@ -537,6 +548,26 @@ test('/admin/audit opens a row tooltip and takes dates under the strict CSP', as
   await expect(page.getByText('Request ID: req-7f3a')).toBeVisible();
   await page.getByLabel('From').fill('2026-12-01T09:30');
   await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page).toHaveURL(/from=2026-12-01T/);
+  await checkCsp();
+});
+
+// A filter with a search, one without and the dates: two kinds of popups, both placed by script.
+test('the filters of the call log work under the strict CSP', async ({ page }) => {
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
+  await page.goto('/admin/calls');
+  await page.getByRole('combobox', { name: 'Who' }).click();
+  await page.getByRole('combobox', { name: 'Search' }).fill('CI');
+  await expect(page.getByRole('option', { name: 'CI Bot' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('combobox', { name: 'Result' }).click();
+  await page.getByRole('option', { name: 'Did not work' }).click();
+  await expect(page).toHaveURL(/\?outcome=failed$/);
+  await page.getByRole('combobox', { name: 'Time' }).click();
+  await page.getByRole('option', { name: 'Choose dates' }).click();
+  await page.getByLabel('From').fill('2026-12-01T09:30');
+  await page.getByLabel('From').press('Enter');
   await expect(page).toHaveURL(/from=2026-12-01T/);
   await checkCsp();
 });
