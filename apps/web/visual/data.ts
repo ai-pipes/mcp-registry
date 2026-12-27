@@ -113,13 +113,13 @@ export const MEMBER: MeResponse = {
   groups: ['developers'],
 };
 
-/** Services of a person, `waiting` of them not connected. */
+/** Services of a person, `waiting` of them with an expired sign-in. */
 export const connections = (waiting: number): ConnectionSummary[] =>
   Array.from({ length: waiting + 1 }, (_, i) => ({
     server: `service-${i}`,
     name: `Service ${i}`,
     authKind: 'oauth_user',
-    status: i < waiting ? 'missing' : 'ready',
+    status: i < waiting ? 'expired' : 'ready',
   }));
 
 export const reviews = (count: number): ReviewItem[] =>

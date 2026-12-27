@@ -86,7 +86,7 @@ const broken = () => errorResponse(500, 'internal');
 const expired = () => errorResponse(401, 'unauthenticated');
 
 describe('numbers in the menu', () => {
-  it('counts the services that are not ready and the changes that wait', async () => {
+  it('counts the services whose sign-in has expired and the changes that wait', async () => {
     signIn('admin');
     serveMenu({
       connections: () =>
@@ -94,32 +94,33 @@ describe('numbers in the menu', () => {
           connection('a', 'missing'),
           connection('b', 'expired'),
           connection('c', 'ready'),
+          connection('d', 'expired'),
         ]),
       reviews: () => HttpResponse.json(waiting(2)),
     });
     renderWithApp(shell(), { route: '/catalog' });
-    expect((await link('Tools, 2 to connect')).textContent).toBe('Tools2');
+    expect((await link('Tools, 2 to sign in again')).textContent).toBe('Tools2');
     expect((await link('Reviews, 2 waiting')).textContent).toBe('Reviews2');
   });
 
   it('shows them in the phone menu too', async () => {
     signIn('admin');
     serveMenu({
-      connections: () => HttpResponse.json([connection('a', 'missing')]),
+      connections: () => HttpResponse.json([connection('a', 'expired')]),
       reviews: () => HttpResponse.json(waiting(3)),
     });
     const { user } = renderWithApp(shell(), { route: '/catalog' });
     await link('Reviews, 3 waiting');
     await user.click(screen.getByRole('button', { name: 'Open menu' }));
     const menu = await screen.findByRole('dialog', { name: 'Menu' });
-    expect(within(menu).getByRole('link', { name: 'Tools, 1 to connect' })).toBeTruthy();
+    expect(within(menu).getByRole('link', { name: 'Tools, 1 to sign in again' })).toBeTruthy();
     expect(within(menu).getByRole('link', { name: 'Reviews, 3 waiting' })).toBeTruthy();
   });
 
   it('shows no number for nothing', async () => {
     signIn('admin');
     const seen = serveMenu({
-      connections: () => HttpResponse.json([connection('a', 'ready')]),
+      connections: () => HttpResponse.json([connection('a', 'ready'), connection('b', 'missing')]),
     });
     const { queryClient } = renderWithApp(shell(), { route: '/catalog' });
     await waitFor(() => expect(seen.reviews).toBe(1));
@@ -132,11 +133,11 @@ describe('numbers in the menu', () => {
     signIn('admin');
     serveMenu({
       connections: () =>
-        HttpResponse.json(Array.from({ length: 120 }, (_, i) => connection(`s${i}`, 'missing'))),
+        HttpResponse.json(Array.from({ length: 120 }, (_, i) => connection(`s${i}`, 'expired'))),
       reviews: () => HttpResponse.json(waiting(100)),
     });
     renderWithApp(shell(), { route: '/catalog' });
-    expect((await link('Tools, 99+ to connect')).textContent).toBe('Tools99+');
+    expect((await link('Tools, 99+ to sign in again')).textContent).toBe('Tools99+');
     expect((await link('Reviews, 99+ waiting')).textContent).toBe('Reviews99+');
   });
 
@@ -162,7 +163,7 @@ describe('numbers in the menu', () => {
   it('follows a disconnected service without a reload', async () => {
     signIn();
     server.use(http.get('/api/catalog', () => HttpResponse.json([])));
-    let status: 'ready' | 'missing' = 'ready';
+    let status: 'expired' | 'missing' = 'expired';
     serveMenu({ connections: () => HttpResponse.json([connection('gitea', status)]) });
     server.use(
       http.delete('/api/connections/gitea', () => {
@@ -171,16 +172,17 @@ describe('numbers in the menu', () => {
       }),
     );
     const { user } = renderWithApp(shell(<ToolsPage />), { route: '/catalog' });
+    await link('Tools, 1 to sign in again');
     await user.click(await screen.findByRole('button', { name: 'Disconnect gitea' }));
     const dialog = await screen.findByRole('alertdialog');
     await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
-    expect(await link('Tools, 1 to connect')).toBeTruthy();
+    expect(await link('Tools')).toBeTruthy();
   });
 
   it('follows a saved token without a reload', async () => {
     signIn();
     server.use(http.get('/api/catalog', () => HttpResponse.json([])));
-    let status: 'ready' | 'missing' = 'missing';
+    let status: 'ready' | 'expired' = 'expired';
     serveMenu({
       connections: () =>
         HttpResponse.json([{ ...connection('grafana', status), authKind: 'pat_user' }]),
@@ -192,8 +194,8 @@ describe('numbers in the menu', () => {
       }),
     );
     const { user } = renderWithApp(shell(<ToolsPage />), { route: '/catalog' });
-    await link('Tools, 1 to connect');
-    await user.click(await screen.findByRole('button', { name: 'Connect grafana' }));
+    await link('Tools, 1 to sign in again');
+    await user.click(await screen.findByRole('button', { name: 'Sign in again to grafana' }));
     await user.type(await screen.findByLabelText('Your grafana token'), 't{Enter}');
     expect(await link('Tools')).toBeTruthy();
   });

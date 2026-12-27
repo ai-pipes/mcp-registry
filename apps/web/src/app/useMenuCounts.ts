@@ -3,7 +3,7 @@ import { useConnections } from '@/api/queries.ts';
 import { useReviewRight } from '@/reviews/useReviewRight.ts';
 
 export interface MenuCounts {
-  /** Services waiting for the person to connect. */
+  /** Services whose sign-in has expired. One the person never connected is not counted. */
   tools: number;
   /** Changes waiting for the person's review. */
   reviews: number;
@@ -21,7 +21,7 @@ export function useMenuCounts(): MenuCounts {
   return {
     tools: connections.isError
       ? 0
-      : (connections.data?.filter((c) => c.status !== 'ready').length ?? 0),
+      : (connections.data?.filter((c) => c.status === 'expired').length ?? 0),
     reviews: showReviews && !reviews.isError ? (reviews.data?.length ?? 0) : 0,
     showReviews,
   };

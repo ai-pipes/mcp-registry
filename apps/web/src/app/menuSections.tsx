@@ -14,7 +14,7 @@ export function sectionCount(
 ): { text: string; name: string } | undefined {
   const [count, named] =
     id === 'tools'
-      ? [counts.tools, strings.nav.toConnect]
+      ? [counts.tools, strings.nav.toSignInAgain]
       : id === 'reviews'
         ? [counts.reviews, strings.nav.waiting]
         : [0, undefined];

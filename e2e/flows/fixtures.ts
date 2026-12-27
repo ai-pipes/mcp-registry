@@ -340,7 +340,7 @@ const MENU: Record<keyof typeof nav.modes, Record<string, string[]>> = {
 export const modeSwitch = (page: Page) =>
   page.getByRole('banner').getByRole('group', { name: nav.mode });
 
-/** A section in the bar; its name may go on with a number ("Tools, 2 to connect"). */
+/** A section in the bar; its name may go on with a number ("Tools, 2 to sign in again"). */
 const sectionLink = (page: Page, section: string) =>
   page.getByRole('banner').getByRole('link', { name: new RegExp(`^${section}(,|$)`) });
 

@@ -51,7 +51,7 @@ for (const { theme, width, look } of LOOKS) {
   test(`a member in the library, ${theme}, ${width}px`, async ({ page, visual }) => {
     await visual.open(LIBRARY_PAGE, { theme, width, api: member });
     await skillsShown(page);
-    const tools = bar(page).getByRole('link', { name: 'Tools, 2 to connect' });
+    const tools = bar(page).getByRole('link', { name: 'Tools, 2 to sign in again' });
     await expect(tools).toBeVisible({ visible: width >= 980 });
     await visual.expectPicture(`shell-library-${look}`);
   });
@@ -72,7 +72,7 @@ for (const theme of THEMES) {
     await skillsShown(page);
     await page.getByRole('button', { name: 'Open menu' }).click();
     const menu = page.getByRole('dialog', { name: 'Menu' });
-    await expect(menu.getByRole('link', { name: 'Tools, 2 to connect' })).toBeVisible();
+    await expect(menu.getByRole('link', { name: 'Tools, 2 to sign in again' })).toBeVisible();
     await expect(menu.getByRole('link', { name: 'Reviews, 2 waiting' })).toBeVisible();
     await page.mouse.move(0, 0);
     await visual.expectPicture(`shell-phone-menu-${theme}-390`);

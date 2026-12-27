@@ -70,7 +70,7 @@ export const strings = {
     people: 'People',
     teamSkills: 'Team skills',
     activity: 'Activity',
-    toConnect: (section: string, count: string) => `${section}, ${count} to connect`,
+    toSignInAgain: (section: string, count: string) => `${section}, ${count} to sign in again`,
     waiting: (section: string, count: string) => `${section}, ${count} waiting`,
   },
   artifacts: {
