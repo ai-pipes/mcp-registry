@@ -14,6 +14,7 @@ import {
   openPage,
   findService,
   callTool,
+  expectSecretly,
 } from './fixtures.ts';
 
 const h = strings.home;
@@ -58,8 +59,10 @@ test('an agent connected from Home works at /mcp and is listed there, without it
   await dialog.getByRole('radio', { name: a.agents.codex }).click();
   const variable = await dialog.getByRole('textbox', { name: a.variable }).inputValue();
   expect(variable === `export MCP_REGISTRY_TOKEN=${token}`).toBe(true);
-  await expect(command).toHaveValue(
+  await expectSecretly(
+    command,
     `codex mcp add mcp-registry --url ${base}/mcp --bearer-token-env-var MCP_REGISTRY_TOKEN`,
+    'the command is the one of Codex',
   );
   await dialog.getByRole('radio', { name: a.agents.other }).click();
   await expect(dialog.getByRole('textbox', { name: a.address })).toHaveValue(`${base}/mcp`);

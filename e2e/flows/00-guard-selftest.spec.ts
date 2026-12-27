@@ -979,6 +979,31 @@ test('U a secret in the URL of a response is caught', async ({ page, guard }) =>
   });
 });
 
+test('a secret left on the page is caught by its place, and the failure does not print it', async ({
+  page,
+  guard,
+}) => {
+  await withTiny(async ({ origin }) => {
+    await page.goto(`${origin}/ok`);
+    await page.evaluate((secret) => {
+      document.body.append(document.createElement('input'), secret);
+      document.querySelector('input')!.value = secret;
+      window.localStorage.setItem('probe', secret);
+      window.sessionStorage.setItem('probe', secret);
+    }, SECRET);
+    const failure: unknown = await guard
+      .secretGone(page, SECRET, 'the probe secret')
+      .catch((e: unknown) => e);
+    const text = String(failure);
+    expect(text).toContain('where the probe secret still is');
+    for (const place of ['the DOM', 'a form field', 'localStorage', 'sessionStorage']) {
+      expect(text).toContain(place);
+    }
+    expect(text.includes(SECRET), 'the failure prints the secret').toBe(false);
+    guard.reset();
+  });
+});
+
 test('no flow makes a page or a context behind the guard', () => {
   const dir = path.dirname(fileURLToPath(import.meta.url));
   const self = path.basename(fileURLToPath(import.meta.url));

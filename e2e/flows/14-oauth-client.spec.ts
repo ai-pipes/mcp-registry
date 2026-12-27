@@ -74,8 +74,9 @@ test('an MCP client gets a code through sign-in and consent, its token opens /mc
   expect(cb.state).toBe(p.state);
   expect(cb.iss).toBe(issuer);
   expect(issuer).toBe(base);
-  expect(cb.code).toMatch(/^oac_[A-Za-z0-9_-]{20,}$/);
-  expect(new URL(page.url()).searchParams.get('code')).toBe(cb.code); // what the browser carried
+  expect(/^oac_[A-Za-z0-9_-]{20,}$/.test(cb.code), 'the code has its form').toBe(true);
+  const carried = new URL(page.url()).searchParams.get('code');
+  expect(carried === cb.code, 'the browser carried the code').toBe(true);
 
   // The client exchanges the code (with its verifier) for the pair.
   const exchange = () =>
@@ -96,8 +97,8 @@ test('an MCP client gets a code through sign-in and consent, its token opens /mc
   const refresh = stringAt(tokens, 'refresh_token');
   guard.secret(access, 'the OAuth access token');
   guard.secret(refresh, 'the OAuth refresh token');
-  expect(access).toMatch(/^oat_[A-Za-z0-9_-]{20,}$/);
-  expect(refresh).toMatch(/^ort_[A-Za-z0-9_-]{20,}$/);
+  expect(/^oat_[A-Za-z0-9_-]{20,}$/.test(access), 'the access token has its form').toBe(true);
+  expect(/^ort_[A-Za-z0-9_-]{20,}$/.test(refresh), 'the refresh token has its form').toBe(true);
   expect(at(tokens, 'token_type')).toBe('Bearer');
   expect(at(tokens, 'scope')).toBe('mcp');
   // The code is single-use.

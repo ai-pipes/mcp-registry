@@ -225,11 +225,18 @@ export const test = base.extend<{ guard: Guard }>({
             }
             return { html: document.documentElement.outerHTML, fields, local, session };
           });
-          expect(dom.html, `${label} is still in the DOM`).not.toContain(value);
-          expect(dom.fields.join('\n'), `${label} is still in a form field`).not.toContain(value);
-          expect(dom.local, `${label} is in localStorage`).not.toContain(value);
-          expect(dom.session, `${label} is in sessionStorage`).not.toContain(value);
-          expect(await forPage.content(), `${label} is in page.content()`).not.toContain(value);
+          const places = {
+            'the DOM': dom.html,
+            'a form field': dom.fields.join('\n'),
+            localStorage: dom.local,
+            sessionStorage: dom.session,
+            'page.content()': await forPage.content(),
+          };
+          // Compared here: a matcher that is given the text prints it, with the secret, when it fails.
+          const found = Object.entries(places).flatMap(([place, text]) =>
+            text.includes(value) ? [place] : [],
+          );
+          expect(found, `where ${label} still is`).toEqual([]);
           if (!w.secrets.some((s) => s.value === value)) registerSecret(w, value, label);
         },
         problems: async () => (await verdict(w, false)).problems,
@@ -443,6 +450,13 @@ export async function signInWith(page: Page, link: string): Promise<void> {
   await openAccount(page); // shows the version
   await closeAccount(page);
 }
+
+/**
+ * A field has this value. For one that may show a secret: `toHaveValue` prints what it finds
+ * instead, this says only whether it was the same.
+ */
+export const expectSecretly = (field: Locator, value: string, label: string) =>
+  expect.poll(async () => (await field.inputValue()) === value, label).toBe(true);
 
 /** One request to /mcp with a bearer, from outside the browser, as an agent makes it. */
 const mcp = (

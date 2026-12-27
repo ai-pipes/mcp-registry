@@ -39,7 +39,7 @@ test('the first-start link opens a confirmation, sends nothing until the click, 
   ).toBeVisible();
   await expect(page).toHaveURL(`${base}/login`);
   expect(await page.evaluate(() => window.location.hash)).toBe('');
-  expect(page.url()).not.toContain('ll_');
+  expect(page.url().includes('ll_'), 'the code is in the address').toBe(false);
   expect(sent).toEqual([]);
 
   // Negative control: declining sends nothing either and leaves the visitor signed out.

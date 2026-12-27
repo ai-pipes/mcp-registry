@@ -9,6 +9,7 @@ import {
   shellReady,
   reloadDocument,
   openPage,
+  expectSecretly,
 } from './fixtures.ts';
 
 const t = strings.tokens;
@@ -39,21 +40,23 @@ test('a token and its connect command are shown once; afterwards only the prefix
   expect(token).toMatch(/^sk_[A-Za-z0-9_-]{41,}$/);
   const command = await dialog.getByRole('textbox', { name: t.connectCommand }).inputValue();
   guard.secret(command, 'the connect command');
-  expect(command).toBe(
-    `claude mcp add --transport http mcp-registry ${base}/mcp --header "Authorization: Bearer ${token}"`,
-  );
+  const expected = `claude mcp add --transport http mcp-registry ${base}/mcp --header "Authorization: Bearer ${token}"`;
+  expect(command === expected, 'the command is the one of Claude Code').toBe(true);
   // Another agent is a choice away, and the token stays on top.
   await dialog.getByRole('radio', { name: strings.connectAgent.agents.codex }).click();
   const variable = await dialog
     .getByRole('textbox', { name: strings.connectAgent.variable })
     .inputValue();
   expect(variable === `export MCP_REGISTRY_TOKEN=${token}`).toBe(true);
-  await expect(dialog.getByRole('textbox', { name: t.connectCommand })).toHaveValue(
+  await expectSecretly(
+    dialog.getByRole('textbox', { name: t.connectCommand }),
     `codex mcp add mcp-registry --url ${base}/mcp --bearer-token-env-var MCP_REGISTRY_TOKEN`,
+    'the command is the one of Codex',
   );
   const shown = await dialog.getByRole('textbox', { name: t.token, exact: true }).inputValue();
   expect(shown === token).toBe(true);
-  expect(await page.content()).toContain(token); // not vacuous: it is on the page now
+  // Not vacuous: it is on the page now.
+  expect((await page.content()).includes(token), 'the token is on the page').toBe(true);
 
   // While the token is active it opens /mcp.
   const mcp = (bearer: string) =>
