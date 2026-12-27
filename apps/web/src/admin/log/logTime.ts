@@ -69,10 +69,14 @@ export function toLocalInput(iso: string): string {
   return `${day}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** The value of a `datetime-local` field as an instant. The end takes the whole minute it names. */
+/**
+ * The value of a `datetime-local` field as an instant; empty for what the server takes for no date: a
+ * browser may let in a year of five digits. The end takes the whole minute it names.
+ */
 export function fromLocalInput(value: string, bound: 'from' | 'to'): string {
   if (value === '') return '';
   const d = new Date(value);
+  if (Number.isNaN(d.getTime()) || Math.max(d.getFullYear(), d.getUTCFullYear()) > 9999) return '';
   if (bound === 'to') d.setSeconds(59, 999);
   return d.toISOString();
 }

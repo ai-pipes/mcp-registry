@@ -23,7 +23,8 @@ export function ListFilters({ search, filters, children, active, onClear }: List
       role="group"
       aria-label={strings.list.filters}
       tabIndex={-1}
-      className="flex flex-wrap items-start gap-2.5"
+      // Not a control: it only holds the place of Clear.
+      className="flex flex-wrap items-start gap-2.5 outline-none"
     >
       {search && (
         <Input
@@ -44,11 +45,14 @@ export function ListFilters({ search, filters, children, active, onClear }: List
           variant="ghost"
           // The fields line up by the top, as one may have an error under it; this one is 2px shorter.
           className="md:mt-px"
+          // The field with the focus keeps it until the click: one that is left may show an error,
+          // which would move this button from under the pointer.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
-            onClear();
             // This button disappears: the focus stays here. Not in the search field: on a phone that
-            // would open the keyboard.
+            // would open the keyboard. First, as a field that is left may still change its filter.
             group.current?.focus();
+            onClear();
           }}
         >
           <XIcon aria-hidden />

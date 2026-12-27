@@ -39,8 +39,9 @@ export interface LogPages<T> {
 
 /**
  * The pages of a log, newest first, one after another by a cursor: the server gives no total. Other
- * filters (`queryKey`) begin at the first page. Only that page keeps up with the log; the others
- * begin after a record, so new ones do not change them.
+ * filters (`queryKey`) begin at the first page. Only that page keeps up with the log. The others stand
+ * still while they are read, but a record may still come into them (a call is written when it ends, in
+ * the place of its start), so they are asked for again when one comes back.
  */
 export function useLogPages<T>({
   queryKey,
@@ -64,6 +65,7 @@ export function useLogPages<T>({
     // Nor may a page that failed come later, by itself, in place of the one being read.
     ...(cursor !== undefined && {
       staleTime: Infinity,
+      gcTime: 0,
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
     }),

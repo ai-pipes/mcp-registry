@@ -7,20 +7,7 @@ export function formatDateTime(iso: string): string {
   );
 }
 
-/** For a list: the date and time without the year when it is the current one, both in the reader's zone. */
-export function formatShortDateTime(iso: string): string {
-  const date = new Date(iso);
-  if (date.getFullYear() !== new Date().getFullYear()) return formatDateTime(iso);
-  return new Intl.DateTimeFormat(LOCALE, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(date);
-}
-
-/** For a log: as `formatShortDateTime`, with the seconds. */
-export function formatLogTime(iso: string): string {
+function formatShort(iso: string, seconds?: Intl.DateTimeFormatOptions): string {
   const date = new Date(iso);
   const thisYear = date.getFullYear() === new Date().getFullYear();
   return new Intl.DateTimeFormat(LOCALE, {
@@ -29,9 +16,15 @@ export function formatLogTime(iso: string): string {
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
-    second: '2-digit',
+    ...seconds,
   }).format(date);
 }
+
+/** For a list: the date and time without the year when it is the current one, both in the reader's zone. */
+export const formatShortDateTime = (iso: string): string => formatShort(iso);
+
+/** For a log: as `formatShortDateTime`, with the seconds. */
+export const formatLogTime = (iso: string): string => formatShort(iso, { second: '2-digit' });
 
 /** The day and the month, for a date near enough to need no year. */
 export function formatDay(iso: string): string {

@@ -52,6 +52,9 @@ function Dates({ value, onChange }: TimeFilterProps) {
     drafts[bound] === toLocalInput(value[bound])
       ? value[bound]
       : fromLocalInput(drafts[bound], bound);
+  // Typed only in part (such a field says it is empty), or with a year the server does not take.
+  const isDate = (bound: Bound, field: HTMLInputElement) =>
+    !field.validity.badInput && (drafts[bound] === '' || read(bound) !== '');
   const next: TimeChoice = { time: 'dates', from: read('from'), to: read('to') };
   const wrong = endsBeforeStart(next.from, next.to);
 
@@ -61,12 +64,11 @@ function Dates({ value, onChange }: TimeFilterProps) {
   }
 
   function leave(bound: Bound, { currentTarget: field }: SyntheticEvent<HTMLInputElement>) {
-    if (!field.validity.badInput) {
+    if (isDate(bound, field)) {
       take();
       return;
     }
-    // Typed only in part: such a field says it is empty. Back to the date that is in use; React
-    // would not touch a field whose value seems to be the same.
+    // Back to the date that is in use; React would not touch a field whose value seems to be the same.
     const date = toLocalInput(value[bound]);
     field.value = date;
     setDrafts({ ...drafts, [bound]: date });
@@ -89,7 +91,7 @@ function Dates({ value, onChange }: TimeFilterProps) {
           onChange={(e) => setDrafts({ ...drafts, [bound]: e.target.value })}
           onBlur={(e) => leave(bound, e)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.currentTarget.validity.badInput) take();
+            if (e.key === 'Enter' && isDate(bound, e.currentTarget)) take();
           }}
           {...(invalid && { 'aria-invalid': true, 'aria-describedby': `${id}-error` })}
         />

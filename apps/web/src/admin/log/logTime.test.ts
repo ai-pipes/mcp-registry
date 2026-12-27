@@ -105,4 +105,16 @@ describe('the date fields', () => {
     expect(fromLocalInput('2026-12-01T09:05', 'to')).toBe('2026-12-01T00:05:59.999Z');
     expect(fromLocalInput('', 'to')).toBe('');
   });
+
+  it.each([
+    ['UTC', '20266-12-01T09:00'],
+    ['UTC', '999999-12-01T09:00'],
+    ['UTC', 'yesterday'],
+    // Already the year 10000 where the server counts.
+    ['America/New_York', '9999-12-31T23:59'],
+  ])('in %s %s is no date the server takes', (zone, value) => {
+    vi.stubEnv('TZ', zone);
+    expect(fromLocalInput(value, 'from')).toBe('');
+    expect(fromLocalInput(value, 'to')).toBe('');
+  });
 });

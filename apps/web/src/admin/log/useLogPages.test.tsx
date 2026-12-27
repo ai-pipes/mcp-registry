@@ -16,7 +16,7 @@ afterEach(() => {
 
 /** A log with the rows `total` to 1, newest first. `hold` keeps the next answers back. */
 function setup(total: number) {
-  const server = { total, fail: null as Error | null };
+  const server = { total, fail: null as Error | null, late: [] as number[] };
   const asked: [cursor: number | undefined, limit: number][] = [];
   let gate: Promise<void> = Promise.resolve();
   const client = createQueryClient();
@@ -30,7 +30,11 @@ function setup(total: number) {
     await gate;
     if (server.fail) throw server.fail;
     const first = cursor ? cursor.id - 1 : server.total;
-    return Array.from({ length: Math.min(first, limit) }, (_, i) => ({ id: first - i }));
+    return Array.from({ length: first }, (_, i) => first - i)
+      .concat(server.late.filter((id) => id < first))
+      .toSorted((a, b) => b - a)
+      .slice(0, limit)
+      .map((id) => ({ id }));
   };
   const { result, rerender } = renderHook(
     ({ filter }) => useLogPages({ queryKey: ['log', filter], fetchPage }),
@@ -136,11 +140,25 @@ describe('useLogPages', () => {
     const before = asked.length;
     server.total = 125;
     await comeBack();
-    newer();
-    await shows(2, 70, 21);
     expect(asked).toHaveLength(before);
     newer();
+    await shows(2, 70, 21);
+    newer();
     await shows(1, 125, 76);
+  });
+
+  it('asks for a later page again when one comes back to it', async () => {
+    const { result, server, shows, older, newer } = setup(120);
+    await shows(1, 120, 71);
+    older();
+    await shows(2, 70, 21);
+    newer();
+    await shows(1, 120, 71);
+    // A slow call: its record comes when it ends, in the place of its start.
+    server.late = [60.5];
+    older();
+    await waitFor(() => expect(result.current.rows?.map(({ id }) => id)).toContain(60.5));
+    expect(result.current.page).toBe(2);
   });
 
   it('a failure on the way keeps the rows and the way back', async () => {

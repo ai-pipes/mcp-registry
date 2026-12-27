@@ -156,6 +156,19 @@ describe('TimeFilter', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it.each(['20266-12-01T09:00', '999999-12-01T09:00'])(
+    'a year of too many digits (%s) is not a date, as a half-typed one',
+    (value) => {
+      const { onChange } = renderTime(EXACT);
+      type('From', value);
+      fireEvent.keyDown(field('From'), { key: 'Enter' });
+      expect(field('From').value).toBe(value);
+      fireEvent.blur(field('From'));
+      expect(field('From').value).toBe('2026-12-01T09:00');
+      expect(onChange).not.toHaveBeenCalled();
+    },
+  );
+
   it('follows the address, but keeps what is being typed in the other field', () => {
     const { go } = renderTime(EXACT);
     type('To', '2026-12-03T18:00');
@@ -168,6 +181,28 @@ describe('TimeFilter', () => {
     const { user } = renderTime(EXACT);
     await user.click(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.queryByLabelText('From')).toBeNull();
+    expect(screen.getByText('Any time')).toBeTruthy();
+  });
+
+  it('a press on Clear beside a wrong date shows no error: that would move the button away', async () => {
+    const { user, onChange } = renderTime(EXACT);
+    await user.click(field('To'));
+    type('To', '2026-11-30T18:00');
+    const clear = screen.getByRole('button', { name: 'Clear' });
+    await user.pointer({ keys: '[MouseLeft>]', target: clear });
+    expect(screen.queryByText('Must not be before From')).toBeNull();
+    await user.pointer({ keys: '[/MouseLeft]', target: clear });
+    expect(screen.queryByLabelText('To')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Search and filters' }));
+  });
+
+  it('Clear also takes away a date that is only typed', async () => {
+    const { user } = renderTime(EXACT);
+    await user.click(field('To'));
+    type('To', '2026-12-03T18:00');
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(screen.queryByLabelText('To')).toBeNull();
     expect(screen.getByText('Any time')).toBeTruthy();
   });
 });
