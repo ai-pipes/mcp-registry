@@ -11,6 +11,16 @@ import type { Need, View } from './overview.ts';
 const t = strings.home;
 const h = t.headings;
 
+const isUsable = ({ state }: Service) => state === 'ready' || state === 'shared';
+
+function agentHint(services: Service[]): string {
+  if (services.length === 0 || services.some(({ state }) => state === 'unknown')) {
+    return h.noAgentHint.unknown;
+  }
+  if (services.every(isUsable)) return h.noAgentHint.all;
+  return services.some(isUsable) ? h.noAgentHint.some : h.noAgentHint.none;
+}
+
 /** What Home says first. `Home` alone where nothing can be claimed. */
 export function HomeHeader({
   view,
@@ -31,7 +41,7 @@ export function HomeHeader({
   page: RefObject<HTMLElement | null>;
   onConnectAgent: () => void;
 }) {
-  const usable = services.some(({ state }) => state === 'ready' || state === 'shared');
+  const usable = services.some(isUsable);
   switch (view.kind) {
     case 'noServices':
       if (!admin) return <PageHeader title={h.noServices} description={h.noServicesHint} />;
@@ -53,7 +63,7 @@ export function HomeHeader({
       return (
         <PageHeader
           title={h.noAgent}
-          description={h.noAgentHint}
+          description={agentHint(services)}
           actions={
             <HandOverButton heir={page} size="default" onClick={onConnectAgent}>
               <PlusIcon aria-hidden />
@@ -63,8 +73,8 @@ export function HomeHeader({
         />
       );
     case 'needs': {
-      const broken = needs.some(({ kind }) => kind !== 'review');
-      const rest = broken ? h.restWorks : h.allWorks;
+      const expired = needs.some(({ kind }) => kind === 'signIn');
+      const rest = expired ? h.restWorks : h.allWorks;
       return (
         <PageHeader title={h.needs(view.count)} description={usable ? rest : h.nothingToUse} />
       );

@@ -71,7 +71,7 @@ export function Agents({
       </p>
       {loading && <PanelLoading />}
       {!loading && agents.length > 0 && (
-        <ul>
+        <ul role="list">
           {agents.slice(0, SHOWN).map((agent) => (
             <li key={agent.id} className={cn(PANEL_ROW, 'border-t')}>
               <span

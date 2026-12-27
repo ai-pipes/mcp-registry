@@ -32,7 +32,9 @@ function Skill({
         className={cn(PANEL_ROW, 'hover:bg-muted')}
       >
         <div className="min-w-0 flex-1 wrap-anywhere">
-          <p className="font-semibold">{name}</p>
+          <p className="font-semibold">
+            <VisibleText text={name} />
+          </p>
           <p className="line-clamp-2 text-[0.8125rem] text-muted-foreground">
             <VisibleText text={description} />
           </p>
@@ -74,7 +76,7 @@ export function AgentSkills({
       {set.loading && <PanelLoading />}
       {set.known?.length === 0 && <PanelEmpty title={t.empty} hint={t.emptyHint} />}
       {set.data && set.data.length > 0 && (
-        <ul>
+        <ul role="list">
           {set.data.slice(0, SHOWN).map((skill) => (
             <Skill key={skill.slug} skill={skill} heir={panel} />
           ))}

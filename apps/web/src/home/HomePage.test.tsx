@@ -231,6 +231,7 @@ function held() {
 }
 
 const EXPIRED = { connections: [connection('Jira', 'expired')] };
+const ONLY_JIRA = { catalog: [row('Jira')] };
 const NONE = { catalog: [], connections: [], grants: [], skills: [], usage: NO_CALLS };
 
 describe('the heading', () => {
@@ -244,19 +245,36 @@ describe('the heading', () => {
   });
 
   it.each<[string, Partial<Data>, string, string]>([
-    ['a sign-in', EXPIRED, '1 thing needs you', 'The rest of your services and agents work.'],
+    ['a sign-in', EXPIRED, '1 thing needs you', 'The other services you use and your agents work.'],
     [
       'a sign-in and a token',
       { ...EXPIRED, tokens: [token('ci', { expiresAt: inDays(9) })] },
       '2 things need you',
-      'The rest of your services and agents work.',
+      'The other services you use and your agents work.',
     ],
-    ['a review', { reviews: [review(1)] }, '1 thing needs you', 'Your services and agents work.'],
+    [
+      'a review',
+      { reviews: [review(1)] },
+      '1 thing needs you',
+      'The services you use and your agents work.',
+    ],
     [
       'more than is listed',
       { reviews: [1, 2, 3, 4, 5, 6, 7].map((n) => review(n)) },
       '7 things need you',
-      'Your services and agents work.',
+      'The services you use and your agents work.',
+    ],
+    [
+      'the token of the only agent',
+      { grants: [], tokens: [token('ci', { expiresAt: inDays(9) })] },
+      '1 thing needs you',
+      'The services you use and your agents work.',
+    ],
+    [
+      'a review, with nothing connected',
+      { reviews: [review(1)], ...ONLY_JIRA, connections: [connection('Jira', 'missing')] },
+      '1 thing needs you',
+      'Until you sign in to a service, your agents have none to use.',
     ],
     [
       'the only service',
@@ -298,6 +316,27 @@ describe('the heading', () => {
     expect(within(await agents()).getByText('No agents connected')).toBeTruthy();
     await user.click(screen.getAllByRole('button', { name: 'Connect an agent' })[0]!);
     expect(await screen.findByRole('dialog', { name: 'Connect an agent' })).toBeTruthy();
+  });
+
+  it.each<[ConnectionSummary['status'], Partial<Data>, string]>([
+    ['ready', {}, 'Connect one, and it can use the services that are open to you.'],
+    [
+      'expired',
+      {},
+      'Connect one, and it can use the services that are ready. The rest needs your sign-in.',
+    ],
+    [
+      'missing',
+      {},
+      'Connect one, and it can use the services that are ready. The rest needs your sign-in.',
+    ],
+    ['expired', ONLY_JIRA, 'Connect one, then sign in to the services it should use.'],
+    ['missing', ONLY_JIRA, 'Connect one, then sign in to the services it should use.'],
+  ])('without an agent and with a sign-in that is %s', async (status, data, text) => {
+    serve({ grants: [], connections: [connection('Jira', status)], ...data });
+    open();
+    await title('No agent connected');
+    expect(screen.getByText(text)).toBeTruthy();
   });
 
   it('claims nothing about an agent that has made no call yet', async () => {
@@ -604,6 +643,17 @@ describe('the last 7 days', () => {
     expect(days(panel).at(-1)).toBe('Today: 1 call');
   });
 
+  it('numbers read aloud are those on the page', async () => {
+    serve({
+      usage: week([12000], [3000], [used('jira', 11000, { failed: 3000, timeout: 2000 })]),
+    });
+    open();
+    const panel = await stats();
+    await within(panel).findByText('2,000 of them because a service did not answer in time.');
+    expect(days(panel)).toEqual(['Today: 12,000 calls, 3,000 did not work']);
+    expect(within(panel).getByRole('link', { name: 'Jira, 11,000 calls' })).toBeTruthy();
+  });
+
   it('the days are a list with the names the server means', async () => {
     open();
     const panel = await stats();
@@ -621,6 +671,10 @@ describe('the last 7 days', () => {
     for (const label of labels) expect(within(panel).getByText(label)).toBeTruthy();
     // Sizes are attributes: the policy allows no inline styles.
     expect(document.querySelector('main [style]')).toBeNull();
+    // Safari takes the role from a list without markers unless it is written out.
+    const lists = [...document.querySelectorAll('main ul')];
+    expect(lists).toHaveLength(4);
+    expect(lists.every((ul) => ul.getAttribute('role') === 'list')).toBe(true);
     const heights = [...panel.querySelectorAll('ul[aria-label="Calls by day"] svg')].map((svg) =>
       Number(svg.getAttribute('height')),
     );
@@ -772,6 +826,37 @@ describe('services that were never connected', () => {
     expect(await screen.findByText('Your sign-ins may be out of date')).toBeTruthy();
     expect(screen.queryByText(/not connected/)).toBeNull();
   });
+});
+
+it('names that others gave are shown with what is hidden in them', async () => {
+  const HIDDEN = 'x\u202ey';
+  const SEEN = 'xU+202Ey';
+  const artifact = artifactSummary({ slug: 'x', name: HIDDEN, hasPending: true });
+  serve({
+    catalog: [
+      { ...row('Jira'), name: HIDDEN },
+      { ...row('Docs'), name: `${HIDDEN}2` },
+    ],
+    connections: [
+      { ...connection('Jira', 'expired'), name: HIDDEN },
+      { ...connection('Docs', 'missing'), name: `${HIDDEN}2` },
+    ],
+    grants: [grant('g', HIDDEN)],
+    skills: [skillSetEntry({ name: HIDDEN })],
+    reviews: [review(1, { artifact, pending: versionView({ authorName: HIDDEN }) })],
+    usage: week([9], [8], [used('jira', 9, { failed: 8, signIn: 8 })]),
+  });
+  open({ role: 'admin' });
+  await title('2 things need you');
+  const waiting = await needs();
+  expect(rows(waiting)).toEqual([`Sign in to ${SEEN} again`, `Review ${SEEN}`]);
+  expect(waiting.textContent).toContain(`${SEEN}, Dec 1`);
+  const panel = await stats();
+  expect(panel.textContent).toContain(`your sign-in to ${SEEN} expired.`);
+  expect(mostUsed(panel)[0]!.textContent).toBe(`${SEEN}9`);
+  expect(page().textContent).toContain(`${SEEN}2 is open to you but not connected.`);
+  expect(rows(await agents())).toEqual([SEEN]);
+  expect(rows(await skills())).toEqual([SEEN]);
 });
 
 describe('the agents', () => {

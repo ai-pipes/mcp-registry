@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { buttonVariants } from '@/components/ui/button';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { strings } from '@/strings.ts';
 import type { Service } from '@/tools/services.ts';
 import { signInTexts } from '@/tools/signIn.ts';
@@ -25,11 +26,15 @@ export function Unconnected({
   return (
     <div className="flex items-center justify-between gap-x-3.5 px-1">
       <p className="min-w-0 wrap-anywhere text-muted-foreground">
-        {services.length === 1 ? t.one(first.name) : t.many(services.map(({ name }) => name))}
+        <VisibleText
+          text={
+            services.length === 1 ? t.one(first.name) : t.many(services.map(({ name }) => name))
+          }
+        />
       </p>
       {services.length === 1 ? (
         <HandOverButton heir={page} {...small} onClick={() => onSignIn(first)}>
-          {signInTexts(first).aria}
+          <VisibleText text={signInTexts(first).aria} />
         </HandOverButton>
       ) : (
         <HandOverLink heir={page} to="/catalog?show=need" className={buttonVariants(small)}>

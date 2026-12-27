@@ -2,7 +2,9 @@ import type { UsageResponse } from '@mcp/contracts';
 import { useId, useRef, type RefObject } from 'react';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
-import { formatBrief, formatCount, formatWeekday } from '@/lib/format.ts';
+import { VisibleText } from '@/components/VisibleText.tsx';
+import { formatBrief, formatCount } from '@/lib/count.ts';
+import { formatWeekday } from '@/lib/format.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
@@ -41,6 +43,7 @@ function Days({ days }: { days: UsageResponse['days'] }) {
   const most = Math.max(...days.map(({ calls }) => calls));
   return (
     <ul
+      role="list"
       aria-label={t.days}
       className={cn(
         CELL,
@@ -116,6 +119,7 @@ function MostUsed({
         {t.mostUsed}
       </h3>
       <ul
+        role="list"
         aria-labelledby={id}
         className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_minmax(2.5rem,auto)] gap-x-3 gap-y-1"
       >
@@ -128,7 +132,7 @@ function MostUsed({
               className={cn(USED_ROW, 'group rounded-sm py-1.5')}
             >
               <span title={name} className="truncate group-hover:underline">
-                {name}
+                <VisibleText text={name} />
               </span>
               <Share calls={calls} most={most} />
               <span className="text-right tabular-nums">{formatCount(calls)}</span>
@@ -192,7 +196,11 @@ export function Week({
             <Figure value={calls} label={t.byAgents(calls)} />
             <Figure value={failed} label={t.didNotWork} />
           </div>
-          {reason !== null && <p className="text-[0.8125rem] text-muted-foreground">{reason}</p>}
+          {reason !== null && (
+            <p className="text-[0.8125rem] text-muted-foreground">
+              <VisibleText text={reason} />
+            </p>
+          )}
         </div>
         <Days days={filled.days} />
         {services && <MostUsed usage={filled} services={services} heir={part} />}

@@ -1,3 +1,4 @@
+import { formatCount } from '@/lib/count.ts';
 import { yamlString } from '@/lib/frontMatter.ts';
 import { plural } from '@/lib/plural.ts';
 
@@ -6,7 +7,7 @@ const inDays = (days: number) =>
 
 /** "6 of them because", for `n` of the `failed` calls. */
 const because = (n: number, failed: number) => {
-  if (n < failed) return `${n} of them because`;
+  if (n < failed) return `${formatCount(n)} of them because`;
   return failed === 1 ? 'Because' : 'All of them because';
 };
 
@@ -599,11 +600,17 @@ export const strings = {
       noServicesHint:
         'Your administrator has not opened any to you. They appear here as soon as that happens.',
       noAgent: 'No agent connected',
-      noAgentHint: 'Connect one, and it can use the services that are open to you.',
+      /** What a new agent could use: every service, some of them, none yet; or that is not known. */
+      noAgentHint: {
+        all: 'Connect one, and it can use the services that are open to you.',
+        some: 'Connect one, and it can use the services that are ready. The rest needs your sign-in.',
+        none: 'Connect one, then sign in to the services it should use.',
+        unknown: 'Connect one, and it acts under your name.',
+      },
       needs: (n: number) => `${n} ${plural(n, { one: 'thing needs', other: 'things need' })} you`,
-      restWorks: 'The rest of your services and agents work.',
-      /** When only reviews wait. */
-      allWorks: 'Your services and agents work.',
+      /** Beside a sign-in that has expired. */
+      restWorks: 'The other services you use and your agents work.',
+      allWorks: 'The services you use and your agents work.',
       nothingToUse: 'Until you sign in to a service, your agents have none to use.',
       calm: 'Everything works',
       calmHint: 'Every service you use is ready, and nothing waits for you.',
@@ -644,10 +651,10 @@ export const strings = {
       days: 'Calls by day',
       today: 'Today',
       day: (day: string, calls: number, failed: number) =>
-        `${day}: ${calls} ${plural(calls, { one: 'call', other: 'calls' })}${failed > 0 ? `, ${failed} did not work` : ''}`,
+        `${day}: ${formatCount(calls)} ${plural(calls, { one: 'call', other: 'calls' })}${failed > 0 ? `, ${formatCount(failed)} did not work` : ''}`,
       mostUsed: 'Most used',
       usedAria: (name: string, calls: number) =>
-        `${name}, ${calls} ${plural(calls, { one: 'call', other: 'calls' })}`,
+        `${name}, ${formatCount(calls)} ${plural(calls, { one: 'call', other: 'calls' })}`,
       others: 'Others',
       empty: 'No calls in the last 7 days',
       emptyHint: 'What your agents do in your services shows up here.',

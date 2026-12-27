@@ -40,7 +40,9 @@ function Row({
       {icon}
       {/* On a phone the action goes under the text. */}
       <div className="min-w-0 flex-1 wrap-anywhere max-md:basis-[calc(100%-3.75rem)]">
-        <p className="font-semibold">{title}</p>
+        <p className="font-semibold">
+          <VisibleText text={title} />
+        </p>
         <p className="text-[0.8125rem] text-muted-foreground">{hint}</p>
       </div>
       {action}
@@ -122,7 +124,7 @@ function Review({
       title={title}
       hint={
         <span className="line-clamp-2">
-          {pending.message ? <VisibleText text={`${made}. ${pending.message}`} /> : made}
+          <VisibleText text={pending.message ? `${made}. ${pending.message}` : made} />
         </span>
       }
       action={
@@ -190,7 +192,7 @@ export function Needs({
       />
       {needs.length > 0 && (
         <div className={CARD}>
-          <ul>
+          <ul role="list">
             {services.map((service) => (
               <SignIn key={service.slug} service={service} heir={part} onSignIn={onSignIn} />
             ))}
