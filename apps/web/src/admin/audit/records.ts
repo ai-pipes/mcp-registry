@@ -1,10 +1,8 @@
 import type { AuditEntry } from '@mcp/contracts';
-import { strings } from '../strings.ts';
+import { strings } from '../../strings.ts';
 
-const { actions, details, toolOf } = strings.overview.changes;
-
-/** The records the page tells of. Sign-ins and what people do with their own accounts are none of them. */
-export const CHANGE_ACTIONS: readonly string[] = Object.keys(actions);
+const t = strings.audit;
+const { actions, details, toolOf } = t;
 
 type Meta = AuditEntry['meta'];
 const isId = (value: unknown) => typeof value === 'string';
@@ -110,7 +108,7 @@ function targetName(
 }
 
 /** A record of the audit log in words: what was done and, where that has a name, to what. */
-export function changeText(
+export function recordText(
   entry: AuditEntry,
   names: { servers: Map<string, string>; people: Map<string, string> },
 ): { what: string; target: string | null } {
@@ -122,5 +120,23 @@ export function changeText(
   return {
     what: detail(entry.action, entry.meta, kind) ?? (typeof text === 'string' ? text : text(kind)),
     target: targetName(entry, names),
+  };
+}
+
+/**
+ * Who made a change; the name is null for a person whose name is not known. `gone`: who is not among
+ * the people was removed.
+ */
+export function actorOf(
+  { actorId, via }: AuditEntry,
+  people: Map<string, string>,
+  gone: boolean,
+): { name: string | null; person: boolean } {
+  if (actorId === null) {
+    return { name: via === 'scim' ? t.identityProvider : t.system, person: false };
+  }
+  return {
+    name: people.get(actorId) ?? (gone ? strings.overview.removedPerson : null),
+    person: true,
   };
 }

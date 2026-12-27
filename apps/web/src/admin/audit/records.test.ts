@@ -1,7 +1,8 @@
 import type { AuditEntry } from '@mcp/contracts';
 import { describe, expect, it } from 'vite-plus/test';
-import { auditEntry } from '../../test/fixtures.ts';
-import { CHANGE_ACTIONS, changeText } from './changes.ts';
+import { auditEntry } from '../../../test/fixtures.ts';
+import { CHANGE_ACTIONS } from './actions.ts';
+import { recordText } from './records.ts';
 
 const ANNA = '00000000-0000-4000-8000-000000000001';
 const GONE = '00000000-0000-4000-8000-000000000002';
@@ -11,11 +12,11 @@ const names = {
   people: new Map([[ANNA, 'Anna Petrova']]),
 };
 const told = (action: string, over: Partial<AuditEntry> = {}) => {
-  const { what, target } = changeText(auditEntry({ action, ...over }), names);
+  const { what, target } = recordText(auditEntry({ action, ...over }), names);
   return [what, target];
 };
 
-describe('changeText', () => {
+describe('recordText', () => {
   // The records as the server writes them: action, target, meta.
   it.each<[string, string | null, AuditEntry['meta'], string, string | null]>([
     ['server.create', 'gitlab', { auth: 'none' }, 'Added a server', 'GitLab'],
@@ -239,7 +240,7 @@ describe('changeText', () => {
   it.each(CHANGE_ACTIONS)(
     '%s has words for a record without details, and no id in them',
     (action) => {
-      const { what, target } = changeText(auditEntry({ action, target: GONE }), names);
+      const { what, target } = recordText(auditEntry({ action, target: GONE }), names);
       expect(what).toMatch(/^[A-Z][^.{}]+$/);
       if (/^(user|auth|group|scim|secrets)\./.test(action)) expect(target).toBeNull();
     },

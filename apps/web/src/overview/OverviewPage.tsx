@@ -1,6 +1,7 @@
 import type { ServerView, UserSummary } from '@mcp/contracts';
 import { PlusIcon } from 'lucide-react';
 import { useRef, type RefObject } from 'react';
+import { CHANGE_ACTIONS } from '@/admin/audit/actions.ts';
 import { serverState } from '@/admin/servers/serverList.ts';
 import { useCallsSummary, useLastChanges, useUsers } from '@/api/queries.ts';
 import { totals } from '@/components/calls/bar.ts';
@@ -9,7 +10,6 @@ import { PageHeader } from '@/components/PageHeader.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
-import { CHANGE_ACTIONS } from './changes.ts';
 import { CompanyWeek } from './CompanyWeek.tsx';
 import { LastChanges } from './LastChanges.tsx';
 import { activeUsers, peopleUsing } from './people.ts';

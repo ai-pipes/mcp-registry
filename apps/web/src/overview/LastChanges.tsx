@@ -1,5 +1,6 @@
 import type { AuditEntry, ServerView, UserSummary } from '@mcp/contracts';
 import { useRef, type RefObject } from 'react';
+import { actorOf, recordText } from '@/admin/audit/records.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { Panel, PANEL_ALERT, PANEL_ROW, PanelEmpty, PanelLoading } from '@/components/Panel.tsx';
@@ -11,19 +12,8 @@ import { useGone } from '@/lib/useGone.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
-import { changeText } from './changes.ts';
 
 const t = strings.overview.changes;
-
-/** Who made a change; null for a person whose name is not known. */
-function actorName(
-  { actorId, via }: AuditEntry,
-  people: Map<string, string>,
-  gone: boolean,
-): string | null {
-  if (actorId === null) return via === 'scim' ? t.identityProvider : t.system;
-  return people.get(actorId) ?? (gone ? strings.overview.removedPerson : null);
-}
 
 /** The last records of the audit log that change something, in words. */
 export function LastChanges({
@@ -82,8 +72,8 @@ export function LastChanges({
       {rows.length > 0 && (
         <ul role="list">
           {rows.map((entry) => {
-            const { what, target } = changeText(entry, names);
-            const who = actorName(entry, names.people, gone);
+            const { what, target } = recordText(entry, names);
+            const who = actorOf(entry, names.people, gone).name;
             return (
               <li
                 key={entry.id}

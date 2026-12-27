@@ -535,6 +535,6 @@ describe('AuditPage', () => {
     );
     renderWithApp(<AuditPage />, { route: '/admin/audit' });
     expect(await screen.findByText('server.created')).toBeTruthy();
-    expect(screen.getByText('system')).toBeTruthy();
+    expect(screen.getByText('System')).toBeTruthy();
   });
 });

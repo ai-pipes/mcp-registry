@@ -16,7 +16,7 @@ import { formatDay } from '@/lib/format.ts';
 import { auditEntry, serverView, userSummary } from '../../test/fixtures.ts';
 import { errorResponse, problemHandlers, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
-import { CHANGE_ACTIONS } from './changes.ts';
+import { CHANGE_ACTIONS } from '../admin/audit/actions.ts';
 import { OverviewPage } from './OverviewPage.tsx';
 
 const HOUR = 60 * 60 * 1000;
