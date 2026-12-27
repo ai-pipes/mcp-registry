@@ -1,4 +1,4 @@
-import type { ErrorBody, FolderView, SkillSetChoices } from '@mcp/contracts';
+import type { ErrorBody, FolderView, MeResponse, SkillSetChoices } from '@mcp/contracts';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { artifactAccess, folderView } from '../fixtures.ts';
@@ -32,11 +32,10 @@ export const server = setupServer(
   http.get('/api/folders', () => HttpResponse.json([])),
 );
 
-/** Stubs `GET /api/auth/me` as a signed-in user (member by default). */
-export function signIn(role: 'admin' | 'member' = 'member', userId = 'u1') {
-  server.use(
-    http.get('/api/auth/me', () => HttpResponse.json({ userId, name: 'Anna', role, groups: [] })),
-  );
+/** Stubs `GET /api/auth/me` as a signed-in user (member by default); an older server sends no `mcpUrl`. */
+export function signIn(role: MeResponse['role'] = 'member', userId = 'u1', mcpUrl?: string) {
+  const me: MeResponse = { userId, name: 'Anna', role, groups: [], ...(mcpUrl && { mcpUrl }) };
+  server.use(http.get('/api/auth/me', () => HttpResponse.json(me)));
 }
 
 /** Answers `GET /api/folders` with `folders` whatever `status` is asked. */

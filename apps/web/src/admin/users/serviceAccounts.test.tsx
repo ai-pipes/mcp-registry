@@ -3,7 +3,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { redirectTo } from '@/lib/navigate.ts';
-import { errorResponse, server } from '../../../test/msw/handlers.ts';
+import { AuthProvider } from '@/auth/AuthProvider.tsx';
+import { errorResponse, server, signIn } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
 import { parseGroups } from './groups.ts';
 import { ServiceAccountPage } from './ServiceAccountPage.tsx';
@@ -45,11 +46,16 @@ const botConnections: ConnectionSummary[] = [
   { server: 'tracker', name: 'Tracker', authKind: 'pat_user', status: 'ready' },
 ];
 
+const ADDRESS = 'https://tools.example.com/gateway/mcp';
+
 function renderAccountPage() {
-  return renderWithApp(<ServiceAccountPage />, {
-    route: '/admin/service-accounts/s1',
-    path: '/admin/service-accounts/:id',
-  });
+  signIn('admin', 'u1', ADDRESS);
+  return renderWithApp(
+    <AuthProvider>
+      <ServiceAccountPage />
+    </AuthProvider>,
+    { route: '/admin/service-accounts/s1', path: '/admin/service-accounts/:id' },
+  );
 }
 
 describe('parseGroups', () => {
@@ -218,6 +224,10 @@ describe('ServiceAccountPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
     expect(await within(dialog).findByLabelText('Token')).toHaveProperty('value', SECRET);
     expect(posted).toEqual({ name: 'deploy' });
+    expect(within(dialog).getByLabelText('Connect command')).toHaveProperty(
+      'value',
+      `claude mcp add --transport http mcp-registry ${ADDRESS} --header "Authorization: Bearer ${SECRET}"`,
+    );
 
     const cached = JSON.stringify([
       queryClient

@@ -1,7 +1,6 @@
 import type { CreateTokenResponse } from '@mcp/contracts';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { queryKeys } from '@/api/queries.ts';
-import { CopyField } from '@/components/CopyField.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { Button } from '@/components/ui/button';
 import {
@@ -16,40 +15,12 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useReturnFocus } from '@/lib/focus.ts';
 import { strings } from '@/strings.ts';
-import { authorizationHeader, connectCommand, gatewayAddress } from '@/tokens/connect.ts';
+import { AgentSetup } from '@/tokens/AgentSetup.tsx';
+import { AGENTS, type AgentKind } from '@/tokens/connect.ts';
 import { ShownOnce } from '@/tokens/CreateTokenDialog.tsx';
 import { TokenForm, useCreateToken } from '@/tokens/TokenForm.tsx';
 
 const t = strings.connectAgent;
-
-const AGENTS = ['claude', 'cursor', 'other'] as const;
-type AgentKind = (typeof AGENTS)[number];
-
-/** What to give the agent: with `token`, or without it for a sign-in through the browser. */
-function Setup({ agent, token }: { agent: AgentKind; token?: string }) {
-  if (agent === 'claude') {
-    return (
-      <>
-        <p>{token === undefined ? t.commandBrowser : t.commandToken}</p>
-        <CopyField
-          key="command"
-          label={strings.tokens.connectCommand}
-          value={connectCommand(token)}
-        />
-      </>
-    );
-  }
-  const where = t.settingsOf[agent];
-  return (
-    <>
-      <p>{token === undefined ? t.addressBrowser(where) : t.addressToken(where)}</p>
-      <CopyField key="address" label={t.address} value={gatewayAddress()} />
-      {token !== undefined && (
-        <CopyField key="header" label={t.header} value={authorizationHeader(token)} />
-      )}
-    </>
-  );
-}
 
 function Content({
   browser,
@@ -89,7 +60,7 @@ function Content({
     body = (
       <>
         <ShownOnce />
-        <Setup agent={agent} token={created.token} />
+        <AgentSetup agent={agent} token={created.token} />
         <DialogFooter>
           <Button type="button" onClick={onClose}>
             {strings.tokens.done}
@@ -107,7 +78,7 @@ function Content({
   } else {
     body = (
       <>
-        <Setup agent={agent} />
+        <AgentSetup agent={agent} />
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
             {strings.common.close}
@@ -178,14 +149,19 @@ export function ConnectAgentDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  /** Whether sign-in through the browser is on; true also while that is not known. */
+  /**
+   * Whether sign-in through the browser is on; true also while that is not known. What it is at the
+   * opening counts: a later answer must not take a form away from the person who fills it in.
+   */
   browser: boolean;
   /** Takes the focus (`tabIndex={-1}`) when the button that opened the dialog is gone by its closing. */
   fallbackFocus?: RefObject<HTMLElement | null>;
 }): ReactNode {
   // Counted, so that an opening right after a closing starts anew as well.
-  const [shown, setShown] = useState({ open: false, opening: 0 });
-  if (open !== shown.open) setShown({ open, opening: shown.opening + (open ? 1 : 0) });
+  const [shown, setShown] = useState({ open: false, opening: 0, browser });
+  if (open !== shown.open) {
+    setShown(open ? { open, opening: shown.opening + 1, browser } : { ...shown, open });
+  }
   const finalFocus = useReturnFocus(open, fallbackFocus);
   const creating = useRef(false);
 
@@ -196,7 +172,7 @@ export function ConnectAgentDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
       <DialogContent showCloseButton={false} finalFocus={finalFocus}>
-        <Content key={shown.opening} browser={browser} creating={creating} onClose={close} />
+        <Content key={shown.opening} browser={shown.browser} creating={creating} onClose={close} />
       </DialogContent>
     </Dialog>
   );

@@ -660,13 +660,22 @@ export const strings = {
     title: 'Connect an agent',
     hint: 'Through this gateway your agent can use the services that are open to you.',
     agent: 'Agent',
-    agents: { claude: 'Claude Code', cursor: 'Cursor', other: 'Another agent' },
+    agents: { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', other: 'Another agent' },
     steps: 'How to connect',
     useToken: 'My agent has no browser, use a token',
     useBrowser: 'Sign in through the browser instead',
-    commandBrowser:
-      'Run this command in a terminal. Then type /mcp in Claude Code, pick mcp-registry and choose Authenticate.',
-    commandToken: 'Run this command in a terminal. Claude Code then signs in with the token.',
+    commandBrowser: {
+      claude:
+        'Run this command in a terminal. Then type /mcp in Claude Code, pick mcp-registry and choose Authenticate.',
+      codex:
+        'Run this command in a terminal. It opens your browser for the sign-in. If no browser opens, use the address it prints. To sign in later, run codex mcp login mcp-registry.',
+    },
+    commandToken: {
+      claude: 'Run this command in a terminal. Claude Code then signs in with the token.',
+      codex:
+        'Run both commands in a terminal. Codex reads the variable at every start, so keep it, for example in your shell profile.',
+    },
+    variable: 'Variable',
     addressBrowser: (agent: string) =>
       `Add an MCP server with this address in the settings of ${agent}. If it supports sign-in to MCP servers, it opens your browser. If not, use a token.`,
     addressToken: (agent: string) =>

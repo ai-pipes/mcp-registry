@@ -2,14 +2,27 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, delay, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { TokenSummary } from '@mcp/contracts';
-import { server } from '../../test/msw/handlers.ts';
+import { AuthProvider } from '@/auth/AuthProvider.tsx';
+import { server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { expiringSoon, newestByName } from './lifetime.ts';
 import { TokensPage } from './TokensPage.tsx';
 
+const ADDRESS = 'https://tools.example.com/gateway/mcp';
+
+function renderPage() {
+  signIn('member', 'u1', ADDRESS);
+  return renderWithApp(
+    <AuthProvider>
+      <TokensPage />
+    </AuthProvider>,
+    { route: '/tokens' },
+  );
+}
+
 async function openDialog() {
   server.use(http.get('/api/tokens', () => HttpResponse.json([])));
-  const view = renderWithApp(<TokensPage />, { route: '/tokens' });
+  const view = renderPage();
   await view.user.click(await screen.findByRole('button', { name: 'Create token' }));
   const dialog = await screen.findByRole('dialog');
   await view.user.type(within(dialog).getByLabelText('Name'), 'ci');
@@ -50,7 +63,7 @@ describe('TokensPage', () => {
         );
       }),
     );
-    const { user } = renderWithApp(<TokensPage />, { route: '/tokens' });
+    const { user } = renderPage();
     await user.click(await screen.findByRole('button', { name: 'Create token' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'laptop');
@@ -62,7 +75,7 @@ describe('TokensPage', () => {
     );
     expect(within(dialog).getByLabelText('Connect command')).toHaveProperty(
       'value',
-      `claude mcp add --transport http mcp-registry ${window.location.origin}/mcp --header "Authorization: Bearer sk_abcdSECRETSECRET"`,
+      `claude mcp add --transport http mcp-registry ${ADDRESS} --header "Authorization: Bearer sk_abcdSECRETSECRET"`,
     );
 
     await user.click(within(dialog).getByRole('button', { name: 'Done' }));
@@ -91,7 +104,7 @@ describe('TokensPage', () => {
         ),
       ),
     );
-    const { user } = renderWithApp(<TokensPage />, { route: '/tokens' });
+    const { user } = renderPage();
     await user.click(await screen.findByRole('button', { name: 'Create token' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'laptop');
@@ -219,7 +232,7 @@ describe('TokensPage', () => {
           token('d', { expiresAt: inDays(60) }),
         ];
         server.use(http.get('/api/tokens', () => HttpResponse.json(list)));
-        renderWithApp(<TokensPage />, { route: '/tokens' });
+        renderPage();
         expect(await screen.findByRole('columnheader', { name: 'Expires' })).toBeTruthy();
         const time = rowOf('tok-a').querySelector(`time[datetime="${inDays(3)}"]`);
         expect(time).not.toBeNull();
@@ -237,7 +250,7 @@ describe('TokensPage', () => {
             ]),
           ),
         );
-        renderWithApp(<TokensPage />, { route: '/tokens' });
+        renderPage();
         await screen.findByText('tok-r');
         const row = within(rowOf('tok-r'));
         expect(row.getByText('Revoked')).toBeTruthy();

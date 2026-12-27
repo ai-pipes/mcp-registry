@@ -1,16 +1,17 @@
 import { CreateTokenRequest, type TokenSummary } from '@mcp/contracts';
-import type { QueryClient } from '@tanstack/react-query';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { useRef, useState } from 'react';
 import { describe, expect, it } from 'vite-plus/test';
 import { useTokens } from '@/api/queries.ts';
-import { errorResponse, server } from '../../test/msw/handlers.ts';
+import { AuthProvider, useAuth } from '@/auth/AuthProvider.tsx';
+import { cached } from '../../test/cached.ts';
+import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { ConnectAgentDialog } from './ConnectAgentDialog.tsx';
 
 const TOKEN = 'sk_abcdSECRETSECRET';
-const ADDRESS = `${window.location.origin}/mcp`;
+const ADDRESS = 'https://tools.example.com/gateway/mcp';
 const COMMAND = `claude mcp add --transport http mcp-registry ${ADDRESS}`;
 const HEADER = `Authorization: Bearer ${TOKEN}`;
 const USE_TOKEN = 'My agent has no browser, use a token';
@@ -19,12 +20,14 @@ const USE_BROWSER = 'Sign in through the browser instead';
 /** A page with the button that opens the dialog and the person's tokens. */
 function Page({ browser, opener = 'stays' }: { browser: boolean; opener?: 'stays' | 'goes' }) {
   const [open, setOpen] = useState(false);
-  const [off, setOff] = useState(false);
+  const { me } = useAuth();
+  const [learned, setLearned] = useState(browser);
   const [left, setLeft] = useState(false);
   const main = useRef<HTMLElement>(null);
   const tokens = useTokens();
   return (
     <main ref={main} tabIndex={-1}>
+      {me && <p>{me.name}</p>}
       {!(open && opener === 'goes') && (
         <button type="button" onClick={() => setOpen(true)}>
           Open
@@ -36,8 +39,8 @@ function Page({ browser, opener = 'stays' }: { browser: boolean; opener?: 'stays
         ))}
       </ul>
       {/* What the server allows becomes known while the dialog is open. */}
-      <button type="button" onClick={() => setOff(true)}>
-        Browser sign-in is off
+      <button type="button" onClick={() => setLearned(!browser)}>
+        The answer about browser sign-in
       </button>
       <button type="button" onClick={() => setLeft(true)}>
         Leave
@@ -46,7 +49,7 @@ function Page({ browser, opener = 'stays' }: { browser: boolean; opener?: 'stays
         <ConnectAgentDialog
           open={open}
           onClose={() => setOpen(false)}
-          browser={browser && !off}
+          browser={learned}
           fallbackFocus={main}
         />
       )}
@@ -80,7 +83,13 @@ async function openDialog({
       return HttpResponse.json({ ...made, token: TOKEN }, { status: 201 });
     }),
   );
-  const app = renderWithApp(<Page browser={browser} {...(opener && { opener })} />);
+  signIn('member', 'u1', ADDRESS);
+  const app = renderWithApp(
+    <AuthProvider>
+      <Page browser={browser} {...(opener && { opener })} />
+    </AuthProvider>,
+  );
+  await screen.findByText('Anna');
   await app.user.click(screen.getByRole('button', { name: 'Open' }));
   await screen.findByRole('dialog', { name: 'Connect an agent' });
   return {
@@ -102,6 +111,8 @@ const value = (label: string) => dialog().getByLabelText<HTMLInputElement>(label
 const press = (user: User, name: string) => user.click(dialog().getByRole('button', { name }));
 const agents = () => within(dialog().getByRole('radiogroup', { name: 'Agent' }));
 const choose = (user: User, name: string) => user.click(agents().getByRole('radio', { name }));
+/** What the page learns while the dialog is open. The button is behind it, so not for a pointer. */
+const learn = () => act(() => screen.getByText('The answer about browser sign-in').click());
 const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
 async function createToken(user: User) {
@@ -110,25 +121,14 @@ async function createToken(user: User) {
   await dialog().findByText('The token is shown only once');
 }
 
-/** JSON leaves out what an error says. */
-const withErrors = (_key: string, held: unknown) =>
-  held instanceof Error ? Object.assign({ text: String(held), cause: held.cause }, held) : held;
-
-/** Everything both caches hold. */
-const cached = (client: QueryClient) =>
-  JSON.stringify(
-    [
-      client
-        .getQueryCache()
-        .getAll()
-        .map((q) => [q.queryKey, q.state]),
-      client
-        .getMutationCache()
-        .getAll()
-        .map((m) => m.state),
-    ],
-    withErrors,
-  );
+it('offers the agents with a command first', async () => {
+  await openDialog();
+  expect(
+    agents()
+      .getAllByRole('radio')
+      .map((radio) => radio.parentElement?.textContent),
+  ).toEqual(['Claude Code', 'Codex', 'Cursor', 'Another agent']);
+});
 
 describe('signing in through the browser', () => {
   it('Claude Code gets a command and the way to its sign-in', async () => {
@@ -141,6 +141,16 @@ describe('signing in through the browser', () => {
     expect(dialog().getByText(/type \/mcp in Claude Code/)).toBeTruthy();
     await press(user, 'Copy: Connect command');
     expect(await navigator.clipboard.readText()).toBe(COMMAND);
+  });
+
+  it('Codex gets a command of its own', async () => {
+    const { user } = await openDialog();
+    await choose(user, 'Codex');
+    const command = `codex mcp add mcp-registry --url ${ADDRESS}`;
+    expect(value('Connect command')).toBe(command);
+    expect(dialog().getByText(/codex mcp login mcp-registry/)).toBeTruthy();
+    await press(user, 'Copy: Connect command');
+    expect(await navigator.clipboard.readText()).toBe(command);
   });
 
   it.each([
@@ -174,16 +184,21 @@ describe('signing in through the browser', () => {
     expect(document.activeElement).toBe(dialog().getByRole('button', { name: USE_TOKEN }));
   });
 
-  it('when it turns out to be off, the token takes its place and the focus stays inside', async () => {
+  it('that turns out to be off stays the way of this opening: a half-typed form is kept', async () => {
     const { user } = await openDialog();
-    dialog().getByRole('button', { name: USE_TOKEN }).focus();
-    // Behind the dialog, so not for a pointer.
-    screen.getByText('Browser sign-in is off').click();
-    expect(await dialog().findByLabelText('Name')).toBeTruthy();
-    expect(dialog().queryByRole('button', { name: USE_TOKEN })).toBeNull();
-    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
-    await user.keyboard('{Escape}');
+    await press(user, USE_TOKEN);
+    await user.type(dialog().getByLabelText('Name'), 'lap');
+    learn();
+    expect(value('Name')).toBe('lap');
+    await press(user, USE_BROWSER);
+    expect(value('Connect command')).toBe(COMMAND);
+
+    await press(user, 'Close');
     await closed();
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await screen.findByRole('dialog');
+    expect(dialog().getByLabelText('Name')).toBeTruthy();
+    expect(dialog().queryByRole('button', { name: USE_BROWSER })).toBeNull();
   });
 });
 
@@ -195,6 +210,14 @@ describe('with a token', () => {
     ).toBeTruthy();
     expect(dialog().getByLabelText('Name')).toBeTruthy();
     expect(dialog().queryByRole('button', { name: USE_TOKEN })).toBeNull();
+    expect(dialog().queryByRole('button', { name: USE_BROWSER })).toBeNull();
+  });
+
+  it('stays the only way of this opening, with what is typed, when the other one turns out to be on', async () => {
+    const { user } = await openDialog({ browser: false });
+    await user.type(dialog().getByLabelText('Name'), 'lap');
+    learn();
+    expect(value('Name')).toBe('lap');
     expect(dialog().queryByRole('button', { name: USE_BROWSER })).toBeNull();
   });
 
@@ -253,6 +276,17 @@ describe('with a token', () => {
     await choose(user, 'Claude Code');
     expect(value('Connect command')).toBe(`${COMMAND} --header "${HEADER}"`);
     expect(posted).toHaveLength(1);
+  });
+
+  it('Codex gets it in a variable, and a command that names only the variable', async () => {
+    const { user } = await openDialog({ browser: false });
+    await createToken(user);
+    await choose(user, 'Codex');
+    expect(value('Variable')).toBe(`export MCP_REGISTRY_TOKEN=${TOKEN}`);
+    expect(value('Connect command')).toBe(
+      `codex mcp add mcp-registry --url ${ADDRESS} --bearer-token-env-var MCP_REGISTRY_TOKEN`,
+    );
+    expect(dialog().getByText(/reads the variable at every start/)).toBeTruthy();
   });
 
   it('takes the focus when it takes the place of the form', async () => {

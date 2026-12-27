@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { strings } from '@/strings.ts';
-import { connectCommand } from './connect.ts';
+import { connectCommand, useGatewayAddress } from './connect.ts';
 import { TokenForm, useCreateToken } from './TokenForm.tsx';
 
 const t = strings.tokens;
@@ -36,11 +36,12 @@ export function ShownOnce() {
  * Shared by "Create token" and "Rotate"; the caller forgets the value when its dialog closes.
  */
 export function ShownToken({ token, onDone }: { token: string; onDone: () => void }) {
+  const address = useGatewayAddress();
   return (
     <div className="flex flex-col gap-4">
       <ShownOnce />
       <CopyField label={t.token} value={token} />
-      <CopyField label={t.connectCommand} value={connectCommand(token)} />
+      <CopyField label={t.connectCommand} value={connectCommand('claude', address, token)} />
       <DialogFooter>
         <Button type="button" onClick={onDone}>
           {t.done}

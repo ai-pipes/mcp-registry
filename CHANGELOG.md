@@ -10,7 +10,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
-- **Home, the new start page.** It opens after a sign-in and says whether your agents can work: which agents are connected, which services they can use and which still need your sign-in, the skills they get, and what waits for you, such as a token that expires soon or a review. "Connect an agent" on it gives the command for Claude Code, or the address for another agent, with a sign-in through the browser or with a new token.
+- **Home, the new start page.** It opens after a sign-in and says whether your agents can work: which agents are connected, which services they can use and which still need your sign-in, the skills they get, and what waits for you, such as a token that expires soon or a review. "Connect an agent" on it gives the command for Claude Code or Codex, or the address for another agent, with a sign-in through the browser or with a new token.
 - **Everyone can see how their own agents' calls went.** `GET /api/usage?tz=<time zone>`, in a signed-in session, counts the person's own calls of the last seven days, by day and by server, with the failures and how many of them came from a missing sign-in or a timeout. It names no tools and shows nobody else's calls; the call log itself stays for administrators.
 - **A new menu at the top instead of the side bar.** Everyday pages are under "My work"; administrators switch to "Manage" for servers, people, team skills and activity. Numbers show how many services wait for you to connect and how many changes wait for your review; your name opens a panel with the theme, the version and "Sign out". Every page keeps its address.
 - **One page for tools and sign-ins.** "Tools" takes the place of Catalog and Connections: each service shows whether your agents can use it, a button to connect, sign in again or disconnect, and its tools with what each may do (only reads, may make changes, can delete data). You can search for a tool or a service and show only the services that are ready or only those that need your sign-in. Connecting first explains what will happen; a personal token is typed in a window of its own. Old links to `/connections` still work and lead to the new page.
@@ -20,6 +20,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - **Signing in from Codex through the browser failed** with "This client is not registered here, or its metadata document could not be used". Codex names itself by a document on a site that answers in HTTP/2, which the gateway offered but could not read. It affected every client whose document is on such a site.
+- **The connect commands show the gateway's own address.** The web UI took it from the page, which was wrong when `PUBLIC_URL` has a path or the page is open at another address.
 - **A failed background request no longer loses typed text.** The editors of skills and subagents, the page of a team folder and the field for a personal token stay open when the server does not answer for a while; before, the text could be gone or replaced by an older one.
 
 ## [3.1.0] - 2026-12-24

@@ -50,6 +50,14 @@ claude mcp add --transport http mcp-registry https://mcp.example.com/mcp \
   --header "Authorization: Bearer sk_..."
 ```
 
+or, for Codex, which reads the token from an environment variable at every start (keep it, for example in the shell profile):
+
+```sh
+export MCP_REGISTRY_TOKEN=sk_...
+codex mcp add mcp-registry --url https://mcp.example.com/mcp \
+  --bearer-token-env-var MCP_REGISTRY_TOKEN
+```
+
 ### Service accounts
 
 A CI job or a bot should not use a person's token. Create a service account for it and give it its own token:

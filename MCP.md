@@ -2,17 +2,16 @@
 
 ## Sign in from an MCP client (OAuth)
 
-The gateway is the OAuth 2.1 authorization server of its own `/mcp` (on unless `MCP_OAUTH=off`), so an MCP client that implements the MCP authorization specification signs the person in without an `sk_` token: give it only the address. **Connect an agent** on the web UI's Home page shows it, and the command for Claude Code.
+The gateway is the OAuth 2.1 authorization server of its own `/mcp` (on unless `MCP_OAUTH=off`), so an MCP client that implements the MCP authorization specification signs the person in without an `sk_` token: give it only the address. **Connect an agent** on the web UI's Home page shows it, and the commands for Claude Code and Codex.
 
 ```sh
 claude mcp add --transport http mcp-registry https://mcp.example.com/mcp
 # then, in Claude Code: /mcp, pick mcp-registry, "Authenticate"
 ```
 
-```toml
-# Codex, ~/.codex/config.toml; then: codex mcp login mcp-registry
-[mcp_servers.mcp-registry]
-url = "https://mcp.example.com/mcp"
+```sh
+codex mcp add mcp-registry --url https://mcp.example.com/mcp
+# opens the browser for the sign-in, or use the address it prints; to sign in later: codex mcp login mcp-registry
 ```
 
 ```jsonc

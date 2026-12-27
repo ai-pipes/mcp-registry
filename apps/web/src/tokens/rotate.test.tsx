@@ -2,7 +2,8 @@ import type { TokenSummary } from '@mcp/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
-import { server } from '../../test/msw/handlers.ts';
+import { AuthProvider } from '@/auth/AuthProvider.tsx';
+import { server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { TokensPage } from './TokensPage.tsx';
 
@@ -21,6 +22,18 @@ function token(id: string, patch: Partial<TokenSummary> = {}): TokenSummary {
   };
 }
 
+const ADDRESS = 'https://tools.example.com/gateway/mcp';
+
+function renderPage() {
+  signIn('member', 'u1', ADDRESS);
+  return renderWithApp(
+    <AuthProvider>
+      <TokensPage />
+    </AuthProvider>,
+    { route: '/tokens' },
+  );
+}
+
 describe('Rotate on /tokens', () => {
   it('offers Rotate only for live tokens', async () => {
     server.use(
@@ -32,7 +45,7 @@ describe('Rotate on /tokens', () => {
         ]),
       ),
     );
-    renderWithApp(<TokensPage />, { route: '/tokens' });
+    renderPage();
     expect(await screen.findByRole('button', { name: 'Rotate token tok-a' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Rotate token tok-b' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Rotate token tok-c' })).toBeNull();
@@ -50,7 +63,7 @@ describe('Rotate on /tokens', () => {
         );
       }),
     );
-    const { user, queryClient } = renderWithApp(<TokensPage />, { route: '/tokens' });
+    const { user, queryClient } = renderPage();
     await user.click(await screen.findByRole('button', { name: 'Rotate token tok-a' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByLabelText('Old token keeps working for (hours)')).toHaveProperty(
@@ -60,6 +73,10 @@ describe('Rotate on /tokens', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
     expect(await within(dialog).findByLabelText('Token')).toHaveProperty('value', SECRET);
     expect(posted).toEqual({ graceHours: 24 });
+    expect(within(dialog).getByLabelText('Connect command')).toHaveProperty(
+      'value',
+      `claude mcp add --transport http mcp-registry ${ADDRESS} --header "Authorization: Bearer ${SECRET}"`,
+    );
     const cached = JSON.stringify(
       queryClient
         .getMutationCache()
@@ -89,7 +106,7 @@ describe('Rotate on /tokens', () => {
         );
       }),
     );
-    const { user } = renderWithApp(<TokensPage />, { route: '/tokens' });
+    const { user } = renderPage();
     await user.click(await screen.findByRole('button', { name: 'Rotate token tok-a' }));
     const dialog = await screen.findByRole('dialog');
     const field = within(dialog).getByLabelText('Old token keeps working for (hours)');
@@ -118,7 +135,7 @@ describe('Rotate on /tokens', () => {
         );
       }),
     );
-    const { user } = renderWithApp(<TokensPage />, { route: '/tokens' });
+    const { user } = renderPage();
     await user.click(await screen.findByRole('button', { name: 'Rotate token tok-a' }));
     const dialog = await screen.findByRole('dialog');
     const field = within(dialog).getByLabelText('Old token keeps working for (hours)');

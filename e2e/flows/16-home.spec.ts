@@ -45,13 +45,19 @@ test('an agent connected from Home works at /mcp and stands in the diagram, with
   await dialog.getByRole('textbox', { name: t.name }).fill('home-agent');
   await dialog.getByRole('button', { name: t.submit }).click();
 
-  // Shown once: in the command, and for another agent in the header.
+  // Shown once: in the command, for Codex in a variable, and for another agent in the header.
   await expect(dialog.getByText(t.shownOnce)).toBeVisible();
   const shown = await command.inputValue();
   const token = /Bearer (sk_[A-Za-z0-9_-]{41,})"$/.exec(shown)?.[1] ?? '';
   // The answer that created it is the one response allowed to carry it.
   guard.secret(token, 'the token', { page, method: 'POST', path: '/api/tokens' });
   expect(shown === `${withoutToken} --header "Authorization: Bearer ${token}"`).toBe(true);
+  await dialog.getByRole('radio', { name: a.agents.codex }).click();
+  const variable = await dialog.getByRole('textbox', { name: a.variable }).inputValue();
+  expect(variable === `export MCP_REGISTRY_TOKEN=${token}`).toBe(true);
+  await expect(command).toHaveValue(
+    `codex mcp add mcp-registry --url ${base}/mcp --bearer-token-env-var MCP_REGISTRY_TOKEN`,
+  );
   await dialog.getByRole('radio', { name: a.agents.other }).click();
   await expect(dialog.getByRole('textbox', { name: a.address })).toHaveValue(`${base}/mcp`);
   const header = await dialog.getByRole('textbox', { name: a.header }).inputValue();
