@@ -201,7 +201,10 @@ function Home({ me }: { me: MeResponse }) {
         onSignIn={signIn}
         onConnectAgent={connectAgent}
         onSkip={() => skip(true)}
-        onHome={() => setGuide('left')}
+        onHome={() => {
+          setGuide('left');
+          signInReturn.onSeen();
+        }}
       />
     );
   } else if (unsure && !skipped && usageQuery.failureCount === 0) {

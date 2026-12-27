@@ -965,6 +965,43 @@ describe('a new token goes only by an act of the person in step 1, or by Finish'
     expect(screen.getByLabelText('Name')).toHaveProperty('value', 'laptop');
   });
 
+  it.each([
+    ['by Next', false],
+    ['when the guide goes on by itself', true],
+  ])(
+    'a creation that failed is over when the person goes on without it, %s',
+    async (_, byItself) => {
+      const app = open();
+      await title('Welcome, Anna');
+      const answer = await beginToken(app);
+      await answer(errorResponse(400, 'invalid'));
+      await screen.findByRole('alert');
+      const told: string[] = [];
+      const watcher = new MutationObserver(() => told.push(said()));
+      watcher.observe(screen.getByTestId('guide-said'), {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      if (byItself) {
+        await app.user.clear(screen.getByLabelText('Name'));
+        await app.user.click(document.body);
+      }
+      await agentComes(app);
+      if (!byItself) {
+        await waitFor(() => expect(expanded()).toEqual([1, 2]));
+        await app.user.click(button('Next'));
+      }
+      await waitFor(() => expect(expanded()).toEqual([2]));
+      // Step 1 has no form any more.
+      expect(document.body.textContent).not.toContain('Your token could not be created');
+      await app.user.click(step(3));
+      expect(document.body.textContent).not.toContain('Your token could not be created');
+      watcher.disconnect();
+      expect(told.join(' ')).not.toContain('Your token could not be created');
+    },
+  );
+
   it('what does not work for the sake of the token says why', async () => {
     const app = open();
     await title('Welcome, Anna');
@@ -1186,6 +1223,25 @@ describe('polling', () => {
     serve({ usage: usage([{}]) });
     await app.user.click(button('Check now'));
     await title('Your agent works');
+  });
+
+  it('step 1 with an agent waits for nothing: it neither asks nor says that it stopped', async () => {
+    const app = await start();
+    await app.user.click(button(USE_TOKEN));
+    await app.user.type(screen.getByLabelText('Name'), 'lap');
+    serve({ grants: [grant('Claude Code')], connections: [connection('Jira', 'missing')] });
+    await pass(5_500);
+    await waitFor(() => expect(expanded()).toEqual([1, 2]));
+    expect(await polled()).toEqual({});
+    await pass(IDLE + 6_000);
+    expect(said()).not.toContain('stopped looking');
+    expect(screen.queryByText(STOPPED)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+    // The agent is removed elsewhere: the step waits for one again.
+    serve({ grants: [] });
+    await refresh(app, 'grants');
+    await waitFor(() => expect(screen.queryByText('Claude Code is connected.')).toBeNull());
+    expect(await polled()).toEqual({ grants: 2, tokens: 2 });
   });
 
   it('stops with the first call and on the ordinary Home', async () => {

@@ -1,7 +1,8 @@
 import type { CatalogServer, ConnectionSummary, UsageResponse } from '@mcp/contracts';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { queryKeys } from '@/api/queries.ts';
 import { routes } from '@/app/routes.tsx';
 import { redirectTo } from '@/lib/navigate.ts';
 import { homeHandlers, server, signIn } from '../../test/msw/handlers.ts';
@@ -101,6 +102,18 @@ describe('begun in the guide', () => {
     // It belongs to the guide.
     await app.user.click(screen.getByRole('button', { name: 'Skip the guide' }));
     await screen.findByRole('heading', { level: 1, name: 'No agent connected yet' });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a refusal is no news on Home after the first call', async () => {
+    await begin();
+    const app = open('/connections?error=denied');
+    await screen.findByRole('alert');
+    await cleaned(app);
+    hasCalls = true;
+    await act(() => app.queryClient.refetchQueries({ queryKey: queryKeys.anyUsage }));
+    await app.user.click(await screen.findByRole('button', { name: 'Go to Home' }));
+    await screen.findByRole('region', { name: 'Your agents' });
     expect(screen.queryByRole('alert')).toBeNull();
   });
 

@@ -164,8 +164,8 @@ export function Guide({
     setTyping(false);
   });
   const creating = create.isPending && created === null;
-  // Step 1 tells it itself, when it is open.
-  const failedAway = create.isError && !open.includes('agent');
+  // Step 1 tells it itself, when it is open. Once the person went on with an agent, the form is gone.
+  const failedAway = create.isError && !open.includes('agent') && !(leftSetup && hasAgent);
   const [wasFailedAway, setWasFailedAway] = useState(false);
   if (failedAway !== wasFailedAway) {
     setWasFailedAway(failedAway);
@@ -187,9 +187,10 @@ export function Guide({
   const [askedFor, setAskedFor] = useState<typeof call>('none');
   const end = firstCall(usage.data, askedFor === call ? connected : [], services);
 
-  // Step 3 says that there is no agent, so it looks for one too.
+  // Step 3 says that there is no agent, so it looks for one too. With an agent neither step waits
+  // for one, and neither would show that the page has stopped looking.
   const watchAgent =
-    call === 'none' && (open.includes('agent') || (open.includes('questions') && !hasAgent));
+    call === 'none' && !hasAgent && (open.includes('agent') || open.includes('questions'));
   const watchCall = call === 'none' && open.includes('questions');
   useEffect(() => {
     onWatch({ agent: watchAgent, call: watchCall });
@@ -201,8 +202,13 @@ export function Guide({
     flushSync(() => setOpen([step]));
     headers[step].current?.focus();
   }
-  function leaveAgent() {
+  /** The form goes, and with it what it said. */
+  function leaveSetup() {
     setLeftSetup(true);
+    if (create.isError) create.reset();
+  }
+  function leaveAgent() {
+    leaveSetup();
     setTyping(false);
     setCreated(null);
     if (call === 'held') setCall('told');
@@ -226,7 +232,7 @@ export function Guide({
       setOpen(['agent', next]);
     } else {
       if (body?.contains(at)) headers[next].current?.focus({ preventScroll: true });
-      setLeftSetup(true);
+      leaveSetup();
       setOpen([next]);
     }
     setSaid(`${text} ${t.nowOpen(t[next].title)}`);
