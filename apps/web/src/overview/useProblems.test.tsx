@@ -3,7 +3,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { delay, http } from 'msw';
 import type { ReactNode } from 'react';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished } from 'vite-plus/test';
 import { queryKeys } from '@/api/queries.ts';
 import { createQueryClient } from '@/api/queryClient.ts';
 import { serverView } from '../../test/fixtures.ts';
@@ -41,7 +41,7 @@ type Part = keyof typeof PATHS;
 
 function setup({ enabled = true } = {}) {
   const asked: string[] = [];
-  server.events.removeAllListeners();
+  onTestFinished(() => server.events.removeAllListeners());
   server.events.on('request:start', ({ request }) => {
     asked.push(new URL(request.url).pathname);
   });
