@@ -139,6 +139,7 @@ const serve = (data: Partial<Data>) => {
 };
 
 beforeEach(() => {
+  localStorage.clear();
   asked = [];
   answers = {
     catalog: broken,

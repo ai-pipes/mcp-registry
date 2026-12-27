@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
-import { isGuideSkipped, setGuideSkipped } from './guideSkipped.ts';
+import { callsSeen, guideSkipped } from './personMark.ts';
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
@@ -8,13 +8,14 @@ afterEach(() => {
 });
 
 it('is kept in the browser for each person', () => {
-  expect(isGuideSkipped('u1')).toBe(false);
-  setGuideSkipped('u1', true);
-  expect(isGuideSkipped('u1')).toBe(true);
-  expect(isGuideSkipped('u2')).toBe(false);
+  expect(guideSkipped.has('u1')).toBe(false);
+  guideSkipped.set('u1', true);
+  expect(guideSkipped.has('u1')).toBe(true);
+  expect(guideSkipped.has('u2')).toBe(false);
+  expect(callsSeen.has('u1')).toBe(false);
   expect(localStorage).toHaveLength(1);
-  setGuideSkipped('u1', false);
-  expect(isGuideSkipped('u1')).toBe(false);
+  guideSkipped.set('u1', false);
+  expect(guideSkipped.has('u1')).toBe(false);
   expect(localStorage).toHaveLength(0);
 });
 
@@ -35,10 +36,10 @@ it.each([
   ['is not there', () => vi.stubGlobal('localStorage', undefined)],
 ])('storage that %s: remembered until the page is loaded again', (_, spoil) => {
   spoil();
-  expect(isGuideSkipped('u3')).toBe(false);
-  setGuideSkipped('u3', true);
-  expect(isGuideSkipped('u3')).toBe(true);
-  expect(isGuideSkipped('u4')).toBe(false);
-  setGuideSkipped('u3', false);
-  expect(isGuideSkipped('u3')).toBe(false);
+  expect(guideSkipped.has('u3')).toBe(false);
+  guideSkipped.set('u3', true);
+  expect(guideSkipped.has('u3')).toBe(true);
+  expect(guideSkipped.has('u4')).toBe(false);
+  guideSkipped.set('u3', false);
+  expect(guideSkipped.has('u3')).toBe(false);
 });

@@ -246,6 +246,28 @@ describe('who sees it', () => {
     expect(heading()).toBe('No agent connected');
   });
 
+  it('not one whose calls the server has deleted since, in a browser that knew of them', async () => {
+    serve({ usage: usage([{}]), connections: [connection('Jira', 'ready')] });
+    serve({ grants: [grant('Claude Code')] });
+    const first = open();
+    await title('Everything works');
+    first.unmount();
+    serve({ usage: usage() });
+    const second = open();
+    await title('Everything works');
+    // Said of the week, which is true, and nothing about a guide the person never left.
+    expect(await screen.findByText('No calls in the last 7 days')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Go on with the guide' })).toBeNull();
+    second.unmount();
+    serve({ grants: [] });
+    const third = open();
+    await title('No agent connected');
+    third.unmount();
+    // Another person of the same browser is new.
+    open('u2');
+    await title('Welcome, Anna');
+  });
+
   it('an earlier answer is no reason to show it: calls may have come since', async () => {
     const app = open();
     await title('Welcome, Anna');

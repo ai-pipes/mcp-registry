@@ -18,7 +18,7 @@ import { useConnectCallback } from '@/connections/ConnectionsTable.tsx';
 import { ownConnections } from '@/connections/mutations.ts';
 import { forgetSignInPlace, signInPlace } from '@/connections/signInPlace.ts';
 import { notify } from '@/lib/notify.ts';
-import { isGuideSkipped, setGuideSkipped } from '@/lib/guideSkipped.ts';
+import { callsSeen, guideSkipped } from '@/lib/personMark.ts';
 import { useIdleStop } from '@/lib/useIdleStop.ts';
 import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
@@ -127,16 +127,21 @@ function Home({ me }: { me: MeResponse }) {
   const signIn = (service: Service) => setConnecting(toConnect(service));
   const connectAgent = () => setAddingAgent(true);
 
-  const [skipped, setSkipped] = useState(() => isGuideSkipped(me.userId));
+  const [skipped, setSkipped] = useState(() => guideSkipped.has(me.userId));
   const [guide, setGuide] = useState<'waits' | 'open' | 'left'>('waits');
   const skip = (next: boolean) => {
-    setGuideSkipped(me.userId, next);
+    guideSkipped.set(me.userId, next);
     setSkipped(next);
     setGuide(next ? 'left' : 'open');
     signInReturn.onSeen();
   };
+  const [hadCalls] = useState(() => callsSeen.has(me.userId));
+  const hasCalls = usage.known?.hasCalls;
+  useEffect(() => {
+    if (hasCalls) callsSeen.set(me.userId, true);
+  }, [hasCalls, me.userId]);
   // Calls may have come since the answer of an earlier visit, so a new one decides.
-  const newcomer = usage.known?.hasCalls === false;
+  const newcomer = hasCalls === false && !hadCalls;
   const unsure = newcomer && !usageQuery.isFetchedAfterMount;
 
   // The parts show what there is. What the page claims rests on what is known, which is less.
@@ -162,7 +167,7 @@ function Home({ me }: { me: MeResponse }) {
   const claim = view({
     services: knownServices,
     agents: knownAgents,
-    usage: usage.known,
+    usage: usage.known && { ...usage.known, hasCalls: !newcomer },
     needs: knownNeeds,
     loading:
       unsure || [catalog, connections, grants, tokens, usage, reviews].some((part) => part.loading),
