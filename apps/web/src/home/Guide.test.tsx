@@ -190,6 +190,34 @@ async function createToken(app: App, name = 'laptop') {
   await app.user.click(button('Create'));
   await screen.findByText('The token is shown only once');
 }
+/** How many texts there are to copy. */
+const blocks = () => screen.getAllByRole('button', { name: /^(Copy|Copied): / }).length;
+const hasToken = () => document.body.innerHTML.includes('SECRET');
+const disabled = (name: string | RegExp) => button(name).ariaDisabled === 'true';
+/** Sends the form of step 1; the answer comes with the function returned. */
+async function beginToken(app: App) {
+  let send!: (r: Response) => void;
+  server.use(http.post('/api/tokens', () => new Promise<Response>((r) => (send = r))));
+  await app.user.click(button(USE_TOKEN));
+  await app.user.type(screen.getByLabelText('Name'), 'laptop');
+  await app.user.click(button('Create'));
+  await waitFor(() => expect(disabled('Skip the guide')).toBe(true));
+  return (response?: Response) =>
+    act(async () => {
+      send(
+        response ??
+          HttpResponse.json(
+            { id: 't', prefix: 'sk', expiresAt: '2099-01-01T00:00:00Z', token: TOKEN },
+            { status: 201 },
+          ),
+      );
+      await Promise.resolve();
+    });
+}
+const callComes = async (app: App) => {
+  serve({ usage: usage([{}]) });
+  await refresh(app, 'usage');
+};
 
 describe('who sees it', () => {
   it('a person whose agents have never made a call, also an administrator', async () => {
@@ -439,6 +467,18 @@ describe('an agent appears', () => {
     expect(screen.getByLabelText('Name')).toHaveProperty('value', 'lap');
   });
 
+  it('a field that was emptied again is not in use', async () => {
+    const app = open();
+    await title('Welcome, Anna');
+    await app.user.click(button(USE_TOKEN));
+    const field = screen.getByLabelText('Name');
+    await app.user.type(field, 'lap');
+    await app.user.clear(field);
+    await app.user.click(document.body);
+    await agentComes(app);
+    await waitFor(() => expect(expanded()).toEqual([2]));
+  });
+
   it('a token that is not copied yet stays on the screen, and the person goes on', async () => {
     const app = open();
     await title('Welcome, Anna');
@@ -624,7 +664,10 @@ describe('the first call', () => {
     await title('Your agent works');
     const text = 'Claude Code has made its first call through the gateway, to Jira.';
     expect(screen.getByText(text)).toBeTruthy();
-    expect(said()).toBe(`Your agent works. ${text}`);
+    // Not told twice when the name of the agent comes.
+    expect(said()).toBe(
+      'Your agent works. Your agent has made its first call through the gateway, to Jira.',
+    );
     expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Home' }));
     expect(screen.getByText('Docs is waiting for your sign-in.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Open tools' }).getAttribute('href')).toBe(
@@ -701,28 +744,180 @@ describe('the first call', () => {
     expect(screen.getByText(text)).toBeTruthy();
   });
 
-  it('a token that is not copied yet holds the last screen back', async () => {
-    serve({ connections: READY.connections });
+  it('names an agent only after the lists were asked again', async () => {
+    serve(READY);
+    const app = open();
+    await title('Welcome, Anna');
+    answers.tokens = () => errorResponse(400, 'invalid');
+    await call(app, {});
+    await title('Your agent works');
+    await waitFor(() => expect(app.queryClient.isFetching()).toBe(0));
+    const text = ' has made its first call through the gateway, to Jira.';
+    expect(screen.getByText(`Your agent${text}`)).toBeTruthy();
+    expect(screen.queryByText(`Claude Code${text}`)).toBeNull();
+  });
+});
+
+describe('a new token goes only by an act of the person in step 1, or by Finish', () => {
+  const NOTE = /^Your new token is in step 1, and it is shown only once/;
+  const WARNING = /When you choose Finish, it is gone for good/;
+  const HELD = 'Your agent has made its first call. Choose Next to go on.';
+
+  it.each([
+    ['Claude Code', /^Copy: Connect command/],
+    ['Codex', /^Copy: .*(variable|token|export|Token)/],
+  ])('copying for %s does not dismiss it: another agent and a call come', async (kind, copy) => {
     const app = open();
     await title('Welcome, Anna');
     await createToken(app);
-    serve({ tokens: [token('laptop', SEEN)] });
-    await refresh(app, 'tokens');
-    await call(app, {});
-    await waitFor(() =>
-      expect(said()).toBe('Your agent has made its first call. Choose Next to go on.'),
-    );
-    expect(screen.getByText('The token is shown only once')).toBeTruthy();
-    await app.user.click(step(3));
-    expect(
-      screen.getByText('Your new token is still open in step 1, and it is shown only once.'),
-    ).toBeTruthy();
-    await app.user.click(step(1));
-    await app.user.click(button(/^Copy: Connect command/));
-    expect(heading()).toBe('Welcome, Anna');
+    await app.user.click(screen.getByRole('radio', { name: kind }));
+    const [first] = screen.getAllByRole('button', { name: copy });
+    await app.user.click(first!);
+    const before = blocks();
+    await agentComes(app);
+    await waitFor(() => expect(said()).toBe('Claude Code is connected. Choose Next to go on.'));
+    expect(expanded()).toEqual([1]);
+    expect(blocks()).toBe(before);
+    await callComes(app);
+    await waitFor(() => expect(said()).toBe(HELD));
+    expect(blocks()).toBe(before);
+    expect(hasToken()).toBe(true);
     await app.user.click(button('Next'));
     await title('Your agent works');
-    expect(document.body.innerHTML.includes('SECRET')).toBe(false);
+    expect(hasToken()).toBe(false);
+  });
+
+  it('while it is created nothing leads on, and it is shown when it comes', async () => {
+    const app = open();
+    await title('Welcome, Anna');
+    const answer = await beginToken(app);
+    await agentComes(app);
+    await waitFor(() => expect(said()).toBe('Claude Code is connected. Choose Next to go on.'));
+    expect(disabled('Next')).toBe(true);
+    await app.user.click(button('Next'));
+    expect(expanded()).toEqual([1]);
+    await answer();
+    await screen.findByText('The token is shown only once');
+    expect(disabled('Next')).toBe(false);
+  });
+
+  it('it is there for a person who left step 1 and comes back, with an agent or without', async () => {
+    const app = open();
+    await title('Welcome, Anna');
+    const answer = await beginToken(app);
+    await app.user.click(step(2));
+    expect(screen.getByText('Your token is being created in step 1.')).toBeTruthy();
+    await agentComes(app);
+    await answer();
+    await screen.findByText(NOTE);
+    expect(expanded()).toEqual([2]);
+    await app.user.click(step(1));
+    expect(screen.getByText('The token is shown only once')).toBeTruthy();
+    expect(hasToken()).toBe(true);
+  });
+
+  it('it stays for a person whose earlier agent was removed, when another one comes', async () => {
+    serve({ grants: [grant('Codex')] });
+    const app = open();
+    await title('Welcome, Anna');
+    await app.user.click(step(1));
+    serve({ grants: [] });
+    await refresh(app, 'grants');
+    await screen.findByRole('button', { name: USE_TOKEN });
+    await createToken(app);
+    await agentComes(app);
+    await waitFor(() => expect(said()).toBe('Claude Code is connected. Choose Next to go on.'));
+    expect(hasToken()).toBe(true);
+  });
+
+  it('a creation that failed holds nothing', async () => {
+    const app = open();
+    await title('Welcome, Anna');
+    const answer = await beginToken(app);
+    await agentComes(app);
+    await callComes(app);
+    await waitFor(() => expect(said()).toBe(HELD));
+    await answer(errorResponse(400, 'invalid'));
+    await waitFor(() => expect(disabled('Next')).toBe(false));
+    expect(disabled('Skip the guide')).toBe(false);
+    await app.user.click(button('Next'));
+    await title('Your agent works');
+  });
+
+  it('step 2 does not end the guide, nor lead away from it', async () => {
+    serve({ catalog: 'ABCDEFGH'.split('').map((n) => row(n)) });
+    serve({ connections: 'ABCDEFGH'.split('').map((n) => connection(n, 'missing')) });
+    const app = open();
+    await title('Welcome, Anna');
+    await createToken(app);
+    await app.user.click(step(2));
+    expect(screen.getByText(NOTE)).toBeTruthy();
+    expect(disabled('Connect A')).toBe(true);
+    await app.user.click(button('Connect A'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'See services' })).toBeNull();
+    await callComes(app);
+    await waitFor(() => expect(said()).toBe(HELD));
+    await app.user.click(button('Skip for now'));
+    expect(heading()).toBe('Welcome, Anna');
+    expect(expanded()).toEqual([3]);
+    expect(hasToken()).toBe(true);
+  });
+
+  it('Finish in step 3 says that it will be gone, and only then ends the guide', async () => {
+    const app = open();
+    await title('Welcome, Anna');
+    await createToken(app);
+    await callComes(app);
+    await waitFor(() => expect(said()).toBe(HELD));
+    await app.user.click(step(3));
+    expect(screen.getByText(WARNING)).toBeTruthy();
+    await app.user.click(button('Finish'));
+    await title('Your agent works');
+    expect(hasToken()).toBe(false);
+  });
+
+  it('Finish does nothing while the token is created', async () => {
+    const app = open();
+    await title('Welcome, Anna');
+    const answer = await beginToken(app);
+    await callComes(app);
+    await waitFor(() => expect(said()).toBe(HELD));
+    await app.user.click(step(3));
+    expect(disabled('Finish')).toBe(true);
+    await app.user.click(button('Finish'));
+    expect(heading()).toBe('Welcome, Anna');
+    await answer();
+    await screen.findByText(WARNING);
+    expect(disabled('Finish')).toBe(false);
+    expect(hasToken()).toBe(true);
+  });
+
+  it('the guide cannot be skipped before it is dismissed', async () => {
+    const app = open();
+    await title('Welcome, Anna');
+    const answer = await beginToken(app);
+    await app.user.click(button('Skip the guide'));
+    await answer();
+    await screen.findByText('The token is shown only once');
+    expect(disabled('Skip the guide')).toBe(true);
+    await app.user.click(button('Skip the guide'));
+    expect(hasToken()).toBe(true);
+    await app.user.click(button('Done'));
+    expect(hasToken()).toBe(false);
+    await app.user.click(button('Skip the guide'));
+    await title('No agent connected yet');
+  });
+
+  it('requests that fail leave it where it is', async () => {
+    const app = open();
+    await title('Welcome, Anna');
+    await createToken(app);
+    for (const name of NAMES) answers[name] = () => errorResponse(400, 'invalid');
+    await refresh(app, ...NAMES);
+    await screen.findByText('The last check did not work. This page keeps trying.');
+    expect(hasToken()).toBe(true);
+    expect(expanded()).toEqual([1]);
   });
 });
 
@@ -753,6 +948,11 @@ describe('polling', () => {
     await app.user.click(step(2));
     expect(await polled()).toEqual({});
     await app.user.click(step(3));
+    // No agent is known yet, and the step says so.
+    expect(await polled()).toEqual({ grants: 2, tokens: 2, usage: 2 });
+    serve({ grants: [grant('Claude Code')] });
+    await pass(5_500);
+    await waitFor(() => expect(screen.queryByText(/^Step 1 comes first/)).toBeNull());
     expect(await polled()).toEqual({ usage: 2 });
     await app.user.click(step(3));
     expect(await polled()).toEqual({});
@@ -773,8 +973,10 @@ describe('polling', () => {
 
   it('does not ask for programs the server does not have', async () => {
     answers.grants = () => errorResponse(404, 'not_found');
-    await start();
+    const app = await start();
     expect(await polled()).toEqual({ tokens: 2 });
+    await app.user.click(step(3));
+    expect(await polled()).toEqual({ tokens: 2, usage: 2 });
   });
 
   it('stops with the first call and on the ordinary Home', async () => {
@@ -848,26 +1050,6 @@ describe('leaving it', () => {
     await title('No agent connected yet');
     await user.click(button('Go on with the guide'));
     await title('Welcome, Anna');
-  });
-
-  it('is not possible while a token is being created: it would be lost', async () => {
-    let send!: (r: Response) => void;
-    server.use(http.post('/api/tokens', () => new Promise<Response>((r) => (send = r))));
-    const { user } = open();
-    await title('Welcome, Anna');
-    await user.click(button(USE_TOKEN));
-    await user.type(screen.getByLabelText('Name'), 'laptop');
-    await user.click(button('Create'));
-    await waitFor(() => expect(button('Skip the guide')).toHaveProperty('ariaDisabled', 'true'));
-    act(() =>
-      send(
-        HttpResponse.json(
-          { id: 't', prefix: 'sk', expiresAt: '2099-01-01T00:00:00Z', token: TOKEN },
-          { status: 201 },
-        ),
-      ),
-    );
-    await screen.findByText('The token is shown only once');
   });
 });
 

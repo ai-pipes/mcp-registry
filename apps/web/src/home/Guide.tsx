@@ -126,32 +126,33 @@ export function Guide({
   const [leftSetup, setLeftSetup] = useState(hasAgent);
   const [said, setSaid] = useState('');
 
-  // Lives only here: gone with the guide, or as soon as the person has it.
+  // Lives only here: gone when the person dismisses it, or with the page.
   const [created, setCreated] = useState<CreateTokenResponse | null>(null);
-  const [tokenCopied, setTokenCopied] = useState(false);
   const [typing, setTyping] = useState(false);
   const create = useCreateToken('/api/tokens', queryKeys.tokens, (answer) => {
     setCreated(answer);
-    setTokenCopied(false);
     setTyping(false);
   });
   const creating = create.isPending && created === null;
-  const tokenOpen = created !== null && !tokenCopied;
-  const forgetToken = () => {
-    setCreated(null);
-    setTokenCopied(false);
-  };
+  // The one condition for all that could take the token away: while it holds, nothing goes on by
+  // itself, and nothing leads out of the guide. Only the person ends it, by a button of step 1 or by
+  // "Finish", which warns. To copy is not enough: the token may be needed again, or in a second command.
+  const holding = creating || created !== null;
 
-  // The first call ends the guide. While step 1 has something that would be lost, the person ends it.
+  // The first call ends the guide, or lets the person end it when something would be lost.
   const called = usage.data?.hasCalls === true;
   const [call, setCall] = useState<'none' | 'held' | 'told'>('none');
   if (called && call === 'none') {
-    setCall(creating || tokenOpen || (typing && open.includes('agent')) ? 'held' : 'told');
+    setCall(holding || (typing && open.includes('agent')) ? 'held' : 'told');
   }
   const ended = call === 'told';
-  const end = firstCall(usage.data, connected, services);
+  // The call for which the lists of agents were asked again, with an answer.
+  const [askedFor, setAskedFor] = useState<typeof call>('none');
+  const end = firstCall(usage.data, askedFor === call ? connected : [], services);
 
-  const watchAgent = call === 'none' && open.includes('agent');
+  // Step 3 says that there is no agent, so it looks for one too.
+  const watchAgent =
+    call === 'none' && (open.includes('agent') || (open.includes('questions') && !hasAgent));
   const watchCall = call === 'none' && open.includes('questions');
   useEffect(() => {
     onWatch({ agent: watchAgent, call: watchCall });
@@ -160,18 +161,15 @@ export function Guide({
 
   /** By a button of the step before, which goes: the focus is on the step then. */
   function goTo(step: Step) {
-    if (call === 'held') {
-      setCall('told');
-      return;
-    }
     flushSync(() => setOpen([step]));
     headers[step].current?.focus();
   }
   function leaveAgent() {
     setLeftSetup(true);
     setTyping(false);
-    forgetToken();
-    goTo(servicesDone ? 'questions' : 'services');
+    setCreated(null);
+    if (call === 'held') setCall('told');
+    else goTo(servicesDone ? 'questions' : 'services');
   }
 
   function agentCame() {
@@ -180,7 +178,7 @@ export function Guide({
       setSaid(text);
       return;
     }
-    if (creating || tokenOpen) {
+    if (holding) {
       setSaid(`${text} ${t.pressNext}`);
       return;
     }
@@ -192,7 +190,6 @@ export function Guide({
     } else {
       if (body?.contains(at)) headers[next].current?.focus({ preventScroll: true });
       setLeftSetup(true);
-      forgetToken();
       setOpen([next]);
     }
     setSaid(`${text} ${t.nowOpen(t[next].title)}`);
@@ -206,11 +203,23 @@ export function Guide({
   });
 
   useEffect(() => {
-    if (call === 'none') return;
-    // Who called: the lists are not asked while the guide waits for a call. Programs that the
-    // server does not have are never stale, so they are not asked again.
-    void client.refetchQueries({ queryKey: queryKeys.tokens });
-    void client.refetchQueries({ queryKey: queryKeys.grants, stale: true });
+    let current = true;
+    if (call !== 'none') {
+      // Who called: the lists are not asked while the guide waits for a call. Programs that the
+      // server does not have are never stale, so they are not asked again.
+      const answered = { throwOnError: true };
+      Promise.all([
+        client.refetchQueries({ queryKey: queryKeys.tokens }, answered),
+        client.refetchQueries({ queryKey: queryKeys.grants, stale: true }, answered),
+      ]).then(
+        () => current && setAskedFor(call),
+        // Then no agent is named: another one may have made the call.
+        () => {},
+      );
+    }
+    return () => {
+      current = false;
+    };
   }, [call, client]);
   useEffect(() => {
     if (ended) page.current?.scrollIntoView({ block: 'start' });
@@ -218,7 +227,11 @@ export function Guide({
 
   let status = said;
   if (call === 'held') status = `${t.questions.called} ${t.pressNext}`;
-  if (ended) status = `${end.title}. ${end.text}`;
+  // Without the name of the agent, which may come a moment later: it would be told twice.
+  if (ended) status = `${end.title}. ${firstCall(usage.data, [], services).text}`;
+  let note = null;
+  if (created !== null) note = t.tokenKept;
+  else if (creating && !open.includes('agent')) note = t.tokenComing;
 
   const list = serviceList(services, order);
   const own = services.filter(({ state }) => state === 'ready').map((s) => s.name);
@@ -285,7 +298,7 @@ export function Guide({
               <HandOverButton
                 heir={page}
                 variant="outline"
-                disabled={creating}
+                disabled={holding}
                 focusableWhenDisabled
                 onClick={onSkip}
               >
@@ -293,6 +306,7 @@ export function Guide({
               </HandOverButton>
             }
           />
+          {note !== null && <p className="max-w-[64ch] text-muted-foreground">{note}</p>}
           <ol role="list" className={CARD}>
             <GuideStep
               {...step('agent')}
@@ -303,15 +317,15 @@ export function Guide({
               <GuideAgent
                 connected={connected}
                 waitingFor={unused}
-                leftSetup={leftSetup}
+                leftSetup={leftSetup && !holding}
+                creating={creating}
                 called={call === 'held'}
                 failing={agentsFailing}
                 browser={browser}
                 token={created?.token ?? null}
                 create={create}
                 body={bodies.agent}
-                onTokenCopied={() => setTokenCopied(true)}
-                onTokenDone={forgetToken}
+                onTokenDone={() => setCreated(null)}
                 onTyping={setTyping}
                 onNext={leaveAgent}
                 onConnectAnother={onConnectAgent}
@@ -329,6 +343,7 @@ export function Guide({
                   <GuideServices
                     list={list}
                     known={servicesKnown}
+                    holding={holding}
                     empty={services.length === 0}
                     signedIn={own.length > 0 || !list.waiting}
                     body={bodies.services}
@@ -355,7 +370,8 @@ export function Guide({
                     nothing={nothing}
                     hasAgent={hasAgent}
                     called={call === 'held'}
-                    tokenOpen={tokenOpen}
+                    creating={creating}
+                    hasToken={created !== null}
                     failing={usage.failure !== null}
                     body={bodies.questions}
                     onFinish={() => setCall('told')}

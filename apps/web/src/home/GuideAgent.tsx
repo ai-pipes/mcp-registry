@@ -20,13 +20,13 @@ export function GuideAgent({
   connected,
   waitingFor,
   leftSetup,
+  creating,
   called,
   failing,
   browser,
   token,
   create,
   body,
-  onTokenCopied,
   onTokenDone,
   onTyping,
   onNext,
@@ -37,6 +37,8 @@ export function GuideAgent({
   waitingFor: string[];
   /** The person went on from here, or came with an agent. */
   leftSetup: boolean;
+  /** A token is on its way: to go on would lose it. */
+  creating: boolean;
   /** An agent has made a call. */
   called: boolean;
   /** The last look for an agent failed. */
@@ -48,7 +50,6 @@ export function GuideAgent({
   create: ReturnType<typeof useCreateToken>;
   /** Takes the focus of what goes from the step. */
   body: RefObject<HTMLDivElement | null>;
-  onTokenCopied: () => void;
   onTokenDone: () => void;
   onTyping: (typing: boolean) => void;
   onNext: () => void;
@@ -72,7 +73,13 @@ export function GuideAgent({
   }, [shown, body]);
 
   const next = (
-    <HandOverButton size="default" heir={body} onClick={onNext}>
+    <HandOverButton
+      size="default"
+      heir={body}
+      disabled={creating}
+      focusableWhenDisabled
+      onClick={onNext}
+    >
       {g.next}
     </HandOverButton>
   );
@@ -129,25 +136,25 @@ export function GuideAgent({
     );
   }
 
-  const form = token === null && (prefersToken || !browser || create.isPending);
+  const form = token === null && (prefersToken || !browser || creating);
   return (
     <CopyGroup>
       <AgentChoice ref={agents} look="segments" agent={agent} onChange={setAgent} />
       {token !== null && (
         <>
           <ShownOnce />
-          <AgentSetup
-            agent={agent}
-            token={token}
-            field={CopyBlock}
-            onCopied={(value) => value.includes(token) && onTokenCopied()}
-          />
+          <AgentSetup agent={agent} token={token} field={CopyBlock} />
         </>
       )}
       {form && (
         <>
           <p>{c.tokenHint}</p>
-          <div className="w-full max-w-md" onInput={() => onTyping(true)}>
+          <div
+            className="w-full max-w-md"
+            onInput={({ currentTarget }) =>
+              onTyping([...currentTarget.querySelectorAll('input')].some((i) => i.value !== ''))
+            }
+          >
             <TokenForm create={create} />
           </div>
         </>

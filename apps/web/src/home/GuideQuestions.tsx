@@ -13,7 +13,8 @@ export function GuideQuestions({
   nothing,
   hasAgent,
   called,
-  tokenOpen,
+  creating,
+  hasToken,
   failing,
   body,
   onFinish,
@@ -24,7 +25,9 @@ export function GuideQuestions({
   hasAgent: boolean;
   /** The call has come, but step 1 still has something the person may need. */
   called: boolean;
-  tokenOpen: boolean;
+  /** A new token is on its way to step 1, or shown there: the end of the guide takes it. */
+  creating: boolean;
+  hasToken: boolean;
   /** The last look for a call failed. */
   failing: boolean;
   body: RefObject<HTMLDivElement | null>;
@@ -36,8 +39,14 @@ export function GuideQuestions({
     return (
       <>
         <p>{t.called}</p>
-        {tokenOpen && <p>{t.tokenOpen}</p>}
-        <HandOverButton size="default" heir={body} onClick={onFinish}>
+        {hasToken && <p>{t.tokenGoes}</p>}
+        <HandOverButton
+          size="default"
+          heir={body}
+          disabled={creating}
+          focusableWhenDisabled
+          onClick={onFinish}
+        >
           {t.finish}
         </HandOverButton>
       </>

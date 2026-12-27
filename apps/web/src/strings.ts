@@ -720,6 +720,9 @@ export const strings = {
       agentName: { browser: (name: string) => name, token: (name: string) => `“${name}”` },
       nowOpen: (step: string) => `Next step: ${step}.`,
       pressNext: 'Choose Next to go on.',
+      tokenComing: 'Your token is being created in step 1.',
+      tokenKept:
+        'Your new token is in step 1, and it is shown only once. You can skip the guide or sign in to a service after you choose Done or Next there.',
       agent: {
         title: 'Connect your agent',
         summary: 'Claude Code, Codex, Cursor or another program that speaks MCP',
@@ -774,7 +777,8 @@ export const strings = {
           'None of your services is ready for a question. Sign in to one in step 2 first.',
         nothingToAsk: 'None of your services has a tool your agent could call now.',
         called: 'Your agent has made its first call.',
-        tokenOpen: 'Your new token is still open in step 1, and it is shown only once.',
+        tokenGoes:
+          'Your new token is still in step 1. When you choose Finish, it is gone for good: copy what you need first.',
         finish: 'Finish',
       },
       end: {

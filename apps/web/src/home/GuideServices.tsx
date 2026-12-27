@@ -18,10 +18,12 @@ const NOTE = 'text-[0.8125rem] text-muted-foreground wrap-anywhere';
 
 function Row({
   service,
+  holding,
   heir,
   onSignIn,
 }: {
   service: Service;
+  holding: boolean;
   heir: RefObject<HTMLElement | null>;
   onSignIn: (service: Service) => void;
 }) {
@@ -45,6 +47,8 @@ function Row({
           heir={heir}
           variant="outline"
           aria-label={aria}
+          disabled={holding}
+          focusableWhenDisabled
           onClick={() => onSignIn(service)}
         >
           {label}
@@ -58,6 +62,7 @@ function Row({
 export function GuideServices({
   list: { rows, waiting, more, alsoConnected, free },
   known,
+  holding,
   empty,
   signedIn,
   body,
@@ -67,6 +72,8 @@ export function GuideServices({
   list: ServiceList;
   /** Whether all of it comes from answers that are not out of date. */
   known: boolean;
+  /** A new token would be lost with the page, which a sign-in and a link leave. */
+  holding: boolean;
   /** No service is open to the person. */
   empty: boolean;
   /** The person is signed in to a service, or has nowhere to sign in to. */
@@ -87,20 +94,28 @@ export function GuideServices({
           className="self-stretch overflow-hidden rounded-lg border"
         >
           {rows.map((service) => (
-            <Row key={service.slug} service={service} heir={body} onSignIn={onSignIn} />
+            <Row
+              key={service.slug}
+              service={service}
+              holding={holding}
+              heir={body}
+              onSignIn={onSignIn}
+            />
           ))}
         </ul>
       )}
       {more > 0 && (
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
           <p className={NOTE}>{t.more(more)}</p>
-          <HandOverLink
-            heir={body}
-            to="/catalog?show=need"
-            className={buttonVariants({ variant: 'outline', size: 'sm' })}
-          >
-            {strings.home.unconnected.see}
-          </HandOverLink>
+          {!holding && (
+            <HandOverLink
+              heir={body}
+              to="/catalog?show=need"
+              className={buttonVariants({ variant: 'outline', size: 'sm' })}
+            >
+              {strings.home.unconnected.see}
+            </HandOverLink>
+          )}
         </div>
       )}
       {alsoConnected.length > 0 && (
