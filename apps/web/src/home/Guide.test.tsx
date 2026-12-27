@@ -646,6 +646,12 @@ describe('step 3', () => {
   });
 });
 
+/** What the last screen offers. */
+const next = () =>
+  within(screen.getByRole('region', { name: 'What you can do next' }))
+    .getAllByRole('listitem')
+    .map((li) => li.querySelector('p')!.textContent);
+
 describe('the first call', () => {
   const READY = { grants: [grant('Claude Code')], connections: [connection('Jira', 'ready')] };
   const call = async (app: App, ...servers: Parameters<typeof usage>[0] & object) => {
@@ -742,6 +748,59 @@ describe('the first call', () => {
     await call(app, ...servers!);
     await title(name);
     expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  it('one that worked is a success, with the services that wait as something to do', async () => {
+    serve({ ...READY, connections: [connection('Jira', 'ready'), connection('Docs', 'missing')] });
+    const app = open();
+    await title('Welcome, Anna');
+    await app.user.click(step(3));
+    await call(app, { calls: 2, failed: 1 });
+    await title('Your agent works');
+    expect(document.querySelector('.text-success')).toBeTruthy();
+    expect(document.querySelector('.text-warning')).toBeNull();
+    expect(next()[0]).toBe('Connect more services');
+  });
+
+  it.each<[ConnectionSummary['status'], string, string]>([
+    ['missing', 'Sign in to Jira', 'Connect Jira'],
+    ['expired', 'Sign in to Jira again', 'Sign in again to Jira'],
+  ])('one without the sign-in it needs leads to it first: %s', async (status, name, action) => {
+    serve({ ...READY, connections: [connection('Jira', status), connection('Docs', 'missing')] });
+    const app = open();
+    await title('Welcome, Anna');
+    await app.user.click(step(3));
+    await call(app, { failed: 1, signIn: 1 });
+    await title('Your agent is connected');
+    expect(document.querySelector('.text-success')).toBeNull();
+    expect(document.querySelector('.text-warning')).toBeTruthy();
+    expect(next().slice(0, 2)).toEqual([name, 'Connect more services']);
+    expect(screen.getByText('Docs is waiting for your sign-in.')).toBeTruthy();
+
+    server.use(
+      http.put('/api/connections/jira/pat', () => {
+        serve({ connections: [connection('Jira', 'ready'), connection('Docs', 'missing')] });
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    await app.user.click(button(action));
+    await app.user.type(await screen.findByLabelText('Your Jira token'), 't{Enter}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(next()[0]).toBe('Connect more services'));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('one that failed for another reason, or has not ended, is no success', async () => {
+    serve(READY);
+    const app = open();
+    await title('Welcome, Anna');
+    await call(app, { calls: 0 });
+    await title('Your agent is connected');
+    expect(document.querySelector('.text-success')).toBeNull();
+    expect(document.querySelector('.text-warning')).toBeNull();
+    await call(app, { failed: 1 });
+    await waitFor(() => expect(document.querySelector('.text-warning')).toBeTruthy());
+    expect(next()[0]).toBe('Give your agents skills');
   });
 
   it('names an agent only after the lists were asked again', async () => {

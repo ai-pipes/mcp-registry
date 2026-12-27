@@ -805,6 +805,7 @@ export const strings = {
           timeout: 'the service did not answer in time',
         },
         next: 'What you can do next',
+        signInHint: 'Then ask your agent again.',
         services: 'Connect more services',
         servicesHint: (names: string[]) =>
           `${several(names)} ${names.length === 1 ? 'is' : 'are'} waiting for your sign-in.`,

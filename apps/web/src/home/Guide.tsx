@@ -27,7 +27,7 @@ import type { Service } from '@/tools/services.ts';
 import { GuideAgent } from './GuideAgent.tsx';
 import { firstCall, GuideEnd } from './GuideEnd.tsx';
 import { GuideQuestions } from './GuideQuestions.tsx';
-import { needsSignIn, serviceList, signInOrder } from './guideServiceList.ts';
+import { serviceList, signInOrder } from './guideServiceList.ts';
 import { GuideServices } from './GuideServices.tsx';
 import { GuideStep } from './GuideStep.tsx';
 import { guideSteps, type Agent } from './overview.ts';
@@ -319,9 +319,10 @@ export function Guide({
       </p>
       {ended ? (
         <GuideEnd
-          {...end}
-          waiting={services.filter(needsSignIn)}
+          call={end}
+          services={services}
           page={page}
+          onSignIn={onSignIn}
           onConnectAgent={onConnectAgent}
           onHome={onHome}
         />
