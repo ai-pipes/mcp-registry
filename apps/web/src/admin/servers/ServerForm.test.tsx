@@ -2,6 +2,7 @@ import type { UserSummary } from '@mcp/contracts';
 import { screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
+import { cached } from '../../../test/cached.ts';
 import { serverView } from '../../../test/fixtures.ts';
 import { errorResponse, server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
@@ -250,6 +251,60 @@ describe('ServerForm', () => {
     await screen.findByRole('alert');
     expect(queryClient.getQueryState(['servers', 'gitea'])?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(['servers', 'gitea', 'tools'])?.isInvalidated).toBe(true);
+  });
+
+  it.each([
+    ['saved', () => new HttpResponse(null, { status: 204 }), 'Server saved'],
+    ['refused', () => errorResponse(500, 'boom'), 'Could not save the server'],
+  ])('a typed secret is in no cache once it is %s', async (_how, answer, told) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let asked = false;
+    server.use(
+      http.put('/api/servers/gitea', () => HttpResponse.json(sharedView())),
+      http.put('/api/servers/gitea/secret', async () => {
+        asked = true;
+        await held;
+        return answer();
+      }),
+    );
+    const { user, queryClient } = renderWithApp(
+      <ServerForm server={sharedView()} onSaved={noop} />,
+    );
+    await user.type(screen.getByLabelText('Secret value'), 'typed-value-1');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(asked).toBe(true));
+    expect(cached(queryClient)).toContain('typed-value-1'); // not vacuous: it is there while sent
+    release();
+    await screen.findByText(told);
+    await waitFor(() => expect(cached(queryClient)).not.toContain('typed-value-1'));
+    // The form is still open, so nothing but the form itself has dropped it.
+    expect(screen.getByLabelText('Secret value')).toBeTruthy();
+  });
+
+  it("a new server's secret is in no cache when the form is left before the answer", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let asked = false;
+    server.use(
+      http.post('/api/servers', async () => {
+        asked = true;
+        await held;
+        return HttpResponse.json(sharedView(), { status: 201 });
+      }),
+    );
+    const { user, queryClient, unmount } = renderWithApp(<ServerForm onSaved={noop} />);
+    await user.type(screen.getByLabelText('Slug'), 'gitea');
+    await user.type(screen.getByLabelText('Name'), 'Gitea');
+    await user.type(screen.getByLabelText('URL'), 'https://gitea.example/mcp');
+    await user.click(screen.getByRole('radio', { name: 'Shared secret' }));
+    await user.type(screen.getByLabelText('Secret value'), 'typed-value-1');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(asked).toBe(true));
+    expect(cached(queryClient)).toContain('typed-value-1');
+    unmount();
+    release();
+    await waitFor(() => expect(queryClient.getMutationCache().getAll()).toEqual([]));
   });
 
   it('a server changed by another admin meanwhile (409 server_conflict) asks to reload', async () => {

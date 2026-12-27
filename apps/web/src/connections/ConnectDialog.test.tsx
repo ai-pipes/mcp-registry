@@ -1,5 +1,5 @@
 import type { ConnectionSummary } from '@mcp/contracts';
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { useRef, useState, type RefObject } from 'react';
@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useHandOverFocus } from '@/lib/focus.ts';
 import { redirectTo } from '@/lib/navigate.ts';
 import { notify } from '@/lib/notify.ts';
+import { cached } from '../../test/cached.ts';
 import { errorResponse, server } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { ConnectDialog } from './ConnectDialog.tsx';
@@ -92,20 +93,6 @@ async function openDialog(name: string) {
 const field = () => screen.getByLabelText<HTMLInputElement>('Your Jira token');
 const button = (name: string) => screen.getByRole('button', { name });
 const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-
-/** Everything both caches hold. */
-function cached(client: QueryClient) {
-  return JSON.stringify([
-    client
-      .getQueryCache()
-      .getAll()
-      .map((q) => [q.queryKey, q.state]),
-    client
-      .getMutationCache()
-      .getAll()
-      .map((m) => m.state),
-  ]);
-}
 
 /** Answers `method path` only when told to; `calls` are the bodies received. */
 function held(method: 'post' | 'put', path: string) {

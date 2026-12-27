@@ -72,6 +72,7 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
       if (secret !== undefined) await api.put(`${base}/secret`, { secret });
       return updated;
     },
+    gcTime: 0, // it holds the typed secret; `submit` resets it after the answer
     onSuccess: async (saved, { secret }) => {
       // `saved` is the PUT's answer: a secret entered in the same save is set right after it.
       // (a change of auth kind has its own warning; this notice is about the address)
@@ -121,7 +122,10 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
       return;
     }
     setErrors({});
-    save.mutate({ body: built.body, secret: built.secret });
+    save.mutate(
+      { body: built.body, secret: built.secret },
+      { onSettled: () => save.reset() }, // it holds the secret
+    );
   }
 
   const err = (name: FieldName) => errors[name];
