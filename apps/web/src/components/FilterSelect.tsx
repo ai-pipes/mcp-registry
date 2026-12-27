@@ -34,7 +34,9 @@ export function FilterSelect({ label, any, value, options, onChange }: FilterSel
       <SelectContent>
         {items.map((item) => (
           <SelectItem key={item.value} value={item.value}>
-            <VisibleText text={item.label} />
+            <span>
+              <VisibleText text={item.label} />
+            </span>
           </SelectItem>
         ))}
       </SelectContent>
