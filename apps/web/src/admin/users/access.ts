@@ -14,12 +14,13 @@ export function whyText(
   if (status === 'disabled') return t.off;
   const has = (kind: string) => reasons.some((reason) => reason.kind === kind);
   if (has('admin')) return t.admin;
-  if (has('everyone') || access.kind === 'all') return t.everyone;
+  if (has('everyone')) return t.everyone;
   if (reasons.length > 0) {
     const groups = reasons.flatMap(({ kind, group }) => (kind === 'group' && group ? [group] : []));
     if (groups.length > 0) return t.through(groups, has('named'));
     return has('named') ? t.named : t.other;
   }
+  if (access.kind === 'all') return t.noReason;
   const { groups, users = [] } = access;
   // They would be let in, were their groups not the provider's alone.
   if (

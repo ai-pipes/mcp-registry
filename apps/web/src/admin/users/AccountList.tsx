@@ -68,7 +68,7 @@ export interface AccountListProps {
   alert?: Pick<ComponentProps<typeof PartAlert>, 'part' | 'failed' | 'stale'>;
   /**
    * The table of one page. The users have all of their groups in `groups`; without `groupsKnown`
-   * those of the gateway are missing.
+   * those of the gateway may be missing.
    */
   children: (users: UserSummary[], groupsKnown: boolean) => ReactNode;
 }
@@ -95,13 +95,16 @@ export function AccountList({ kind, alert, children }: AccountListProps) {
     group: [params.get('group') ?? '', ...values(groups)],
   });
   const { group } = list.filters;
-  const groupsKnown = localGroups !== undefined;
-  // Who is in a group of the gateway, or in none at all, only the list of its groups can tell.
-  const cannotFilter = !groupsKnown && (group === NO_GROUP || group.startsWith('local:'));
+  // What the page denies rests on `known`: an earlier answer shows what it had, but says nothing of
+  // what is not there now.
+  const groupsKnown = local.known !== undefined;
   const { rows, ...paged } = paginate(
     filterPeople(users, { q: list.q, ...list.filters }),
     list.page,
   );
+  // Who is in a group of the gateway, or in none at all, only the list of its groups can tell.
+  const cannotFilter =
+    !groupsKnown && (group === NO_GROUP || (group.startsWith('local:') && rows.length === 0));
   // The groups come with the people. Once an attempt has failed, the people do not wait for the next.
   const ready = data !== undefined && !(local.loading && !local.retrying);
   const filled = ready && users.length > 0;
@@ -127,12 +130,14 @@ export function AccountList({ kind, alert, children }: AccountListProps) {
       </div>
     );
   } else if (!filled) {
-    body = <EmptyState title={texts.empty} description={texts.emptyHint} />;
+    body = accounts.known && <EmptyState title={texts.empty} description={texts.emptyHint} />;
   } else if (cannotFilter) {
     body = <EmptyState title={t.cannotFilter} description={t.cannotFilterHint} action={clear} />;
   } else if (rows.length === 0) {
     const { nothingFound, nothingFoundHint } = strings.servers.list;
-    body = <EmptyState title={nothingFound} description={nothingFoundHint} action={clear} />;
+    body = accounts.known && (
+      <EmptyState title={nothingFound} description={nothingFoundHint} action={clear} />
+    );
   } else {
     body = children(rows, groupsKnown);
   }
@@ -200,7 +205,7 @@ export function AccountList({ kind, alert, children }: AccountListProps) {
         className="flex flex-col gap-7 outline-none"
       >
         {body}
-        {filled && !cannotFilter && (
+        {filled && !cannotFilter && (rows.length > 0 || accounts.known) && (
           <ListPager {...paged} noun={texts.noun} onPage={list.setPage} />
         )}
       </div>

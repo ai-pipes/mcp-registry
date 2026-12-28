@@ -35,15 +35,15 @@ function TokenNotes({
   // They were revoked with it.
   if (account.disabled) return t.tokenNotes.none;
   if (tokens.loading) return <Skeleton className="h-4 w-32" />;
-  if (tokens.data === undefined) return strings.common.empty;
   const now = Date.now();
-  const dates = tokens.data
+  const dates = (tokens.data ?? [])
     .filter(({ userId }) => userId === account.id)
     .map(({ expiresAt }) => expiresAt)
     .toSorted((a, b) => Date.parse(a) - Date.parse(b));
   const expiring = dates.filter((date) => Date.parse(date) > now);
   const expired = dates.length - expiring.length;
-  if (dates.length === 0) return t.tokenNotes.noneSoon;
+  // An earlier answer without a token of this account says nothing of now.
+  if (dates.length === 0) return tokens.known ? t.tokenNotes.noneSoon : strings.common.empty;
   return (
     <span className="inline-flex flex-col items-start">
       {expired > 0 && <StatusLabel tone="destructive">{t.tokenNotes.expired(expired)}</StatusLabel>}

@@ -1387,6 +1387,7 @@ export const strings = {
         const first = groups.slice(0, groups.length > 3 ? 2 : -1);
         return `Not in ${first.length > 0 ? `${first.join(', ')} or ` : ''}${last}`;
       },
+      noReason: 'The server gave no reason',
       notNamed: 'Not named in its access',
       providerOnly: 'Only groups from the identity provider count for this person',
     },

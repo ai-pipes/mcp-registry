@@ -323,3 +323,63 @@ describe('UsersPage without the groups of the gateway', () => {
     expect(screen.queryByText('The groups kept by this gateway could not be loaded')).toBeNull();
   });
 });
+
+/** The answers came; then `path` fails, and the page asks for it again. */
+async function stale(path: '/api/users' | '/api/groups', address = '') {
+  const app = mount(address);
+  await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+  server.use(http.get(path, () => errorResponse(500, 'internal')));
+  const queryKey = path === '/api/users' ? queryKeys.users : queryKeys.groups;
+  await act(() => app.queryClient.refetchQueries({ queryKey, exact: true }));
+  await screen.findByRole('alert');
+  return app;
+}
+
+describe('UsersPage after a refresh that failed', () => {
+  beforeEach(() => answerGroups());
+
+  it('keeps the groups it had, and does not call them complete', async () => {
+    answer([anna, boris, { ...clara, groups: [] }]);
+    answerGroups(localGroup('local:ops', 'u1'));
+    await stale('/api/groups');
+    expect(screen.getByText('The groups kept by this gateway may be out of date')).toBeTruthy();
+    expect((await cells('Anna'))[3]).toBe('mcp-admins, local:ops and maybe others');
+    expect((await cells('Boris'))[3]).toBe('mcp-users and maybe others');
+    expect((await cells('Clara'))[3]).toBe('Not known');
+  });
+
+  it('shows who was in a group of the gateway, but not that nobody is', async () => {
+    answer([anna, boris]);
+    answerGroups(localGroup('local:ops', 'u1'));
+    const { router } = await stale('/api/groups', '?group=local:ops');
+    expect(names()).toEqual(['Anna']);
+    await act(() => router.navigate('/admin/users?group=local:qa'));
+    expect(await screen.findByRole('heading', { name: 'Cannot tell who that is' })).toBeTruthy();
+    expect(screen.queryByText('0 people')).toBeNull();
+  });
+
+  it('does not say who has no group', async () => {
+    answer([anna, { ...clara, groups: [] }]);
+    await stale('/api/groups', '?group=-');
+    expect(screen.getByRole('heading', { name: 'Cannot tell who that is' })).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('does not say that there is nobody', async () => {
+    answer([]);
+    await stale('/api/users');
+    expect(screen.getByText('This list may be out of date')).toBeTruthy();
+    expect(screen.queryByText('No people yet')).toBeNull();
+  });
+
+  it('does not say that nothing is found, until the people come again', async () => {
+    answer([anna]);
+    const { user } = await stale('/api/users', '?q=zzz');
+    expect(screen.queryByText('Nothing found')).toBeNull();
+    expect(screen.queryByText('0 people')).toBeNull();
+    answer([anna]);
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Nothing found')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('0 people');
+  });
+});

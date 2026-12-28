@@ -57,6 +57,11 @@ describe('whyText, for who may not', () => {
     expect(whyText(server({ access: { kind: 'groups', groups } }), person)).toBe(text);
   });
 
+  // The server always sends one with such an access: the page adds none of its own.
+  it('no reason for a server that is open to everyone', () => {
+    expect(whyText(server({ access: { kind: 'all' } }), person)).toBe('The server gave no reason');
+  });
+
   it('a server for named people only', () => {
     const access: PersonServer['access'] = { kind: 'groups', groups: [], users: [OTHER] };
     expect(whyText(server({ access }), person)).toBe('Not named in its access');

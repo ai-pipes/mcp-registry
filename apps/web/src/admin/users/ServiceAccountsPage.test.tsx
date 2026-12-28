@@ -1,7 +1,8 @@
 import type { ExpiringServiceTokens } from '@mcp/contracts';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { queryKeys } from '@/api/queries.ts';
 import { formatDay } from '@/lib/format.ts';
 import { userSummary } from '../../../test/fixtures.ts';
 import { errorResponse, server } from '../../../test/msw/handlers.ts';
@@ -115,6 +116,19 @@ describe('ServiceAccountsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('One has expired')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('after a refresh that failed keeps what was found, and does not say that nothing expires', async () => {
+    answerTokens([token('ci', -1)]);
+    const { queryClient } = mount();
+    await screen.findByText('One has expired');
+    expect((await cells('deploy'))[3]).toBe('None expires soon');
+    server.use(http.get('/api/users/expiring-tokens', () => errorResponse(500, 'internal')));
+    await act(() => queryClient.refetchQueries({ queryKey: queryKeys.expiringTokens }));
+    await screen.findByText('The tokens that expire soon may be out of date');
+    expect((await cells('ci'))[3]).toBe('One has expired');
+    expect((await cells('deploy'))[3]).toBe('—');
+    expect((await cells('old'))[3]).toBe('None');
   });
 
   it('is searched and filtered by the state and the group, not by a role', async () => {
