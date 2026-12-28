@@ -146,7 +146,7 @@ describe('UsersPage', () => {
       ['Access refused', expect.stringMatching(/refused until they sign in again\.$/)],
       [
         'Access refused',
-        expect.stringMatching(/^The identity provider gives this person no access/),
+        expect.stringMatching(/^The identity provider last gave this person no access:/),
       ],
       ['Managed by the provider', expect.anything()],
     ]);

@@ -1489,11 +1489,11 @@ export const strings = {
       // Once the directory has sent their groups, only new groups from it give access back and a
       // sign-in does not. The API does not say whether it has: the words hold in both cases.
       managed: {
-        title: 'The identity provider gives this person no access now',
+        title: 'The identity provider last gave this person no access',
         hint: 'Their tokens and sessions do not work. Nothing was deleted. Usually the login group is missing: restore it at the provider. If the provider does not send groups, they also have to sign in again.',
-        also: 'The identity provider also gives them no access by their groups: nothing works until the login group is restored there. If the provider does not send groups, they also have to sign in again.',
+        also: 'The identity provider also gave them no access by their groups: nothing works until the login group is restored there. If the provider does not send groups, they also have to sign in again.',
         short:
-          'The identity provider gives this person no access now: usually the login group is missing there. Their tokens and sessions are refused.',
+          'The identity provider last gave this person no access: usually the login group is missing there. Their tokens and sessions are refused.',
       },
     },
     account: {

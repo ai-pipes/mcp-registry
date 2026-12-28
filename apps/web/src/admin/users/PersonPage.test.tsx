@@ -156,9 +156,9 @@ describe('PersonPage', () => {
   });
 
   const REFUSED = 'Your identity provider refused the last sign-in';
-  const NO_ACCESS = 'The identity provider gives this person no access now';
+  const NO_ACCESS = 'The identity provider last gave this person no access';
   const ALSO = /^The identity provider also refused their last sign-in/;
-  const ALSO_NO_ACCESS = /^The identity provider also gives them no access by their groups/;
+  const ALSO_NO_ACCESS = /^The identity provider also gave them no access by their groups/;
   it.each<[string, Partial<UserSummary>, string, string | undefined, string[]]>([
     ['active', {}, 'Active', undefined, ['Turn off']],
     ['refused', { accessSuspendedAt: at }, 'Access refused', REFUSED, ['Turn off']],
