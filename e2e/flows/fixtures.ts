@@ -550,3 +550,62 @@ export async function agentHas(
   expect(text).toContain('"structuredContent":{"servers":[');
   return text.includes(`"slug":"${slug}"`);
 }
+
+/** The slugs of the skills the agent gets by itself: its owner's set, as `skills/list` has it. */
+export async function agentSkills(
+  request: APIRequestContext,
+  gateway: string,
+  bearer: string,
+): Promise<string[]> {
+  const answer = await mcp(request, gateway, bearer, { method: 'skills/list', params: {} });
+  expect(answer.status()).toBe(200);
+  const text = await answer.text();
+  // A list, not an error: an empty one says something.
+  expect(text).toContain('"skills":[');
+  // Each is named by its SKILL.md, once as the skill and once among its files.
+  const uris = text.matchAll(/"uri":"skill:\/\/[^"/]+\/([^"/]+)\/SKILL\.md"/g);
+  return [...new Set(Array.from(uris, ([, slug]) => slug!))].toSorted();
+}
+
+/** One JSON request of the page's own session; the answer's `id`, where it has one. */
+export const send = (page: Page, method: string, path: string, body: object): Promise<string> =>
+  page.evaluate(
+    async (r) => {
+      const res = await fetch(r.path, {
+        method: r.method,
+        body: JSON.stringify(r.body),
+        headers: { 'content-type': 'application/json' },
+      });
+      const text = await res.text();
+      if (!res.ok) throw new Error(`${r.method} ${r.path}: ${res.status} ${text}`);
+      const made: { id?: string } = text === '' ? {} : JSON.parse(text);
+      return made.id ?? '';
+    },
+    { method, path, body },
+  );
+
+/** A group of the gateway with one person in it, made by the page's own session. */
+export async function createGroup(page: Page, name: string, member: string): Promise<void> {
+  const userId = await page.evaluate(async (who) => {
+    const people: { id: string; name: string }[] = await (await fetch('/api/users')).json();
+    return people.find((p) => p.name === who)?.id;
+  }, member);
+  const group = await send(page, 'POST', '/api/groups', { name });
+  await send(page, 'PUT', `/api/groups/${group}/members`, { userIds: [userId] });
+}
+
+/** A published skill of one file, made by the page's own session. */
+export const createSkill = (page: Page, folder: string, slug: string): Promise<void> =>
+  page.evaluate(
+    async (skill) => {
+      const form = new FormData();
+      form.set('slug', skill.slug);
+      form.set('folder', skill.folder);
+      const md = `---\nname: ${skill.slug}\ndescription: a flow skill\n---\nbody\n`;
+      form.append('SKILL.md', new Blob([md]), 'SKILL.md');
+      const res = await fetch('/api/artifacts/skill', { method: 'POST', body: form });
+      const text = await res.text();
+      if (!res.ok) throw new Error(`the skill: ${res.status} ${text}`);
+    },
+    { slug, folder },
+  );

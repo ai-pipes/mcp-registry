@@ -11,18 +11,22 @@ import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
 import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
+import { TeamSkillsPage } from '@/admin/teamSkills/TeamSkillsPage.tsx';
 import { PersonPage } from '@/admin/users/PersonPage.tsx';
 import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
 import { ServiceAccountsPage } from '@/admin/users/ServiceAccountsPage.tsx';
 import { UsersPage } from '@/admin/users/UsersPage.tsx';
 import { createQueryClient } from '@/api/queryClient.ts';
 import { routes } from '@/app/routes.tsx';
+import { ArtifactListPage } from '@/artifacts/ArtifactListPage.tsx';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { RequireAuth } from '@/auth/RequireAuth.tsx';
 import { Toaster } from '@/components/Toaster.tsx';
+import { FoldersPage } from '@/folders/FoldersPage.tsx';
 import { HomePage } from '@/home/HomePage.tsx';
 import { applyTheme } from '@/lib/theme.ts';
 import { OverviewPage } from '@/overview/OverviewPage.tsx';
+import { MySkillsPage } from '@/skillset/MySkillsPage.tsx';
 import { TokensPage } from '@/tokens/TokensPage.tsx';
 import { ToolsPage } from '@/tools/ToolsPage.tsx';
 import { Gallery } from './Gallery.tsx';
@@ -53,7 +57,11 @@ const pages: RouteObject[] = [
       { path: '/admin/users', element: <UsersPage /> },
       { path: '/admin/service-accounts', element: <ServiceAccountsPage /> },
       { path: '/admin/groups', element: <GroupsPage /> },
+      { path: '/admin/baselines', element: <TeamSkillsPage /> },
       { path: '/catalog', element: <ToolsPage /> },
+      { path: '/skills', element: <ArtifactListPage kind="skill" /> },
+      { path: '/subagents', element: <ArtifactListPage kind="subagent" /> },
+      { path: '/my-skills', element: <MySkillsPage /> },
       {
         // They ask who the person is, or for the address of the gateway, which comes with that.
         element: (
@@ -64,6 +72,7 @@ const pages: RouteObject[] = [
         children: [
           { path: '/', element: <HomePage /> },
           { path: '/tokens', element: <TokensPage /> },
+          { path: '/folders', element: <FoldersPage /> },
           { path: '/admin/users/:id', element: <PersonPage /> },
           { path: '/admin/service-accounts/:id', element: <ServiceAccountPage /> },
         ],

@@ -2,7 +2,9 @@
 // every date is fixed and nothing here depends on the day of the run.
 import {
   SYNC_NEEDS_CONNECTION,
+  type ArtifactSummary,
   type AuditEntry,
+  type Baseline,
   type CallEntry,
   type CallsSummary,
   type CatalogServer,
@@ -11,12 +13,15 @@ import {
   type CreateTokenResponse,
   type ExpiringServiceTokens,
   type FailingServers,
+  type FolderPolicy,
+  type FolderView,
   type LocalGroup,
   type MeResponse,
   type OAuthGrantSummary,
   type PersonServers,
   type ReviewItem,
   type ServerView,
+  type SkillSetChoices,
   type TokenSummary,
   type UsageResponse,
   type UserSummary,
@@ -24,6 +29,7 @@ import {
 import {
   artifactSummary,
   auditEntry,
+  baseline,
   folderView,
   reviewItem,
   serverView,
@@ -1077,3 +1083,238 @@ export const CALLS_OF_PEOPLE: CallsSummary = {
     { userId: SELF.id, calls: 96, failed: 2 },
   ],
 };
+
+// The pages of the library, and Team skills.
+const ENGINEERING = { slug: 'engineering', name: 'Engineering' };
+const ANALYTICS = { slug: 'analytics', name: 'Analytics' };
+const SECURITY = { slug: 'security', name: 'Security' };
+const SUPPORT = { slug: 'support', name: 'Support' };
+/** Hard to fit: its name, and its slug beside it. */
+const BRAND = {
+  slug: 'brand-design-and-content-for-every-market',
+  name: 'Brand, design and content for every market we are in',
+};
+const LEGACY = { slug: 'legacy-playbooks', name: 'Legacy playbooks' };
+
+type InLibrary = [
+  slug: string,
+  folder: typeof ENGINEERING,
+  description: string,
+  version: number | null,
+  day: string,
+  rest?: Partial<ArtifactSummary>,
+];
+const inLibrary = ([slug, folder, description, version, day, rest]: InLibrary) =>
+  artifactSummary({
+    slug,
+    name: slug,
+    folder,
+    description,
+    version,
+    updatedAt: `2026-${day}T09:30:00Z`,
+    ...rest,
+  });
+const WAITS = { hasPending: true };
+const ARCHIVED = { status: 'archived' as const };
+
+/** More than one page of active skills, in the order of the server. */
+export const LIBRARY: ArtifactSummary[] = (
+  [
+    [
+      'a-skill-with-the-longest-name-that-the-gateway-would-ever-accept',
+      BRAND,
+      'What to check before a page, a letter or a campaign goes out in a market where somebody else approves the words, the pictures and the price, and whom to ask when none of them answers',
+      112,
+      '12-24',
+    ],
+    ['ab-test-review', ANALYTICS, 'Check an experiment before you trust it', 2, '11-11'],
+    ['api-design', ENGINEERING, 'Name resources, version an API and shape its errors', 1, '11-28'],
+    ['branch-names', ENGINEERING, 'How we name branches and commits', 4, '11-21'],
+    [
+      'clickhouse-guide',
+      ANALYTICS,
+      'How to query our events table without slowing it down',
+      3,
+      '12-02',
+    ],
+    [
+      'code-review',
+      ENGINEERING,
+      'What to look for in a merge request here: error handling, migrations, tests and naming',
+      24,
+      '12-21',
+    ],
+    ['cohort-query', ANALYTICS, 'Retention by week, with a tested query', 5, '12-09'],
+    ['contract-summary', SECURITY, 'What a contract obliges us to', null, '12-23', WAITS],
+    [
+      'customer-reply',
+      SUPPORT,
+      'Answer a customer in our tone\u202e and with a next step',
+      7,
+      '12-12',
+    ],
+    ['dashboard-names', BRAND, 'Name a chart so that people find it', null, '12-10'],
+    [
+      'deploy-docker',
+      ENGINEERING,
+      'Build an image, roll it out, check that it answers',
+      4,
+      '12-19',
+    ],
+    ['design-tokens', BRAND, 'Colours and spaces, and when to add a new one', 6, '12-01'],
+    ['incident-report', SUPPORT, 'Write up an incident from the logs and the chat', 2, '12-17'],
+    ['invoice-check', SUPPORT, 'Compare an invoice with the order', 1, '10-30'],
+    ['meeting-notes', BRAND, 'Decisions first, then who does what', 3, '11-04'],
+    ['oncall-handover', SUPPORT, 'What the next person on call has to know', null, '12-25', WAITS],
+    [
+      'postgres-migrations',
+      ENGINEERING,
+      'Plan a migration that the previous version survives',
+      7,
+      '12-15',
+    ],
+    [
+      'release-notes',
+      ENGINEERING,
+      'Turn merged changes into notes for those who upgrade',
+      1,
+      '12-20',
+    ],
+    ['secrets-handling', SECURITY, 'Where a key may be, and what to do when it leaked', 9, '12-18'],
+    ['sql-style', ENGINEERING, 'How we write SQL', 2, '11-15'],
+    ['test-data', ENGINEERING, 'Make data for a test without a copy of production', 2, '11-19'],
+    ['threat-model', SECURITY, 'Ask what may go wrong before it is built', 3, '12-05'],
+    ['translation-check', BRAND, 'Read a translation as a customer would', 1, '11-26'],
+  ] satisfies InLibrary[]
+).map(inLibrary);
+export const ARCHIVED_SKILLS: ArtifactSummary[] = (
+  [
+    ['ftp-upload', LEGACY, 'Send a build to the old server', 3, '08-14', ARCHIVED],
+    ['jenkins-pipeline', LEGACY, 'Add a step to a Jenkins job', 11, '09-02', ARCHIVED],
+    ['manual-release', ENGINEERING, 'Release by hand, with a checklist', 6, '10-08', ARCHIVED],
+    ['quarter-plan', BRAND, '', null, '10-21', { ...ARCHIVED, name: '' }],
+  ] satisfies InLibrary[]
+).map(inLibrary);
+/** The answer of a search, the best match first. */
+export const FOUND_SKILLS = ['cohort-query', 'sql-style', 'clickhouse-guide'].flatMap((slug) =>
+  LIBRARY.filter((s) => s.slug === slug),
+);
+const AGENT = { kind: 'subagent' as const };
+export const SUBAGENTS: ArtifactSummary[] = (
+  [
+    [
+      'bug-triage',
+      SUPPORT,
+      'Sorts new reports and finds the ones that repeat',
+      null,
+      '12-22',
+      { ...WAITS, ...AGENT },
+    ],
+    ['code-reviewer', ENGINEERING, 'Reads a merge request and leaves comments', 8, '12-21', AGENT],
+    ['data-analyst', ANALYTICS, 'Answers a question with a query and a chart', 3, '12-11', AGENT],
+    [
+      'migration-planner',
+      ENGINEERING,
+      'Splits a migration into steps that can be undone',
+      2,
+      '11-30',
+      AGENT,
+    ],
+  ] satisfies InLibrary[]
+).map(inLibrary);
+
+const libraryFolder = (
+  of: typeof ENGINEERING,
+  description: string,
+  visibility: FolderPolicy['visibility'],
+  rest: Partial<FolderView> = {},
+): FolderView => {
+  const count = (items: ArtifactSummary[]) =>
+    items.filter(({ folder }) => folder.slug === of.slug).length;
+  const review = rest.review ?? 'none';
+  return folderView({
+    ...of,
+    description,
+    counts: {
+      skill: { active: count(LIBRARY), archived: count(ARCHIVED_SKILLS) },
+      subagent: { active: count(SUBAGENTS), archived: 0 },
+    },
+    policy: { visibility, publishers: { kind: 'all' }, review },
+    ownPolicy: visibility.kind !== 'all' || review === 'required',
+    ...rest,
+  });
+};
+const EVERYONE = { kind: 'all' as const };
+/** As an administrator sees them, who may publish everywhere. */
+export const LIBRARY_FOLDERS: FolderView[] = [
+  libraryFolder(ANALYTICS, 'Questions about our numbers', EVERYONE),
+  libraryFolder(BRAND, 'What we say and how it looks', {
+    ...groups('design', 'sales', 'a-very-long-name-of-a-group-from-the-provider'),
+    users: PEOPLE,
+  }),
+  libraryFolder(ENGINEERING, 'How we build and release', groups('developers', 'platform')),
+  folderView({
+    description: 'Everything without a folder of its own',
+    counts: { skill: { active: 0, archived: 0 }, subagent: { active: 0, archived: 0 } },
+    policy: { visibility: EVERYONE, publishers: EVERYONE, review: 'none' },
+    ownPolicy: false,
+  }),
+  libraryFolder(SECURITY, 'What keeps us safe', EVERYONE, { review: 'required' }),
+  libraryFolder(SUPPORT, 'Answers to customers', groups('support', 'local:oncall')),
+];
+export const ARCHIVED_FOLDERS: FolderView[] = [
+  libraryFolder(LEGACY, 'Before the move to the new pipeline', groups('developers'), {
+    status: 'archived',
+  }),
+];
+const asMember = ({ policy, ...rest }: FolderView): FolderView => {
+  const folder = { ...rest };
+  delete folder.ownPolicy;
+  const canPublish = [ENGINEERING.slug, 'general'].includes(folder.slug);
+  const audience = policy?.visibility.kind === 'all' ? 'everyone' : 'restricted';
+  return { ...folder, canPublish, ...(canPublish && { audience }) };
+};
+/** The same folders for a member who may publish into two of them: the server names no groups. */
+export const FOLDERS_OF_MEMBER = LIBRARY_FOLDERS.map(asMember);
+
+/** What the person chose: one of the folders is archived, and one skill comes with a folder as well. */
+export const LIBRARY_CHOICES: SkillSetChoices = {
+  skills: ['clickhouse-guide', 'code-review', 'sql-style'],
+  folders: [ANALYTICS.slug, LEGACY.slug],
+  hidden: ['incident-report'],
+};
+const REQUIRED = ['code-review', 'secrets-handling'];
+export const LIBRARY_SET = LIBRARY.filter(
+  ({ slug, folder }) =>
+    folder === ANALYTICS ||
+    [...REQUIRED, ...LIBRARY_CHOICES.skills, 'branch-names', 'customer-reply'].includes(slug),
+).map(({ slug, name, description, version, folder }) =>
+  skillSetEntry({
+    slug,
+    name,
+    description,
+    version: version ?? 1,
+    folder,
+    required: REQUIRED.includes(slug),
+  }),
+);
+
+/** What is given out: to whom and on what terms, and two that reach nobody. */
+export const GIVEN_OUT: Baseline[] = [
+  baseline({
+    skill: 'a-skill-with-the-longest-name-that-the-gateway-would-ever-accept',
+    folder: BRAND.slug,
+    access: groups('design', 'a-very-long-name-of-a-group-from-the-provider'),
+  }),
+  baseline({ skill: 'branch-names', folder: ENGINEERING.slug, access: groups('developers') }),
+  baseline({ skill: 'code-review', folder: ENGINEERING.slug, mode: 'required' }),
+  baseline({
+    skill: 'customer-reply',
+    folder: SUPPORT.slug,
+    access: { ...groups('support', 'sales'), users: PEOPLE },
+  }),
+  baseline({ skill: 'incident-report', folder: SUPPORT.slug, access: groups('local:oncall') }),
+  baseline({ skill: 'manual-release', folder: ENGINEERING.slug, access: groups('developers') }),
+  baseline({ skill: 'oncall-handover', folder: SUPPORT.slug, access: groups('local:oncall') }),
+  baseline({ skill: 'secrets-handling', folder: SECURITY.slug, mode: 'required' }),
+];

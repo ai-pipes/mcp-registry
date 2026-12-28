@@ -3,9 +3,12 @@
 // only after confirming that everyone will see it. The people's own pages agree at every step.
 import type { Page } from '@playwright/test';
 import {
+  createGroup,
+  createSkill,
   expect,
   getStacks,
   newPerson,
+  send,
   shellReady,
   signInWith,
   strings,
@@ -47,31 +50,9 @@ interface Names {
   group: string;
 }
 
-/** One JSON request of the page's own session; the answer's `id`, where it has one. */
-const send = (page: Page, method: string, path: string, body: object): Promise<string> =>
-  page.evaluate(
-    async (r) => {
-      const res = await fetch(r.path, {
-        method: r.method,
-        body: JSON.stringify(r.body),
-        headers: { 'content-type': 'application/json' },
-      });
-      const text = await res.text();
-      if (!res.ok) throw new Error(`${r.method} ${r.path}: ${res.status} ${text}`);
-      const made: { id?: string } = text === '' ? {} : JSON.parse(text);
-      return made.id ?? '';
-    },
-    { method, path, body },
-  );
-
 /** The folders, the group with its member and the skill, made by the admin's own session. */
 async function prepare(page: Page, names: Names, member: string) {
-  const userId = await page.evaluate(async (name) => {
-    const people: { id: string; name: string }[] = await (await fetch('/api/users')).json();
-    return people.find((p) => p.name === name)?.id;
-  }, member);
-  const group = await send(page, 'POST', '/api/groups', { name: names.group });
-  await send(page, 'PUT', `/api/groups/${group}/members`, { userIds: [userId] });
+  await createGroup(page, names.group, member);
   await send(page, 'POST', '/api/folders', {
     slug: names.closed,
     name: names.closed,
@@ -82,19 +63,7 @@ async function prepare(page: Page, names: Names, member: string) {
     name: names.open,
     description: 'flow',
   });
-  await page.evaluate(
-    async ({ slug, folder }) => {
-      const form = new FormData();
-      form.set('slug', slug);
-      form.set('folder', folder);
-      const md = `---\nname: ${slug}\ndescription: a flow skill\n---\nbody\n`;
-      form.append('SKILL.md', new Blob([md]), 'SKILL.md');
-      const res = await fetch('/api/artifacts/skill', { method: 'POST', body: form });
-      const text = await res.text();
-      if (!res.ok) throw new Error(`the skill: ${res.status} ${text}`);
-    },
-    { slug: names.slug, folder: names.closed },
-  );
+  await createSkill(page, names.closed, names.slug);
 }
 
 test('an admin sees who can see a skill and confirms a move that opens it to everyone', async ({
