@@ -97,14 +97,14 @@ export function AccountList({ kind, alert, children }: AccountListProps) {
   const { group } = list.filters;
   // What the page denies rests on `known`: an earlier answer shows what it had, but says nothing of
   // what is not there now.
-  const groupsKnown = local.known !== undefined;
-  const { rows, ...paged } = paginate(
-    filterPeople(users, { q: list.q, ...list.filters }),
-    list.page,
-  );
-  // Who is in a group of the gateway, or in none at all, only the list of its groups can tell.
+  const isKnown = accounts.known !== undefined;
+  // A person's groups come from both lists.
+  const groupsKnown = isKnown && local.known !== undefined;
+  const found = filterPeople(users, { q: list.q, ...list.filters });
+  // Who is in a group of the gateway, or in none at all, only the latest groups can tell.
   const cannotFilter =
-    !groupsKnown && (group === NO_GROUP || (group.startsWith('local:') && rows.length === 0));
+    !groupsKnown && (group === NO_GROUP || (group.startsWith('local:') && found.length === 0));
+  const { rows, ...paged } = paginate(cannotFilter ? [] : found, list.page);
   // The groups come with the people. Once an attempt has failed, the people do not wait for the next.
   const ready = data !== undefined && !(local.loading && !local.retrying);
   const filled = ready && users.length > 0;
@@ -122,6 +122,8 @@ export function AccountList({ kind, alert, children }: AccountListProps) {
     </Button>
   );
   let body;
+  /** What the status under the list says in place of "0 people". */
+  let nothing: string | undefined;
   if (!ready) {
     body = !accounts.failure && (
       <div role="status">
@@ -130,13 +132,23 @@ export function AccountList({ kind, alert, children }: AccountListProps) {
       </div>
     );
   } else if (!filled) {
-    body = accounts.known && <EmptyState title={texts.empty} description={texts.emptyHint} />;
+    body = isKnown ? (
+      <EmptyState title={texts.empty} description={texts.emptyHint} />
+    ) : (
+      <EmptyState title={t.earlierEmpty} description={t.earlierHint} />
+    );
   } else if (cannotFilter) {
-    body = <EmptyState title={t.cannotFilter} description={t.cannotFilterHint} action={clear} />;
+    nothing = t.cannotFilter;
+    body = <EmptyState title={nothing} description={t.cannotFilterHint} action={clear} />;
   } else if (rows.length === 0) {
     const { nothingFound, nothingFoundHint } = strings.servers.list;
-    body = accounts.known && (
-      <EmptyState title={nothingFound} description={nothingFoundHint} action={clear} />
+    if (!isKnown) nothing = t.earlierNothingFound;
+    body = (
+      <EmptyState
+        title={nothing ?? nothingFound}
+        description={isKnown ? nothingFoundHint : t.earlierHint}
+        action={clear}
+      />
     );
   } else {
     body = children(rows, groupsKnown);
@@ -205,8 +217,8 @@ export function AccountList({ kind, alert, children }: AccountListProps) {
         className="flex flex-col gap-7 outline-none"
       >
         {body}
-        {filled && !cannotFilter && (rows.length > 0 || accounts.known) && (
-          <ListPager {...paged} noun={texts.noun} onPage={list.setPage} />
+        {filled && (
+          <ListPager {...paged} noun={texts.noun} onPage={list.setPage} nothing={nothing} />
         )}
       </div>
     </>

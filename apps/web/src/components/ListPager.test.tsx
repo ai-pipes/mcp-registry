@@ -48,6 +48,12 @@ describe('ListPager', () => {
     expect(status.closest('.sr-only')).toBeTruthy();
   });
 
+  it('says something else than nothing when the page cannot tell', () => {
+    const { rows: _, ...paged } = paginate([], 1);
+    renderWithApp(<ListPager {...paged} noun={noun} onPage={vi.fn()} nothing="Cannot tell" />);
+    expect(screen.getByRole('status').textContent).toBe('Cannot tell');
+  });
+
   it('turns pages, and the focus stays on a button that goes off', async () => {
     const { user, onPage } = renderPager(34);
     expect(screen.getByRole('status').textContent).toBe('1–20 of 34');

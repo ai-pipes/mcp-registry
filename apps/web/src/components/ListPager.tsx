@@ -7,6 +7,8 @@ export interface ListPagerProps extends Omit<Paged<unknown>, 'rows'> {
   /** The word for `n` rows: 1 server, 6 servers. */
   noun: (n: number) => string;
   onPage: (n: number) => void;
+  /** The status without rows, when the page cannot say that there are 0. */
+  nothing?: string | undefined;
   /** The name of the buttons, when a page has several lists. */
   label?: string;
 }
@@ -24,12 +26,14 @@ export function ListPager({
   total,
   noun,
   onPage,
+  nothing,
   label = strings.list.pages,
 }: ListPagerProps) {
+  const count = (total === 0 && nothing) || strings.list.count(total, noun(total));
   return (
     <div className={total === 0 ? 'sr-only' : 'flex min-h-8.5 flex-wrap items-center gap-2.5'}>
       <span role="status" className="flex-1 text-[0.8125rem] text-muted-foreground">
-        {pages > 1 ? strings.list.range(from, to, total) : strings.list.count(total, noun(total))}
+        {pages > 1 ? strings.list.range(from, to, total) : count}
       </span>
       {pages > 1 && (
         // On the first and the last page a button goes off under the finger: it keeps the focus.

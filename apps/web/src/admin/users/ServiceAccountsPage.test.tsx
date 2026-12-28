@@ -131,6 +131,16 @@ describe('ServiceAccountsPage', () => {
     expect((await cells('old'))[3]).toBe('None');
   });
 
+  it('does not say on an old list that an account has no groups', async () => {
+    const { queryClient } = mount();
+    expect((await cells('old'))[2]).toBe('None');
+    server.use(http.get('/api/users', () => errorResponse(500, 'internal')));
+    await act(() => queryClient.refetchQueries({ queryKey: queryKeys.users, exact: true }));
+    await screen.findByRole('alert');
+    expect((await cells('old'))[2]).toBe('Not known');
+    expect((await cells('deploy'))[2]).toBe('local:ops and maybe others');
+  });
+
   it('is searched and filtered by the state and the group, not by a role', async () => {
     const { user, router } = mount('?state=active');
     await row('ci');

@@ -328,11 +328,15 @@ describe('UsersPage without the groups of the gateway', () => {
 async function stale(path: '/api/users' | '/api/groups', address = '') {
   const app = mount(address);
   await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+  await refuse(app, path);
+  return app;
+}
+
+async function refuse(app: ReturnType<typeof mount>, path: '/api/users' | '/api/groups') {
   server.use(http.get(path, () => errorResponse(500, 'internal')));
   const queryKey = path === '/api/users' ? queryKeys.users : queryKeys.groups;
   await act(() => app.queryClient.refetchQueries({ queryKey, exact: true }));
   await screen.findByRole('alert');
-  return app;
 }
 
 describe('UsersPage after a refresh that failed', () => {
@@ -355,7 +359,7 @@ describe('UsersPage after a refresh that failed', () => {
     expect(names()).toEqual(['Anna']);
     await act(() => router.navigate('/admin/users?group=local:qa'));
     expect(await screen.findByRole('heading', { name: 'Cannot tell who that is' })).toBeTruthy();
-    expect(screen.queryByText('0 people')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Cannot tell who that is');
   });
 
   it('does not say who has no group', async () => {
@@ -365,21 +369,45 @@ describe('UsersPage after a refresh that failed', () => {
     expect(screen.queryByRole('table')).toBeNull();
   });
 
+  it('does not say on an old list of people that somebody has no groups', async () => {
+    answer([anna, { ...clara, groups: [] }]);
+    const { router } = await stale('/api/users');
+    expect((await cells('Anna'))[3]).toBe('mcp-admins and maybe others');
+    expect((await cells('Clara'))[3]).toBe('Not known');
+    await act(() => router.navigate('/admin/users?group=-'));
+    expect(await screen.findByRole('heading', { name: 'Cannot tell who that is' })).toBeTruthy();
+    expect(screen.getByText('It takes the latest groups, which could not be loaded.')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Cannot tell who that is');
+  });
+
   it('does not say that there is nobody', async () => {
     answer([]);
     await stale('/api/users');
     expect(screen.getByText('This list may be out of date')).toBeTruthy();
     expect(screen.queryByText('No people yet')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'The earlier list was empty' })).toBeTruthy();
   });
 
-  it('does not say that nothing is found, until the people come again', async () => {
+  it('says that only the earlier list had no match, until the people come again', async () => {
     answer([anna]);
-    const { user } = await stale('/api/users', '?q=zzz');
+    const app = mount('?q=zzz');
+    await screen.findByText('Nothing found');
+    const status = screen.getByRole('status');
+    const region = within(screen.getByRole('region', { name: 'Results' }));
+    const clear = region.getByRole('button', { name: 'Clear filters' });
+    clear.focus();
+    await refuse(app, '/api/users');
     expect(screen.queryByText('Nothing found')).toBeNull();
-    expect(screen.queryByText('0 people')).toBeNull();
+    const title = 'Nothing found in the earlier list';
+    expect(screen.getByRole('heading', { name: title })).toBeTruthy();
+    // The same elements: the change is announced, and the focus stays.
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status.textContent).toBe(title);
+    expect(document.activeElement).toBe(clear);
     answer([anna]);
-    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await app.user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Nothing found')).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toBe('0 people');
+    expect(status.textContent).toBe('0 people');
   });
 });

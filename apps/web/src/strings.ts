@@ -1371,7 +1371,11 @@ export const strings = {
     maybeMoreGroups: 'and maybe others',
     groupsUnknown: 'Not known',
     cannotFilter: 'Cannot tell who that is',
-    cannotFilterHint: 'It takes the groups kept by this gateway, which could not be loaded.',
+    cannotFilterHint: 'It takes the latest groups, which could not be loaded.',
+    /** The latest list did not come, and the one before it has no rows to show. */
+    earlierEmpty: 'The earlier list was empty',
+    earlierNothingFound: 'Nothing found in the earlier list',
+    earlierHint: 'The latest list could not be loaded, and it may differ.',
     /** Why a person may use a server, or may not. */
     why: {
       off: 'The server is turned off',
