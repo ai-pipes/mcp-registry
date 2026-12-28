@@ -134,6 +134,9 @@ const LISTS = [
   },
 ];
 
+// The page, and what a long name could push out of its place.
+const PARTS = 'html, main, [role="region"], [role="region"] li, [data-slot="table-cell"]';
+
 /** Every part of the list has its answer. */
 const shown = async (page: Page, count: string) => {
   await expect(page.getByText(count, { exact: true })).toBeVisible();
@@ -189,6 +192,24 @@ for (const width of [1280, 390]) {
     });
     await shown(page, '6 folders');
     await visual.expectPicture(`folders-member-light-${width}`, { fullPage: true });
+  });
+}
+
+for (const [agent, name, { theme, width }] of [
+  ['codex', 'Codex', LIGHT],
+  ['codex', 'Codex', PHONE],
+  ['opencode', 'OpenCode', LIGHT],
+] as const) {
+  test(`how to install a subagent for ${name}, ${theme}, ${width}px`, async ({ page, visual }) => {
+    const api = { ...folders, 'GET /api/artifacts/subagent': listOf(SUBAGENTS) };
+    await visual.open('/subagents', { theme, width, api });
+    await shown(page, '4 subagents');
+    await page.getByRole('radio', { name, exact: true }).click();
+    await expect(page.locator('code')).toContainText(`-a ${agent}`);
+    await page.mouse.move(0, 0);
+    await visual.expectPicture(`subagents-${agent}-${theme}-${width}`, { fullPage: true });
+    // Last, as it changes the width.
+    await expectNoOverflow(page, PARTS);
   });
 }
 
@@ -295,8 +316,6 @@ test('a skill to give out no more', async ({ page, visual }) => {
   await visual.expectPicture('team-skills-stop-light-1280');
 });
 
-// The page, and what a long name could push out of its place.
-const PARTS = 'html, main, [role="region"], [role="region"] li, [data-slot="table-cell"]';
 for (const { list, path, api, count } of LISTS) {
   test(`the list: ${list}: nothing scrolls sideways`, async ({ page, visual }) => {
     await visual.open(path, { theme: 'light', width: 900, api });

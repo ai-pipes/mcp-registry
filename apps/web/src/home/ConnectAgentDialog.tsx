@@ -15,7 +15,7 @@ import { useHandOverFocus, useReturnFocus } from '@/lib/focus.ts';
 import { strings } from '@/strings.ts';
 import { AgentChoice } from '@/tokens/AgentChoice.tsx';
 import { AgentSetup } from '@/tokens/AgentSetup.tsx';
-import type { AgentKind } from '@/tokens/connect.ts';
+import { AGENTS, type AgentKind } from '@/tokens/connect.ts';
 import { ShownOnce } from '@/tokens/CreateTokenDialog.tsx';
 import { TokenForm, useCreateToken } from '@/tokens/TokenForm.tsx';
 
@@ -107,7 +107,7 @@ function Content({
         <DialogTitle>{t.title}</DialogTitle>
         <DialogDescription>{t.hint}</DialogDescription>
       </DialogHeader>
-      <AgentChoice ref={agents} agent={agent} onChange={setAgent} />
+      <AgentChoice ref={agents} agents={AGENTS} agent={agent} onChange={setAgent} />
       {browser && !created && (
         <HandOverButton
           type="button"

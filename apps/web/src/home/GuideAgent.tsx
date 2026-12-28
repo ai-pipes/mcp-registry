@@ -5,7 +5,7 @@ import { VisibleText } from '@/components/VisibleText.tsx';
 import { strings } from '@/strings.ts';
 import { AgentChoice } from '@/tokens/AgentChoice.tsx';
 import { AgentSetup } from '@/tokens/AgentSetup.tsx';
-import type { AgentKind } from '@/tokens/connect.ts';
+import { AGENTS, type AgentKind } from '@/tokens/connect.ts';
 import { ShownOnce } from '@/tokens/CreateTokenDialog.tsx';
 import { TokenForm, type useCreateToken } from '@/tokens/TokenForm.tsx';
 import { CopyBlock, CopyGroup } from './CopyBlock.tsx';
@@ -142,7 +142,7 @@ export function GuideAgent({
   const form = token === null && (prefersToken || !browser || creating);
   return (
     <CopyGroup>
-      <AgentChoice ref={agents} look="segments" agent={agent} onChange={setAgent} />
+      <AgentChoice ref={agents} look="segments" agents={AGENTS} agent={agent} onChange={setAgent} />
       {token !== null && (
         <>
           <ShownOnce />

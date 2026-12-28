@@ -5,19 +5,20 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
-import { AGENTS, type AgentKind } from './connect.ts';
 
 const t = strings.connectAgent;
 
-/** Which agent `AgentSetup` is for. */
-export function AgentChoice({
+/** Which agent the instructions beside it are for. */
+export function AgentChoice<Kind extends keyof typeof t.agents>({
+  agents,
   agent,
   onChange,
   look = 'list',
   ref,
 }: {
-  agent: AgentKind;
-  onChange: (agent: AgentKind) => void;
+  agents: readonly Kind[];
+  agent: Kind;
+  onChange: (agent: Kind) => void;
   /** `segments`: side by side in a pill, without a title in sight. */
   look?: 'list' | 'segments';
   ref?: Ref<HTMLFieldSetElement>;
@@ -35,7 +36,7 @@ export function AgentChoice({
           onValueChange={onChange}
           className={cn(segmentedList, 'max-w-full max-md:flex-wrap max-md:rounded-lg')}
         >
-          {AGENTS.map((kind) => (
+          {agents.map((kind) => (
             // The label itself is the control, as in the choice of the theme.
             <Radio.Root key={kind} value={kind} className={cn(segment, 'max-md:px-2.75')}>
               {t.agents[kind]}
@@ -52,7 +53,7 @@ export function AgentChoice({
         {t.agent}
       </legend>
       <RadioGroup aria-labelledby={id} value={agent} onValueChange={onChange}>
-        {AGENTS.map((kind) => (
+        {agents.map((kind) => (
           <Label key={kind} className="font-normal">
             <RadioGroupItem value={kind} />
             {t.agents[kind]}

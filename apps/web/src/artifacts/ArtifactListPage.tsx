@@ -121,9 +121,7 @@ function List({ kind }: { kind: ArtifactKind }) {
           )
         }
       />
-      {kind === 'subagent' && example !== undefined && (
-        <InstallCommand key={example} slug={example} />
-      )}
+      {kind === 'subagent' && example !== undefined && <InstallCommand slug={example} />}
       {mineFailure && (
         <ListAlert
           title={mine ? t.mine.stale : t.mine.failed}

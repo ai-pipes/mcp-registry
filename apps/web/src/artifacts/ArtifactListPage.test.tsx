@@ -1,7 +1,7 @@
 import type { SkillSetChoices, SkillSetEntry } from '@mcp/contracts';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
 import { artifactKeys } from '@/api/artifacts.ts';
 import { artifactSummary, folderView, skillSetEntry } from '../../test/fixtures.ts';
@@ -521,8 +521,13 @@ const subagent = (slug: string, rest = {}) =>
   artifactSummary({ kind: 'subagent', slug, name: slug, ...rest });
 /** The words of the command are elements of their own. */
 const command = () => document.querySelector('code')?.textContent;
+const into = (dir: string) =>
+  `Goes into ${dir} of the project you are in; add -g for all your projects.`;
 
 describe('the list of subagents', () => {
+  // The clipboard outlives a test, and what is put in the place of its method with it.
+  afterEach(() => vi.restoreAllMocks());
+
   const COMMAND = 'skills-registry subagent install code-reviewer';
 
   it('reads the subagents, not the skill set, and says how to install one', async () => {
@@ -579,6 +584,60 @@ describe('the list of subagents', () => {
     await act(() => queryClient.refetchQueries({ queryKey: artifactKeys.all }));
     await screen.findByRole('link', { name: 'another' });
     expect(screen.queryByText(/^Could not copy/)).toBeNull();
+  });
+
+  it('gives the command for the agent that is chosen', async () => {
+    signIn();
+    server.use(listHandler('subagent', [subagent('code-reviewer')]));
+    const { user } = renderWithApp(routes, { route: '/subagents' });
+    const agents = await screen.findByRole('radiogroup', { name: 'Agent' });
+    const chosen = () => within(agents).getByRole('radio', { checked: true }).textContent;
+    expect(
+      within(agents)
+        .getAllByRole('radio')
+        .map((radio) => radio.textContent),
+    ).toEqual(['Claude Code', 'Codex', 'OpenCode']);
+    expect(chosen()).toBe('Claude Code');
+    const only = 'Codex takes only subagents that may use every tool.';
+    expect(document.body.textContent).toContain(into('.claude/agents'));
+    expect(document.body.textContent).not.toContain(only);
+
+    await user.click(within(agents).getByRole('radio', { name: 'Codex' }));
+    expect(command()).toBe(`${COMMAND} -a codex`);
+    expect(document.body.textContent).toContain(`${into('.codex/agents')} ${only}`);
+    await user.click(screen.getByRole('button', { name: 'Copy the command' }));
+    expect(await navigator.clipboard.readText()).toBe(`${COMMAND} -a codex`);
+
+    within(agents).getByRole('radio', { name: 'Codex' }).focus();
+    await user.keyboard('{ArrowRight}');
+    expect(chosen()).toBe('OpenCode');
+    expect(command()).toBe(`${COMMAND} -a opencode`);
+    expect(document.body.textContent).toContain(into('.opencode/agents'));
+    expect(document.body.textContent).not.toContain(only);
+  });
+
+  it('the note about a copy that failed goes when another agent is chosen', async () => {
+    signIn();
+    server.use(listHandler('subagent', [subagent('code-reviewer')]));
+    const { user } = renderWithApp(routes, { route: '/subagents' });
+    await user.click(await screen.findByRole('radio', { name: 'Codex' }));
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('no'));
+    await user.click(screen.getByRole('button', { name: 'Copy the command' }));
+    await screen.findByText(/^Could not copy/);
+    expect(window.getSelection()?.toString()).toBe(`${COMMAND} -a codex`);
+    await user.click(screen.getByRole('radio', { name: 'OpenCode' }));
+    expect(screen.queryByText(/^Could not copy/)).toBeNull();
+  });
+
+  it('keeps the agent when the example becomes another subagent', async () => {
+    signIn();
+    server.use(listHandler('subagent', [subagent('code-reviewer')]));
+    const { user, queryClient } = renderWithApp(routes, { route: '/subagents' });
+    await user.click(await screen.findByRole('radio', { name: 'Codex' }));
+    server.use(listHandler('subagent', [subagent('another')]));
+    await act(() => queryClient.refetchQueries({ queryKey: artifactKeys.all }));
+    await screen.findByRole('link', { name: 'another' });
+    expect(command()).toBe('skills-registry subagent install another -a codex');
   });
 
   it('has no command without a subagent to install', async () => {

@@ -4,12 +4,22 @@ import { Button } from '@/components/ui/button';
 import { WholeWords } from '@/components/WholeWords.tsx';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
+import { AgentChoice } from '@/tokens/AgentChoice.tsx';
 
 const t = strings.artifacts.list;
 
-/** How to install a subagent, with the name of one: agents do not get them through the gateway. */
-export function InstallCommand({ slug }: { slug: string }) {
-  const command = `skills-registry subagent install ${slug}`;
+/** The agents the client CLI installs subagents for (`subagent.Targets` there). */
+const AGENTS = ['claude', 'codex', 'opencode'] as const;
+type Agent = (typeof AGENTS)[number];
+
+const OPTION: Record<Agent, string> = { claude: '', codex: ' -a codex', opencode: ' -a opencode' };
+const HINT: Record<Agent, string> = {
+  claude: t.installsInto('.claude/agents'),
+  codex: `${t.installsInto('.codex/agents')} ${t.codexTakes}`,
+  opencode: t.installsInto('.opencode/agents'),
+};
+
+function Command({ command }: { command: string }) {
   const text = useRef<HTMLElement>(null);
   const [failed, setFailed] = useState(false);
 
@@ -26,8 +36,7 @@ export function InstallCommand({ slug }: { slug: string }) {
   }
 
   return (
-    <div className="flex items-center gap-2.5 rounded-xl bg-brand-muted px-4.5 py-3.5">
-      <BotIcon aria-hidden className="size-4.5 shrink-0 text-brand-text" />
+    <div className="flex items-center gap-2.5">
       <div className="min-w-0 flex-1">
         <p>
           {t.install}{' '}
@@ -48,6 +57,26 @@ export function InstallCommand({ slug }: { slug: string }) {
       >
         <CopyIcon aria-hidden />
       </Button>
+    </div>
+  );
+}
+
+/** How to install a subagent, with the name of one: agents do not get them through the gateway. */
+export function InstallCommand({ slug }: { slug: string }) {
+  const [agent, setAgent] = useState<Agent>('claude');
+  const command = `skills-registry subagent install ${slug}${OPTION[agent]}`;
+  return (
+    <div className="flex gap-2.5 rounded-xl bg-brand-muted px-4.5 py-3.5">
+      {/* On a phone the choice of the agent takes its room, to stay in one line. */}
+      <BotIcon aria-hidden className="mt-2.75 size-4.5 shrink-0 text-brand-text max-md:hidden" />
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <AgentChoice look="segments" agents={AGENTS} agent={agent} onChange={setAgent} />
+        {/* Of one command only: what the button said about another goes with it. */}
+        <Command key={command} command={command} />
+        <p className="text-[0.8125rem] text-muted-foreground">
+          <WholeWords text={HINT[agent]} />
+        </p>
+      </div>
     </div>
   );
 }

@@ -75,6 +75,7 @@ const TEXT_PAIRS: [text: string, on: string][] = [
   ['muted-foreground', 'background'],
   ['muted-foreground', 'card'],
   ['muted-foreground', 'muted'],
+  ['muted-foreground', 'brand-muted'],
   ['primary-foreground', 'primary'],
   ['brand-foreground', 'brand'],
   ['brand-text', 'background'],

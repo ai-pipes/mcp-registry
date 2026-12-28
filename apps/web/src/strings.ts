@@ -190,6 +190,9 @@ export const strings = {
       updated: 'Updated',
       install: 'Install one from your terminal:',
       copyCommand: 'Copy the command',
+      installsInto: (dir: string) =>
+        `Goes into ${dir} of the project you are in; add -g for all your projects.`,
+      codexTakes: 'Codex takes only subagents that may use every tool.',
       mine: {
         failed: 'What your agents get could not be loaded, so nothing can be added here now',
         stale: 'What your agents get may be out of date, so nothing can be added here now',
@@ -1121,7 +1124,13 @@ export const strings = {
     title: 'Connect an agent',
     hint: 'Through this gateway your agent can use the services that are open to you.',
     agent: 'Agent',
-    agents: { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', other: 'Another agent' },
+    agents: {
+      claude: 'Claude Code',
+      codex: 'Codex',
+      opencode: 'OpenCode',
+      cursor: 'Cursor',
+      other: 'Another agent',
+    },
     steps: 'How to connect',
     useToken: 'My agent has no browser, use a token',
     useBrowser: 'Sign in through the browser instead',
