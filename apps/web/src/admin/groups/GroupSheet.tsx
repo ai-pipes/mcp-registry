@@ -203,6 +203,8 @@ function MembersForm({
   const [edited, setEdited] = useState<string[] | null>(null);
   const members = edited ?? group.members.map((m) => m.id);
   const save = useSetMembers(id, group, open);
+  // Also a save sent before the panel was closed by Back and opened again.
+  const saving = useSavingMembers(id);
   const refused = refusedMembers(save.error);
   const guard = useLeaveGuard({ dirty: edited !== null, doneRef: useRef(false) });
   const form = useRef<HTMLFormElement>(null);
@@ -244,15 +246,15 @@ function MembersForm({
           group={group}
           servers={servers}
           open={open}
-          disabled={save.isPending}
+          disabled={saving}
           onDeleted={onClose}
         />
         <div className="ml-auto flex flex-wrap gap-2.5">
-          <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
+          <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
             {strings.confirm.cancel}
           </Button>
-          <Button type="submit" disabled={edited === null || save.isPending}>
-            {save.isPending ? t.savingMembers : t.saveMembers}
+          <Button type="submit" disabled={edited === null || saving}>
+            {saving ? t.savingMembers : t.saveMembers}
           </Button>
         </div>
       </div>

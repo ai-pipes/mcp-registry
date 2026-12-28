@@ -596,6 +596,26 @@ describe('the members of a group of the gateway', () => {
     ).not.toHaveLength(0);
   });
 
+  it('reopened while it saves, offers nothing until the answer', async () => {
+    const answerIt = hold('put', '/api/groups/g1/members');
+    const page = open(at('local:ops'));
+    await pick(page.user, 'CI Bot');
+    await press(page.user, 'Save members');
+    await screen.findByRole('button', { name: 'Saving…' });
+    await act(() => page.router.navigate('/admin/groups'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(() => page.router.navigate(`/admin/groups${at('local:ops')}`));
+    await pick(page.user, 'Boris');
+    const dialog = within(await panel('local:ops'));
+    const states = () =>
+      ['Delete the group', 'Cancel', /^Sav/].map(
+        (name) => dialog.getByRole<HTMLButtonElement>('button', { name }).disabled,
+      );
+    expect(states()).toEqual([true, true, true]);
+    answerIt();
+    await waitFor(() => expect(states()).toEqual([false, false, false]));
+  });
+
   it('tells of a failed save in the panel alone while it is open', async () => {
     takeMembers(500);
     const { user } = open(at('local:ops'));
