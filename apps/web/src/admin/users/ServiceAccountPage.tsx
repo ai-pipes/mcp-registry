@@ -15,7 +15,6 @@ import {
   AccountNote,
   AccountPage,
   AccountPanels,
-  Day,
   FactsPanel,
   useAccessSwitch,
 } from './AccountDetails.tsx';
@@ -25,6 +24,7 @@ import { GroupsPanel } from './GroupsPanel.tsx';
 import { ServersPanel } from './ServersPanel.tsx';
 import { TokensPanel } from './TokensPanel.tsx';
 import { WeekPanel } from './WeekPanel.tsx';
+import { When } from './When.tsx';
 
 const t = strings.serviceAccounts;
 
@@ -146,7 +146,7 @@ function ServiceAccount({
                     <VisibleText text={account.sub} />
                   </span>,
                 ],
-                [t.created, <Day key="created" iso={account.createdAt} />],
+                [t.created, <When key="created" iso={account.createdAt} />],
               ]}
             />
           </>

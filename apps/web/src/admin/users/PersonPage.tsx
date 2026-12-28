@@ -13,7 +13,6 @@ import {
   AccountNote,
   AccountPage,
   AccountPanels,
-  Day,
   FactsPanel,
   useAccessSwitch,
 } from './AccountDetails.tsx';
@@ -24,6 +23,7 @@ import { personState, refusalOf } from './people.ts';
 import { ServersPanel } from './ServersPanel.tsx';
 import { TokensPanel } from './TokensPanel.tsx';
 import { WeekPanel } from './WeekPanel.tsx';
+import { When } from './When.tsx';
 
 const t = strings.users;
 
@@ -121,7 +121,7 @@ function Person({
                     t.groupsUnknown
                   ),
                 ],
-                [a.firstSeen, <Day key="seen" iso={user.createdAt} />],
+                [a.firstSeen, <When key="seen" iso={user.createdAt} />],
                 [
                   t.subTitle,
                   <span key="sub" className="font-mono">

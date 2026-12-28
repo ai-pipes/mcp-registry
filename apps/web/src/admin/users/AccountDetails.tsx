@@ -11,7 +11,6 @@ import { PartAlert } from '@/components/PartAlert.tsx';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useReturnFocus } from '@/lib/focus.ts';
-import { formatDateTime, formatShortDate } from '@/lib/format.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
@@ -135,14 +134,6 @@ export function FactsPanel({
         {children}
       </div>
     </Panel>
-  );
-}
-
-export function Day({ iso }: { iso: string }) {
-  return (
-    <time dateTime={iso} title={formatDateTime(iso)}>
-      {formatShortDate(iso)}
-    </time>
   );
 }
 

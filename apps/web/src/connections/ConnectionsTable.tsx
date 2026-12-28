@@ -71,6 +71,7 @@ function PatForm({
         <Button
           type="submit"
           size="sm"
+          className="h-auto"
           aria-label={visibleText(t.saveToken(connection.name))}
           disabled={save.isPending || token === ''}
         >

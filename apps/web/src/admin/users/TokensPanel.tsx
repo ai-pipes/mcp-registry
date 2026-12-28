@@ -18,31 +18,18 @@ import {
 } from '@/components/ui/table';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { useReturnFocus } from '@/lib/focus.ts';
-import { formatDateTime, formatShortDate, formatShortDateTime } from '@/lib/format.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { CreateTokenDialog } from '@/tokens/CreateTokenDialog.tsx';
 import { expiringSoon, isLive, newestByName } from '@/tokens/lifetime.ts';
 import { useTokenRotation } from '@/tokens/RotateTokenDialog.tsx';
+import { When } from './When.tsx';
 import { useRevokeUserToken } from './mutations.ts';
 import { personState } from './people.ts';
 
 const t = strings.users.tokens;
 const words = strings.tokens;
-
-/** The day, or with `time` the minute; the title has it all. */
-function When({ iso, time = false }: { iso: string; time?: boolean }) {
-  return (
-    <time
-      dateTime={iso}
-      title={formatDateTime(iso)}
-      className={time ? undefined : 'whitespace-nowrap'}
-    >
-      {time ? formatShortDateTime(iso) : formatShortDate(iso)}
-    </time>
-  );
-}
 
 function TokenRow({
   token,
