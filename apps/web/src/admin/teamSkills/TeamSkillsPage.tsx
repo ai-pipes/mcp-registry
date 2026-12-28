@@ -93,11 +93,14 @@ function GivenRow({
       <TableCell data-label={t.whoShort} className="whitespace-normal wrap-anywhere">
         <WhoGetsIt given={given} reach={reach} />
       </TableCell>
-      <TableCell data-label={t.columns.people}>
+      {/* An icon would set the line of its text apart from the rows without one. */}
+      <TableCell data-label={t.columns.people} className="*:align-middle">
         {mode === 'required' ? (
           <Held icon={LockIcon}>{t.removal.cannot}</Held>
         ) : (
-          <span className="text-muted-foreground">{t.removal.may}</span>
+          <span className="inline-flex text-[0.8125rem] font-[550] text-muted-foreground">
+            {t.removal.may}
+          </span>
         )}
       </TableCell>
       <TableCell>

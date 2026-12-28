@@ -566,6 +566,23 @@ describe('Give out a skill', () => {
     expect(calls.puts).toEqual([]);
   });
 
+  it('asks for a group or a person, and takes a group that is only typed', async () => {
+    const { calls } = setup([]);
+    const { user } = open();
+    const dialog = await giveOut(user);
+    await pick(user, dialog, 'sql-style');
+    await user.click(dialog.getByRole('button', { name: 'Give out' }));
+    const error = await dialog.findByText('Choose at least one group or person');
+    const field = dialog.getByRole('combobox', { name: 'Groups' });
+    expect(field.getAttribute('aria-describedby')).toContain(error.id);
+    expect(calls.puts).toEqual([]);
+    await user.type(field, 'new-group');
+    expect(dialog.queryByText('Choose at least one group or person')).toBeNull();
+    // The suggestions hide the rest from a screen reader.
+    await user.click(dialog.getByRole('button', { name: 'Give out', hidden: true }));
+    await waitFor(() => expect(calls.puts).toHaveLength(1));
+  });
+
   it('puts each refusal under its field', async () => {
     const refusals = [
       () => errorResponse(422, 'invalid_access', 'invalid group name'),

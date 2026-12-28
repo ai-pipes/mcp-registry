@@ -391,6 +391,10 @@ describe('recordText', () => {
     expect(told('auth.access_suspended', over)).toEqual(['Suspended access', null]);
   });
 
+  it('calls a folder that is archived no more restored, as its page does', () => {
+    expect(told('folder.unarchive')[0]).toBe('Restored a folder');
+  });
+
   it('says nothing of a target that has only an id', () => {
     expect(told('user.block', { target: GONE })).toEqual(['Blocked a person', null]);
     expect(told('group.delete', { target: GROUP })).toEqual(['Deleted a group', null]);

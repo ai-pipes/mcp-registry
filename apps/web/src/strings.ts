@@ -321,7 +321,8 @@ export const strings = {
     restore: 'Restore',
     restoreAria: (name: string) => `Restore ${name}`,
     restoreTitle: (name: string) => `Restore ${name}?`,
-    restoreDescription: 'What was in it stays archived: restore each skill on its own page.',
+    restoreDescription:
+      'What was in it stays archived: unarchive each skill and subagent on its own page.',
     restored: 'Folder restored',
     back: '← Folders',
     createTitle: 'New folder',
@@ -520,7 +521,7 @@ export const strings = {
       folders: 'Folders you follow',
       foldersNone: 'None.',
       foldersHint:
-        'Your agents get every skill in them, new ones too. One of them cannot be taken out alone.',
+        'Your agents get every skill in them, new ones too. A single skill of a folder cannot be taken out.',
       folderArchived: 'Archived: nothing comes from it now',
       browseFolders: 'Browse folders',
       removed: 'Removed by you',
@@ -617,6 +618,7 @@ export const strings = {
       skillPlaceholder: 'Choose a skill',
       skillNone: 'No skills found',
       skillRequired: 'Choose a skill',
+      whoRequired: 'Choose at least one group or person',
       /** After the name, in the list to choose from. */
       givenMark: 'given out already',
       given: 'This skill is given out already. You are changing who gets it.',
@@ -1938,7 +1940,7 @@ export const strings = {
       'folder.policy_set': 'Set the access rules of a folder',
       'folder.policy_clear': 'Removed the access rules of a folder',
       'folder.archive': 'Archived a folder',
-      'folder.unarchive': 'Unarchived a folder',
+      'folder.unarchive': 'Restored a folder',
       'folder.import': 'Imported a folder',
       'artifact.create': (kind: string) => `Created a ${kind}`,
       'artifact.publish': (kind: string) => `Published a new version of a ${kind}`,

@@ -220,12 +220,6 @@ for (const { theme, width } of [LIGHT, PHONE]) {
   });
 
   test(`giving out a skill, ${theme}, ${width}px`, async ({ page, visual }) => {
-    const refused = {
-      error: {
-        code: 'invalid_request',
-        message: 'access.groups: must have 1-100 items',
-      },
-    };
     await visual.open(TEAM, {
       theme,
       width,
@@ -237,7 +231,6 @@ for (const { theme, width } of [LIGHT, PHONE]) {
           folder: LIBRARY_FOLDERS[1],
           unreached: { everyone: false, groups: ['developers'], people: [] },
         }),
-        'PUT /api/baselines/design-tokens': send(refused, 422),
       },
     });
     await shown(page, GIVEN);
@@ -247,12 +240,14 @@ for (const { theme, width } of [LIGHT, PHONE]) {
     await page.getByRole('option', { name: 'design-tokens' }).click();
     // With nobody named yet.
     await sheet.getByRole('button', { name: 'Give out', exact: true }).click();
-    await expect(sheet.getByText('must have 1-100 items')).toBeVisible();
+    const nobody = sheet.getByText('Choose at least one group or person');
+    await expect(nobody).toBeVisible();
     await page.mouse.move(0, 0);
     await visual.expectPicture(`team-skills-give-error-${look}`);
     await sheet.getByRole('combobox', { name: 'Groups' }).fill('developers');
     await page.getByRole('option', { name: 'developers', exact: true }).click();
     await expect(sheet.getByText('is not visible to the group developers')).toBeVisible();
+    await expect(nobody).toHaveCount(0);
     await page.mouse.move(0, 0);
     await visual.expectPicture(`team-skills-give-warning-${look}`);
   });

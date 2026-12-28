@@ -145,6 +145,17 @@ describe('the skills', () => {
     expect(sent).toEqual([{ given: { hidden: true } }, { given: { hidden: false } }]);
   });
 
+  it('an empty set that could not be read again says that it was empty', async () => {
+    setup([], NONE);
+    const { queryClient } = open();
+    await screen.findByText('Your agents get no skills by themselves');
+    server.use(http.get('/api/skill-set', () => errorResponse(500, 'internal')));
+    await act(() => queryClient.invalidateQueries({ queryKey: artifactKeys.skillSet }));
+    expect(await screen.findByText('This page may be out of date')).toBeTruthy();
+    expect(within(results()).getByText('The earlier list was empty')).toBeTruthy();
+    expect(screen.queryByText('Your agents get no skills by themselves')).toBeNull();
+  });
+
   it('finds by the name and the description, and by the reason', async () => {
     setup();
     const { user, router } = open('?from=given');

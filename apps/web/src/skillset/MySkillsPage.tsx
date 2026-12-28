@@ -198,6 +198,9 @@ export function MySkillsPage() {
         }
       />
     );
+  } else if (data) {
+    const { earlierEmpty, earlierHint } = strings.users;
+    body = <EmptyState title={earlierEmpty} description={earlierHint} />;
   }
 
   const fromFilter = {

@@ -197,14 +197,16 @@ function GiveOutForm({
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (skill === null) {
-      setErrors({ skill: t.skillRequired });
-      return;
-    }
-    setErrors({});
+    const input = accessInputOf(access);
+    const nobody = input.kind === 'groups' && input.groups.length === 0 && !input.users?.length;
+    setErrors({
+      ...(skill === null && { skill: t.skillRequired }),
+      ...(nobody && { groups: t.whoRequired }),
+    });
+    if (skill === null || nobody) return;
     setSent(now);
     try {
-      await save.mutateAsync({ slug: skill, body: { access: accessInputOf(access), mode } });
+      await save.mutateAsync({ slug: skill, body: { access: input, mode } });
       notify.success(t.saved);
       onClose();
     } catch (error) {

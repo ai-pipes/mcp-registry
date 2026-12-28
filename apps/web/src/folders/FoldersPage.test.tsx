@@ -434,7 +434,7 @@ describe('what an administrator does with folders', () => {
     const dialog = await screen.findByRole('alertdialog', { name: 'Restore Old?' });
     expect(
       within(dialog).getByText(
-        'What was in it stays archived: restore each skill on its own page.',
+        'What was in it stays archived: unarchive each skill and subagent on its own page.',
       ),
     ).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Restore' }));
