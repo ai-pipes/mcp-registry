@@ -55,6 +55,10 @@ var Targets = []Target{
 		ID: "codex", Name: "Codex", Project: ".codex/agents", Global: ".codex/agents", Ext: ".toml", Render: RenderCodex, OwnModel: true,
 		Refusal: CodexRefusal, Late: true, ProjectNote: "Codex reads .codex/agents only in a project you trust",
 	},
+	{
+		ID: "cursor", Name: "Cursor", Project: ".cursor/agents", Global: ".cursor/agents", Ext: ".md", Render: RenderCursor, OwnModel: true,
+		Refusal: CursorRefusal, Late: true,
+	},
 }
 
 // Dir is the target's agents directory under cwd, or home when global.

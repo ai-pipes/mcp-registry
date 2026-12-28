@@ -140,20 +140,20 @@ func TestSubagentEveryAgentPassesOverWhatCodexRefuses(t *testing.T) {
 	if !present(h.file("ro")) || !present(h.ocFile("ro")) || present(h.codexDir()) {
 		t.Fatal("not in Claude Code and OpenCode alone")
 	}
-	if want := []string{"warning: ro: skipped for Codex: " + readOnlyReason}; !slices.Equal(h.err(), want) {
+	if want := []string{"warning: ro: skipped for Codex: " + readOnlyReason, "warning: ro: skipped for Cursor: " + readOnlyCursor}; !slices.Equal(h.err(), want) {
 		t.Fatalf("install stderr %q", h.err())
 	}
 	// It has no record for Codex, which an update of all agents passes over too.
 	h.fake.agents["ro"].version = 2
 	h.mustRun(withEvery("update", "ro")...)
-	if len(h.out()) != 2 || !slices.Equal(h.err(), []string{"warning: ro: skipped for Codex: it is not installed there"}) {
+	if len(h.out()) != 2 || !slices.Equal(h.err(), []string{"warning: ro: skipped for Codex: it is not installed there", "warning: ro: skipped for Cursor: it is not installed there"}) {
 		t.Fatalf("update %q, stderr %q", h.out(), h.err())
 	}
 	h.mustRun(withEvery("uninstall", "ro")...)
 
 	// Named beside '*', Codex is still one of all.
 	h.mustRun(withCodex(withEvery("install", "ro")...)...)
-	if want := []string{"warning: ro: skipped for Codex: " + readOnlyReason}; !slices.Equal(h.err(), want) {
+	if want := []string{"warning: ro: skipped for Codex: " + readOnlyReason, "warning: ro: skipped for Cursor: " + readOnlyCursor}; !slices.Equal(h.err(), want) {
 		t.Fatalf("named: stderr %q", h.err())
 	}
 }
@@ -166,7 +166,10 @@ func TestSubagentEveryAgentKeepsWhatCodexHasWhenAnUpdateIsRefused(t *testing.T) 
 	readOnly(h.fake.agents["ro"])
 	for _, args := range [][]string{{"update", "--yes"}, {"install", "ro", "--yes"}} {
 		h.mustRun(withEvery(args...)...)
-		if want := []string{"warning: ro: skipped for Codex, which keeps v1: " + readOnlyReason}; !slices.Equal(h.err(), want) {
+		if want := []string{
+			"warning: ro: skipped for Codex, which keeps v1: " + readOnlyReason,
+			"warning: ro: skipped for Cursor, which keeps v1: " + readOnlyCursor,
+		}; !slices.Equal(h.err(), want) {
 			t.Fatalf("%v: stderr %q", args, h.err())
 		}
 	}

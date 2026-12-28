@@ -48,8 +48,8 @@ func names(t *testing.T, dir string) []string {
 }
 
 func TestTargetDir(t *testing.T) {
-	claude, opencode, codex := Targets[0], Targets[1], Targets[2]
-	if claude.ID != "claude-code" || opencode.ID != "opencode" || codex.ID != "codex" || len(Targets) != 3 {
+	claude, opencode, codex, cursor := Targets[0], Targets[1], Targets[2], Targets[3]
+	if claude.ID != "claude-code" || opencode.ID != "opencode" || codex.ID != "codex" || cursor.ID != "cursor" || len(Targets) != 4 {
 		t.Fatalf("targets %+v", Targets)
 	}
 	for _, c := range []struct {
@@ -63,6 +63,8 @@ func TestTargetDir(t *testing.T) {
 		{opencode, true, filepath.Join("/h", ".config", "opencode", "agents")},
 		{codex, false, filepath.Join("/w", ".codex", "agents")},
 		{codex, true, filepath.Join("/h", ".codex", "agents")},
+		{cursor, false, filepath.Join("/w", ".cursor", "agents")},
+		{cursor, true, filepath.Join("/h", ".cursor", "agents")},
 	} {
 		if got := c.t.Dir("/w", "/h", c.global); got != c.want {
 			t.Errorf("%s global=%v: %s", c.t.ID, c.global, got)

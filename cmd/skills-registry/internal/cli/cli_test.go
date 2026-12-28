@@ -29,7 +29,7 @@ func TestUsageNamesEveryCommandAndTheEnvironment(t *testing.T) {
 		"  subagent list [--folder <slug>] [--installed] [-g] [-a <agent>]\n",
 		"  self-update [--check] [--version <x.y.z>]\n",
 		"  subagent uninstall <slug>... [--folder <slug>] [-g] [-a <agent>]...\n                                  remove installed subagents\n\n" +
-			"  subagent <agent>: claude-code (the default), opencode or codex; '*' is all of them\n\n  <source>:",
+			"  subagent <agent>: claude-code (the default), opencode, codex or cursor; '*' is all of them\n\n  <source>:",
 		"  GITHUB_API_URL                               default https://api.github.com\n  SKILLS_REGISTRY_MAX_TARBALL_BYTES, SKILLS_REGISTRY_MAX_UNPACKED_BYTES  GitHub archive limits",
 	} {
 		if !strings.Contains(usageText, want) {

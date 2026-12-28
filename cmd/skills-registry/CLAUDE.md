@@ -10,6 +10,7 @@ Imports skills from GitHub and installs skills and subagents for coding agents. 
 - Only files the CLI installed (ownership marker) are overwritten or removed.
 - OpenCode subagents: the rendered `permission` map only narrows. An agent's `allow` there would skip the user's own confirmation, so only the read-only skill tools get it; a tool without an equivalent refuses the install.
 - Codex subagents: Codex ignores a sandbox, approvals and MCP servers in an agent's file, so restricted tools are refused rather than dropped. `'*'` is older than this target, so what Codex refuses, and a foreign file (Codex's own import of Claude Code agents writes them), is a warning there, also with `--force`: nobody's script begins to fail.
+- Cursor subagents: Cursor reads the frontmatter line by line, not as YAML, and shows a list of tools to the model without keeping to it, so restricted tools are refused as for Codex. It is as late under `'*'` as Codex.
 - Ctrl-C cancels the context: exit 130, no per-item errors, no temporary files left.
 - `self-update` never crosses the major version, verifies `SHA256SUMS`, and nothing checks for updates on its own. It shares `SKILLS_REGISTRY_CLI_BASE_URL` (tests only) with `scripts/install-cli.*`.
 - Fixtures of `internal/clitest` are checked against `compat/schemas` from the server's side.
