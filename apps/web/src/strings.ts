@@ -1584,7 +1584,8 @@ export const strings = {
       servers: 'Named in the access of',
     },
     noServer: 'No server',
-    fromProvider: 'As your identity provider reported them. Change them there.',
+    fromProvider:
+      'People are listed as your identity provider reported them. Change their groups there.',
     ofAccounts: 'The groups of a service account are changed on its own page.',
     serviceAccount: 'Service account',
     memberNoun: (n: number) => plural(n, { one: 'member', other: 'members' }),
@@ -1595,6 +1596,9 @@ export const strings = {
     saveMembers: 'Save members',
     savingMembers: 'Saving…',
     membersSavedToast: 'Members saved',
+    /** In a toast, when the panel is closed already. */
+    membersNotSaved: (name: string, reason: string) =>
+      `The members of ${name} were not saved: ${reason}`,
     deleteGroup: 'Delete the group',
     delete: 'Delete',
     deleteTitle: (name: string) => `Delete group "${name}"?`,
@@ -1605,6 +1609,7 @@ export const strings = {
     deleteServersUnknown: 'Which servers name it is not known now.',
     deleteMore: 'Tools, skills and folders may name it too.',
     deletedToast: 'Group deleted',
+    notDeleted: (name: string, reason: string) => `The group ${name} was not deleted: ${reason}`,
   },
   serviceAccounts: {
     title: 'Service accounts',

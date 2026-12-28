@@ -5,10 +5,15 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query';
+import { useLayoutEffect, useRef } from 'react';
 import { api } from '@/api/client.ts';
+import { isApiError } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
+import { describeError } from '@/components/ErrorAlert.tsx';
+import { visibleText } from '@/lib/hiddenText.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
+import type { GroupRow } from './groupRows.ts';
 
 const t = strings.groups;
 
@@ -31,13 +36,36 @@ export function useCreateGroup() {
   });
 }
 
-const MEMBERS = ['groups', 'members'];
+/** The server's own words on a list of members that it refuses (422). */
+export const refusedMembers = (error: unknown): string | undefined =>
+  isApiError(error) && error.status === 422 ? error.message : undefined;
+
+/**
+ * Tells of a failure in a toast once the panel, which would show it, is closed: Back closes it while
+ * the answer is on its way. `open` is false already while the panel goes.
+ */
+function useLateFailure(open: boolean, text: (reason: string) => string) {
+  const shown = useRef(false);
+  useLayoutEffect(() => {
+    shown.current = open;
+    return () => {
+      shown.current = false;
+    };
+  }, [open]);
+  return (error: unknown) => {
+    if (!shown.current) notify.error(text(refusedMembers(error) ?? describeError(error)));
+  };
+}
+
+const membersKey = (id: string) => ['groups', 'members', id];
 
 /** `PUT /api/groups/:id/members` replaces them all. */
-export function useSetMembers(id: string) {
+export function useSetMembers(id: string, { name }: GroupRow, open: boolean) {
   const client = useQueryClient();
+  const onError = useLateFailure(open, (reason) => t.membersNotSaved(visibleText(name), reason));
   return useMutation({
-    mutationKey: MEMBERS,
+    mutationKey: membersKey(id),
+    onError,
     mutationFn: (userIds: string[]) => api.put(`${groupUrl(id)}/members`, { userIds }),
     onSuccess: () => {
       notify.success(t.membersSavedToast);
@@ -46,12 +74,14 @@ export function useSetMembers(id: string) {
   });
 }
 
-export const useSavingMembers = () => useIsMutating({ mutationKey: MEMBERS }) > 0;
+export const useSavingMembers = (id = '') => useIsMutating({ mutationKey: membersKey(id) }) > 0;
 
-export function useDeleteGroup() {
+export function useDeleteGroup({ name }: GroupRow, open: boolean) {
   const client = useQueryClient();
+  const onError = useLateFailure(open, (reason) => t.notDeleted(visibleText(name), reason));
   return useMutation({
     mutationFn: (id: string) => api.delete(groupUrl(id)),
+    onError,
     onSuccess: () => {
       notify.success(t.deletedToast);
       // Not waited for: the question and the panel close before the group goes from the list.

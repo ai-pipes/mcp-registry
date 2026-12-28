@@ -99,6 +99,19 @@ const LOCAL_STALE = 'The groups kept by this gateway may be out of date';
 const SERVERS_FAILED = 'The servers could not be loaded';
 const SERVERS_STALE = 'Which servers name a group may be out of date';
 
+/** Holds a request until the function it returns is called, then refuses it with a 500. */
+function hold(method: 'put' | 'delete', path: string) {
+  let send!: () => void;
+  const held = new Promise<void>((resolve) => (send = resolve));
+  server.use(
+    http[method](path, async () => {
+      await held;
+      return errorResponse(500, 'internal');
+    }),
+  );
+  return send;
+}
+
 /** Takes the members of `local:ops`; answers with what was sent. */
 function takeMembers(status = 204) {
   const sent: unknown[] = [];
@@ -370,7 +383,9 @@ describe('the panel of a group', () => {
     });
     const members = await part('developers', 'Known members');
     expect(
-      members.getByText('As your identity provider reported them. Change them there.'),
+      members.getByText(
+        'People are listed as your identity provider reported them. Change their groups there.',
+      ),
     ).toBeTruthy();
     expect(
       members.getByText('The groups of a service account are changed on its own page.'),
@@ -553,6 +568,63 @@ describe('the members of a group of the gateway', () => {
     expect(await chips('local:ops')).toEqual(['Remove Anna', 'Remove CI Bot']);
   });
 
+  it('sends nothing until something is picked', async () => {
+    const { user } = open(at('local:ops'));
+    const save = await within(await panel('local:ops')).findByRole<HTMLButtonElement>('button', {
+      name: 'Save members',
+    });
+    expect(save.disabled).toBe(true);
+    await pick(user, 'CI Bot');
+    expect(save.disabled).toBe(false);
+  });
+
+  it('tells of a save that failed after Back, and lets another group close meanwhile', async () => {
+    const answerIt = hold('put', '/api/groups/g1/members');
+    const page = open(at('developers'));
+    await panel('developers');
+    await act(() => page.router.navigate(`/admin/groups${at('local:ops')}`));
+    await pick(page.user, 'CI Bot');
+    await press(page.user, 'Save members');
+    await screen.findByRole('button', { name: 'Saving…' });
+    await act(() => page.router.navigate(-1));
+    await panel('developers');
+    await page.user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'developers' })).toBeNull());
+    answerIt();
+    expect(
+      await screen.findAllByText(/^The members of local:ops were not saved: /),
+    ).not.toHaveLength(0);
+  });
+
+  it('tells of a failed save in the panel alone while it is open', async () => {
+    takeMembers(500);
+    const { user } = open(at('local:ops'));
+    await pick(user, 'CI Bot');
+    await press(user, 'Save members');
+    expect(await within(await panel('local:ops')).findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText(/were not saved/)).toBeNull();
+  });
+
+  it('tells of a save that fails while the panel goes', async () => {
+    const answerIt = hold('put', '/api/groups/g1/members');
+    const page = open(at('local:ops'));
+    await pick(page.user, 'CI Bot');
+    const dialog = await panel('local:ops');
+    // The closing animation lasts until the test ends it.
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => (finish = resolve));
+    Object.defineProperty(dialog, 'getAnimations', { value: () => [{ finished }] });
+    await press(page.user, 'Save members');
+    await act(() => page.router.navigate('/admin/groups'));
+    answerIt();
+    expect(
+      await screen.findAllByText(/^The members of local:ops were not saved: /),
+    ).not.toHaveLength(0);
+    expect(dialog.isConnected).toBe(true);
+    finish();
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+  });
+
   it('asks before a link of the panel takes away what was picked', async () => {
     const { user } = open(at('local:ops'));
     await pick(user, 'CI Bot');
@@ -686,12 +758,26 @@ describe('deleting a group', () => {
     expect(page.router.state.location.search).toBe(at('developers'));
   });
 
+  it('tells of a deletion that failed after Back', async () => {
+    const answerIt = hold('delete', '/api/groups/g2');
+    const page = open(at('local:dev'));
+    const question = await ask(page, 'local:dev');
+    await page.user.click(question.getByRole('button', { name: 'Delete' }));
+    await act(() => page.router.navigate('/admin/groups'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    answerIt();
+    expect(await screen.findAllByText(/^The group local:dev was not deleted: /)).not.toHaveLength(
+      0,
+    );
+  });
+
   it('keeps the question open with the reason when it is refused', async () => {
     server.use(http.delete('/api/groups/g2', () => errorResponse(500, 'internal')));
     const page = open(at('local:dev'));
     const question = await ask(page, 'local:dev');
     await page.user.click(question.getByRole('button', { name: 'Delete' }));
     expect(await question.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText(/was not deleted/)).toBeNull();
     expect(page.router.state.location.search).toBe(at('local:dev'));
   });
 });

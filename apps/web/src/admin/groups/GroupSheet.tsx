@@ -1,7 +1,6 @@
 import type { LocalGroup, ServerView, UserSummary } from '@mcp/contracts';
 import { useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
-import { isApiError } from '@/api/errors.ts';
 import { PeoplePicker } from '@/admin/users/PeoplePicker.tsx';
 import { personPath } from '@/admin/users/people.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
@@ -22,7 +21,7 @@ import { useLeaveGuard } from '@/lib/useLeaveGuard.tsx';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import type { GroupRow } from './groupRows.ts';
-import { useDeleteGroup, useSavingMembers, useSetMembers } from './mutations.ts';
+import { refusedMembers, useDeleteGroup, useSavingMembers, useSetMembers } from './mutations.ts';
 
 const t = strings.groups;
 const u = strings.users;
@@ -141,16 +140,19 @@ function DeleteGroup({
   id,
   group,
   servers,
+  open,
   disabled,
   onDeleted,
 }: {
   id: string;
   group: GroupRow;
   servers: GroupSources['servers'];
+  /** The panel is open: it shows what fails. */
+  open: boolean;
   disabled: boolean;
   onDeleted: () => void;
 }) {
-  const remove = useDeleteGroup();
+  const remove = useDeleteGroup(group, open);
   const known = servers.known !== undefined;
   const names = group.servers.map(({ name }) => visibleText(name));
   let named: string = known ? t.deleteNoServer : t.deleteServersUnknown;
@@ -180,12 +182,15 @@ function MembersForm({
   id,
   group,
   sources: { users, servers },
+  open,
   heir,
   onClose,
 }: {
   id: string;
   group: GroupRow;
   sources: GroupSources;
+  /** The panel is open: it shows what fails. */
+  open: boolean;
   /** Takes the focus when the group goes with a refresh. */
   heir: Heir;
   onClose: () => void;
@@ -193,11 +198,12 @@ function MembersForm({
   const field = useId();
   const hintId = `${field}-hint`;
   const errorId = `${field}-error`;
-  // Null until something is picked: a refresh must not undo it, nor a save undo a refresh.
+  // Null until something is picked. Until then the latest members show and nothing is saved: a save
+  // could undo what another administrator has changed. Afterwards a refresh does not undo the pick.
   const [edited, setEdited] = useState<string[] | null>(null);
   const members = edited ?? group.members.map((m) => m.id);
-  const save = useSetMembers(id);
-  const refused = save.isError && isApiError(save.error) && save.error.status === 422;
+  const save = useSetMembers(id, group, open);
+  const refused = refusedMembers(save.error);
   const guard = useLeaveGuard({ dirty: edited !== null, doneRef: useRef(false) });
   const form = useRef<HTMLFormElement>(null);
   useHandOverFocus(form, heir);
@@ -221,22 +227,23 @@ function MembersForm({
           members={group.members}
           showHidden
           noMatch={users.known ? undefined : t.notEverybody}
-          invalid={refused || undefined}
-          describedBy={refused ? `${errorId} ${hintId}` : hintId}
+          invalid={refused === undefined ? undefined : true}
+          describedBy={refused === undefined ? hintId : `${errorId} ${hintId}`}
         />
-        {refused && (
+        {refused !== undefined && (
           <p id={errorId} className="text-sm text-destructive">
-            {save.error.message}
+            {refused}
           </p>
         )}
         <Hint id={hintId}>{t.managedMembers}</Hint>
       </div>
-      {save.isError && !refused && <ErrorAlert error={save.error} />}
+      {save.isError && refused === undefined && <ErrorAlert error={save.error} />}
       <div className="flex flex-wrap items-center gap-2.5">
         <DeleteGroup
           id={id}
           group={group}
           servers={servers}
+          open={open}
           disabled={save.isPending}
           onDeleted={onClose}
         />
@@ -244,7 +251,7 @@ function MembersForm({
           <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
             {strings.confirm.cancel}
           </Button>
-          <Button type="submit" disabled={save.isPending}>
+          <Button type="submit" disabled={edited === null || save.isPending}>
             {save.isPending ? t.savingMembers : t.saveMembers}
           </Button>
         </div>
@@ -273,10 +280,10 @@ export function GroupSheet({
   // The panel keeps its group while it goes.
   const [shown, setShown] = useState(name);
   if (open && shown !== name) setShown(name);
-  const saving = useSavingMembers();
   const region = useRef<HTMLDivElement>(null);
   const { users, local, servers } = sources;
   const group = rows.find((row) => row.name === shown);
+  const saving = useSavingMembers(group?.id);
   const close = () => onClose(shown);
 
   let body = null;
@@ -294,6 +301,7 @@ export function GroupSheet({
             id={group.id}
             group={group}
             sources={sources}
+            open={open}
             heir={region}
             onClose={close}
           />
