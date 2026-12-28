@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/table';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { focusAfterDialog } from '@/lib/focus.ts';
+import { visibleText } from '@/lib/hiddenText.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { useDisconnect, useSavePat, useStartConnect, type ConnectionsTarget } from './mutations.ts';
@@ -46,7 +47,7 @@ function PatForm({
       {
         onSuccess: () => {
           setToken('');
-          notify.success(t.tokenSaved(connection.name));
+          notify.success(visibleText(t.tokenSaved(connection.name)));
         },
         onError: (failure) => setError(describeError(failure)),
         onSettled: () => save.reset(), // it holds the token
@@ -59,7 +60,7 @@ function PatForm({
         <Input
           type="password"
           autoComplete="off"
-          aria-label={t.tokenFor(connection.name)}
+          aria-label={visibleText(t.tokenFor(connection.name))}
           placeholder={t.tokenHint}
           maxLength={4096}
           value={token}
@@ -68,7 +69,7 @@ function PatForm({
         <Button
           type="submit"
           size="sm"
-          aria-label={t.saveToken(connection.name)}
+          aria-label={visibleText(t.saveToken(connection.name))}
           disabled={save.isPending || token === ''}
         >
           {strings.common.save}
@@ -112,7 +113,9 @@ function ConnectionRow({
             <Button
               size="sm"
               variant={status === 'ready' ? 'outline' : 'default'}
-              aria-label={status === 'missing' ? t.connectAria(name) : t.reconnectAria(name)}
+              aria-label={visibleText(
+                status === 'missing' ? t.connectAria(name) : t.reconnectAria(name),
+              )}
               disabled={start.isPending}
               onClick={() => start.mutate(connection.server, { onError })}
             >
@@ -131,20 +134,20 @@ function ConnectionRow({
                   ref={leave}
                   heir={actions}
                   variant="outline"
-                  aria-label={t.disconnectAria(name)}
+                  aria-label={visibleText(t.disconnectAria(name))}
                 >
                   {t.disconnect}
                 </HandOverButton>
               )
             }
             finalFocus={() => focusAfterDialog(leave.current, actions)}
-            title={t.disconnectTitle(name)}
+            title={visibleText(t.disconnectTitle(name))}
             description={t.disconnectDescription}
             confirmLabel={t.disconnect}
             destructive
             onConfirm={async () => {
               await disconnect.mutateAsync(connection.server);
-              notify.success(t.disconnected(name));
+              notify.success(visibleText(t.disconnected(name)));
             }}
           />
         </div>
@@ -212,7 +215,7 @@ export function useConnectCallback(
       // Wait for the list to name the server, unless it is not read at all (a disabled account).
       if (connections.isPending && connections.fetchStatus !== 'idle') return;
       const name = connections.data?.find((c) => c.server === connectedSlug)?.name;
-      if (name !== undefined) notify.success(t.connected(name));
+      if (name !== undefined) notify.success(visibleText(t.connected(name)));
     }
     // Only its own two: the page may keep a search and filters there.
     setParams(

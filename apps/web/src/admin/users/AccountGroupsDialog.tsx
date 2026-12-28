@@ -1,10 +1,9 @@
 import type { SetGroupsRequest, UserSummary } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useId, useState, type FormEvent, type RefObject } from 'react';
+import type { FormEvent, RefObject } from 'react';
 import { api } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
-import { GroupsInput } from '@/admin/servers/GroupsInput.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Button } from '@/components/ui/button';
 import {
@@ -15,11 +14,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { useReturnFocus } from '@/lib/focus.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
+import { AccountGroupsField, useAccountGroups } from './AccountGroupsField.tsx';
 
 const t = strings.serviceAccounts;
 
@@ -36,8 +35,6 @@ function useSetGroups(id: string) {
   });
 }
 
-const isLocal = (group: string) => group.startsWith('local:');
-
 function GroupsForm({
   account,
   save,
@@ -47,62 +44,20 @@ function GroupsForm({
   save: ReturnType<typeof useSetGroups>;
   onClose: () => void;
 }) {
-  const id = useId();
-  const hintId = `${id}-hint`;
-  const errorId = `${id}-error`;
-  // As they were at the opening: a refresh must not undo what was picked.
-  const [groups, setGroups] = useState(account.groups);
-  const [draft, setDraft] = useState('');
-  const [localRefused, setLocalRefused] = useState(false);
-  const refused = isApiError(save.error) && save.error.status === 422 ? save.error.message : '';
-  const message = localRefused ? t.localGroup : refused;
-
-  function edited() {
-    setLocalRefused(false);
+  const edit = useAccountGroups(account.groups, () => {
     if (save.isError) save.reset();
-  }
+  });
+  const refused = isApiError(save.error) && save.error.status === 422 ? save.error.message : '';
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    const typed = draft.trim();
-    const all = typed === '' || groups.includes(typed) ? groups : [...groups, typed];
-    // The server would leave such a name out without a word.
-    if (all.some(isLocal)) {
-      setLocalRefused(true);
-      return;
-    }
-    save.mutate({ groups: all }, { onSuccess: onClose });
+    const groups = edit.take();
+    if (groups !== undefined) save.mutate({ groups }, { onSuccess: onClose });
   }
 
   return (
     <form className="flex min-w-0 flex-col gap-4" noValidate onSubmit={submit}>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={id}>{t.groups}</Label>
-        <GroupsInput
-          id={id}
-          value={groups}
-          onChange={(next) => {
-            setGroups(next);
-            edited();
-          }}
-          draft={draft}
-          onDraftChange={(next) => {
-            setDraft(next);
-            edited();
-          }}
-          suggest={(group) => !isLocal(group)}
-          invalid={message !== '' || undefined}
-          describedBy={message !== '' ? `${hintId} ${errorId}` : hintId}
-        />
-        <p id={hintId} className="text-sm text-muted-foreground">
-          {t.groupsDialogHint}
-        </p>
-        {message !== '' && (
-          <p id={errorId} className="text-sm text-destructive">
-            {message}
-          </p>
-        )}
-      </div>
+      <AccountGroupsField edit={edit} hint={t.groupsDialogHint} refused={refused} />
       {save.isError && refused === '' && <ErrorAlert error={save.error} />}
       <DialogFooter>
         <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>

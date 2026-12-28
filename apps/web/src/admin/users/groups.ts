@@ -1,13 +1,5 @@
 import { isApiError } from '@/api/errors.ts';
 
-/** Groups typed as one comma-separated line: each trimmed, empty ones dropped (the server drops repeats). */
-export function parseGroups(text: string): string[] {
-  return text
-    .split(',')
-    .map((g) => g.trim())
-    .filter((g) => g !== '');
-}
-
 /**
  * The field a refused service-account body (422) is about, with the server's text: `groups` when
  * the text is about a group (`groups: ...`, "a group name has ...", "... at most 50 groups"), else

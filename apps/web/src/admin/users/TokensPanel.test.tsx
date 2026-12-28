@@ -202,6 +202,18 @@ describe('TokensPanel of a service account', () => {
 });
 
 describe('TokensPanel without the latest answer', () => {
+  it('says that it is loading, not that no token works', async () => {
+    let send!: () => void;
+    const held = new Promise<void>((resolve) => (send = resolve));
+    open([]);
+    server.use(http.get(PATH, () => held.then(() => HttpResponse.json([token('laptop')]))));
+    expect(await within(panel()).findByText('Loading…')).toBeTruthy();
+    expect(screen.queryByText('No tokens that work')).toBeNull();
+    send();
+    expect(await row('laptop')).toBeTruthy();
+    expect(screen.queryByText('Loading…')).toBeNull();
+  });
+
   it('says that the tokens could not be loaded, and tries again', async () => {
     const { user } = open([]);
     fail();

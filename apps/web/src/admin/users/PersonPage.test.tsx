@@ -156,17 +156,19 @@ describe('PersonPage', () => {
   });
 
   const REFUSED = 'Your identity provider refused the last sign-in';
+  const NO_ACCESS = 'The identity provider gives this person no access now';
   const ALSO = /^The identity provider also refused their last sign-in/;
+  const ALSO_NO_ACCESS = /^The identity provider also gives them no access by their groups/;
   it.each<[string, Partial<UserSummary>, string, string | undefined, string[]]>([
     ['active', {}, 'Active', undefined, ['Turn off']],
-    ['refused', { accessSuspendedAt: at }, 'Sign-in refused', REFUSED, ['Turn off']],
+    ['refused', { accessSuspendedAt: at }, 'Access refused', REFUSED, ['Turn off']],
     ['off', { disabled: true }, 'Turned off', 'This person is turned off', ['Turn on']],
     ['managed', managed, 'Active', undefined, ['Block']],
     [
       'managed and refused',
       { ...managed, accessSuspendedAt: at },
-      'Sign-in refused',
-      REFUSED,
+      'Access refused',
+      NO_ACCESS,
       ['Block'],
     ],
     [
@@ -190,15 +192,31 @@ describe('PersonPage', () => {
     await heading();
     expect(screen.getByText(state)).toBeTruthy();
     if (why) expect(screen.getByText(why)).toBeTruthy();
-    else expect(screen.queryByText(/^This person|^An administrator|refused the last/)).toBeNull();
+    else
+      expect(
+        screen.queryByText(/^This person|^An administrator|refused the last|no access/),
+      ).toBeNull();
     expect(screen.queryByText(ALSO)).toBeNull();
+    expect(screen.queryByText(ALSO_NO_ACCESS)).toBeNull();
     expect(actions()).toEqual(can);
     expect(has(UNLINK)).toBe(person.linked === true);
   });
 
+  it('does not promise that a sign-in helps whom the provider manages', async () => {
+    open({ ...managed, accessSuspendedAt: at });
+    expect(
+      await screen.findByText(
+        'Their tokens and sessions do not work. Nothing was deleted. Usually the login group is missing: restore it at the provider. If the provider does not send groups, they also have to sign in again.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/until a sign-in succeeds|refused the last/)).toBeNull();
+  });
+
   it('says that only the provider can turn on whom it turned off', async () => {
     open({ ...managed, disabled: true });
-    expect(await screen.findByText(/^Only the provider can turn them on again\./)).toBeTruthy();
+    expect(
+      await screen.findByText(/^While the provider manages them, only it can turn them on again\./),
+    ).toBeTruthy();
     expect(
       within(await account()).getByText(
         'Your identity provider: name, email, groups and role change only there',
@@ -206,15 +224,20 @@ describe('PersonPage', () => {
     ).toBeTruthy();
   });
 
-  it.each<[string, Partial<UserSummary>, string]>([
-    ['off', { disabled: true }, 'Turned off'],
-    ['blocked', { ...managed, disabled: true, blocked: true }, 'Blocked'],
-    ['off by the provider', { ...managed, disabled: true }, 'Turned off by the provider'],
-  ])('%s: still says that the sign-in was refused', async (_, person, state) => {
+  it.each<[string, Partial<UserSummary>, string, RegExp]>([
+    ['off', { disabled: true }, 'Turned off', ALSO],
+    ['blocked', { ...managed, disabled: true, blocked: true }, 'Blocked', ALSO_NO_ACCESS],
+    [
+      'off by the provider',
+      { ...managed, disabled: true },
+      'Turned off by the provider',
+      ALSO_NO_ACCESS,
+    ],
+  ])('%s: still says that access was refused', async (_, person, state, also) => {
     open({ ...person, accessSuspendedAt: at });
     await heading();
     expect(screen.getByText(state)).toBeTruthy();
-    expect(screen.getByText(ALSO)).toBeTruthy();
+    expect(screen.getByText(also)).toBeTruthy();
   });
 
   it('turns a person on without a question', async () => {

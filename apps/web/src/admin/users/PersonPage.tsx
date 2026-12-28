@@ -20,7 +20,7 @@ import {
 import { StateLabel } from './AccountList.tsx';
 import { GroupsPanel } from './GroupsPanel.tsx';
 import { useUnlink } from './mutations.ts';
-import { personState } from './people.ts';
+import { personState, refusalOf } from './people.ts';
 import { ServersPanel } from './ServersPanel.tsx';
 import { TokensPanel } from './TokensPanel.tsx';
 import { WeekPanel } from './WeekPanel.tsx';
@@ -53,12 +53,13 @@ function Unlink({ user, page }: { user: UserSummary; page: RefObject<HTMLElement
 function StateNote({ user }: { user: UserSummary }) {
   const state = personState(user);
   if (state === 'active') return null;
-  const { title, hint } = t.notes[state];
+  const refusal = refusalOf(user);
+  const { title, hint } = state === 'refused' ? refusal : t.notes[state];
   return (
     <AccountNote title={title}>
       <p>{hint}</p>
       {/* The other states are stronger, but this one would outlast them. */}
-      {state !== 'refused' && user.accessSuspendedAt !== null && <p>{t.alsoRefused}</p>}
+      {state !== 'refused' && user.accessSuspendedAt !== null && <p>{refusal.also}</p>}
     </AccountNote>
   );
 }

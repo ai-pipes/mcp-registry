@@ -129,10 +129,27 @@ describe('UsersPage', () => {
       userSummary({ id: 'd', name: 'Dan', ...managed, blocked: true }),
     ]);
     mount();
-    expect(await state('Ann')).toBe('Sign-in refused');
+    expect(await state('Ann')).toBe('Access refused');
     expect(await state('Bob')).toBe('Turned off');
     expect(await state('Cat')).toBe('Turned off by the providerManaged by the provider');
     expect(await state('Dan')).toBe('BlockedManaged by the provider');
+  });
+
+  it('says why access is refused: no sign-in helps whom the provider manages', async () => {
+    answer([
+      userSummary({ id: 'a', name: 'Ann', accessSuspendedAt: at }),
+      userSummary({ id: 'b', name: 'Bob', accessSuspendedAt: at, directoryManaged: true }),
+    ]);
+    mount();
+    await row('Ann');
+    expect(screen.getAllByTitle(/provider/).map((e) => [e.textContent, e.title])).toEqual([
+      ['Access refused', expect.stringMatching(/refused until they sign in again\.$/)],
+      [
+        'Access refused',
+        expect.stringMatching(/^The identity provider gives this person no access/),
+      ],
+      ['Managed by the provider', expect.anything()],
+    ]);
   });
 
   it('has no service accounts, nor their groups', async () => {

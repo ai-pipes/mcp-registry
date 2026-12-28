@@ -13,6 +13,10 @@ export function personState(user: UserSummary): PersonState {
   return user.accessSuspendedAt === null ? 'active' : 'refused';
 }
 
+/** Why the provider gives them no access: what brings it back differs for whom it manages. */
+export const refusalOf = (user: UserSummary) =>
+  strings.users.refusal[user.directoryManaged === true ? 'managed' : 'signIn'];
+
 /**
  * The groups by who keeps them. `own` came with a sign-in or from the directory; those of a service
  * account are set on it. `local` are kept by the gateway and come only with the list of groups.

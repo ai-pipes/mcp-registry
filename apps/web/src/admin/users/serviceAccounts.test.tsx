@@ -8,7 +8,6 @@ import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { errorResponse, server, signIn } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
 import { expectSetupOfEveryAgent } from '../../../test/tokenDialog.ts';
-import { parseGroups } from './groups.ts';
 import { ServiceAccountPage } from './ServiceAccountPage.tsx';
 import { ServiceAccountsPage } from './ServiceAccountsPage.tsx';
 
@@ -78,16 +77,10 @@ function renderAccountPage() {
   );
 }
 
-describe('parseGroups', () => {
-  it('splits on commas, trims and drops empty entries', () => {
-    expect(parseGroups(' ops, deploy ,, ')).toEqual(['ops', 'deploy']);
-    expect(parseGroups('')).toEqual([]);
-  });
-});
-
 /** What the list asks for besides the accounts. */
 const listHandlers = () => [
   http.get('/api/groups', () => HttpResponse.json([])),
+  http.get('/api/groups/known', () => HttpResponse.json(['local:ops', 'ops', 'dev'])),
   http.get('/api/users/expiring-tokens', () => HttpResponse.json([])),
 ];
 
@@ -111,11 +104,42 @@ describe('New service account', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
     expect(within(dialog).getByText('Enter a name')).toBeTruthy();
     await user.type(within(dialog).getByLabelText('Name'), '  CI Bot ');
-    await user.type(within(dialog).getByLabelText('Groups'), 'ops, ');
-    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
-    await waitFor(() => expect(body).toEqual({ name: 'CI Bot', groups: ['ops'] }));
+    const groups = within(dialog).getByRole('combobox', { name: 'Groups' });
+    await user.click(groups);
+    expect(screen.queryByRole('option', { name: 'local:ops' })).toBeNull();
+    await user.click(await screen.findByRole('option', { name: 'ops' }));
+    // Typed, but not added.
+    await user.type(groups, ' qa ');
+    await user.click(create(dialog));
+    await waitFor(() => expect(body).toEqual({ name: 'CI Bot', groups: ['ops', 'qa'] }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/admin/service-accounts/s1'));
   });
+
+  it.each(['local:ops{Enter}', ' local:ops'])(
+    'refuses a group of the gateway: "%s"',
+    async (text) => {
+      let asked = false;
+      server.use(
+        http.get('/api/users', () => HttpResponse.json([person])),
+        http.post('/api/users/service-accounts', () => {
+          asked = true;
+          return HttpResponse.json(bot, { status: 201 });
+        }),
+      );
+      const { user } = renderWithApp(<ServiceAccountsPage />, { route: '/admin/service-accounts' });
+      await user.click(await screen.findByRole('button', { name: 'New service account' }));
+      const dialog = await screen.findByRole('dialog');
+      await user.type(within(dialog).getByLabelText('Name'), 'CI Bot');
+      const groups = within(dialog).getByRole('combobox', { name: 'Groups' });
+      await user.type(groups, text);
+      await user.click(create(dialog));
+      await waitFor(() => expect(groups.getAttribute('aria-invalid')).toBe('true'));
+      expect(describedBy(groups, 'Its members are changed on the Groups page')).toBeTruthy();
+      expect(asked).toBe(false);
+      await user.type(groups, 'x');
+      expect(groups.getAttribute('aria-invalid')).toBeNull();
+    },
+  );
 
   it('shows the server refusal in the dialog', async () => {
     server.use(
@@ -406,6 +430,43 @@ describe('ServiceAccountPage connections', () => {
     await waitFor(() => expect(deleted).toBe(true));
   });
 
+  it('shows the hidden characters of a service in its buttons, questions and toasts', async () => {
+    useBot();
+    const name = 'Tra\u202Ecker';
+    server.use(
+      http.get('/api/users/s1/connections', () =>
+        HttpResponse.json([
+          { server: 'gitea', name, authKind: 'oauth_user', status: 'missing' },
+          { server: 'github', name, authKind: 'oauth_user', status: 'expired' },
+          { server: 'tracker', name, authKind: 'pat_user', status: 'ready' },
+        ]),
+      ),
+      http.put('/api/users/s1/connections/tracker/pat', noContent),
+      http.delete('/api/users/s1/connections/tracker', noContent),
+    );
+    signIn('admin', 'u1', ADDRESS);
+    const { user } = renderWithApp(
+      <AuthProvider>
+        <ServiceAccountPage />
+      </AuthProvider>,
+      {
+        route: '/admin/service-accounts/s1?connected=gitea',
+        path: '/admin/service-accounts/:id',
+      },
+    );
+    expect(await screen.findByText('TraU+202Ecker connected')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Connect TraU+202Ecker' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reconnect TraU+202Ecker' })).toBeTruthy();
+    await user.type(screen.getByLabelText('Token for TraU+202Ecker'), 'bot-pat');
+    await user.click(screen.getByRole('button', { name: 'Save token for TraU+202Ecker' }));
+    expect(await screen.findByText('Token for TraU+202Ecker saved')).toBeTruthy();
+    const leave = screen.getAllByRole('button', { name: 'Disconnect TraU+202Ecker' });
+    await user.click(leave.at(-1)!);
+    const dialog = await screen.findByRole('alertdialog', { name: /TraU\+202Ecker/ });
+    await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
+    expect(await screen.findByText('TraU+202Ecker disconnected')).toBeTruthy();
+  });
+
   it('Disconnect ends with the answer, and the focus stays in the row', async () => {
     useBot();
     let send!: (rows: ConnectionSummary[]) => void;
@@ -637,12 +698,15 @@ describe('service account forms and pages', () => {
     await user.click(await screen.findByRole('button', { name: 'New service account' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'CI Bot');
-    await user.type(within(dialog).getByLabelText('Groups'), 'x'.repeat(201));
-    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
-    const groups = within(dialog).getByLabelText('Groups');
+    const groups = within(dialog).getByRole('combobox', { name: 'Groups' });
+    await user.type(groups, 'x');
+    await user.click(create(dialog));
     await waitFor(() => expect(groups.getAttribute('aria-invalid')).toBe('true'));
     expect(describedBy(groups, 'a group name has at most 200 characters')).toBeTruthy();
     expect(within(dialog).queryByRole('alert')).toBeNull();
+    // Another set of groups has not been refused.
+    await user.type(groups, 'y');
+    expect(groups.getAttribute('aria-invalid')).toBeNull();
   });
 
   it('shows a refused name under the Name field of the dialog', async () => {
@@ -668,6 +732,9 @@ describe('service account forms and pages', () => {
     const name = within(dialog).getByLabelText('Name');
     await waitFor(() => expect(name.getAttribute('aria-invalid')).toBe('true'));
     expect(describedBy(name, 'service account name must contain a letter or digit')).toBeTruthy();
+    // It is not about the groups: a change there does not answer it.
+    await user.type(within(dialog).getByRole('combobox', { name: 'Groups' }), 'qa');
+    expect(name.getAttribute('aria-invalid')).toBe('true');
   });
 
   it('shows a connect error that comes back for a disabled account', async () => {
@@ -686,7 +753,7 @@ describe('service account forms and pages', () => {
     });
     expect(
       await screen.findByText(
-        'The connection was not saved: the service account was disabled while it was being connected.',
+        'The connection was not saved: the service account was turned off while it was being connected.',
       ),
     ).toBeTruthy();
     expect(screen.queryByText(/Your session expired/)).toBeNull();
@@ -716,7 +783,7 @@ describe('service account forms and pages', () => {
     });
     expect(
       await screen.findByText(
-        'The server is not available to this service account, or the account was disabled.',
+        'The server is not available to this service account, or the account was turned off.',
       ),
     ).toBeTruthy();
   });
@@ -742,6 +809,8 @@ async function openGroups() {
 }
 
 /** An open list of groups hides the rest from the accessibility tree; a click still lands. */
+const create = (dialog: HTMLElement) =>
+  within(dialog).getByRole('button', { name: 'Create', hidden: true });
 const save = (dialog: HTMLElement) =>
   within(dialog).getByRole('button', { name: 'Save', hidden: true });
 
@@ -810,6 +879,9 @@ describe('the groups of an account', () => {
     await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'));
     expect(describedBy(field, 'a group name has at most 200 characters')).toBeTruthy();
     expect(within(dialog).queryByRole('alert')).toBeNull();
+    // Another set of groups has not been refused.
+    await user.type(field, 'y');
+    expect(field.getAttribute('aria-invalid')).toBeNull();
   });
 
   it('shows another failure in the dialog, and forgets it with the text', async () => {

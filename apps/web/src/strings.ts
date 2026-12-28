@@ -1348,7 +1348,7 @@ export const strings = {
     },
     states: {
       active: 'Active',
-      refused: 'Sign-in refused',
+      refused: 'Access refused',
       blocked: 'Blocked',
       offByProvider: 'Turned off by the provider',
       off: 'Turned off',
@@ -1464,25 +1464,38 @@ export const strings = {
     notFoundHint: 'The address may be wrong.',
     /** Why a person has no access. */
     notes: {
-      refused: {
-        title: 'Your identity provider refused the last sign-in',
-        hint: 'Their tokens and sessions do not work until a sign-in succeeds. Nothing was deleted. Usually a group is missing: restore it at the provider.',
-      },
       blocked: {
         title: 'An administrator blocked this person',
         hint: 'The identity provider cannot lift a block. Unblock to let them in again, unless the provider has turned them off too.',
       },
       offByProvider: {
         title: 'Your identity provider turned this person off',
-        hint: 'Only the provider can turn them on again. Block them to keep them out even then.',
+        hint: 'While the provider manages them, only it can turn them on again. Block them to keep them out even if it does.',
       },
       off: {
         title: 'This person is turned off',
         hint: 'Their sessions ended, their tokens were revoked and their sign-ins to services were deleted. Once turned on, they sign in and connect again.',
       },
     },
-    alsoRefused:
-      'The identity provider also refused their last sign-in: even with access back, nothing works until a sign-in succeeds.',
+    /** The same for `refused`; `also` goes under a stronger state, `short` into the list. */
+    refusal: {
+      signIn: {
+        title: 'Your identity provider refused the last sign-in',
+        hint: 'Their tokens and sessions do not work until a sign-in succeeds. Nothing was deleted. Usually a group is missing: restore it at the provider.',
+        also: 'The identity provider also refused their last sign-in: even with access back, nothing works until a sign-in succeeds.',
+        short:
+          'The identity provider refused their last sign-in. Their tokens and sessions are refused until they sign in again.',
+      },
+      // Once the directory has sent their groups, only new groups from it give access back and a
+      // sign-in does not. The API does not say whether it has: the words hold in both cases.
+      managed: {
+        title: 'The identity provider gives this person no access now',
+        hint: 'Their tokens and sessions do not work. Nothing was deleted. Usually the login group is missing: restore it at the provider. If the provider does not send groups, they also have to sign in again.',
+        also: 'The identity provider also gives them no access by their groups: nothing works until the login group is restored there. If the provider does not send groups, they also have to sign in again.',
+        short:
+          'The identity provider gives this person no access now: usually the login group is missing there. Their tokens and sessions are refused.',
+      },
+    },
     account: {
       title: 'Account',
       noEmail: 'No email',
@@ -1492,8 +1505,6 @@ export const strings = {
       selfManaged: 'This is you. Another administrator can block you.',
     },
     subTitle: 'Subject (sub)',
-    suspendedHint:
-      'The identity provider refused their last sign-in. Their tokens and sessions are refused until they sign in again.',
     managedByIdpHint:
       'The identity provider keeps this person through SCIM: their name, email, groups, role and whether they are enabled change only there. Local groups and grants by name give them no access while they are managed.',
     turnOff: {
@@ -1572,8 +1583,6 @@ export const strings = {
     namePlaceholder: 'e.g. CI Bot',
     nameRequired: 'Enter a name',
     groups: 'Groups',
-    groupsPlaceholder: 'e.g. ops, deploy',
-    groupsHint: 'Comma-separated. They decide which servers the account may use.',
     submit: 'Create',
     submitting: 'Creating…',
     createdToast: 'Service account created',
@@ -1622,9 +1631,9 @@ export const strings = {
     // fine there (the callback found it), the account is what refused.
     connectErrors: {
       unauthenticated:
-        'The connection was not saved: the service account was disabled while it was being connected.',
+        'The connection was not saved: the service account was turned off while it was being connected.',
       not_found:
-        'The server is not available to this service account, or the account was disabled.',
+        'The server is not available to this service account, or the account was turned off.',
     },
   },
   calls: {

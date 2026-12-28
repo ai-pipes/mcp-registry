@@ -26,6 +26,7 @@ import {
   NO_GROUP,
   personPath,
   personState,
+  refusalOf,
   withAllGroups,
   type PersonState,
 } from './people.ts';
@@ -279,7 +280,7 @@ export function StateLabel({ user }: { user: UserSummary }) {
 export function StateCell({ user }: { user: UserSummary }) {
   return (
     <TableCell className="whitespace-normal">
-      <span title={personState(user) === 'refused' ? t.suspendedHint : undefined}>
+      <span title={personState(user) === 'refused' ? refusalOf(user).short : undefined}>
         <StateLabel user={user} />
       </span>
       {user.directoryManaged === true && (
