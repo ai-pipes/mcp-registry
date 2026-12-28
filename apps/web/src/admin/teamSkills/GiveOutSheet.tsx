@@ -36,10 +36,10 @@ import {
 const t = strings.teamSkills.sheet;
 
 interface Errors {
-  skill?: string;
+  skill?: string | undefined;
   groups?: string;
   users?: string;
-  form?: string;
+  form?: string | undefined;
 }
 
 /** Where a refusal belongs: the access lists, the skill, or the form alert. */
@@ -227,7 +227,11 @@ function GiveOutForm({
         legend={t.who}
         idPrefix="give-out"
         value={access}
-        onChange={(next) => edit({ access: next })}
+        onChange={(next) => {
+          edit({ access: next });
+          // What was refused is no longer what is here.
+          setErrors(({ skill: ofSkill, form }) => ({ skill: ofSkill, form }));
+        }}
         errors={{ groups: errors.groups, users: errors.users }}
       />
       {check.isSuccess && (

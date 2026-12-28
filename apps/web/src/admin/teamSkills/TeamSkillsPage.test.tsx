@@ -596,6 +596,21 @@ describe('Give out a skill', () => {
     expect(calls.puts).toHaveLength(5);
   });
 
+  it('takes a refusal of who gets it away once that is changed', async () => {
+    setup([], { put: () => errorResponse(422, 'invalid_access', 'invalid group name') });
+    const { user } = open();
+    const dialog = await giveOut(user);
+    await pick(user, dialog, 'sql-style');
+    await user.type(dialog.getByRole('combobox', { name: 'Groups' }), 'bad name{Enter}');
+    await user.click(dialog.getByRole('button', { name: 'Give out' }));
+    await dialog.findByText('invalid group name');
+    // The refusal is not about this.
+    await user.click(dialog.getByRole('radio', { name: 'No, it is required' }));
+    expect(dialog.getByText('invalid group name')).toBeTruthy();
+    await user.type(dialog.getByRole('combobox', { name: 'Groups' }), '{Backspace}');
+    expect(dialog.queryByText('invalid group name')).toBeNull();
+  });
+
   it('saves a group that is typed and not added', async () => {
     const { calls } = setup([]);
     const { user } = open();
