@@ -14,6 +14,8 @@ const ADDED = 'Added: your agents get this skill';
 const REMOVED = 'Removed: your agents no longer get it by themselves';
 const NOT_SERVED = 'Added, but your agents do not get it now: it is archived or not published.';
 const REFUSED = 'refused by the server';
+const UNCHECKED = `What your agents get now could not be checked: ${REFUSED}`;
+const NOT_ADDED = 'The skill is no longer added by you.';
 
 interface World extends SkillSetChoices {
   given: boolean;
@@ -169,14 +171,26 @@ describe('add', () => {
   });
 
   it.each([
-    ['the first write', 'hidden', 1, [show, 'read', 'read']],
-    ['the read between', 'read', 2, [show, 'read', 'read', 'read']],
-    ['the second write', 'subscribe', 1, [show, 'read', subscribe, 'read', 'read']],
-  ])('a refusal of %s is shown and the set is read again', async (_name, what, n, requests) => {
+    ['the first write', 'hidden', 1, [show, 'read', 'read'], REFUSED],
+    [
+      'the read between',
+      'read',
+      2,
+      [show, 'read', 'read', 'read'],
+      `Your removal is taken back. ${UNCHECKED}`,
+    ],
+    [
+      'the second write',
+      'subscribe',
+      1,
+      [show, 'read', subscribe, 'read', 'read'],
+      `Your removal is taken back. The rest was not done: ${REFUSED}`,
+    ],
+  ])('a refusal of %s is shown after what was done', async (_name, what, n, requests, text) => {
     const { seen, refuse, run } = await open({ hidden: [SLUG] });
     refuse.set(what, n);
     await run('add');
-    await told(REFUSED);
+    await told(text);
     expect(screen.queryByText(ADDED)).toBeNull();
     expect(seen).toEqual(requests);
   });
@@ -202,6 +216,14 @@ describe('add', () => {
     await run('add');
     await told(ADDED);
     expect(seen).toEqual([show, 'read', 'read']);
+  });
+
+  it('says what was done when the set cannot be read afterwards', async () => {
+    const { refuse, run } = await open();
+    refuse.set('read', 2);
+    await run('add');
+    await told(`The skill is added. ${UNCHECKED}`);
+    expect(screen.queryByText(ADDED)).toBeNull();
   });
 
   it('changes nothing when the choices are not on the page and cannot be read', async () => {
@@ -271,17 +293,46 @@ describe('remove', () => {
   });
 
   it.each([
-    ['the first write', 'unsubscribe', 1, [unsubscribe, 'read', 'read'], 'added'],
-    ['the read between', 'read', 2, [unsubscribe, 'read', 'read', 'read'], 'given'],
-    ['the choices between', 'choices', 2, [unsubscribe, 'read', 'read', 'read'], 'given'],
-    ['the second write', 'hidden', 1, [unsubscribe, 'read', hide, 'read', 'read'], 'given'],
+    ['the first write', 'unsubscribe', 1, [unsubscribe, 'read', 'read'], 'added', REFUSED],
+    [
+      'the read between',
+      'read',
+      2,
+      [unsubscribe, 'read', 'read', 'read'],
+      'given',
+      `${NOT_ADDED} ${UNCHECKED}`,
+    ],
+    [
+      'the choices between',
+      'choices',
+      2,
+      [unsubscribe, 'read', 'read', 'read'],
+      'given',
+      `${NOT_ADDED} ${UNCHECKED}`,
+    ],
+    [
+      'the second write',
+      'hidden',
+      1,
+      [unsubscribe, 'read', hide, 'read', 'read'],
+      'given',
+      `${NOT_ADDED} The rest was not done: ${REFUSED}`,
+    ],
+    [
+      'the last read',
+      'read',
+      3,
+      [unsubscribe, 'read', hide, 'read', 'read', 'read'],
+      'none',
+      `Your removal is saved. ${UNCHECKED}`,
+    ],
   ])(
-    'a refusal of %s is shown and the set is read again',
-    async (_name, what, n, requests, row) => {
+    'a refusal of %s is shown after what was done, and the set is read again',
+    async (_name, what, n, requests, row, text) => {
       const { seen, refuse, run } = await open({ given: true, skills: [SLUG] });
       refuse.set(what, n);
       await run('remove');
-      await told(REFUSED);
+      await told(text);
       expect(screen.queryByText(REMOVED)).toBeNull();
       expect(seen).toEqual(requests);
       expect(screen.getByTestId('row').textContent).toBe(row);
@@ -292,7 +343,7 @@ describe('remove', () => {
     const { queryClient, run } = await open({ given: true });
     server.use(http.get('/api/skill-set', () => errorResponse(403, 'forbidden', REFUSED)));
     await run('remove');
-    await told(REFUSED);
+    await told(`Your removal is saved. ${UNCHECKED}`);
     expect(screen.queryByText(REMOVED)).toBeNull();
     expect(queryClient.getQueryState(artifactKeys.skillSet)?.status).toBe('error');
     await idle();

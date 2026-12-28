@@ -543,6 +543,15 @@ export const strings = {
       addedNotServed: 'Added, but your agents do not get it now: it is archived or not published.',
       archived: 'Your agents do not get it now: it is archived.',
       removed: 'Removed: your agents no longer get it by themselves',
+      /** The last change that was made, when something after it failed. */
+      made: {
+        subscribed: 'The skill is added.',
+        unsubscribed: 'The skill is no longer added by you.',
+        hidden: 'Your removal is saved.',
+        shown: 'Your removal is taken back.',
+      },
+      unchecked: (error: string) => `What your agents get now could not be checked: ${error}`,
+      restFailed: (error: string) => `The rest was not done: ${error}`,
       /** Why the skill is still in the set, by its strongest reason. */
       stays: {
         required: 'Your agents still get it: an administrator requires it.',

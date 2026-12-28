@@ -45,44 +45,81 @@ function reasonsIn({ set, choices }: Mine, slug: string) {
 const cancelReads = (client: QueryClient) =>
   client.cancelQueries({ queryKey: artifactKeys.skillSet });
 
+/** What is done one after another, and how far it got: a failure is told with what was done before. */
+function progress() {
+  let made: keyof typeof t.made | undefined;
+  let reading = false;
+  const change = async (what: typeof made, request: Promise<unknown>) => {
+    await request;
+    made = what;
+  };
+  return {
+    subscribe: (skill: string) =>
+      change('subscribed', changeSubscription({ action: 'subscribe', skill })),
+    unsubscribe: (skill: string) =>
+      change('unsubscribed', changeSubscription({ action: 'unsubscribe', skill })),
+    hide: (slug: string) => change('hidden', changeHidden({ slug, hidden: true })),
+    unhide: (slug: string) => change('shown', changeHidden({ slug, hidden: false })),
+    async read(): Promise<Mine> {
+      reading = true;
+      const now = await readMine();
+      reading = false;
+      return now;
+    },
+    failureText(e: unknown): string {
+      const error = artifactErrorText(e);
+      if (made === undefined) return error;
+      return `${t.made[made]} ${reading ? t.unchecked(error) : t.restFailed(error)}`;
+    },
+  };
+}
+
+interface Job {
+  slug: string;
+  /** What the person had chosen when it began. */
+  before: SkillSetChoices;
+  client: QueryClient;
+  now: ReturnType<typeof progress>;
+}
+
 /**
  * Each step makes its changes and answers with what the server says after the last of them. Reads of
  * the page are cancelled before a second change too: one that began since would show the state
  * between the two.
  */
 const steps = {
-  async add(slug: string, before: SkillSetChoices, client: QueryClient): Promise<Outcome> {
+  async add({ slug, before, client, now }: Job): Promise<Outcome> {
     if (before.hidden.includes(slug)) {
-      await changeHidden({ slug, hidden: false });
-      const now = await readMine();
-      if (reasonsIn(now, slug)) return now;
+      await now.unhide(slug);
+      const mine = await now.read();
+      if (reasonsIn(mine, slug)) return mine;
       await cancelReads(client);
       try {
-        await changeSubscription({ action: 'subscribe', skill: slug });
+        await now.subscribe(slug);
       } catch (e) {
-        if (isApiError(e) && e.code === 'archived') return { ...now, archived: true };
+        if (isApiError(e) && e.code === 'archived') return { ...mine, archived: true };
         throw e;
       }
-      return readMine();
+      return now.read();
     }
-    await changeSubscription({ action: 'subscribe', skill: slug });
-    return readMine();
+    await now.subscribe(slug);
+    return now.read();
   },
-  async remove(slug: string, before: SkillSetChoices, client: QueryClient): Promise<Outcome> {
+  async remove({ slug, before, client, now }: Job): Promise<Outcome> {
     if (before.skills.includes(slug)) {
-      await changeSubscription({ action: 'unsubscribe', skill: slug });
-      const now = await readMine();
-      const reasons = reasonsIn(now, slug);
+      await now.unsubscribe(slug);
+      const mine = await now.read();
+      const reasons = reasonsIn(mine, slug);
       // Hiding would not take the rest out, and would keep the skill away after the folder is unfollowed.
-      if (!reasons || !removable(reasons)) return now;
+      if (!reasons || !removable(reasons)) return mine;
       await cancelReads(client);
     }
-    await changeHidden({ slug, hidden: true });
-    return readMine();
+    await now.hide(slug);
+    return now.read();
   },
-  async undoAdding(slug: string): Promise<Outcome> {
-    await changeSubscription({ action: 'unsubscribe', skill: slug });
-    return readMine();
+  async undoAdding({ slug, now }: Job): Promise<Outcome> {
+    await now.unsubscribe(slug);
+    return now.read();
   },
 };
 
@@ -100,17 +137,34 @@ function tell(step: Step, slug: string, now: Outcome) {
 
 type Answer<T> = PromiseSettledResult<T>;
 
+function withChange(
+  before: SkillSetChoices,
+  { action, skill, folder }: SubscriptionChange,
+): SkillSetChoices {
+  const change = (list: string[], slug: string | undefined) =>
+    slug === undefined
+      ? list
+      : [...list.filter((s) => s !== slug), ...(action === 'subscribe' ? [slug] : [])];
+  return {
+    ...before,
+    skills: change(before.skills, skill),
+    folders: change(before.folders, folder),
+  };
+}
+
 /**
  * Both at once: one without the other would give a skill a reason it does not have. An answer that
- * did not come marks what is on the page as out of date.
+ * did not come marks what is on the page as out of date. `made` is a change that went through: choices
+ * that did not come still have it, or its button would offer it again.
  */
 async function place(
   client: QueryClient,
   set: Answer<SkillSetEntry[]>,
   choices: Answer<SkillSetChoices>,
+  made?: SubscriptionChange,
 ) {
   await cancelReads(client);
-  const put = (queryKey: readonly string[], answer: Answer<unknown>) => {
+  const put = (queryKey: readonly string[], answer: Answer<unknown>, earlier?: SkillSetChoices) => {
     // A session that ended meanwhile has dropped its queries: leave no data of it to the next one.
     const query = client.getQueryCache().find({ queryKey, exact: true });
     if (!query) return;
@@ -126,35 +180,41 @@ async function place(
         errorUpdateCount: query.state.errorUpdateCount + 1,
         errorUpdatedAt: Date.now(),
         isInvalidated: true,
+        ...(earlier && { data: earlier }),
       });
     }
   };
   notifyManager.batch(() => {
     put(artifactKeys.skillSet, set);
-    put(artifactKeys.choices, choices);
+    const before = client.getQueryData<SkillSetChoices>(artifactKeys.choices);
+    put(artifactKeys.choices, choices, made && before && withChange(before, made));
   });
 }
 
 const show = (client: QueryClient, { set, choices }: Mine) =>
   place(client, { status: 'fulfilled', value: set }, { status: 'fulfilled', value: choices });
 
-/** Never rejects, and makes one attempt: what waits for it is not held up by a server that fails. */
-async function refresh(client: QueryClient) {
+/**
+ * Never rejects, and makes one attempt: what waits for it is not held up by a server that fails.
+ * `made` is a change that went through.
+ */
+async function refresh(client: QueryClient, made?: SubscriptionChange) {
   const [set, choices] = await Promise.allSettled([readSkillSet(), readChoices()]);
-  await place(client, set, choices);
+  await place(client, set, choices, made);
 }
 
 async function run(client: QueryClient, { step, slug }: { step: Step; slug: string }) {
+  const now = progress();
   try {
     // A read under way could answer between two changes, and the row would show that state.
     await cancelReads(client);
     const before =
       client.getQueryData<SkillSetChoices>(artifactKeys.choices) ?? (await readChoices());
-    const now = await steps[step](slug, before, client);
-    await show(client, now);
-    tell(step, slug, now);
+    const outcome = await steps[step]({ slug, before, client, now });
+    await show(client, outcome);
+    tell(step, slug, outcome);
   } catch (e) {
-    notify.error(artifactErrorText(e));
+    notify.error(now.failureText(e));
     await refresh(client);
   }
 }
@@ -172,7 +232,7 @@ async function changeOnce(client: QueryClient, { done, ...change }: OneChange) {
   } catch (e) {
     failure = e;
   }
-  await refresh(client);
+  await refresh(client, failure === undefined ? change : undefined);
   if (failure === undefined) notify.success(done);
   else notify.error(artifactErrorText(failure));
 }

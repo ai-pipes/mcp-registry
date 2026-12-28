@@ -320,13 +320,14 @@ describe('the folders and what was removed', () => {
       expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
     });
 
-    it('choices refused do not leave the folder without a mark that it may be old', async () => {
+    it('choices refused take the folder out all the same, and nothing is denied', async () => {
       const { user, button } = await beforeUnfollow();
       server.use(http.get('/api/skill-set/choices', () => errorResponse(500, 'internal')));
       await user.click(button);
       await screen.findByText('You no longer follow Ops', {}, { timeout: 900 });
       expect(await screen.findByText('This page may be out of date')).toBeTruthy();
-      await waitFor(() => expect(button.getAttribute('aria-disabled')).not.toBe('true'));
+      expect(button.isConnected).toBe(false);
+      expect((await followedFolders()).queryByText('None.')).toBeNull();
       neverGiven();
     });
 

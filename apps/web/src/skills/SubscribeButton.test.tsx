@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
 import { artifactView, versionView } from '../../test/fixtures.ts';
-import { artifactPageHandlers, server, signIn } from '../../test/msw/handlers.ts';
+import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { SKILL_SET_CHANGE } from '@/skillset/useMySkill.ts';
 
@@ -55,6 +55,23 @@ describe('SubscribeButton', () => {
     expect(await screen.findByRole('button', { name: 'Add to my skills' })).toBeTruthy();
     expect(seen).toEqual([{ path: 'unsubscribe', body: { skill: 'deploy-docker' } }]);
   });
+
+  it.each([
+    [[], 'Add to my skills', 'Remove from my skills', 'Added to your skills'],
+    [['deploy-docker'], 'Remove from my skills', 'Add to my skills', 'Removed from your skills'],
+  ])(
+    'shows what was done when the choices cannot be read afterwards: %j',
+    async (skills, before, after, told) => {
+      signIn();
+      const user = userEvent.setup();
+      setup(artifactView(), '/skills/deploy-docker', { skills, folders: [], hidden: [] });
+      const button = await screen.findByRole('button', { name: before });
+      server.use(http.get('/api/skill-set/choices', () => errorResponse(500, 'internal')));
+      await user.click(button);
+      expect(await screen.findByText(told)).toBeTruthy();
+      expect(await screen.findByRole('button', { name: after })).toBeTruthy();
+    },
+  );
 
   it('waits while something else changes the set', async () => {
     signIn();
