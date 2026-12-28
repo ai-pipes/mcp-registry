@@ -15,9 +15,12 @@ type Agent = (typeof AGENTS)[number];
 const OPTION: Record<Agent, string> = { claude: '', codex: ' -a codex', opencode: ' -a opencode' };
 const HINT: Record<Agent, string> = {
   claude: t.installsInto('.claude/agents'),
-  codex: `${t.installsInto('.codex/agents')} ${t.codexTakes}`,
+  codex: t.installsIntoCodex,
   opencode: t.installsInto('.opencode/agents'),
 };
+
+/** Codex's own agents: the CLI refuses a subagent with such a name (`codexBuiltins` there). */
+const CODEX_OWN = new Set(['default', 'explorer', 'worker']);
 
 function Command({ command }: { command: string }) {
   const text = useRef<HTMLElement>(null);
@@ -61,9 +64,13 @@ function Command({ command }: { command: string }) {
   );
 }
 
-/** How to install a subagent, with the name of one: agents do not get them through the gateway. */
-export function InstallCommand({ slug }: { slug: string }) {
+/**
+ * How to install a subagent, with the name of the first of `slugs` that the agent takes: agents do not
+ * get them through the gateway.
+ */
+export function InstallCommand({ slugs }: { slugs: string[] }) {
   const [agent, setAgent] = useState<Agent>('claude');
+  const slug = slugs.find((name) => agent !== 'codex' || !CODEX_OWN.has(name));
   const command = `skills-registry subagent install ${slug}${OPTION[agent]}`;
   return (
     <div className="flex gap-2.5 rounded-xl bg-brand-muted px-4.5 py-3.5">
@@ -72,7 +79,7 @@ export function InstallCommand({ slug }: { slug: string }) {
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <AgentChoice look="segments" agents={AGENTS} agent={agent} onChange={setAgent} />
         {/* Of one command only: what the button said about another goes with it. */}
-        <Command key={command} command={command} />
+        {slug !== undefined && <Command key={command} command={command} />}
         <p className="text-[0.8125rem] text-muted-foreground">
           <WholeWords text={HINT[agent]} />
         </p>

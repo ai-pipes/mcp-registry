@@ -598,13 +598,14 @@ describe('the list of subagents', () => {
         .map((radio) => radio.textContent),
     ).toEqual(['Claude Code', 'Codex', 'OpenCode']);
     expect(chosen()).toBe('Claude Code');
-    const only = 'Codex takes only subagents that may use every tool.';
+    const codex =
+      'Goes into .codex/agents of the project you are in, and Codex reads it there only if you trust the project; add -g for all your projects. Codex takes only subagents that may use every tool.';
     expect(document.body.textContent).toContain(into('.claude/agents'));
-    expect(document.body.textContent).not.toContain(only);
+    expect(document.body.textContent).not.toContain('Codex reads');
 
     await user.click(within(agents).getByRole('radio', { name: 'Codex' }));
     expect(command()).toBe(`${COMMAND} -a codex`);
-    expect(document.body.textContent).toContain(`${into('.codex/agents')} ${only}`);
+    expect(document.body.textContent).toContain(codex);
     await user.click(screen.getByRole('button', { name: 'Copy the command' }));
     expect(await navigator.clipboard.readText()).toBe(`${COMMAND} -a codex`);
 
@@ -613,7 +614,7 @@ describe('the list of subagents', () => {
     expect(chosen()).toBe('OpenCode');
     expect(command()).toBe(`${COMMAND} -a opencode`);
     expect(document.body.textContent).toContain(into('.opencode/agents'));
-    expect(document.body.textContent).not.toContain(only);
+    expect(document.body.textContent).not.toContain('Codex reads');
   });
 
   it('the note about a copy that failed goes when another agent is chosen', async () => {
@@ -638,6 +639,34 @@ describe('the list of subagents', () => {
     await act(() => queryClient.refetchQueries({ queryKey: artifactKeys.all }));
     await screen.findByRole('link', { name: 'another' });
     expect(command()).toBe('skills-registry subagent install another -a codex');
+  });
+
+  it('does not offer Codex a subagent with the name of its own agent', async () => {
+    signIn();
+    server.use(
+      listHandler('subagent', [
+        subagent('explorer'),
+        subagent('worker'),
+        subagent('draft', { version: null }),
+        subagent('code-reviewer'),
+      ]),
+    );
+    const { user } = renderWithApp(routes, { route: '/subagents' });
+    await user.click(await screen.findByRole('radio', { name: 'Codex' }));
+    expect(command()).toBe(`${COMMAND} -a codex`);
+    await user.click(screen.getByRole('radio', { name: 'OpenCode' }));
+    expect(command()).toBe('skills-registry subagent install explorer -a opencode');
+  });
+
+  it('has no command for Codex when it takes none, and the other agents stay to choose', async () => {
+    signIn();
+    server.use(listHandler('subagent', [subagent('default')]));
+    const { user } = renderWithApp(routes, { route: '/subagents' });
+    await user.click(await screen.findByRole('radio', { name: 'Codex' }));
+    expect(command()).toBeUndefined();
+    expect(screen.queryByRole('button', { name: 'Copy the command' })).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Claude Code' }));
+    expect(command()).toBe('skills-registry subagent install default');
   });
 
   it('has no command without a subagent to install', async () => {

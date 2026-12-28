@@ -81,10 +81,14 @@ function List({ kind }: { kind: ArtifactKind }) {
   const publishable = usePublishableFolders();
   const results = useRef<HTMLDivElement>(null);
 
-  const found = items?.find((item) => item.status === 'active' && item.version !== null)?.slug;
-  const [example, setExample] = useState(found);
+  // What can be installed, in one text, which is equal for equal lists.
+  const found = items
+    ?.filter((item) => item.status === 'active' && item.version !== null)
+    .map((item) => item.slug)
+    .join(' ');
+  const [installable, setInstallable] = useState(found);
   // Kept while another list loads: the page would jump.
-  if (!loaded.loading && example !== found) setExample(found);
+  if (!loaded.loading && installable !== found) setInstallable(found);
 
   // The field keeps what is typed and not searched: "Clear filters" is outside it, so it begins anew.
   const [cleared, setCleared] = useState(0);
@@ -121,7 +125,7 @@ function List({ kind }: { kind: ArtifactKind }) {
           )
         }
       />
-      {kind === 'subagent' && example !== undefined && <InstallCommand slug={example} />}
+      {kind === 'subagent' && installable && <InstallCommand slugs={installable.split(' ')} />}
       {mineFailure && (
         <ListAlert
           title={mine ? t.mine.stale : t.mine.failed}

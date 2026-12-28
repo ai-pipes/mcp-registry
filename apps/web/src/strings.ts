@@ -192,7 +192,8 @@ export const strings = {
       copyCommand: 'Copy the command',
       installsInto: (dir: string) =>
         `Goes into ${dir} of the project you are in; add -g for all your projects.`,
-      codexTakes: 'Codex takes only subagents that may use every tool.',
+      installsIntoCodex:
+        'Goes into .codex/agents of the project you are in, and Codex reads it there only if you trust the project; add -g for all your projects. Codex takes only subagents that may use every tool.',
       mine: {
         failed: 'What your agents get could not be loaded, so nothing can be added here now',
         stale: 'What your agents get may be out of date, so nothing can be added here now',
