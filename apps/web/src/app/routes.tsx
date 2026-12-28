@@ -9,6 +9,7 @@ import { BaselinesPage } from '@/admin/baselines/BaselinesPage.tsx';
 import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
 import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
+import { PersonPage } from '@/admin/users/PersonPage.tsx';
 import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
 import { ServiceAccountsPage } from '@/admin/users/ServiceAccountsPage.tsx';
 import { UsersPage } from '@/admin/users/UsersPage.tsx';
@@ -99,6 +100,7 @@ export const routes: RouteObject[] = [
                   { path: 'servers/new', element: <ServerPage /> },
                   { path: 'servers/:slug', element: <ServerPage /> },
                   { path: 'users', element: <UsersPage /> },
+                  { path: 'users/:id', element: <PersonPage /> },
                   { path: 'service-accounts', element: <ServiceAccountsPage /> },
                   { path: 'service-accounts/:id', element: <ServiceAccountPage /> },
                   { path: 'groups', element: <GroupsPage /> },

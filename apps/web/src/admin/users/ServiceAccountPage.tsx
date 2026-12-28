@@ -1,256 +1,176 @@
-import type { SetGroupsRequest, UserSummary } from '@mcp/contracts';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftIcon, PlusIcon } from 'lucide-react';
-import { useId, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router';
-import { api } from '@/api/client.ts';
+import type { ConnectionSummary, UserSummary } from '@mcp/contracts';
+import { useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { isApiError } from '@/api/errors.ts';
-import { queryKeys, useUserConnections, useUsers, useUserTokens } from '@/api/queries.ts';
-import { closesPage } from '@/api/queryClient.ts';
-import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
-import { EmptyState } from '@/components/EmptyState.tsx';
+import { queryKeys, useUserConnections } from '@/api/queries.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Skeleton } from '@/components/ui/skeleton';
+import { PageHeader } from '@/components/PageHeader.tsx';
+import { Panel, PANEL_ALERT, PanelEmpty, PanelLoading } from '@/components/Panel.tsx';
+import { PartAlert } from '@/components/PartAlert.tsx';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { ConnectionsTable, useConnectCallback } from '@/connections/ConnectionsTable.tsx';
-import type { ConnectionsTarget } from '@/connections/mutations.ts';
-import { notify } from '@/lib/notify.ts';
+import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
-import { CreateTokenDialog } from '@/tokens/CreateTokenDialog.tsx';
-import { isLive } from '@/tokens/lifetime.ts';
-import { useTokenRotation } from '@/tokens/RotateTokenDialog.tsx';
-import { TokenTable } from '@/tokens/TokenTable.tsx';
-import { formatGroups, parseGroups } from './groups.ts';
-import { useRevokeUserToken, useSetDisabled } from './mutations.ts';
+import {
+  AccountNote,
+  AccountPage,
+  AccountPanels,
+  Day,
+  FactsPanel,
+  useAccessSwitch,
+} from './AccountDetails.tsx';
+import { AccountGroupsDialog } from './AccountGroupsDialog.tsx';
+import { StateLabel } from './AccountList.tsx';
+import { GroupsPanel } from './GroupsPanel.tsx';
+import { ServersPanel } from './ServersPanel.tsx';
+import { TokensPanel } from './TokensPanel.tsx';
+import { WeekPanel } from './WeekPanel.tsx';
 
 const t = strings.serviceAccounts;
 
-function useSetGroups(id: string) {
+/**
+ * The services that need a sign-in of the account itself (`/api/users/:id/connections`): what the
+ * Tools page is for a person, managed by the administrator.
+ */
+function SignInsPanel({
+  account,
+  query,
+}: {
+  account: UserSummary;
+  query: UseQueryResult<ConnectionSummary[]>;
+}) {
+  const panel = useRef<HTMLElement>(null);
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: (body: SetGroupsRequest) =>
-      api.put(`/api/users/${encodeURIComponent(id)}/groups`, body),
-    onSuccess: () => {
-      notify.success(t.groupsSavedToast);
-      return client.invalidateQueries({ queryKey: queryKeys.users });
-    },
-  });
-}
-
-/** The groups as one comma-separated line, saved whole (`PUT /api/users/:id/groups`). */
-function GroupsEditor({ account }: { account: UserSummary }) {
-  const id = useId();
-  const hintId = `${id}-hint`;
-  const errorId = `${id}-error`;
-  const [text, setText] = useState(formatGroups(account.groups));
-  const save = useSetGroups(account.id);
-  // A refused group (422) is shown under the field; other failures above the page's sections.
-  const refused = save.isError && isApiError(save.error) && save.error.status === 422;
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    save.mutate({ groups: parseGroups(text) });
-  }
-
-  return (
-    <form className="flex flex-col gap-2" noValidate onSubmit={submit}>
-      <Label htmlFor={id}>{t.groups}</Label>
-      <div className="flex flex-wrap gap-2">
-        <Input
-          id={id}
-          className="max-w-md"
-          value={text}
-          placeholder={t.groupsPlaceholder}
-          aria-invalid={refused || undefined}
-          aria-describedby={refused ? `${hintId} ${errorId}` : hintId}
-          onChange={(e) => setText(e.target.value)}
-        />
-        <Button type="submit" variant="outline" disabled={save.isPending}>
-          {save.isPending ? t.savingGroups : t.saveGroups}
-        </Button>
-      </div>
-      <p id={hintId} className="text-sm text-muted-foreground">
-        {t.groupsHint}
-      </p>
-      {refused && (
-        <p id={errorId} className="text-sm text-destructive">
-          {save.error.message}
-        </p>
-      )}
-      {save.isError && !refused && <ErrorAlert error={save.error} />}
-    </form>
-  );
-}
-
-/** The account's tokens: the list (revocable) and "Create token", whose value is shown once. */
-function ServiceAccountTokens({ account }: { account: UserSummary }) {
-  const tokens = useUserTokens(account.id);
-  const revoke = useRevokeUserToken();
-  const now = new Date();
-  const rotation = useTokenRotation(
-    queryKeys.anyUserTokens,
-    (token) => !account.disabled && isLive(token, now),
-  );
-  const [open, setOpen] = useState(false);
-  let body;
-  if (tokens.isError) body = <ErrorAlert error={tokens.error} />;
-  else if (tokens.data === undefined) body = <Skeleton className="h-16 w-full" />;
-  else if (tokens.data.length === 0)
-    body = <p className="text-muted-foreground">{strings.users.noTokens}</p>;
-  else {
-    body = (
-      <TokenTable
-        tokens={tokens.data}
-        now={now}
-        actions={rotation.actions}
-        onRevoke={async (tokenId) => {
-          await revoke.mutateAsync(tokenId);
-        }}
-      />
-    );
-  }
-  return (
-    <section aria-labelledby={`${account.id}-tokens`} className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={`${account.id}-tokens`} className="text-lg font-semibold">
-          {t.tokens}
-        </h2>
-        {!account.disabled && (
-          <Button onClick={() => setOpen(true)}>
-            <PlusIcon aria-hidden />
-            {strings.tokens.create}
-          </Button>
-        )}
-      </div>
-      {body}
-      {rotation.dialog}
-      <CreateTokenDialog
-        open={open}
-        onOpenChange={setOpen}
-        path={`/api/users/${encodeURIComponent(account.id)}/tokens`}
-        listKey={queryKeys.anyUserTokens}
-      />
-    </section>
-  );
-}
-
-/**
- * The account's connections (`/api/users/:id/connections`): what the Tools page is for a person,
- * managed by the admin. The OAuth callback returns here with `?connected=` or `?error=`; for a
- * disabled account (which has no connections to list) only that error is shown.
- */
-function ServiceAccountConnections({ account }: { account: UserSummary }) {
-  const connections = useUserConnections(account.id, { enabled: !account.disabled });
+  const connections = useLoaded(query, account.id);
   const [failure, setFailure] = useState<unknown>(null);
+  const { data } = connections;
+  // So the server answers when the account is off, which this page may not know yet.
+  const refused =
+    connections.failure && isApiError(connections.failure) && connections.failure.status === 404
+      ? connections.failure
+      : null;
+  const [checked, setChecked] = useState<Error | null>(null);
+  useEffect(() => {
+    if (!refused) return;
+    void client
+      .invalidateQueries({ queryKey: queryKeys.users, exact: true })
+      .then(() => setChecked(refused));
+  }, [client, refused]);
+  const checking = refused !== checked && refused !== null;
+
+  return (
+    <Panel ref={panel} heir={panel} title={t.connections}>
+      <p className="px-4 pb-4 text-[0.8125rem] text-muted-foreground md:px-6">
+        {t.connectionsHint}
+      </p>
+      {failure !== null && (
+        <ErrorAlert
+          title={strings.connections.errorTitle}
+          error={failure}
+          className={PANEL_ALERT}
+        />
+      )}
+      {!checking && (
+        <PartAlert
+          part={connections}
+          failed={t.connectionsFailed}
+          stale={t.connectionsStale}
+          heir={panel}
+          className={PANEL_ALERT}
+        />
+      )}
+      {(connections.loading || checking) && <PanelLoading />}
+      {data?.length === 0 &&
+        (connections.known ? (
+          <p className="px-4 pb-5 text-muted-foreground md:px-6">{t.noConnections}</p>
+        ) : (
+          <PanelEmpty title={strings.users.earlierEmpty} hint={strings.users.earlierHint} />
+        ))}
+      {/* A list that is only out of date stays: a token may be typed in it. */}
+      {data && data.length > 0 && (
+        <ConnectionsTable
+          connections={data}
+          target={{
+            base: `/api/users/${encodeURIComponent(account.id)}/connections`,
+            listKey: queryKeys.userConnections(account.id),
+          }}
+          onError={setFailure}
+        />
+      )}
+    </Panel>
+  );
+}
+
+function ServiceAccount({
+  account,
+  known,
+  page,
+}: {
+  account: UserSummary;
+  known: boolean;
+  page: RefObject<HTMLElement | null>;
+}) {
+  const { button, failure } = useAccessSwitch(account, page);
+  const [changing, setChanging] = useState(false);
+  const connections = useUserConnections(account.id, { enabled: !account.disabled });
+  // A sign-in to a service returns here with `?connected=` or `?error=`, also when the account was
+  // turned off meanwhile.
   const callbackError = useConnectCallback(connections, t.connectErrors);
-  const callbackAlert = callbackError !== null && (
-    <ErrorAlert title={strings.connections.errorTitle} message={callbackError} />
-  );
-  if (account.disabled) return callbackAlert;
-  const target: ConnectionsTarget = {
-    base: `/api/users/${encodeURIComponent(account.id)}/connections`,
-    listKey: queryKeys.userConnections(account.id),
-  };
-  let body;
-  // A list that is only out of date stays: a token may be typed in it.
-  if (closesPage(connections)) body = null;
-  else if (connections.data === undefined) body = <Skeleton className="h-16 w-full" />;
-  else if (connections.data.length === 0)
-    body = <p className="text-muted-foreground">{t.noConnections}</p>;
-  else
-    body = <ConnectionsTable connections={connections.data} target={target} onError={setFailure} />;
   return (
-    <section aria-labelledby={`${account.id}-connections`} className="flex flex-col gap-2">
-      <h2 id={`${account.id}-connections`} className="text-lg font-semibold">
-        {t.connections}
-      </h2>
-      <p className="text-sm text-muted-foreground">{t.connectionsHint}</p>
-      {callbackAlert}
-      {failure !== null && <ErrorAlert title={strings.connections.errorTitle} error={failure} />}
-      {connections.isError && <ErrorAlert error={connections.error} />}
-      {body}
-    </section>
-  );
-}
-
-function DisableSwitch({ account }: { account: UserSummary }) {
-  const setDisabled = useSetDisabled({ disabled: t.disabledToast, enabled: t.enabledToast });
-  if (account.disabled) {
-    return (
-      <Button
-        variant="outline"
-        disabled={setDisabled.isPending}
-        onClick={() => setDisabled.mutate({ id: account.id, disabled: false })}
+    <>
+      <PageHeader
+        title={<VisibleText text={account.name} />}
+        description={t.pageDescription}
+        actions={
+          <>
+            <StateLabel user={account} />
+            {button}
+          </>
+        }
+      />
+      {failure}
+      {callbackError !== null && (
+        <ErrorAlert title={strings.connections.errorTitle} message={callbackError} />
+      )}
+      {account.disabled && <AccountNote title={t.offNote.title}>{t.offNote.hint}</AccountNote>}
+      <AccountPanels
+        aside={
+          <>
+            <WeekPanel user={account} />
+            <GroupsPanel user={account} known={known} onChange={() => setChanging(true)} />
+            <FactsPanel
+              facts={[
+                [
+                  t.sub,
+                  <span key="sub" className="font-mono">
+                    <VisibleText text={account.sub} />
+                  </span>,
+                ],
+                [t.created, <Day key="created" iso={account.createdAt} />],
+              ]}
+            />
+          </>
+        }
       >
-        {strings.users.enable}
-      </Button>
-    );
-  }
-  return (
-    <ConfirmDialog
-      trigger={<Button variant="outline">{strings.users.disable}</Button>}
-      title={t.disableTitle(account.name)}
-      description={t.disableDescription}
-      confirmLabel={strings.users.disable}
-      destructive
-      onConfirm={() => setDisabled.mutateAsync({ id: account.id, disabled: true })}
-    />
+        <TokensPanel user={account} known={known} />
+        {!account.disabled && <SignInsPanel account={account} query={connections} />}
+        <ServersPanel user={account} known={known} />
+      </AccountPanels>
+      <AccountGroupsDialog
+        account={account}
+        open={changing}
+        onOpenChange={setChanging}
+        page={page}
+      />
+    </>
   );
 }
 
-/**
- * `/admin/service-accounts/:id`: one service account (read from `GET /api/users`): its groups,
- * its tokens and the switch that disables it.
- */
+/** `/admin/service-accounts/:id`: the tokens of one service account, its sign-ins and what it can use. */
 export function ServiceAccountPage() {
-  const { id = '' } = useParams();
-  const users = useUsers();
-  const back = (
-    <Link
-      to="/admin/service-accounts"
-      className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline"
-    >
-      <ArrowLeftIcon aria-hidden className="size-4" />
-      {t.back}
-    </Link>
-  );
-  let body;
-  if (users.isError) body = <ErrorAlert error={users.error} />;
-  else if (users.data === undefined) body = <Skeleton className="h-32 w-full" />;
-  else {
-    const account = users.data.find((u) => u.id === id && u.kind === 'service');
-    if (account === undefined) body = <EmptyState title={t.notFound} />;
-    else {
-      body = (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-2xl font-semibold">{account.name}</h1>
-            <DisableSwitch account={account} />
-          </div>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-            <dt className="text-muted-foreground">{t.sub}</dt>
-            <dd className="font-mono">{account.sub}</dd>
-            <dt className="text-muted-foreground">{t.status}</dt>
-            <dd>
-              <Badge variant={account.disabled ? 'secondary' : 'outline'}>
-                {account.disabled ? strings.users.disabled : strings.users.active}
-              </Badge>
-            </dd>
-          </dl>
-          <GroupsEditor key={formatGroups(account.groups)} account={account} />
-          <ServiceAccountTokens account={account} />
-          <ServiceAccountConnections account={account} />
-        </>
-      );
-    }
-  }
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
-      {back}
-      {body}
-    </div>
+    <AccountPage kind="service">
+      {(account, known, page) => <ServiceAccount account={account} known={known} page={page} />}
+    </AccountPage>
   );
 }

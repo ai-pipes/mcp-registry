@@ -16,7 +16,9 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { useReturnFocus } from '@/lib/focus.ts';
+import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
 import { ShownToken } from './CreateTokenDialog.tsx';
 
@@ -107,7 +109,9 @@ function RotateTokenDialog({
     <Dialog open={token !== null} onOpenChange={change}>
       <DialogContent showCloseButton={false} finalFocus={finalFocus} className="sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{rotated ? t.rotatedTitle : t.rotateTitle(token?.name ?? '')}</DialogTitle>
+          <DialogTitle>
+            {rotated ? t.rotatedTitle : <VisibleText text={t.rotateTitle(token?.name ?? '')} />}
+          </DialogTitle>
           {!rotated && <DialogDescription>{t.rotateDescription}</DialogDescription>}
         </DialogHeader>
         {rotated ? (
@@ -181,7 +185,7 @@ export function useTokenRotation(
         <Button
           variant="outline"
           size="sm"
-          aria-label={t.rotateAria(token.name)}
+          aria-label={visibleText(t.rotateAria(token.name))}
           onClick={() => setRotating(token)}
         >
           <RotateCwIcon aria-hidden />

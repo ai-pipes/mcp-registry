@@ -36,6 +36,21 @@ function renderPage() {
 }
 
 describe('Rotate on /tokens', () => {
+  it('shows the hidden characters of a name, on the page and in the dialogs', async () => {
+    server.use(
+      http.get('/api/tokens', () => HttpResponse.json([token('a', { name: 'lap\u202Etop' })])),
+    );
+    const { user } = renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Rotate token lapU+202Etop' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Rotate token "lapU+202Etop"?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getAllByRole('cell')[0]?.textContent).toBe('lapU+202Etop');
+    await user.click(screen.getByRole('button', { name: 'Revoke' }));
+    const question = await screen.findByRole('alertdialog');
+    expect(question.textContent).toContain('Token "lapU+202Etop" will stop working');
+  });
+
   it('offers Rotate only for live tokens', async () => {
     server.use(
       http.get('/api/tokens', () =>

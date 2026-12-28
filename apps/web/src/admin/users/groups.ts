@@ -8,11 +8,6 @@ export function parseGroups(text: string): string[] {
     .filter((g) => g !== '');
 }
 
-/** The groups as the editor shows them. */
-export function formatGroups(groups: string[]): string {
-  return groups.join(', ');
-}
-
 /**
  * The field a refused service-account body (422) is about, with the server's text: `groups` when
  * the text is about a group (`groups: ...`, "a group name has ...", "... at most 50 groups"), else

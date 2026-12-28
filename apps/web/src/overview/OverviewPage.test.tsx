@@ -365,7 +365,7 @@ describe('the rankings', () => {
     expect(links(callers)).toEqual([
       ['All calls', '/admin/calls?time=7d'],
       ['deploy-bot, 1,000 calls, service account', '/admin/service-accounts/s1'],
-      ['Boris, 500 calls', '/admin/users'],
+      ['Boris, 500 calls', `/admin/users/${BORIS}`],
     ]);
   });
 

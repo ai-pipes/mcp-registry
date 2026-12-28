@@ -11,6 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatDateTime } from '@/lib/format.ts';
 import { strings } from '@/strings.ts';
 
@@ -38,7 +39,9 @@ function TokenRow({
   else if (expired) status = t.expired;
   return (
     <TableRow>
-      <TableCell className="font-medium">{token.name}</TableCell>
+      <TableCell className="font-medium">
+        <VisibleText text={token.name} />
+      </TableCell>
       <TableCell className="font-mono text-xs">{`${token.prefix}…`}</TableCell>
       <TableCell>
         <When iso={token.createdAt} />
@@ -67,7 +70,7 @@ function TokenRow({
                 </Button>
               }
               title={t.revokeTitle}
-              description={t.revokeDescription(token.name)}
+              description={<VisibleText text={t.revokeDescription(token.name)} />}
               confirmLabel={t.revoke}
               destructive
               onConfirm={async () => {

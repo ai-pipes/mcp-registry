@@ -270,12 +270,17 @@ export function NameCell({
   );
 }
 
-export function StateCell({ user }: { user: UserSummary }) {
+/** The strongest thing that is true of the account. */
+export function StateLabel({ user }: { user: UserSummary }) {
   const state = personState(user);
+  return <StatusLabel tone={TONES[state]}>{STATE_LABELS[state]}</StatusLabel>;
+}
+
+export function StateCell({ user }: { user: UserSummary }) {
   return (
     <TableCell className="whitespace-normal">
-      <span title={state === 'refused' ? t.suspendedHint : undefined}>
-        <StatusLabel tone={TONES[state]}>{STATE_LABELS[state]}</StatusLabel>
+      <span title={personState(user) === 'refused' ? t.suspendedHint : undefined}>
+        <StateLabel user={user} />
       </span>
       {user.directoryManaged === true && (
         <div className="text-[0.8125rem] text-muted-foreground" title={t.managedByIdpHint}>

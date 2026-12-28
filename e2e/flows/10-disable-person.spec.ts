@@ -46,14 +46,16 @@ test('disabling a person ends the session of their open tab at its next action',
   await signInWith(adminPage, admin.link);
   await openDocument(adminPage, `${base}/admin/users`);
   await shellReady(adminPage);
+  const { turnOff, states } = strings.users;
+  await adminPage.getByRole('link', { name: victim.name }).click();
+  await expect(adminPage.getByRole('heading', { level: 1, name: victim.name })).toBeVisible();
+  await adminPage.getByRole('button', { name: turnOff.off }).click();
+  await adminPage.getByRole('alertdialog').getByRole('button', { name: turnOff.off }).click();
+  await expect(adminPage.getByText(turnOff.offToast)).toBeVisible();
+  await expect(adminPage.getByRole('button', { name: turnOff.on })).toBeVisible();
+  await openPage(adminPage, strings.nav.users);
   const row = adminPage.getByRole('row', { name: new RegExp(victim.name) });
-  await row.getByRole('button', { name: strings.users.disable }).click();
-  await adminPage
-    .getByRole('alertdialog')
-    .getByRole('button', { name: strings.users.disable })
-    .click();
-  await expect(adminPage.getByText(strings.users.disabledToast)).toBeVisible();
-  await expect(row.getByText(strings.users.disabled, { exact: true })).toBeVisible();
+  await expect(row.getByText(states.off, { exact: true })).toBeVisible();
 
   // The open tab: the next action leads to the sign-in page.
   await openPage(page, strings.nav.tools);

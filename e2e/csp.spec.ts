@@ -66,6 +66,19 @@ const server = {
   lastSyncError: 'OAuth provider unavailable',
   toolCount: 1,
 };
+/** What a person or a service account can use. */
+const usableServers = [
+  {
+    slug: 'gitea',
+    name: 'Gitea',
+    status: 'active',
+    access: { kind: 'all' },
+    allowed: true,
+    reasons: [{ kind: 'everyone' }],
+    tools: 1,
+    toolCount: 1,
+  },
+];
 const tool = {
   ref: 'gitea.create_issue',
   name: 'create_issue',
@@ -293,7 +306,13 @@ const stubs: Record<string, unknown> = {
       sub: 'svc-ci-bot',
     },
   ],
+  '/api/users/u1/tokens': [],
+  '/api/users/u1/servers': usableServers,
   '/api/users/s1/tokens': [],
+  '/api/users/s1/servers': usableServers,
+  '/api/users/s1/connections': [
+    { server: 'gitea', name: 'Gitea', authKind: 'oauth_user', status: 'missing' },
+  ],
   '/api/groups': [
     {
       id: 'g1',
@@ -431,8 +450,9 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/admin/servers/new', 'Servers', 'New server'],
   ['/admin/servers/gitea', 'Servers', 'Gitea'],
   ['/admin/users', 'People', 'People', 'local:ops'],
+  ['/admin/users/u1', 'People', 'Anna', 'Can use 1 of 1'],
   ['/admin/service-accounts', 'People', 'Service accounts', 'None expires soon'],
-  ['/admin/service-accounts/s1', 'People', 'CI Bot'],
+  ['/admin/service-accounts/s1', 'People', 'CI Bot', 'Can use 1 of 1'],
   ['/admin/groups', 'People', 'Groups'],
   ['/admin/calls', 'Activity', 'Call log', 'create_issue'],
   ['/admin/audit', 'Activity', 'Audit', 'Added a server'],

@@ -4,6 +4,7 @@ import {
   GRANTS,
   MEMBER,
   NEW_TOKEN,
+  NOBODY_CALLED,
   SERVICE_ACCOUNT,
   token,
   TOKENS,
@@ -26,6 +27,9 @@ const ofService: Api = {
   'GET /api/users': send([SERVICE_ACCOUNT]),
   [`GET ${account}/tokens`]: send(TOKENS.slice(1)),
   [`GET ${account}/connections`]: send([]),
+  [`GET ${account}/servers`]: send([]),
+  'GET /api/groups': send([]),
+  'GET /api/calls/summary': send(NOBODY_CALLED),
   [`POST ${account}/tokens`]: send(NEW_TOKEN, 201),
 };
 

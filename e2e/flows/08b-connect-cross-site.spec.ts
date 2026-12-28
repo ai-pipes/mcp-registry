@@ -80,7 +80,10 @@ function watchCallbacks(page: Page): Request[] {
 }
 
 /** The service in the table on the page of a service account. */
-const rowOf = (page: Page, name: string) => page.getByRole('row', { name: new RegExp(name) });
+const rowOf = (page: Page, name: string) =>
+  page
+    .getByRole('region', { name: strings.serviceAccounts.connections })
+    .getByRole('row', { name: new RegExp(name) });
 
 async function plainStack() {
   const { plain } = await getStacks();

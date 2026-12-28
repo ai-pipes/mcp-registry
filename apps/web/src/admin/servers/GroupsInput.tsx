@@ -11,6 +11,8 @@ import {
   ComboboxValue,
   useComboboxAnchor,
 } from '@/components/ui/combobox';
+import { VisibleText } from '@/components/VisibleText.tsx';
+import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.form;
@@ -26,6 +28,8 @@ export interface GroupsInputProps {
   onDraftChange: (draft: string) => void;
   invalid?: true | undefined;
   describedBy?: string | undefined;
+  /** Which of the known groups are worth suggesting; all of them without it. */
+  suggest?: (group: string) => boolean;
 }
 
 /**
@@ -41,12 +45,13 @@ export function GroupsInput({
   onDraftChange,
   invalid,
   describedBy,
+  suggest = () => true,
 }: GroupsInputProps) {
   const known = useKnownGroups();
   const anchor = useComboboxAnchor();
   const highlighted = useRef<string | undefined>(undefined);
   const typed = draft.trim();
-  const listed = [...new Set([...(known.data ?? []), ...value])];
+  const listed = [...new Set([...(known.data ?? []).filter(suggest), ...value])];
   const items = typed === '' || listed.includes(typed) ? listed : [...listed, typed];
 
   function addTyped() {
@@ -88,8 +93,14 @@ export function GroupsInput({
           {(picked: string[]) => (
             <>
               {picked.map((g) => (
-                <ComboboxChip key={g} removeLabel={t.removeGroup(g)}>
-                  {g}
+                <ComboboxChip
+                  key={g}
+                  className="h-auto min-h-6 max-w-full wrap-anywhere whitespace-normal"
+                  removeLabel={visibleText(t.removeGroup(g))}
+                >
+                  <span className="min-w-0">
+                    <VisibleText text={g} />
+                  </span>
                 </ComboboxChip>
               ))}
               <ComboboxChipsInput
@@ -108,7 +119,10 @@ export function GroupsInput({
         <ComboboxList>
           {(g: string) => (
             <ComboboxItem key={g} value={g}>
-              {listed.includes(g) ? g : t.useGroup(g)}
+              {/* One element: the parts of the text would stand apart. */}
+              <span>
+                <VisibleText text={listed.includes(g) ? g : t.useGroup(g)} />
+              </span>
             </ComboboxItem>
           )}
         </ComboboxList>

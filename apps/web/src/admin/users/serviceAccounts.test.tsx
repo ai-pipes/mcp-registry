@@ -1,5 +1,5 @@
 import type { ConnectionSummary, TokenSummary, UserSummary } from '@mcp/contracts';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { redirectTo } from '@/lib/navigate.ts';
@@ -53,6 +53,17 @@ const noContent = () => new HttpResponse(null, { status: 204 });
 const botConnections: ConnectionSummary[] = [
   { server: 'gitea', name: 'Gitea', authKind: 'oauth_user', status: 'missing' },
   { server: 'tracker', name: 'Tracker', authKind: 'pat_user', status: 'ready' },
+];
+
+/** What the panels of the page ask for besides the tokens. */
+const pageHandlers = () => [
+  http.get('/api/users/s1/servers', () => HttpResponse.json([])),
+  http.get('/api/users/s1/connections', () => HttpResponse.json([])),
+  http.get('/api/groups', () => HttpResponse.json([])),
+  http.get('/api/groups/known', () => HttpResponse.json(['local:ops', 'ops', 'dev'])),
+  http.get('/api/calls/summary', () =>
+    HttpResponse.json({ days: [], outcomes: [], servers: [], callers: [] }),
+  ),
 ];
 
 const ADDRESS = 'https://tools.example.com/gateway/mcp';
@@ -133,9 +144,7 @@ describe('New service account', () => {
 });
 
 describe('ServiceAccountPage', () => {
-  beforeEach(() => {
-    server.use(http.get('/api/users/s1/connections', () => HttpResponse.json([])));
-  });
+  beforeEach(() => server.use(...pageHandlers()));
 
   it('shows its sub, groups and tokens', async () => {
     const token: TokenSummary = {
@@ -154,36 +163,37 @@ describe('ServiceAccountPage', () => {
     renderAccountPage();
     expect(await screen.findByRole('heading', { level: 1, name: 'CI Bot' })).toBeTruthy();
     expect(screen.getByText('svc-ci-bot')).toBeTruthy();
-    expect(screen.getByLabelText('Groups')).toHaveProperty('value', 'ops');
+    expect(screen.getByRole('link', { name: 'ops' })).toBeTruthy();
     expect(await screen.findByText('sk_abcd…')).toBeTruthy();
   });
 
-  it('says not found for a person or an unknown id', async () => {
+  it('says not found for an unknown id, and leads a person to their own page', async () => {
     server.use(http.get('/api/users', () => HttpResponse.json([person])));
-    renderWithApp(<ServiceAccountPage />, {
-      route: '/admin/service-accounts/u1',
-      path: '/admin/service-accounts/:id',
-    });
+    const { router } = renderWithApp(
+      [
+        { path: '/admin/service-accounts/:id', element: <ServiceAccountPage /> },
+        { path: '/admin/users/:id', element: <p>The page of a person</p> },
+      ],
+      { route: '/admin/service-accounts/nobody' },
+    );
     expect(await screen.findByText('Service account not found')).toBeTruthy();
+    await act(() => router.navigate('/admin/service-accounts/u1'));
+    expect(await screen.findByText('The page of a person')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/admin/users/u1');
   });
 
-  it('saves the groups typed as one line', async () => {
-    let body: unknown;
-    server.use(
-      http.get('/api/users', () => HttpResponse.json([bot])),
-      http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
-      http.put('/api/users/s1/groups', async ({ request }) => {
-        body = await request.json();
-        return new HttpResponse(null, { status: 204 });
-      }),
-    );
-    const { user } = renderAccountPage();
-    const input = await screen.findByLabelText('Groups');
-    await user.clear(input);
-    await user.type(input, 'dev, qa,');
-    await user.click(screen.getByRole('button', { name: 'Save groups' }));
-    await waitFor(() => expect(body).toEqual({ groups: ['dev', 'qa'] }));
-    expect(await screen.findByText('Groups saved')).toBeTruthy();
+  it('starts with the tokens, then the sign-ins to services and the servers', async () => {
+    useBot();
+    renderAccountPage();
+    await screen.findByText('Gitea');
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Tokens',
+      'Sign-ins to services',
+      'Servers',
+      'Last 7 days',
+      'Groups',
+      'Account',
+    ]);
   });
 
   it('shows a new token once and keeps it out of the query cache', async () => {
@@ -274,8 +284,8 @@ describe('ServiceAccountPage', () => {
   it.each([
     ['Create token', 'Create', 'dialog'],
     ['Rotate token ci', 'Rotate', 'dialog'],
-    ['Revoke', 'Revoke', 'alertdialog'],
-    ['Disable', 'Disable', 'alertdialog'],
+    ['Revoke token ci', 'Revoke', 'alertdialog'],
+    ['Turn off', 'Turn off', 'alertdialog'],
   ])('"%s" makes the tokens that expire soon out of date', async (open, confirm, role) => {
     const live: TokenSummary = {
       id: 't1',
@@ -314,7 +324,7 @@ describe('ServiceAccountPage', () => {
     await waitFor(() => expect(asked).toBe(2));
   });
 
-  it('disables it after confirmation', async () => {
+  it('turns it off after confirmation', async () => {
     let body: unknown;
     server.use(
       http.get('/api/users', () => HttpResponse.json([bot])),
@@ -325,13 +335,13 @@ describe('ServiceAccountPage', () => {
       }),
     );
     const { user } = renderAccountPage();
-    await user.click(await screen.findByRole('button', { name: 'Disable' }));
+    await user.click(await screen.findByRole('button', { name: 'Turn off' }));
     const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByText('Disable service account "CI Bot"?')).toBeTruthy();
+    expect(within(dialog).getByText('Turn off CI Bot?')).toBeTruthy();
     expect(body).toBeUndefined();
-    await user.click(within(dialog).getByRole('button', { name: 'Disable' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Turn off' }));
     await waitFor(() => expect(body).toEqual({ disabled: true }));
-    expect(await screen.findByText('Service account disabled')).toBeTruthy();
+    expect(await screen.findByText('The service account is turned off')).toBeTruthy();
   });
 });
 
@@ -344,10 +354,12 @@ function useBot() {
 }
 
 describe('ServiceAccountPage connections', () => {
+  beforeEach(() => server.use(...pageHandlers()));
+
   it('lists the account connections in their own section', async () => {
     useBot();
     renderAccountPage();
-    const section = await screen.findByRole('region', { name: 'Connections' });
+    const section = await screen.findByRole('region', { name: 'Sign-ins to services' });
     expect(await within(section).findByText('Gitea')).toBeTruthy();
     expect(within(section).getByText('Not connected')).toBeTruthy();
     expect(within(section).getByText('Connected')).toBeTruthy();
@@ -555,7 +567,7 @@ describe('ServiceAccountPage connections', () => {
     );
     renderAccountPage();
     expect(await screen.findByRole('heading', { level: 1, name: 'CI Bot' })).toBeTruthy();
-    expect(screen.queryByRole('region', { name: 'Connections' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Sign-ins to services' })).toBeNull();
   });
 });
 
@@ -581,7 +593,7 @@ const groupRefusal = () =>
   );
 
 describe('service account forms and pages', () => {
-  beforeEach(() => server.use(...listHandlers()));
+  beforeEach(() => server.use(...pageHandlers(), ...listHandlers()));
 
   it('opens the new account page without a "not found" while the list reloads', async () => {
     let created = false;
@@ -658,21 +670,6 @@ describe('service account forms and pages', () => {
     expect(describedBy(name, 'service account name must contain a letter or digit')).toBeTruthy();
   });
 
-  it('shows a refused group under the Groups field of the account page', async () => {
-    server.use(
-      http.get('/api/users', () => HttpResponse.json([bot])),
-      http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
-      http.get('/api/users/s1/connections', () => HttpResponse.json([])),
-      http.put('/api/users/s1/groups', groupRefusal),
-    );
-    const { user } = renderAccountPage();
-    const input = await screen.findByLabelText('Groups');
-    await user.type(input, ', ' + 'x'.repeat(201));
-    await user.click(screen.getByRole('button', { name: 'Save groups' }));
-    await waitFor(() => expect(input.getAttribute('aria-invalid')).toBe('true'));
-    expect(describedBy(input, 'a group name has at most 200 characters')).toBeTruthy();
-  });
-
   it('shows a connect error that comes back for a disabled account', async () => {
     let asked = false;
     server.use(
@@ -694,7 +691,7 @@ describe('service account forms and pages', () => {
     ).toBeTruthy();
     expect(screen.queryByText(/Your session expired/)).toBeNull();
     await waitFor(() => expect(router.state.location.search).toBe(''));
-    expect(screen.queryByRole('region', { name: 'Connections' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Sign-ins to services' })).toBeNull();
     expect(asked).toBe(false);
   });
 
@@ -722,5 +719,191 @@ describe('service account forms and pages', () => {
         'The server is not available to this service account, or the account was disabled.',
       ),
     ).toBeTruthy();
+  });
+});
+
+/** Records what is saved. */
+function recordGroups(respond: () => Response = noContent) {
+  const sent: unknown[] = [];
+  server.use(
+    http.put('/api/users/s1/groups', async ({ request }) => {
+      sent.push(await request.json());
+      return respond();
+    }),
+  );
+  return sent;
+}
+
+async function openGroups() {
+  const view = renderAccountPage();
+  await view.user.click(await screen.findByRole('button', { name: 'Change' }));
+  const dialog = await screen.findByRole('dialog');
+  return { ...view, dialog, field: within(dialog).getByRole('combobox', { name: 'Groups' }) };
+}
+
+/** An open list of groups hides the rest from the accessibility tree; a click still lands. */
+const save = (dialog: HTMLElement) =>
+  within(dialog).getByRole('button', { name: 'Save', hidden: true });
+
+describe('the groups of an account', () => {
+  beforeEach(() => {
+    server.use(...pageHandlers());
+    useBot();
+  });
+
+  it('saves the picked groups together with a name that was typed but not added', async () => {
+    const sent = recordGroups();
+    const { user, dialog, field } = await openGroups();
+    expect(within(dialog).getByText('Groups of CI Bot')).toBeTruthy();
+    await user.type(field, 'dev{Enter}');
+    await user.type(field, ' qa ');
+    await user.click(save(dialog));
+    expect(await screen.findByText('Groups saved')).toBeTruthy();
+    expect(sent).toEqual([{ groups: ['ops', 'dev', 'qa'] }]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const button = screen.getByRole('button', { name: 'Change' });
+    await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it('saves a name that is still being typed', async () => {
+    const sent = recordGroups();
+    const { user, dialog, field } = await openGroups();
+    await user.type(field, 'qa');
+    fireEvent.submit(dialog.querySelector('form')!);
+    await waitFor(() => expect(sent).toEqual([{ groups: ['ops', 'qa'] }]));
+  });
+
+  it('removes a group', async () => {
+    const sent = recordGroups();
+    const { user, dialog } = await openGroups();
+    await user.click(within(dialog).getByRole('button', { name: 'Remove group ops' }));
+    await user.click(save(dialog));
+    await waitFor(() => expect(sent).toEqual([{ groups: [] }]));
+  });
+
+  it.each(['local:ops{Enter}', ' local:ops'])(
+    'refuses a group of the gateway: "%s"',
+    async (text) => {
+      const sent = recordGroups();
+      const { user, dialog, field } = await openGroups();
+      await user.type(field, text);
+      await user.click(save(dialog));
+      await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'));
+      expect(describedBy(field, 'Its members are changed on the Groups page')).toBeTruthy();
+      expect(sent).toEqual([]);
+      expect(dialog.isConnected).toBe(true);
+    },
+  );
+
+  it('does not suggest the groups of the gateway', async () => {
+    const { user, field } = await openGroups();
+    await user.click(field);
+    expect(await screen.findByRole('option', { name: 'dev' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'local:ops' })).toBeNull();
+  });
+
+  it('shows a group the server refused under the field', async () => {
+    recordGroups(groupRefusal);
+    const { user, dialog, field } = await openGroups();
+    await user.type(field, 'x');
+    await user.click(save(dialog));
+    await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'));
+    expect(describedBy(field, 'a group name has at most 200 characters')).toBeTruthy();
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
+  it('shows another failure in the dialog, and forgets it with the text', async () => {
+    recordGroups(() => errorResponse(500, 'internal'));
+    const { user, dialog, field } = await openGroups();
+    await user.type(field, 'qa{Enter}');
+    await user.click(save(dialog));
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'Change' }));
+    const again = await screen.findByRole('dialog');
+    expect(within(again).queryByRole('alert')).toBeNull();
+    expect(within(again).queryByRole('button', { name: 'Remove group qa' })).toBeNull();
+  });
+});
+
+describe('ServiceAccountPage of an account that changes', () => {
+  beforeEach(() => {
+    server.use(...pageHandlers());
+    useBot();
+  });
+
+  it('a token shown once does not follow to the next account', async () => {
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([bot, { ...bot, id: 's2', name: 'Other' }])),
+      http.get('/api/users/s2/:part', () => HttpResponse.json([])),
+      http.post('/api/users/s1/tokens', newToken),
+    );
+    const { user, router } = renderAccountPage();
+    await user.click(await screen.findByRole('button', { name: 'Create token' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Name'), 'deploy');
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+    expect(await within(dialog).findByLabelText('Token')).toHaveProperty('value', SECRET);
+    await act(() => router.navigate('/admin/service-accounts/s2'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Other' })).toBeTruthy();
+    expect(screen.queryByDisplayValue(SECRET)).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('turned off elsewhere: the refused list of sign-ins brings the state, not an error', async () => {
+    const { promise: held, resolve: release } = deferred();
+    const { queryClient } = renderAccountPage();
+    await screen.findByText('Gitea');
+    server.use(
+      http.get('/api/users', () =>
+        held.then(() => HttpResponse.json([{ ...bot, disabled: true }])),
+      ),
+      http.get('/api/users/s1/connections', () => errorResponse(404, 'not_found')),
+    );
+    await act(() => queryClient.refetchQueries({ queryKey: queryKeys.userConnections('s1') }));
+    const section = screen.getByRole('region', { name: 'Sign-ins to services' });
+    await waitFor(() => expect(within(section).queryByText('Gitea')).toBeNull());
+    expect(within(section).getByText('Loading…')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    release();
+    expect(await screen.findByText('Turned off')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'CI Bot' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Sign-ins to services' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows the refused list of an account that is on', async () => {
+    server.use(http.get('/api/users/s1/connections', () => errorResponse(404, 'not_found')));
+    renderAccountPage();
+    const section = await screen.findByRole('region', { name: 'Sign-ins to services' });
+    expect((await within(section).findByRole('alert')).textContent).toContain(
+      'The sign-ins to services could not be loaded',
+    );
+    expect(screen.getByRole('heading', { level: 1, name: 'CI Bot' })).toBeTruthy();
+  });
+
+  it('says why it does not work, and turns it on', async () => {
+    let on = false;
+    const sent: unknown[] = [];
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([{ ...bot, disabled: !on }])),
+      http.post('/api/users/s1/disabled', async ({ request }) => {
+        sent.push(await request.json());
+        on = true;
+        return noContent();
+      }),
+    );
+    const { user } = renderAccountPage();
+    expect(
+      await screen.findByText(
+        'Its tokens were revoked and its sign-ins to services were deleted. Once it is turned on, create a new token and connect the services again.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Create token' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Turn on' }));
+    expect(await screen.findByText('The service account is turned on')).toBeTruthy();
+    expect(sent).toEqual([{ disabled: false }]);
+    expect(await screen.findByRole('button', { name: 'Create token' })).toBeTruthy();
   });
 });

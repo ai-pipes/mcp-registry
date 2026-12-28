@@ -10,6 +10,7 @@ import { createBrowserRouter, Outlet, RouterProvider, type RouteObject } from 'r
 import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
+import { PersonPage } from '@/admin/users/PersonPage.tsx';
 import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
 import { createQueryClient } from '@/api/queryClient.ts';
 import { routes } from '@/app/routes.tsx';
@@ -57,6 +58,7 @@ const pages: RouteObject[] = [
         children: [
           { path: '/', element: <HomePage /> },
           { path: '/tokens', element: <TokensPage /> },
+          { path: '/admin/users/:id', element: <PersonPage /> },
           { path: '/admin/service-accounts/:id', element: <ServiceAccountPage /> },
         ],
       },

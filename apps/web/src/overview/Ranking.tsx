@@ -1,5 +1,6 @@
 import type { CallsSummary, ServerView, UserSummary } from '@mcp/contracts';
 import { useRef, type ReactNode, type RefObject } from 'react';
+import { personPath } from '@/admin/users/people.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { Share } from '@/components/calls/Share.tsx';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
@@ -229,8 +230,7 @@ function useCallerRows(
     return {
       key: userId,
       name: user.name,
-      // A person has no page of their own.
-      to: service ? `/admin/service-accounts/${encodeURIComponent(userId)}` : '/admin/users',
+      to: personPath(user),
       calls,
       note: service ? t.serviceAccount : undefined,
     };

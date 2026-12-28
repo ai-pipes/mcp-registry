@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { describeError, ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
-import { Badge } from '@/components/ui/badge';
+import { StatusLabel } from '@/components/StatusLabel.tsx';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -16,6 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { focusAfterDialog } from '@/lib/focus.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -23,10 +24,7 @@ import { useDisconnect, useSavePat, useStartConnect, type ConnectionsTarget } fr
 
 const t = strings.connections;
 
-function statusVariant(status: ConnectionSummary['status']) {
-  if (status === 'ready') return 'default';
-  return status === 'expired' ? 'destructive' : 'secondary';
-}
+const TONES = { ready: 'success', expired: 'destructive', missing: 'warning' } as const;
 
 /** Token input of a `pat_user` server. The typed value is dropped as soon as it is saved. */
 function PatForm({
@@ -98,15 +96,17 @@ function ConnectionRow({
   const oauth = connection.authKind === 'oauth_user';
   return (
     <TableRow>
-      <TableCell className="font-medium">{name}</TableCell>
+      <TableCell className="font-semibold whitespace-normal wrap-anywhere">
+        <VisibleText text={name} />
+      </TableCell>
       <TableCell>
-        <Badge variant={statusVariant(status)}>{t.status[status]}</Badge>
+        <StatusLabel tone={TONES[status]}>{t.status[status]}</StatusLabel>
       </TableCell>
       <TableCell>
         <div
           ref={actions}
           tabIndex={-1}
-          className="flex flex-wrap items-start justify-end gap-2 outline-none"
+          className="flex flex-wrap items-start justify-end gap-2 outline-none @max-[640px]:justify-start"
         >
           {oauth ? (
             <Button
@@ -119,7 +119,7 @@ function ConnectionRow({
               {status === 'missing' ? t.connect : t.reconnect}
             </Button>
           ) : (
-            <div className="min-w-64 flex-1">
+            <div className="flex-1 @min-[640px]:min-w-64">
               <PatForm connection={connection} target={target} />
             </div>
           )}
@@ -164,22 +164,24 @@ export function ConnectionsTable({
   onError: (e: unknown) => void;
 }) {
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>{strings.servers.columns.name}</TableHead>
-          <TableHead>{strings.servers.columns.status}</TableHead>
-          <TableHead className="text-right">
-            <span className="sr-only">{strings.tokens.columns.actions}</span>
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {connections.map((c) => (
-          <ConnectionRow key={c.server} connection={c} target={target} onError={onError} />
-        ))}
-      </TableBody>
-    </Table>
+    <div className="@container">
+      <Table className="@max-[640px]:table-stacked">
+        <TableHeader>
+          <TableRow>
+            <TableHead>{strings.servers.columns.name}</TableHead>
+            <TableHead>{strings.servers.columns.status}</TableHead>
+            <TableHead className="text-right">
+              <span className="sr-only">{strings.tokens.columns.actions}</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {connections.map((c) => (
+            <ConnectionRow key={c.server} connection={c} target={target} onError={onError} />
+          ))}
+        </TableBody>
+      </Table>
+    </div>
   );
 }
 

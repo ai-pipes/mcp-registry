@@ -1458,29 +1458,64 @@ export const strings = {
       addPerson: 'Add them on the Groups page.',
       addService: 'Add it on the Groups page.',
     },
-    active: 'Active',
-    disabled: 'Disabled',
+    /** The page of one person. */
+    pageStale: 'This page may be out of date',
+    notFound: 'Person not found',
+    notFoundHint: 'The address may be wrong.',
+    /** Why a person has no access. */
+    notes: {
+      refused: {
+        title: 'Your identity provider refused the last sign-in',
+        hint: 'Their tokens and sessions do not work until a sign-in succeeds. Nothing was deleted. Usually a group is missing: restore it at the provider.',
+      },
+      blocked: {
+        title: 'An administrator blocked this person',
+        hint: 'The identity provider cannot lift a block. Unblock to let them in again, unless the provider has turned them off too.',
+      },
+      offByProvider: {
+        title: 'Your identity provider turned this person off',
+        hint: 'Only the provider can turn them on again. Block them to keep them out even then.',
+      },
+      off: {
+        title: 'This person is turned off',
+        hint: 'Their sessions ended, their tokens were revoked and their sign-ins to services were deleted. Once turned on, they sign in and connect again.',
+      },
+    },
+    alsoRefused:
+      'The identity provider also refused their last sign-in: even with access back, nothing works until a sign-in succeeds.',
+    account: {
+      title: 'Account',
+      noEmail: 'No email',
+      managedByProvider: 'Your identity provider: name, email, groups and role change only there',
+      firstSeen: 'First seen',
+      self: 'This is you. Another administrator can turn you off.',
+      selfManaged: 'This is you. Another administrator can block you.',
+    },
+    subTitle: 'Subject (sub)',
     suspendedHint:
       'The identity provider refused their last sign-in. Their tokens and sessions are refused until they sign in again.',
-    disable: 'Disable',
-    enable: 'Enable',
-    noTokens: 'No tokens',
-    disableTitle: (name: string) => `Disable user "${name}"?`,
-    disableDescription:
-      'Their sessions end, their tokens are revoked and their connections to services are deleted; after enabling they connect again.',
-    disabledToast: 'User disabled',
-    enabledToast: 'User enabled',
-    subTitle: 'Subject (sub)',
     managedByIdpHint:
       'The identity provider keeps this person through SCIM: their name, email, groups, role and whether they are enabled change only there. Local groups and grants by name give them no access while they are managed.',
-    block: 'Block',
-    unblock: 'Unblock',
-    blockTitle: (name: string) => `Block user "${name}"?`,
-    blockDescription:
-      'Blocks access until an admin unblocks it. The identity provider cannot lift a block.',
-    blockedToast: 'User blocked',
-    unblockedToast: 'User unblocked',
-    unlink: 'Unlink from identity provider',
+    turnOff: {
+      off: 'Turn off',
+      on: 'Turn on',
+      title: (name: string) => `Turn off ${name}?`,
+      description:
+        'Their sessions end, their tokens are revoked and their sign-ins to services are deleted. Turning them on again brings none of it back.',
+      offToast: 'The person is turned off',
+      onToast: 'The person is turned on',
+    },
+    /** The same for a person whom the identity provider manages. */
+    blocking: {
+      off: 'Block',
+      on: 'Unblock',
+      title: (name: string) => `Block ${name}?`,
+      description:
+        'Their sessions end, their tokens are revoked and their sign-ins to services are deleted. The identity provider cannot lift a block.',
+      offToast: 'The person is blocked',
+      onToast: 'The person is unblocked',
+    },
+    unlink: 'Unlink from the provider',
     unlinkConfirm: 'Unlink',
     unlinkTitle: (name: string) => `Unlink ${name} from the identity provider?`,
     unlinkDescription:
@@ -1552,23 +1587,37 @@ export const strings = {
       noneSoon: 'None expires soon',
       none: 'None',
     },
-    back: 'Service accounts',
+    /** The page of one account. */
+    pageDescription: 'A service account: it never signs in and works only through its tokens.',
     notFound: 'Service account not found',
-    sub: 'Sub',
-    status: 'Status',
-    saveGroups: 'Save groups',
+    sub: 'Account ID',
+    created: 'Created',
+    offNote: {
+      title: 'This account is turned off',
+      hint: 'Its tokens were revoked and its sign-ins to services were deleted. Once it is turned on, create a new token and connect the services again.',
+    },
+    groupsTitle: (name: string) => `Groups of ${name}`,
+    groupsDescription: 'They decide which servers the account may use.',
+    groupsDialogHint:
+      'Groups whose names start with local: are not here: their members are changed on the Groups page.',
+    localGroup: 'Its members are changed on the Groups page',
     savingGroups: 'Saving…',
     groupsSavedToast: 'Groups saved',
-    tokens: 'Tokens',
-    connections: 'Connections',
+    connections: 'Sign-ins to services',
     connectionsHint:
-      'Servers that need the account’s own credentials. Connect signs in at the provider in this browser: use the provider account the bot should act as.',
-    noConnections: 'None of the servers available to this account require credentials.',
-    disableTitle: (name: string) => `Disable service account "${name}"?`,
-    disableDescription:
-      'Its tokens are revoked and its connections to services are deleted; after enabling it needs new tokens.',
-    disabledToast: 'Service account disabled',
-    enabledToast: 'Service account enabled',
+      'These services need the account’s own sign-in. “Connect” opens the provider in this browser: sign in there as the bot, not as yourself.',
+    noConnections: 'No service that this account can use needs a sign-in.',
+    connectionsFailed: 'The sign-ins to services could not be loaded',
+    connectionsStale: 'The sign-ins to services may be out of date',
+    turnOff: {
+      off: 'Turn off',
+      on: 'Turn on',
+      title: (name: string) => `Turn off ${name}?`,
+      description:
+        'Its tokens are revoked and its sign-ins to services are deleted. Turning it on again brings neither back.',
+      offToast: 'The service account is turned off',
+      onToast: 'The service account is turned on',
+    },
     // The callback's codes that mean something else on an account's page: the admin's session is
     // fine there (the callback found it), the account is what refused.
     connectErrors: {
