@@ -35,8 +35,8 @@ describe('groupRows', () => {
   it('tells a group that only service accounts have from one that a person has too', () => {
     const users = [bot('ci', ['bots', 'dev']), person('anna', ['dev']), bot('cd', ['bots'])];
     expect(short(users, [], [])).toEqual([
-      ['bots', 'accounts', ['ci', 'cd'], []],
-      ['dev', 'provider', ['ci', 'anna'], []],
+      ['bots', 'accounts', ['cd', 'ci'], []],
+      ['dev', 'provider', ['anna', 'ci'], []],
     ]);
   });
 

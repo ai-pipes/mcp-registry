@@ -439,14 +439,14 @@ describe('the panel of a group', () => {
 
   it('shows 10 members at a time', async () => {
     const many = Array.from({ length: 11 }, (_, i) =>
-      userSummary({ id: `p${i}`, name: `Person ${i + 1}`, groups: ['all'] }),
+      userSummary({ id: `p${i}`, name: `Person ${i + 10}`, groups: ['all'] }),
     );
     const { user } = open(at('all'), { users: many });
     const members = await part('all', 'Known members');
     expect(members.getAllByRole('listitem')).toHaveLength(10);
     expect(members.getByRole('status').textContent).toBe('1–10 of 11');
     await user.click(members.getByRole('button', { name: 'Next' }));
-    expect(members.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Person 11']);
+    expect(members.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Person 20']);
   });
 
   it('says that a group of the address is not there', async () => {

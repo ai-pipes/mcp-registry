@@ -1,5 +1,6 @@
 import type { LocalGroup, LocalGroupMember, ServerView, UserSummary } from '@mcp/contracts';
 import { LOCALE } from '@/lib/locale.ts';
+import { byName } from '../users/people.ts';
 
 /** `provider`: at least one person has it, from the provider or from the operator's setup. `accounts`: only service accounts do. */
 export type Keeper = 'gateway' | 'provider' | 'accounts';
@@ -15,7 +16,7 @@ export interface GroupRow {
   servers: ServerView[];
 }
 
-/** Every group that the gateway keeps or that somebody has, by name. */
+/** Every group that the gateway keeps or that somebody has, by name, and so are its members. */
 export function groupRows(
   users: UserSummary[],
   local: LocalGroup[],
@@ -24,7 +25,7 @@ export function groupRows(
   const rows = new Map<string, Omit<GroupRow, 'servers'>>(
     local.map(({ id, name, members }) => [name, { name, keeper: 'gateway', id, members }]),
   );
-  for (const user of users) {
+  for (const user of users.toSorted(byName)) {
     for (const name of new Set(user.groups)) {
       const row = rows.get(name) ?? { name, keeper: 'accounts', members: [] };
       // Nobody but the gateway says who is in a group of its own.
