@@ -2,6 +2,7 @@ import type { LocalGroup } from '@mcp/contracts';
 import { describe, expect, it } from 'vite-plus/test';
 import { userSummary } from '../../../test/fixtures.ts';
 import {
+  byName,
   filterPeople,
   groupOptions,
   groupsOf,
@@ -69,6 +70,29 @@ const PEOPLE = withAllGroups(
   [localGroup('local:ops', 'boris')],
 );
 const any = { q: '', state: '', role: '', group: '', managed: '' };
+
+describe('byName', () => {
+  it('puts people in the order of their names in any case, namesakes by email or sub', () => {
+    const rows = [
+      userSummary({ name: 'viktor', email: 'v@example.com' }),
+      userSummary({ name: 'Élodie', email: 'e@example.com' }),
+      userSummary({ name: 'Ben', email: null, sub: 'ben-2' }),
+      userSummary({ name: 'Ben', email: 'z@example.com', sub: 'ben-0' }),
+      userSummary({ name: 'Ben', email: null, sub: 'ben-1' }),
+      userSummary({ name: 'Ben', email: 'a@example.com', sub: 'ben-9' }),
+      userSummary({ name: 'aisha', email: 'x@example.com' }),
+    ];
+    expect(rows.toSorted(byName).map(({ name, email, sub }) => `${name} ${email ?? sub}`)).toEqual([
+      'aisha x@example.com',
+      'Ben a@example.com',
+      'Ben ben-1',
+      'Ben ben-2',
+      'Ben z@example.com',
+      'Élodie e@example.com',
+      'viktor v@example.com',
+    ]);
+  });
+});
 
 describe('filterPeople', () => {
   it.each([

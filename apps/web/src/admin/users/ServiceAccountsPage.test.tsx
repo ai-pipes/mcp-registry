@@ -72,7 +72,7 @@ describe('ServiceAccountsPage', () => {
     expect(await cells('ci')).toEqual(['cisvc-ci', 'Active', 'developers', 'None expires soon']);
     expect(await cells('old')).toEqual(['oldsvc-old', 'Turned off', 'None', 'None']);
     expect((await cells('deploy'))[2]).toBe('local:ops');
-    expect(names()).toEqual(['ci', 'old', 'deploy']);
+    expect(names()).toEqual(['ci', 'deploy', 'old']);
     expect(screen.getByRole('heading', { level: 1, name: 'Service accounts' })).toBeTruthy();
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
       'Name',

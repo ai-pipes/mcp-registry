@@ -44,6 +44,11 @@ export function personPath({ id, kind }: Pick<UserSummary, 'id' | 'kind'>): stri
   return `/admin/${kind === 'service' ? 'service-accounts' : 'users'}/${encodeURIComponent(id)}`;
 }
 
+/** By name, then by what tells namesakes apart under it: the email, or the sub without one. */
+export const byName = (a: UserSummary, b: UserSummary): number =>
+  a.name.localeCompare(b.name, LOCALE) ||
+  (a.email ?? a.sub).localeCompare(b.email ?? b.sub, LOCALE);
+
 /** The choice "No group" of the filter. */
 export const NO_GROUP = '-';
 

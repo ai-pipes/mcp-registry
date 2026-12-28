@@ -231,6 +231,13 @@ describe('UsersPage', () => {
     expect(names()).toHaveLength(4);
   });
 
+  it('lists people by name before it cuts the pages, whatever order the server sends', async () => {
+    answer(many.toReversed());
+    mount();
+    await row('Person 01');
+    expect(names()).toEqual(many.slice(0, 20).map(({ name }) => name));
+  });
+
   it('says that nothing is found, and keeps the focus in the list after clearing', async () => {
     answer([anna]);
     const { user, router } = mount('?q=zzz');

@@ -21,6 +21,7 @@ import { strings } from '@/strings.ts';
 import { FilterCombobox } from '../log/FilterCombobox.tsx';
 import { groupNames } from '../servers/serverList.ts';
 import {
+  byName,
   filterPeople,
   groupOptions,
   NO_GROUP,
@@ -83,7 +84,12 @@ export function AccountList({ kind, alert, children }: AccountListProps) {
   const { data } = accounts;
   const localGroups = local.data;
   const users = useMemo(
-    () => withAllGroups(data?.filter((user) => user.kind === kind) ?? [], localGroups ?? []),
+    () =>
+      withAllGroups(
+        // The server sends them in the order it first saw them.
+        data?.filter((user) => user.kind === kind).toSorted(byName) ?? [],
+        localGroups ?? [],
+      ),
     [data, localGroups, kind],
   );
   const groups = groupOptions(users);
