@@ -11,8 +11,10 @@ import {
   type CreateTokenResponse,
   type ExpiringServiceTokens,
   type FailingServers,
+  type LocalGroup,
   type MeResponse,
   type OAuthGrantSummary,
+  type PersonServers,
   type ReviewItem,
   type ServerView,
   type TokenSummary,
@@ -888,3 +890,181 @@ export const HARD_RECORDS: AuditEntry[] = auditLog([
   },
   { at: '2026-12-25T12:02:14Z', action: 'thing.done', target: 'x', ...byGateway, via: 'cli' },
 ]);
+
+// The pages of People.
+const member = (
+  name: string,
+  provided: string[],
+  lastLoginAt: string | null,
+  rest: Partial<UserSummary> = {},
+) => {
+  const id = name.toLowerCase().replaceAll(/[^a-z]+/g, '-');
+  return userSummary({
+    id,
+    name,
+    sub: `auth0|${id}`,
+    email: `${id.replaceAll('-', '.')}@example.com`,
+    groups: ['mcp-users', ...provided],
+    createdAt: '2026-11-02T10:00:00Z',
+    lastLoginAt,
+    ...rest,
+  });
+};
+const bot = (name: string, own: string[], rest: Partial<UserSummary> = {}) =>
+  userSummary({
+    id: name,
+    name,
+    sub: `svc-${name}`,
+    kind: 'service',
+    groups: own,
+    createdAt: '2026-11-02T10:00:00Z',
+    ...rest,
+  });
+const MANAGED = { directoryManaged: true, linked: true };
+const MORNING = '2026-12-25T08:14:00Z';
+
+export const PERSON = member('Daniel Okafor', ['developers'], '2026-12-22T10:05:00Z');
+/** The administrator of `ADMIN`: their page is their own. */
+export const SELF = member('Anna Petrova', ['mcp-admins'], MORNING, {
+  id: ADMIN.userId,
+  role: 'admin',
+});
+/** The directory keeps her: what the groups of the gateway open does not count. */
+export const MANAGED_PERSON = member('Mei Tanaka', ['developers', 'analytics'], MORNING, MANAGED);
+/** Those without access, one for each reason. */
+export const REFUSED = member('Viktor Lindqvist', [], '2026-12-18T09:40:00Z', {
+  accessSuspendedAt: '2026-12-24T16:20:00Z',
+});
+export const BLOCKED = member('Elena Orlova', ['support'], '2026-12-15T07:55:00Z', {
+  ...MANAGED,
+  blocked: true,
+  disabled: true,
+});
+export const OFF_BY_PROVIDER = member('Lucas Moreau', [], '2026-12-11T14:30:00Z', {
+  ...MANAGED,
+  // Without the group that lets people in.
+  groups: ['design'],
+  disabled: true,
+  accessSuspendedAt: '2026-12-20T06:00:00Z',
+});
+export const OFF = member('Priya Raman', ['sales'], '2026-11-28T12:10:00Z', { disabled: true });
+
+export const DEPLOY_BOT = bot('deploy-bot', ['developers', 'platform']);
+export const BOT_OFF = bot('old-crawler', ['developers'], { disabled: true });
+
+/** Two pages of people, the hard ones to fit among them, and seven service accounts. */
+export const PEOPLE_AND_BOTS: UserSummary[] = [
+  SELF,
+  PERSON,
+  BLOCKED,
+  OFF_BY_PROVIDER,
+  member(
+    LONG_NAME,
+    ['developers', 'design', 'a-very-long-name-of-a-group-from-the-provider'],
+    MORNING,
+  ),
+  MANAGED_PERSON,
+  OFF,
+  // Made with the CLI: no email, and nobody has signed in.
+  member('Release\u202eManager', [], null, { sub: 'release-manager', email: null, groups: [] }),
+  REFUSED,
+  member('Aisha Bello', ['support', 'sales', 'design', 'finance'], '2026-12-24T17:02:00Z'),
+  ...[
+    'Ben Carter',
+    'Chloe Dubois',
+    'Diego Ramos',
+    'Emma Lind',
+    'Farid Haddad',
+    'Greta Holm',
+    'Hugo Silva',
+    'Ines Costa',
+    'Jonas Weber',
+    'Kaori Sato',
+    'Liam Byrne',
+    'Marta Nowak',
+    'Nils Berg',
+    'Olivia Grant',
+  ].map((name, i) =>
+    member(name, i % 3 === 0 ? ['developers'] : ['support'], '2026-12-23T13:20:00Z'),
+  ),
+  DEPLOY_BOT,
+  SERVICE_ACCOUNT,
+  bot('ci-bot', ['developers', 'platform', 'analytics']),
+  bot('docs-bot', []),
+  bot('triage-bot', ['support']),
+  bot('a-bot-with-the-longest-name-that-somebody-has-thought-of', ['developers']),
+  BOT_OFF,
+];
+
+const group = (name: string, ...members: UserSummary[]): LocalGroup => ({
+  id: `group-${name.slice('local:'.length)}`,
+  name,
+  members: members.map(({ id, name: who, kind }) => ({ id, name: who, kind })),
+  createdAt: '2026-11-02T10:00:00Z',
+});
+export const LOCAL_GROUPS: LocalGroup[] = [
+  group('local:oncall', PERSON, MANAGED_PERSON, DEPLOY_BOT),
+  group('local:release-team'),
+];
+
+/** The answer of the server about somebody: what the access of each server says of them. */
+export function serversOf(user: UserSummary): PersonServers {
+  const all = new Set([
+    ...user.groups,
+    ...(user.directoryManaged === true
+      ? []
+      : LOCAL_GROUPS.filter(({ members }) => members.some(({ id }) => id === user.id)).map(
+          ({ name }) => name,
+        )),
+  ]);
+  return SERVERS.map(({ slug, name, status, access, toolCount }) => {
+    let reasons: PersonServers[number]['reasons'];
+    if (user.role === 'admin') reasons = [{ kind: 'admin' }];
+    else if (access.kind === 'all') reasons = [{ kind: 'everyone' }];
+    else {
+      reasons = access.groups
+        .filter((named) => all.has(named))
+        .map((named) => ({ kind: 'group', group: named }));
+    }
+    const allowed = status === 'active' && reasons.length > 0;
+    // Six tools of GitLab are for others.
+    const hidden = slug === 'gitlab' && user.role !== 'admin' ? 6 : 0;
+    return {
+      slug,
+      name,
+      status,
+      access,
+      allowed,
+      reasons,
+      tools: allowed ? toolCount - hidden : 0,
+      toolCount,
+    };
+  }).toSorted((a, b) => a.slug.localeCompare(b.slug));
+}
+
+const LAST_USED = '2026-12-25T17:10:00Z';
+export const TOKENS_OF_PERSON = [
+  token('laptop', { lastUsedAt: LAST_USED }),
+  token('desktop at the office', { expiresAt: '2027-01-02T10:00:00Z' }),
+  token('old-laptop', { revokedAt: '2026-12-14T10:00:00Z', lastUsedAt: '2026-12-13T19:44:00Z' }),
+  token('trial', { expiresAt: '2026-12-20T10:00:00Z' }),
+];
+export const TOKENS_OF_BOT = [
+  token('deploy', { lastUsedAt: LAST_USED, expiresAt: '2026-12-31T20:00:00Z' }),
+  token('staging', { lastUsedAt: '2026-12-24T21:15:00Z' }),
+  token('deploy-2025', { expiresAt: '2026-12-02T10:00:00Z', lastUsedAt: '2026-12-01T10:00:00Z' }),
+];
+export const SIGN_INS_OF_BOT: ConnectionSummary[] = [
+  signIn('gitlab', 'GitLab', 'oauth_user', 'ready'),
+  signIn('jira', 'Jira', 'pat_user', 'missing'),
+  signIn('confluence', 'Confluence', 'oauth_user', 'expired'),
+];
+/** The week in which `PERSON` and `DEPLOY_BOT` called, and nobody else on these pages. */
+export const CALLS_OF_PEOPLE: CallsSummary = {
+  ...CALLS_SUMMARY,
+  callers: [
+    { userId: PERSON.id, calls: 1047, failed: 31 },
+    { userId: DEPLOY_BOT.id, calls: 214, failed: 0 },
+    { userId: SELF.id, calls: 96, failed: 2 },
+  ],
+};

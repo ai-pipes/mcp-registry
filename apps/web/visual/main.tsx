@@ -9,9 +9,12 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Outlet, RouterProvider, type RouteObject } from 'react-router';
 import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
+import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
 import { PersonPage } from '@/admin/users/PersonPage.tsx';
 import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
+import { ServiceAccountsPage } from '@/admin/users/ServiceAccountsPage.tsx';
+import { UsersPage } from '@/admin/users/UsersPage.tsx';
 import { createQueryClient } from '@/api/queryClient.ts';
 import { routes } from '@/app/routes.tsx';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
@@ -47,6 +50,9 @@ const pages: RouteObject[] = [
       { path: '/admin/servers', element: <ServersPage /> },
       { path: '/admin/calls', element: <CallsPage /> },
       { path: '/admin/audit', element: <AuditPage /> },
+      { path: '/admin/users', element: <UsersPage /> },
+      { path: '/admin/service-accounts', element: <ServiceAccountsPage /> },
+      { path: '/admin/groups', element: <GroupsPage /> },
       { path: '/catalog', element: <ToolsPage /> },
       {
         // They ask who the person is, or for the address of the gateway, which comes with that.
