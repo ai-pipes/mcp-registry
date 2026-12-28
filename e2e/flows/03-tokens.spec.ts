@@ -43,7 +43,7 @@ test('a token and its connect command are shown once; afterwards only the prefix
   const expected = `claude mcp add --transport http mcp-registry ${base}/mcp --header "Authorization: Bearer ${token}"`;
   expect(command === expected, 'the command is the one of Claude Code').toBe(true);
   // Another agent is a choice away, and the token stays on top.
-  await dialog.getByRole('radio', { name: strings.connectAgent.agents.codex }).click();
+  await dialog.getByRole('radio', { name: strings.agentChoice.agents.codex }).click();
   const variable = await dialog
     .getByRole('textbox', { name: strings.connectAgent.variable })
     .inputValue();
@@ -52,6 +52,12 @@ test('a token and its connect command are shown once; afterwards only the prefix
     dialog.getByRole('textbox', { name: t.connectCommand }),
     `codex mcp add mcp-registry --url ${base}/mcp --bearer-token-env-var MCP_REGISTRY_TOKEN`,
     'the command is the one of Codex',
+  );
+  await dialog.getByRole('radio', { name: strings.agentChoice.agents.opencode }).click();
+  await expectSecretly(
+    dialog.getByRole('textbox', { name: t.connectCommand }),
+    `opencode mcp add mcp-registry --url ${base}/mcp --header "Authorization=Bearer ${token}"`,
+    'the command is the one of OpenCode',
   );
   const shown = await dialog.getByRole('textbox', { name: t.token, exact: true }).inputValue();
   expect(shown === token).toBe(true);

@@ -1,16 +1,8 @@
-import type { ComponentType, ReactNode } from 'react';
+import type { ComponentType } from 'react';
 import { CopyField, type CopyFieldProps } from '@/components/CopyField.tsx';
 import { WholeWords } from '@/components/WholeWords.tsx';
-import { strings } from '@/strings.ts';
-import {
-  authorizationHeader,
-  connectCommand,
-  exportToken,
-  useGatewayAddress,
-  type AgentKind,
-} from './connect.ts';
-
-const t = strings.connectAgent;
+import type { AgentKind } from '@/lib/agents.ts';
+import { SETUP, useGatewayAddress } from './connect.ts';
 
 /** What to give the agent: with `token`, or without it for a sign-in through the browser. */
 export function AgentSetup({
@@ -24,33 +16,24 @@ export function AgentSetup({
   /** Shows each value with its copy button. */
   field?: ComponentType<CopyFieldProps>;
   onCopied?: (value: string) => void;
-}): ReactNode {
+}) {
   const address = useGatewayAddress();
-  const field = (key: string, label: string, value: string) => (
-    <Field key={key} label={label} value={value} onCopied={() => onCopied?.(value)} />
-  );
-  if (agent === 'claude' || agent === 'codex') {
-    return (
-      <>
-        <p>
-          <WholeWords text={(token === undefined ? t.commandBrowser : t.commandToken)[agent]} />
-        </p>
-        {agent === 'codex' &&
-          token !== undefined &&
-          field('variable', t.variable, exportToken(token))}
-        {/* Of one agent only: what the button said about the other's command goes with it. */}
-        {field(agent, strings.tokens.connectCommand, connectCommand(agent, address, token))}
-      </>
-    );
-  }
-  const where = t.settingsOf[agent];
+  const ways = SETUP[agent];
+  const { text, fields } = token === undefined ? ways.browser(address) : ways.token(address, token);
   return (
     <>
       <p>
-        <WholeWords text={(token === undefined ? t.addressBrowser : t.addressToken)(where)} />
+        <WholeWords text={text} />
       </p>
-      {field('address', t.address, address)}
-      {token !== undefined && field('header', t.header, authorizationHeader(token))}
+      {fields.map(({ label, value }) => (
+        // Of one agent only: what the button said about the other's value goes with it.
+        <Field
+          key={`${agent} ${label}`}
+          label={label}
+          value={value}
+          onCopied={() => onCopied?.(value)}
+        />
+      ))}
     </>
   );
 }

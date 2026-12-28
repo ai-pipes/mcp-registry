@@ -19,6 +19,7 @@ import {
 
 const h = strings.home;
 const a = strings.connectAgent;
+const names = strings.agentChoice.agents;
 const t = strings.tokens;
 const c = strings.connections;
 
@@ -56,7 +57,7 @@ test('an agent connected from Home works at /mcp and is listed there, without it
   // The answer that created it is the one response allowed to carry it.
   guard.secret(token, 'the token', { page, method: 'POST', path: '/api/tokens' });
   expect(shown === `${withoutToken} --header "Authorization: Bearer ${token}"`).toBe(true);
-  await dialog.getByRole('radio', { name: a.agents.codex }).click();
+  await dialog.getByRole('radio', { name: names.codex }).click();
   const variable = await dialog.getByRole('textbox', { name: a.variable }).inputValue();
   expect(variable === `export MCP_REGISTRY_TOKEN=${token}`).toBe(true);
   await expectSecretly(
@@ -64,7 +65,7 @@ test('an agent connected from Home works at /mcp and is listed there, without it
     `codex mcp add mcp-registry --url ${base}/mcp --bearer-token-env-var MCP_REGISTRY_TOKEN`,
     'the command is the one of Codex',
   );
-  await dialog.getByRole('radio', { name: a.agents.other }).click();
+  await dialog.getByRole('radio', { name: names.other }).click();
   await expect(dialog.getByRole('textbox', { name: a.address })).toHaveValue(`${base}/mcp`);
   const header = await dialog.getByRole('textbox', { name: a.header }).inputValue();
   expect(header === `Authorization: Bearer ${token}`).toBe(true);

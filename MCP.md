@@ -2,7 +2,7 @@
 
 ## Sign in from an MCP client (OAuth)
 
-The gateway is the OAuth 2.1 authorization server of its own `/mcp` (on unless `MCP_OAUTH=off`), so an MCP client that implements the MCP authorization specification signs the person in without an `sk_` token: give it only the address. The web UI's Home page shows it, and the commands for Claude Code and Codex: in the guide for a new person, later behind **Connect an agent**.
+The gateway is the OAuth 2.1 authorization server of its own `/mcp` (on unless `MCP_OAUTH=off`), so an MCP client that implements the MCP authorization specification signs the person in without an `sk_` token: give it only the address. The web UI's Home page shows it, and the commands for Claude Code, Codex and OpenCode: in the guide for a new person, later behind **Connect an agent**.
 
 ```sh
 claude mcp add --transport http mcp-registry https://mcp.example.com/mcp
@@ -14,9 +14,9 @@ codex mcp add mcp-registry --url https://mcp.example.com/mcp
 # opens the browser for the sign-in, or use the address it prints; to sign in later: codex mcp login mcp-registry
 ```
 
-```jsonc
-// opencode, opencode.json; then: opencode mcp auth mcp-registry
-{ "mcp": { "mcp-registry": { "type": "remote", "url": "https://mcp.example.com/mcp" } } }
+```sh
+opencode mcp add mcp-registry --url https://mcp.example.com/mcp
+opencode mcp auth mcp-registry   # opens the browser for the sign-in
 ```
 
 What happens: `/mcp` answers the client's first request with 401 and `WWW-Authenticate: Bearer resource_metadata="<origin of PUBLIC_URL>/.well-known/oauth-protected-resource<path of PUBLIC_URL>/mcp", scope="mcp"` (for `https://example.com`: `https://example.com/.well-known/oauth-protected-resource/mcp`); the client reads that document and the authorization server metadata, registers itself (dynamic client registration, RFC 7591: a public client with a loopback `http://127.0.0.1`/`localhost` or an `https` redirect address, no secret) and opens `/oauth/authorize` in the browser. The person signs in to the web UI as usual (OIDC or a sign-in link) and sees a consent page naming the client and the host it will return to; **Allow** sends the client back with a one-time code (PKCE S256, valid 60 seconds), which it exchanges for an access token (`oat_...`, one hour) and a refresh token (`ort_...`). Every refresh issues a new pair and spends the old refresh token; presenting a spent one again revokes the whole chain (the client signs in again). A chain lasts at most `OAUTH_MAX_SESSION_DAYS` days (default 30) from the consent: then its access token is refused too, even within its hour. The tokens act exactly as the person's `sk_` token would: the same servers, the same per-call checks, refused while the person is disabled, suspended or past `OIDC_MAX_LOGIN_AGE_DAYS`; service accounts cannot allow clients. The Tokens page (**My agents** in the menu) lists the person's **Connected clients** with a **Revoke** button; disabling a person ends all their clients.

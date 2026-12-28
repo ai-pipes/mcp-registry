@@ -199,13 +199,17 @@ for (const [agent, name, { theme, width }] of [
   ['codex', 'Codex', LIGHT],
   ['codex', 'Codex', PHONE],
   ['opencode', 'OpenCode', LIGHT],
+  ['cursor', 'Cursor', LIGHT],
+  ['other', 'Another agent', LIGHT],
+  ['other', 'Another agent', PHONE],
 ] as const) {
   test(`how to install a subagent for ${name}, ${theme}, ${width}px`, async ({ page, visual }) => {
     const api = { ...folders, 'GET /api/artifacts/subagent': listOf(SUBAGENTS) };
     await visual.open('/subagents', { theme, width, api });
     await shown(page, '4 subagents');
-    await page.getByRole('radio', { name, exact: true }).click();
-    await expect(page.locator('code')).toContainText(`-a ${agent}`);
+    const choice = page.getByRole('radio', { name, exact: true });
+    await choice.click();
+    await expect(choice).toBeChecked();
     await page.mouse.move(0, 0);
     await visual.expectPicture(`subagents-${agent}-${theme}-${width}`, { fullPage: true });
     // Last, as it changes the width.

@@ -2,6 +2,7 @@ import type { CreateTokenResponse } from '@mcp/contracts';
 import type { QueryKey } from '@tanstack/react-query';
 import { TriangleAlertIcon } from 'lucide-react';
 import { useState } from 'react';
+import { AgentChoice } from '@/components/AgentChoice.tsx';
 import { CopyField } from '@/components/CopyField.tsx';
 import { Button } from '@/components/ui/button';
 import {
@@ -12,10 +13,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import type { AgentKind } from '@/lib/agents.ts';
 import { strings } from '@/strings.ts';
-import { AgentChoice } from './AgentChoice.tsx';
 import { AgentSetup } from './AgentSetup.tsx';
-import { AGENTS, type AgentKind } from './connect.ts';
 import { TokenForm, useCreateToken } from './TokenForm.tsx';
 
 const t = strings.tokens;
@@ -43,7 +43,7 @@ export function ShownToken({ token, onDone }: { token: string; onDone: () => voi
     <div className="flex flex-col gap-4">
       <ShownOnce />
       <CopyField label={t.token} value={token} />
-      <AgentChoice agents={AGENTS} agent={agent} onChange={setAgent} />
+      <AgentChoice agent={agent} onChange={setAgent} />
       <AgentSetup agent={agent} token={token} />
       <DialogFooter>
         <Button type="button" onClick={onDone}>

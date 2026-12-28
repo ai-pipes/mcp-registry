@@ -592,11 +592,6 @@ describe('the list of subagents', () => {
     const { user } = renderWithApp(routes, { route: '/subagents' });
     const agents = await screen.findByRole('radiogroup', { name: 'Agent' });
     const chosen = () => within(agents).getByRole('radio', { checked: true }).textContent;
-    expect(
-      within(agents)
-        .getAllByRole('radio')
-        .map((radio) => radio.textContent),
-    ).toEqual(['Claude Code', 'Codex', 'OpenCode']);
     expect(chosen()).toBe('Claude Code');
     const codex =
       'Goes into .codex/agents of the project you are in, and Codex reads it there only if you trust the project; add -g for all your projects. Codex takes only subagents that may use every tool.';
@@ -617,6 +612,30 @@ describe('the list of subagents', () => {
     expect(document.body.textContent).not.toContain('Codex reads');
   });
 
+  it('gives Cursor the command of Claude Code, whose folder it reads', async () => {
+    signIn();
+    server.use(listHandler('subagent', [subagent('explorer')]));
+    const { user } = renderWithApp(routes, { route: '/subagents' });
+    await user.click(await screen.findByRole('radio', { name: 'Cursor' }));
+    expect(command()).toBe('skills-registry subagent install explorer');
+    expect(document.body.textContent).toContain(
+      'Goes into .claude/agents of the project you are in, which Cursor reads too; add -g for all your projects. Cursor does not keep to the list of tools of a subagent.',
+    );
+  });
+
+  it('tells how to do without a command for another agent', async () => {
+    signIn();
+    server.use(listHandler('subagent', [subagent('code-reviewer')]));
+    const { user } = renderWithApp(routes, { route: '/subagents' });
+    await user.click(await screen.findByRole('radio', { name: 'Another agent' }));
+    expect(command()).toBeUndefined();
+    expect(screen.queryByRole('button', { name: 'Copy the command' })).toBeNull();
+    expect(document.body.textContent).toContain(
+      'The installer does not know other agents. If yours keeps subagents in a folder, open one here and copy its description and prompt into a file there.',
+    );
+    expect(document.body.textContent).not.toContain('Install one from your terminal');
+  });
+
   it('the note about a copy that failed goes when another agent is chosen', async () => {
     signIn();
     server.use(listHandler('subagent', [subagent('code-reviewer')]));
@@ -627,6 +646,12 @@ describe('the list of subagents', () => {
     await screen.findByText(/^Could not copy/);
     expect(window.getSelection()?.toString()).toBe(`${COMMAND} -a codex`);
     await user.click(screen.getByRole('radio', { name: 'OpenCode' }));
+    expect(screen.queryByText(/^Could not copy/)).toBeNull();
+    // Also between two agents with the same command.
+    await user.click(screen.getByRole('radio', { name: 'Claude Code' }));
+    await user.click(screen.getByRole('button', { name: 'Copy the command' }));
+    await screen.findByText(/^Could not copy/);
+    await user.click(screen.getByRole('radio', { name: 'Cursor' }));
     expect(screen.queryByText(/^Could not copy/)).toBeNull();
   });
 

@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { AgentChoice } from '@/components/AgentChoice.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { Button } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
+import type { AgentKind } from '@/lib/agents.ts';
 import { strings } from '@/strings.ts';
-import { AgentChoice } from '@/tokens/AgentChoice.tsx';
 import { AgentSetup } from '@/tokens/AgentSetup.tsx';
-import { AGENTS, type AgentKind } from '@/tokens/connect.ts';
 import { ShownOnce } from '@/tokens/CreateTokenDialog.tsx';
 import { TokenForm, type useCreateToken } from '@/tokens/TokenForm.tsx';
 import { CopyBlock, CopyGroup } from './CopyBlock.tsx';
@@ -142,7 +142,7 @@ export function GuideAgent({
   const form = token === null && (prefersToken || !browser || creating);
   return (
     <CopyGroup>
-      <AgentChoice ref={agents} look="segments" agents={AGENTS} agent={agent} onChange={setAgent} />
+      <AgentChoice ref={agents} agent={agent} onChange={setAgent} />
       {token !== null && (
         <>
           <ShownOnce />

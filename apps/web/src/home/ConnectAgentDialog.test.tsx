@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { describe, expect, it } from 'vite-plus/test';
 import { useTokens } from '@/api/queries.ts';
 import { AuthProvider, useAuth } from '@/auth/AuthProvider.tsx';
+import { AGENT_NAMES } from '../../test/agents.ts';
 import { cached } from '../../test/cached.ts';
 import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
@@ -134,8 +135,8 @@ it('offers the agents with a command first', async () => {
   expect(
     agents()
       .getAllByRole('radio')
-      .map((radio) => radio.parentElement?.textContent),
-  ).toEqual(['Claude Code', 'Codex', 'Cursor', 'Another agent']);
+      .map((radio) => radio.textContent),
+  ).toEqual(AGENT_NAMES);
 });
 
 it('a late "no" of the server takes the command away, but not the focus', async () => {
@@ -167,6 +168,15 @@ describe('signing in through the browser', () => {
     expect(dialog().getByText(wholeText(/codex mcp login mcp-registry/))).toBeTruthy();
     await press(user, 'Copy: Connect command');
     expect(await navigator.clipboard.readText()).toBe(command);
+  });
+
+  it('OpenCode gets a command, and one more for the sign-in', async () => {
+    const { user } = await openDialog();
+    await choose(user, 'OpenCode');
+    expect(value('Connect command')).toBe(`opencode mcp add mcp-registry --url ${ADDRESS}`);
+    expect(value('Sign-in command')).toBe('opencode mcp auth mcp-registry');
+    await press(user, 'Copy: Sign-in command');
+    expect(await navigator.clipboard.readText()).toBe('opencode mcp auth mcp-registry');
   });
 
   it.each([

@@ -157,6 +157,29 @@ for (const agent of ['Codex', 'Another agent']) {
   });
 }
 
+// Two commands, and one with the token in it.
+for (const { theme, width, look } of [LOOKS[0]!, LOOKS.at(-1)!]) {
+  test(`OpenCode that signs in through the browser, ${theme}, ${width}px`, async ({
+    page,
+    visual,
+  }) => {
+    await visual.open(PATH, { theme, width, api: all });
+    await ordinary(page);
+    await connectAgent(page);
+    await agentDialog(page).getByRole('radio', { name: 'OpenCode' }).click();
+    await page.mouse.move(0, 0);
+    await visual.expectPicture(`home-agent-opencode-${look}`);
+  });
+
+  test(`OpenCode with a new token, ${theme}, ${width}px`, async ({ page, visual }) => {
+    await visual.open(PATH, { theme, width, api: withNewToken });
+    await ordinary(page);
+    await connectAgent(page);
+    await createToken(page, 'OpenCode');
+    await visual.expectPicture(`home-agent-token-opencode-${look}`);
+  });
+}
+
 test('another agent with a new token', async ({ page, visual }) => {
   await visual.open(PATH, { theme: 'light', width: 1280, api: withNewToken });
   await ordinary(page);

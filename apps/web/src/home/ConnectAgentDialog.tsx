@@ -1,6 +1,7 @@
 import type { CreateTokenResponse } from '@mcp/contracts';
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { queryKeys } from '@/api/queries.ts';
+import { AgentChoice } from '@/components/AgentChoice.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { Button } from '@/components/ui/button';
 import {
@@ -12,10 +13,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useHandOverFocus, useReturnFocus } from '@/lib/focus.ts';
+import type { AgentKind } from '@/lib/agents.ts';
 import { strings } from '@/strings.ts';
-import { AgentChoice } from '@/tokens/AgentChoice.tsx';
 import { AgentSetup } from '@/tokens/AgentSetup.tsx';
-import { AGENTS, type AgentKind } from '@/tokens/connect.ts';
 import { ShownOnce } from '@/tokens/CreateTokenDialog.tsx';
 import { TokenForm, useCreateToken } from '@/tokens/TokenForm.tsx';
 
@@ -107,7 +107,7 @@ function Content({
         <DialogTitle>{t.title}</DialogTitle>
         <DialogDescription>{t.hint}</DialogDescription>
       </DialogHeader>
-      <AgentChoice ref={agents} agents={AGENTS} agent={agent} onChange={setAgent} />
+      <AgentChoice ref={agents} agent={agent} onChange={setAgent} />
       {browser && !created && (
         <HandOverButton
           type="button"

@@ -192,6 +192,10 @@ export const strings = {
       copyCommand: 'Copy the command',
       installsInto: (dir: string) =>
         `Goes into ${dir} of the project you are in; add -g for all your projects.`,
+      installsForCursor:
+        'Goes into .claude/agents of the project you are in, which Cursor reads too; add -g for all your projects. Cursor does not keep to the list of tools of a subagent.',
+      noInstaller:
+        'The installer does not know other agents. If yours keeps subagents in a folder, open one here and copy its description and prompt into a file there.',
       installsIntoCodex:
         'Goes into .codex/agents of the project you are in, and Codex reads it there only if you trust the project; add -g for all your projects. Codex takes only subagents that may use every tool.',
       mine: {
@@ -919,7 +923,7 @@ export const strings = {
         'Your new token is in step 1, and it is shown only once. You can skip the guide or sign in to a service after you choose Done or Next there.',
       agent: {
         title: 'Connect your agent',
-        summary: 'Claude Code, Codex, Cursor or another program that speaks MCP',
+        summary: 'Claude Code, Codex, OpenCode, Cursor or another program that speaks MCP',
         notices: 'This page notices your agent by itself.',
         waiting: 'Waiting for your agent. This page goes on by itself.',
         /** With a new token on the page, which stays until the person dismisses it. */
@@ -1121,10 +1125,8 @@ export const strings = {
       stale: 'The last changes may be out of date',
     },
   },
-  connectAgent: {
-    title: 'Connect an agent',
-    hint: 'Through this gateway your agent can use the services that are open to you.',
-    agent: 'Agent',
+  agentChoice: {
+    label: 'Agent',
     agents: {
       claude: 'Claude Code',
       codex: 'Codex',
@@ -1132,6 +1134,10 @@ export const strings = {
       cursor: 'Cursor',
       other: 'Another agent',
     },
+  },
+  connectAgent: {
+    title: 'Connect an agent',
+    hint: 'Through this gateway your agent can use the services that are open to you.',
     steps: 'How to connect',
     useToken: 'My agent has no browser, use a token',
     useBrowser: 'Sign in through the browser instead',
@@ -1140,12 +1146,18 @@ export const strings = {
         'Run this command in a terminal. Then type /mcp in Claude Code, pick mcp-registry and choose Authenticate.',
       codex:
         'Run this command in a terminal. It opens your browser for the sign-in. If no browser opens, use the address it prints. To sign in later, run codex mcp login mcp-registry.',
+      // OpenCode 1.x adds it for every project, 2.x for the one the command runs in.
+      opencode:
+        'Run both commands in a terminal, in the folder of your project. The second one opens your browser for the sign-in. Depending on its version, OpenCode adds the gateway to this project only or to all of them.',
     },
     commandToken: {
       claude: 'Run this command in a terminal. Claude Code then signs in with the token.',
       codex:
         'Run both commands in a terminal. Codex reads the variable at every start, so keep it, for example in your shell profile.',
+      opencode:
+        'Run this command in a terminal, in the folder of your project. Depending on its version, OpenCode adds the gateway to this project only or to all of them. The token is then in its settings file: do not commit or share it.',
     },
+    signInCommand: 'Sign-in command',
     variable: 'Command that sets the token',
     addressBrowser: (agent: string) =>
       `Add an MCP server with this address in the settings of ${agent}. If it supports sign-in to MCP servers, it opens your browser. If not, use a token.`,
