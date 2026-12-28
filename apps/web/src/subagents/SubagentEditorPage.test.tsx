@@ -154,6 +154,9 @@ describe('SubagentEditorPage: new subagent', () => {
     await user.type(screen.getByLabelText('Description'), form.description);
     await user.click(screen.getByRole('combobox', { name: 'Skills' }));
     await user.click(await screen.findByRole('option', { name: 'code-review' }));
+    // The first closes the list, the second finds it closed.
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
     await user.keyboard('{Escape}');
     expect(screen.getByRole('button', { name: 'Remove code-review' })).toBeTruthy();
     await user.click(save());

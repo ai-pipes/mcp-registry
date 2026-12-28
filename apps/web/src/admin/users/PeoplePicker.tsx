@@ -14,6 +14,7 @@ import {
   useComboboxAnchor,
 } from '@/components/ui/combobox';
 import { visibleText } from '@/lib/hiddenText.ts';
+import { keptOnEscape } from '@/lib/keptOnEscape.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.people;
@@ -85,7 +86,9 @@ export function PeoplePicker({
       multiple
       items={options}
       value={selected}
-      onValueChange={(next: Person[]) => onChange(next.map((p) => p.id))}
+      onValueChange={(next: Person[], details) => {
+        if (!keptOnEscape(details)) onChange(next.map((p) => p.id));
+      }}
       itemToStringLabel={(p: Person) => p.name}
       isItemEqualToValue={(a: Person, b: Person) => a.id === b.id}
       filter={matches}

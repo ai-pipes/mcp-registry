@@ -13,6 +13,7 @@ import {
   useComboboxAnchor,
 } from '@/components/ui/combobox';
 import { Label } from '@/components/ui/label';
+import { keptOnEscape } from '@/lib/keptOnEscape.ts';
 import { strings } from '@/strings.ts';
 import { MAX_SUBAGENT_SKILLS } from './subagentMd.ts';
 
@@ -44,7 +45,8 @@ export function SkillsField({ value, onChange }: SkillsFieldProps) {
         multiple
         items={items}
         value={value}
-        onValueChange={(next: string[]) => {
+        onValueChange={(next: string[], details) => {
+          if (keptOnEscape(details)) return;
           if (next.length <= MAX_SUBAGENT_SKILLS) onChange(next);
         }}
       >

@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/combobox';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { visibleText } from '@/lib/hiddenText.ts';
+import { keptOnEscape } from '@/lib/keptOnEscape.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.form;
@@ -71,7 +72,8 @@ export function GroupsInput({
       multiple
       items={items}
       value={value}
-      onValueChange={(next: string[]) => {
+      onValueChange={(next: string[], details) => {
+        if (keptOnEscape(details)) return;
         onChange(next);
         onDraftChange('');
       }}

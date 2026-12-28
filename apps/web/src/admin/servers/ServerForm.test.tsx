@@ -1,5 +1,5 @@
 import type { UserSummary } from '@mcp/contracts';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { queryKeys } from '@/api/queries.ts';
@@ -431,6 +431,17 @@ describe('ServerForm', () => {
         kind: 'groups',
         groups: ['local:ops'],
       });
+    });
+
+    it.each(['Groups', 'People'])('Escape in %s takes nobody out', async (name) => {
+      const person = '99999999-9999-4999-8999-999999999999';
+      server.use(http.get('/api/users', () => HttpResponse.json([])));
+      const access = { kind: 'groups' as const, groups: ['dev'], users: [person] };
+      const { user } = renderWithApp(<ServerForm server={serverView({ access })} onSaved={noop} />);
+      act(() => screen.getByRole('combobox', { name }).focus());
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('button', { name: 'Remove group dev' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: `Remove ${person}` })).toBeTruthy();
     });
 
     it('keeps a group typed freely (an IdP group nobody has yet)', async () => {
