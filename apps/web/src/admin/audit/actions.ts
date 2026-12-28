@@ -102,8 +102,9 @@ export const GROUPS: Record<Group, readonly string[]> = {
 /**
  * The actions Overview tells of, and "All changes" here: a list of its own, not all that changes
  * something. It leaves out sign-ins; tokens, agents and services, also of service accounts; the
- * groups, name and email from the identity provider, the link to it and the sign-in ID of a person; what is sent for review or
- * refused; and the records of the log itself and of the check of the encryption key.
+ * groups, name and email from the identity provider, the link to it and the sign-in ID of a person;
+ * what is sent for review or refused; and the records of the log itself and of the check of the
+ * encryption key.
  */
 export const CHANGE_ACTIONS: readonly string[] = [
   'server.create',
