@@ -194,8 +194,8 @@ func DisableDenial(p Principal, targetID string, disabled bool) *Error {
 	return nil
 }
 
-// PrincipalOf is PrincipalUnder with the directory mode off (the CLI, the core edition, a service
-// account, which the provider never owns).
+// PrincipalOf is PrincipalUnder with the directory mode off: for a service account, which the
+// provider never owns. Of a person the mode has to be asked, in the CLI too.
 func PrincipalOf(u User, via Via, tokenID string) Principal {
 	return PrincipalUnder(u, false, via, tokenID)
 }
