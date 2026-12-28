@@ -109,6 +109,19 @@ test('a server that does not answer is on Overview with its calls, on the Home o
   await expect(calls).toHaveCount(13);
   await expect(calls.filter({ hasText: outcomes['ok']! })).toHaveCount(3);
 
+  // Who called the most leads to their page, with the same calls.
+  await openPage(page, nav.overview);
+  await page
+    .getByRole('region', { name: o.ranking.callers })
+    .getByRole('link', { name: o.ranking.row('Olga Overview', 13, undefined), exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/admin\/users\/[0-9a-f-]+$/);
+  await heading(page, 'Olga Overview');
+  const { week } = strings;
+  const ofWeek = page.getByRole('region', { name: week.title, exact: true });
+  await expect(ofWeek.getByText(`13 ${week.calls(13)}`)).toBeVisible();
+  await expect(ofWeek.getByText(`10 ${week.didNotWork}`)).toBeVisible();
+
   // Home says how many problems there are, and leads to them.
   await openPage(page, nav.home);
   await homeReady(page);

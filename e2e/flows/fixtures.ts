@@ -532,3 +532,21 @@ export const callTool = (
     method: 'tools/call',
     params: { name: 'call_tool', arguments: { tool, arguments: args } },
   });
+
+/** Whether the agent finds the server in `list_servers`: its owner may use it. */
+export async function agentHas(
+  request: APIRequestContext,
+  gateway: string,
+  bearer: string,
+  slug: string,
+): Promise<boolean> {
+  const answer = await mcp(request, gateway, bearer, {
+    method: 'tools/call',
+    params: { name: 'list_servers', arguments: {} },
+  });
+  expect(answer.status()).toBe(200);
+  const text = await answer.text();
+  // A list, not an error: without a server in it, that says something.
+  expect(text).toContain('"structuredContent":{"servers":[');
+  return text.includes(`"slug":"${slug}"`);
+}
