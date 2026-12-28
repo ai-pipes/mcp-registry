@@ -71,7 +71,7 @@ func subagentUninstallCmd(ctx context.Context, args []string, env *Env) (int, er
 // uninstallOne removes our install of slug and its record; false when the file there is not ours.
 func (s *subagentScope) uninstallOne(slug string) (bool, error) {
 	path := s.path(slug)
-	state, _, err := subagent.Inspect(s.dir, slug, s.server, s.manifest)
+	state, _, err := subagent.Inspect(s.dir, slug, s.target.Ext, s.server, s.manifest)
 	if err != nil {
 		return false, err
 	}

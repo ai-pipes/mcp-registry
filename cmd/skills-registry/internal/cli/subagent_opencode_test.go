@@ -177,16 +177,17 @@ func TestSubagentEveryTarget(t *testing.T) {
 	if want := []string{
 		"installed devops v1 (model inherit; tools all tools; skills none) → " + h.file("devops"),
 		"installed devops v1 (model inherit; tools all tools; skills none) → " + h.ocFile("devops"),
+		"installed devops v1 (model inherit; tools all tools; skills none) → " + h.codexFile("devops"),
 	}; !slices.Equal(h.out(), want) {
 		t.Fatalf("stdout %q", h.out())
 	}
 	h.fake.agents["devops"].version = 2
-	h.mustRun("update", "-a", "claude-code", "-a", "opencode")
-	if len(h.out()) != 2 {
+	h.mustRun("update", "-a", "*")
+	if len(h.out()) != 3 {
 		t.Fatalf("update %q", h.out())
 	}
 	h.mustRun("uninstall", "devops", "-a", "*")
-	if present(h.file("devops")) || present(h.ocFile("devops")) {
+	if present(h.file("devops")) || present(h.ocFile("devops")) || present(h.codexFile("devops")) {
 		t.Fatal("not removed")
 	}
 }
@@ -208,9 +209,9 @@ func TestSubagentAgentOptionUsageErrors(t *testing.T) {
 	}{
 		{[]string{"list", "-a", "opencode"}, "error: -a needs --installed\n"},
 		{[]string{"list", "--installed", "-a", "*"}, "error: list --installed takes one agent\n"},
-		{[]string{"list", "--installed", "-a", "cursor"}, "error: cursor does not support subagents (supported: claude-code, opencode)\n"},
+		{[]string{"list", "--installed", "-a", "cursor"}, "error: cursor does not support subagents (supported: claude-code, opencode, codex)\n"},
 		{[]string{"update", "-a", "vim"}, `error: unknown agent "vim"; known: `},
-		{[]string{"uninstall", "devops", "-a", "codex"}, "error: codex does not support subagents"},
+		{[]string{"uninstall", "devops", "-a", "cursor"}, "error: cursor does not support subagents"},
 	} {
 		if code := h.run(c.args...); code != 2 || !strings.HasPrefix(h.stderr.String(), c.msg) {
 			t.Errorf("%v: exit %d, %q", c.args, code, h.stderr)

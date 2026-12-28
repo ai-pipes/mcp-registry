@@ -14,13 +14,14 @@ import (
 const subagentUsage = `  subagent list [--folder <slug>] [--installed] [-g] [-a <agent>]
                                   list active subagents, or the installed ones with their state
   subagent install <slug>... [--folder <slug>] [-g] [-a <agent>]... [--mcp-server <name>] [--force] [--yes]
-                                  install subagents for Claude Code (.claude/agents) or OpenCode (.opencode/agents)
+                                  install subagents for Claude Code (.claude/agents), OpenCode (.opencode/agents)
+                                  or Codex (.codex/agents)
   subagent update [<slug>...] [-g] [-a <agent>]... [--yes]
                                   update installed subagents; --yes accepts changed tools
   subagent uninstall <slug>... [--folder <slug>] [-g] [-a <agent>]...
                                   remove installed subagents
 
-  subagent <agent>: claude-code (the default) or opencode; '*' is both`
+  subagent <agent>: claude-code (the default), opencode or codex; '*' is all of them`
 
 const usageText = `usage: skills-registry <command> [options]
 

@@ -57,6 +57,11 @@ func prepare(v View, mcpServer string) (string, error) {
 	if !mcpServerName.MatchString(mcpServer) {
 		return "", fmt.Errorf(`invalid MCP server name "%s"`, mcpServer)
 	}
+	return storedBody(v)
+}
+
+// storedBody is the body of v's SUBAGENT.md.
+func storedBody(v View) (string, error) {
 	normalized := strings.ReplaceAll(strings.TrimPrefix(v.Content, bom), "\r\n", "\n")
 	m := storedFrontmatter.FindStringSubmatch(normalized)
 	if m == nil {
@@ -83,16 +88,19 @@ func assemble(front *yaml.Node, v View, mcpServer, body string) (string, error) 
 	if err := enc.Close(); err != nil {
 		return "", err
 	}
+	return "---\n" + buf.String() + "---\n" + skillsText(v, mcpServer) + body, nil
+}
 
-	block := ""
-	if len(v.Skills) > 0 {
-		quoted := make([]string, len(v.Skills))
-		for i, s := range v.Skills {
-			quoted[i] = "`" + s + "`"
-		}
-		block = "Before starting, load each of these skills with the `get_skill` tool of the `" + mcpServer +
-			"` MCP server and follow them: " + strings.Join(quoted, ", ") + ".\n" +
-			"If a skill cannot be loaded, stop and report it instead of improvising.\n\n"
+// skillsText is the skills block: what to load, and from which MCP server; "" without skills.
+func skillsText(v View, mcpServer string) string {
+	if len(v.Skills) == 0 {
+		return ""
 	}
-	return "---\n" + buf.String() + "---\n" + block + body, nil
+	quoted := make([]string, len(v.Skills))
+	for i, s := range v.Skills {
+		quoted[i] = "`" + s + "`"
+	}
+	return "Before starting, load each of these skills with the `get_skill` tool of the `" + mcpServer +
+		"` MCP server and follow them: " + strings.Join(quoted, ", ") + ".\n" +
+		"If a skill cannot be loaded, stop and report it instead of improvising.\n\n"
 }

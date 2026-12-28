@@ -103,6 +103,8 @@ type subagentScope struct {
 	target   subagent.Target
 	dir      string
 	manifest subagent.Manifest
+	// passOver: this agent is only one of '*', and what it cannot take does not fail the command.
+	passOver bool
 }
 
 // openSubagentScopes connects and reads the manifest of each target's agents directory in the
@@ -135,8 +137,39 @@ func openSubagentScopes(env *Env, global bool, targets []subagent.Target) ([]*su
 	return scopes, nil
 }
 
-// path is <dir>/<slug>.md.
-func (s *subagentScope) path(slug string) string { return filepath.Join(s.dir, slug+".md") }
+// passesOver tells whether t came with '*' alone in ids (-a) and refuses subagents: '*' is older
+// than such a target, and its users' scripts must not begin to fail.
+func passesOver(ids []string, t subagent.Target) bool {
+	return t.Refusal != nil && slices.Contains(ids, "*") && !slices.Contains(ids, t.ID)
+}
+
+// refused tells whether the target cannot take view, which is an error, or a warning when it is
+// passed over. What is installed stays as it is.
+func (s *subagentScope) refused(slug string, view subagent.View) (bool, error) {
+	if s.target.Refusal == nil {
+		return false, nil
+	}
+	reason := s.target.Refusal(view)
+	if reason == nil {
+		return false, nil
+	}
+	if !s.passOver {
+		return true, reason
+	}
+	state, entry, err := subagent.Inspect(s.dir, slug, s.target.Ext, s.server, s.manifest)
+	if err != nil {
+		return true, err
+	}
+	kept := ""
+	if state == subagent.Ours {
+		kept = fmt.Sprintf(", which keeps v%d", entry.Version)
+	}
+	_, _ = fmt.Fprintf(s.env.Stderr, "warning: %s: skipped for %s%s: %s\n", safe(slug), s.target.Name, kept, safe(reason.Error()))
+	return true, nil
+}
+
+// path is the subagent's file, <dir>/<slug> with the target's extension.
+func (s *subagentScope) path(slug string) string { return filepath.Join(s.dir, slug+s.target.Ext) }
 
 // get is the subagent slug from the registry, nil when it does not exist; an answer for another
 // slug is an error (it would be written under the asked name).
@@ -157,7 +190,7 @@ func (s *subagentScope) write(slug string, view subagent.View, mcpServer string)
 	if err != nil {
 		return "", err
 	}
-	if err := subagent.WriteFile(s.dir, slug, text); err != nil {
+	if err := subagent.WriteFile(s.dir, slug, s.target.Ext, text); err != nil {
 		return "", err
 	}
 	s.manifest.Subagents[slug] = subagent.Entry{
@@ -199,7 +232,7 @@ func (s *subagentScope) applyUpdate(ctx context.Context, slug string, entry suba
 		_, _ = fmt.Fprintf(s.env.Stderr, "permissions changed for %s: %s; rerun with --yes to apply\n", safe(slug), safe(change))
 		return false, nil
 	}
-	oldText, err := os.ReadFile(s.path(slug)) //nolint:gosec // G304: <checked slug>.md in the agents directory, inspected as ours
+	oldText, err := os.ReadFile(s.path(slug)) //nolint:gosec // G304: the file of a checked slug in the agents directory, inspected as ours
 	if err != nil {
 		return false, err
 	}

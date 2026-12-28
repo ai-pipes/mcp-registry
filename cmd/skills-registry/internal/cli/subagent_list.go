@@ -71,7 +71,7 @@ func subagentListCmd(ctx context.Context, args []string, env *Env) (int, error) 
 	}
 	for _, slug := range slices.Sorted(maps.Keys(s.manifest.Subagents)) {
 		entry := s.manifest.Subagents[slug]
-		file, _, err := subagent.Inspect(s.dir, slug, s.server, s.manifest)
+		file, _, err := subagent.Inspect(s.dir, slug, s.target.Ext, s.server, s.manifest)
 		if err != nil {
 			return 0, err
 		}

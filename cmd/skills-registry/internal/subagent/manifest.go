@@ -32,17 +32,23 @@ type Manifest struct {
 }
 
 // Target is a coding agent subagents are installed for: its agents directory in a project
-// (relative to the working directory) and globally (relative to home), with '/', and the renderer
-// of its file format. Each agents directory has its own manifest.
+// (relative to the working directory) and globally (relative to home), with '/', the extension and
+// the renderer of its file format. Each agents directory has its own manifest.
 type Target struct {
-	ID, Project, Global string
-	Render              func(v View, mcpServer string) (string, error)
+	ID, Name, Project, Global, Ext string
+	Render                         func(v View, mcpServer string) (string, error)
+	// OwnModel means that the file names no model: the agent uses the one it is configured with.
+	OwnModel bool
+	// Refusal is why the agent cannot take a subagent, nil when it can. A target that has it was
+	// added after '*' was in use: what it refuses is passed over there and does not fail the command.
+	Refusal func(v View) error
 }
 
 // Targets are the coding agents subagents are installed for; the first is the default.
 var Targets = []Target{
-	{ID: "claude-code", Project: ".claude/agents", Global: ".claude/agents", Render: Render},
-	{ID: "opencode", Project: ".opencode/agents", Global: ".config/opencode/agents", Render: RenderOpenCode},
+	{ID: "claude-code", Name: "Claude Code", Project: ".claude/agents", Global: ".claude/agents", Ext: ".md", Render: Render},
+	{ID: "opencode", Name: "OpenCode", Project: ".opencode/agents", Global: ".config/opencode/agents", Ext: ".md", Render: RenderOpenCode, OwnModel: true},
+	{ID: "codex", Name: "Codex", Project: ".codex/agents", Global: ".codex/agents", Ext: ".toml", Render: RenderCodex, OwnModel: true, Refusal: CodexRefusal},
 }
 
 // Dir is the target's agents directory under cwd, or home when global.
@@ -146,12 +152,12 @@ func WriteManifest(dir string, m Manifest) error {
 	return writeAtomic(dir, ManifestName, b)
 }
 
-// WriteFile writes <slug>.md in dir through a temporary file, creating dir.
-func WriteFile(dir, slug, text string) error {
+// WriteFile writes <slug><ext> in dir through a temporary file, creating dir.
+func WriteFile(dir, slug, ext, text string) error {
 	if err := checkSlug(slug); err != nil {
 		return err
 	}
-	return writeAtomic(dir, slug+".md", []byte(text))
+	return writeAtomic(dir, slug+ext, []byte(text))
 }
 
 // writeAtomic writes dir/name with kit's write policy (a temporary file in dir renamed into place,
@@ -176,13 +182,13 @@ const (
 	Ours
 )
 
-// Inspect tells whether dir/<slug>.md is ours: an entry of m from server whose sha256 equals the
+// Inspect tells whether dir/<slug><ext> is ours: an entry of m from server whose sha256 equals the
 // file's. The entry is returned for Ours. A symlink is never followed (it is Foreign).
-func Inspect(dir, slug, server string, m Manifest) (State, Entry, error) {
+func Inspect(dir, slug, ext, server string, m Manifest) (State, Entry, error) {
 	if err := checkSlug(slug); err != nil {
 		return Absent, Entry{}, err
 	}
-	p := filepath.Join(dir, slug+".md")
+	p := filepath.Join(dir, slug+ext)
 	st, err := os.Lstat(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Absent, Entry{}, nil
@@ -197,7 +203,7 @@ func Inspect(dir, slug, server string, m Manifest) (State, Entry, error) {
 	if !ok || entry.Server != server {
 		return Foreign, Entry{}, nil
 	}
-	b, err := os.ReadFile(p) //nolint:gosec // G304: <checked slug>.md in the agents directory, a regular file
+	b, err := os.ReadFile(p) //nolint:gosec // G304: <checked slug><ext> in the agents directory, a regular file
 	if err != nil {
 		return Absent, Entry{}, err
 	}

@@ -28,8 +28,8 @@ type subagentInstaller struct {
 }
 
 // subagentInstallCmd is `subagent install <slug>... [--folder <slug>] [-g] [-a <agent>]...
-// [--mcp-server <name>] [--force] [--yes]`: each one after another for each target (claude-code,
-// opencode); exit 1 when any failed.
+// [--mcp-server <name>] [--force] [--yes]`: each one after another for each target; exit 1 when any
+// failed.
 func subagentInstallCmd(ctx context.Context, args []string, env *Env) (int, error) {
 	p, err := parseArgs(args, subagentInstallOpts, 0, -1)
 	if err != nil {
@@ -77,6 +77,7 @@ func subagentInstallCmd(ctx context.Context, args []string, env *Env) (int, erro
 	}
 	ok := folderOK
 	for _, s := range scopes {
+		s.passOver = passesOver(p.multi["agent"], s.target)
 		in := &subagentInstaller{subagentScope: s, force: p.bools["force"], yes: p.bools["yes"], mcpServer: mcpServer}
 		ok = eachSubagent(ctx, env, unique(slugs), func(slug string) (bool, error) { return in.installOne(ctx, slug) }) && ok
 		if ctx.Err() != nil {
@@ -125,8 +126,15 @@ func (in *subagentInstaller) installOne(ctx context.Context, slug string) (bool,
 	case noPublished(in.env, a):
 		return false, nil
 	}
+	view, invalid := subagent.ViewFrom(a)
+	if invalid == nil {
+		// Before a conflict: a file of the user's is none with a subagent that is not for this agent.
+		if refused, err := in.refused(slug, view); refused {
+			return err == nil, err
+		}
+	}
 	path := in.path(slug)
-	state, entry, err := subagent.Inspect(in.dir, slug, in.server, in.manifest)
+	state, entry, err := subagent.Inspect(in.dir, slug, in.target.Ext, in.server, in.manifest)
 	if err != nil {
 		return false, err
 	}
@@ -134,9 +142,8 @@ func (in *subagentInstaller) installOne(ctx context.Context, slug string) (bool,
 		_, _ = fmt.Fprintf(stderr, "conflict: %s was not installed by skills-registry or was modified; use --force\n", safe(path))
 		return false, nil
 	}
-	view, err := subagent.ViewFrom(a)
-	if err != nil {
-		return false, err
+	if invalid != nil {
+		return false, invalid
 	}
 	if state == subagent.Ours {
 		if entry.Version != view.Version {
@@ -157,8 +164,8 @@ func (in *subagentInstaller) installOne(ctx context.Context, slug string) (bool,
 		return false, err
 	}
 	_, _ = fmt.Fprintf(stdout, "installed %s v%d (%s) → %s\n", safe(slug), view.Version, safe(summary(view)), safe(path))
-	if in.target.ID == "opencode" && view.Model != "inherit" {
-		_, _ = fmt.Fprintf(stderr, "note: %s: model %s is not set for OpenCode, which uses its configured model\n", safe(slug), view.Model)
+	if in.target.OwnModel && view.Model != "inherit" {
+		_, _ = fmt.Fprintf(stderr, "note: %s: model %s is not set for %s, which uses its configured model\n", safe(slug), view.Model, in.target.Name)
 	}
 	in.warnInvisibleSkills(ctx, slug, view)
 	warnChecks(ctx, in.env, in.client, registry.KindSubagent, slug, view.Version)

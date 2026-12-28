@@ -52,7 +52,14 @@ type fileParts struct {
 	descriptionSet                     bool
 }
 
+// partsOf reads a rendered file. The values of a Codex file are compared as they are escaped: equal
+// ones are equal texts.
 func partsOf(text string) fileParts {
+	if m := codexFile.FindStringSubmatch(text); m != nil {
+		p := fileParts{description: m[1], descriptionSet: true, prompt: m[2]}
+		p.splitSkills()
+		return p
+	}
 	rest := ""
 	var front map[string]*yaml.Node
 	if m := renderedFile.FindStringSubmatch(text); m != nil {
@@ -66,10 +73,15 @@ func partsOf(text string) fileParts {
 	if m, ok := front["model"]; ok && m.Tag != "!!null" {
 		p.model = valueOf(m)
 	}
-	if b := skillsBlock.FindStringSubmatch(rest); b != nil {
+	p.splitSkills()
+	return p
+}
+
+// splitSkills moves the skills block out of the prompt.
+func (p *fileParts) splitSkills() {
+	if b := skillsBlock.FindStringSubmatch(p.prompt); b != nil {
 		p.skills, p.prompt = b[1], b[2]
 	}
-	return p
 }
 
 // frontmatterNodes are the top-level values of a frontmatter by key (aliases resolved); none when

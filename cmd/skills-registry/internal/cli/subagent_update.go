@@ -36,6 +36,7 @@ func subagentUpdateCmd(ctx context.Context, args []string, env *Env) (int, error
 	}
 	yes, ok := p.bools["yes"], true
 	for _, s := range scopes {
+		s.passOver = passesOver(p.multi["agent"], s.target)
 		slugs := p.positionals
 		if len(slugs) == 0 {
 			slugs = slices.Sorted(maps.Keys(s.manifest.Subagents))
@@ -57,6 +58,10 @@ func subagentUpdateCmd(ctx context.Context, args []string, env *Env) (int, error
 func (s *subagentScope) updateOne(ctx context.Context, slug string, yes bool) (bool, error) {
 	stderr := s.env.Stderr
 	if _, ok := s.manifest.Subagents[slug]; !ok {
+		if s.passOver {
+			_, _ = fmt.Fprintf(stderr, "warning: %s: skipped for %s: it is not installed there\n", safe(slug), s.target.Name)
+			return true, nil
+		}
 		_, _ = fmt.Fprintf(stderr, "error: %s is not installed\n", safe(slug))
 		return false, nil
 	}
@@ -74,7 +79,7 @@ func (s *subagentScope) updateOne(ctx context.Context, slug string, yes bool) (b
 		return false, nil
 	}
 	path := s.path(slug)
-	state, entry, err := subagent.Inspect(s.dir, slug, s.server, s.manifest)
+	state, entry, err := subagent.Inspect(s.dir, slug, s.target.Ext, s.server, s.manifest)
 	if err != nil {
 		return false, err
 	}
@@ -93,6 +98,10 @@ func (s *subagentScope) updateOne(ctx context.Context, slug string, yes bool) (b
 	view, err := subagent.ViewFrom(a)
 	if err != nil {
 		return false, err
+	}
+	// Before the question about changed tools, which --yes could not answer.
+	if refused, err := s.refused(slug, view); refused {
+		return err == nil, err
 	}
 	return s.applyUpdate(ctx, slug, entry, view, yes, entry.MCPServer)
 }

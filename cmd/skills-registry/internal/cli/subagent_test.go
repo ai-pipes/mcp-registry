@@ -233,7 +233,7 @@ func TestSelectSubagentTargets(t *testing.T) {
 		return out
 	}
 	var ue *usage.Error
-	if _, err := selectSubagentTargets(nil, home, true); !errors.As(err, &ue) || ue.Msg != "no supported coding agent found; pass -a claude-code or -a opencode" {
+	if _, err := selectSubagentTargets(nil, home, true); !errors.As(err, &ue) || ue.Msg != "no supported coding agent found; pass -a claude-code or -a opencode or -a codex" {
 		t.Fatalf("nothing detected: %v", err)
 	}
 	if got, err := selectSubagentTargets(nil, home, false); err != nil || !slices.Equal(ids(got), []string{"claude-code"}) {
@@ -248,15 +248,16 @@ func TestSelectSubagentTargets(t *testing.T) {
 	for _, c := range []struct{ in, want []string }{
 		{[]string{"claude-code"}, []string{"claude-code"}},
 		{[]string{"opencode"}, []string{"opencode"}},
+		{[]string{"codex"}, []string{"codex"}},
 		{[]string{"opencode", "claude-code", "opencode"}, []string{"opencode", "claude-code"}},
-		{[]string{"*"}, []string{"claude-code", "opencode"}},
-		{[]string{"claude-code", "*"}, []string{"claude-code", "opencode"}},
+		{[]string{"*"}, []string{"claude-code", "opencode", "codex"}},
+		{[]string{"claude-code", "*"}, []string{"claude-code", "opencode", "codex"}},
 	} {
 		if got, err := selectSubagentTargets(c.in, t.TempDir(), true); err != nil || !slices.Equal(ids(got), c.want) {
 			t.Fatalf("%v: %v %v", c.in, ids(got), err)
 		}
 	}
-	if _, err := selectSubagentTargets([]string{"cursor"}, home, true); !errors.As(err, &ue) || ue.Msg != "cursor does not support subagents (supported: claude-code, opencode)" {
+	if _, err := selectSubagentTargets([]string{"cursor"}, home, true); !errors.As(err, &ue) || ue.Msg != "cursor does not support subagents (supported: claude-code, opencode, codex)" {
 		t.Fatalf("cursor: %v", err)
 	}
 	_, err := selectSubagentTargets([]string{"nope"}, home, true)
@@ -624,7 +625,7 @@ func TestSubagentInstallUsageErrorsBeforeAnyRequest(t *testing.T) {
 	if code := h.run("install"); code != 2 || !strings.HasPrefix(h.stderr.String(), "error: missing argument\n") {
 		t.Fatalf("missing: exit %d, %q", code, h.stderr)
 	}
-	if code := h.run("install", "devops", "-a", "cursor"); code != 2 || !strings.Contains(h.stderr.String(), "cursor does not support subagents (supported: claude-code, opencode)") {
+	if code := h.run("install", "devops", "-a", "cursor"); code != 2 || !strings.Contains(h.stderr.String(), "cursor does not support subagents (supported: claude-code, opencode, codex)") {
 		t.Fatalf("cursor: exit %d, %q", code, h.stderr)
 	}
 	if len(h.reg.Requests()) != 0 {
@@ -634,7 +635,7 @@ func TestSubagentInstallUsageErrorsBeforeAnyRequest(t *testing.T) {
 
 func TestSubagentInstallDetectsClaudeCode(t *testing.T) {
 	h := newSubagentHarness(t, map[string]*agentDef{"devops": agent("devops")})
-	if code := h.run("install", "devops"); code != 2 || !strings.HasPrefix(h.stderr.String(), "error: no supported coding agent found; pass -a claude-code or -a opencode\n") {
+	if code := h.run("install", "devops"); code != 2 || !strings.HasPrefix(h.stderr.String(), "error: no supported coding agent found; pass -a claude-code or -a opencode or -a codex\n") {
 		t.Fatalf("exit %d, %q", code, h.stderr)
 	}
 	if err := os.Mkdir(filepath.Join(h.env.Home, ".claude"), 0o750); err != nil {

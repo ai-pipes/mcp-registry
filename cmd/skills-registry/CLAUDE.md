@@ -9,6 +9,7 @@ Imports skills from GitHub and installs skills and subagents for coding agents. 
 - The token goes only to the registry and `GITHUB_TOKEN` only to GitHub; no redirect is followed with the token. A recorded `source.repo` is untrusted: it passes the rules of a user-named source before it enters an API path.
 - Only files the CLI installed (ownership marker) are overwritten or removed.
 - OpenCode subagents: the rendered `permission` map only narrows. An agent's `allow` there would skip the user's own confirmation, so only the read-only skill tools get it; a tool without an equivalent refuses the install.
+- Codex subagents: Codex ignores a sandbox, approvals and MCP servers in an agent's file, so restricted tools are refused rather than dropped. `'*'` is older than this target, so what Codex refuses is a warning there: nobody's script begins to fail.
 - Ctrl-C cancels the context: exit 130, no per-item errors, no temporary files left.
 - `self-update` never crosses the major version, verifies `SHA256SUMS`, and nothing checks for updates on its own. It shares `SKILLS_REGISTRY_CLI_BASE_URL` (tests only) with `scripts/install-cli.*`.
 - Fixtures of `internal/clitest` are checked against `compat/schemas` from the server's side.

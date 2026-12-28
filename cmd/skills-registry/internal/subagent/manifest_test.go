@@ -48,8 +48,8 @@ func names(t *testing.T, dir string) []string {
 }
 
 func TestTargetDir(t *testing.T) {
-	claude, opencode := Targets[0], Targets[1]
-	if claude.ID != "claude-code" || opencode.ID != "opencode" || len(Targets) != 2 {
+	claude, opencode, codex := Targets[0], Targets[1], Targets[2]
+	if claude.ID != "claude-code" || opencode.ID != "opencode" || codex.ID != "codex" || len(Targets) != 3 {
 		t.Fatalf("targets %+v", Targets)
 	}
 	for _, c := range []struct {
@@ -61,6 +61,8 @@ func TestTargetDir(t *testing.T) {
 		{claude, true, filepath.Join("/h", ".claude", "agents")},
 		{opencode, false, filepath.Join("/w", ".opencode", "agents")},
 		{opencode, true, filepath.Join("/h", ".config", "opencode", "agents")},
+		{codex, false, filepath.Join("/w", ".codex", "agents")},
+		{codex, true, filepath.Join("/h", ".codex", "agents")},
 	} {
 		if got := c.t.Dir("/w", "/h", c.global); got != c.want {
 			t.Errorf("%s global=%v: %s", c.t.ID, c.global, got)
@@ -147,7 +149,7 @@ func TestReadsAManifestWrittenByTheTypeScriptCLI(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "devops.md"), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	state, e, err := Inspect(dir, "devops", "https://r.example", m)
+	state, e, err := Inspect(dir, "devops", ".md", "https://r.example", m)
 	if err != nil || state != Ours || !reflect.DeepEqual(e, want) {
 		t.Fatalf("Inspect = %v, %+v, %v", state, e, err)
 	}
@@ -213,7 +215,7 @@ func TestReadManifestReportsAnUnreadableFile(t *testing.T) {
 
 func TestWriteFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "a", "agents")
-	if err := WriteFile(dir, "devops", "hello"); err != nil {
+	if err := WriteFile(dir, "devops", ".md", "hello"); err != nil {
 		t.Fatal(err)
 	}
 	if b := readFile(t, filepath.Join(dir, "devops.md")); b != "hello" {
@@ -222,13 +224,13 @@ func TestWriteFile(t *testing.T) {
 	if st, _ := os.Stat(filepath.Join(dir, "devops.md")); st.Mode().Perm()&0o600 != 0o600 {
 		t.Fatalf("mode %v", st.Mode())
 	}
-	if err := WriteFile(dir, "devops", "again"); err != nil {
+	if err := WriteFile(dir, "devops", ".md", "again"); err != nil {
 		t.Fatal(err)
 	}
 	if n := names(t, dir); !slices.Equal(n, []string{"devops.md"}) {
 		t.Fatalf("files %v", n)
 	}
-	err := WriteFile(dir, "../evil", "x")
+	err := WriteFile(dir, "../evil", ".md", "x")
 	var ue *usage.Error
 	if !errors.As(err, &ue) || ue.Msg != `invalid subagent slug "../evil"` {
 		t.Fatalf("err = %v", err)
@@ -243,7 +245,7 @@ func TestWriteFileFailsWithoutLeavingATemporaryFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "devops.md", "x"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteFile(dir, "devops", "x"); err == nil {
+	if err := WriteFile(dir, "devops", ".md", "x"); err == nil {
 		t.Fatal("renaming over a non-empty directory must fail")
 	}
 	if n := names(t, dir); !slices.Equal(n, []string{"devops.md"}) {
@@ -253,7 +255,7 @@ func TestWriteFileFailsWithoutLeavingATemporaryFile(t *testing.T) {
 	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteFile(filepath.Join(blocked, "agents"), "devops", "x"); err == nil {
+	if err := WriteFile(filepath.Join(blocked, "agents"), "devops", ".md", "x"); err == nil {
 		t.Fatal("a directory under a file must fail")
 	}
 }
@@ -272,12 +274,12 @@ func setupInspect(t *testing.T, text string, e *Entry) (string, Manifest) {
 }
 
 func TestInspect(t *testing.T) {
-	if s, _, err := Inspect(t.TempDir(), "devops", testServer, Manifest{}); err != nil || s != Absent {
+	if s, _, err := Inspect(t.TempDir(), "devops", ".md", testServer, Manifest{}); err != nil || s != Absent {
 		t.Fatalf("absent: %v, %v", s, err)
 	}
 	e := entryFor("body")
 	dir, m := setupInspect(t, "body", &e)
-	if s, got, err := Inspect(dir, "devops", testServer, m); err != nil || s != Ours || !reflect.DeepEqual(got, e) {
+	if s, got, err := Inspect(dir, "devops", ".md", testServer, m); err != nil || s != Ours || !reflect.DeepEqual(got, e) {
 		t.Fatalf("ours: %v, %+v, %v", s, got, err)
 	}
 	for name, c := range map[string]struct {
@@ -289,7 +291,7 @@ func TestInspect(t *testing.T) {
 		"another server": {"body", "https://other", &e},
 	} {
 		dir, m := setupInspect(t, c.text, c.e)
-		if s, _, err := Inspect(dir, "devops", c.server, m); err != nil || s != Foreign {
+		if s, _, err := Inspect(dir, "devops", ".md", c.server, m); err != nil || s != Foreign {
 			t.Errorf("%s: %v, %v", name, s, err)
 		}
 	}
@@ -304,13 +306,13 @@ func TestInspectDoesNotFollowASymlink(t *testing.T) {
 	if err := os.Symlink("real.md", filepath.Join(dir, "devops.md")); err != nil {
 		t.Skipf("no symlinks here: %v", err)
 	}
-	if s, _, err := Inspect(dir, "devops", testServer, m); err != nil || s != Foreign {
+	if s, _, err := Inspect(dir, "devops", ".md", testServer, m); err != nil || s != Foreign {
 		t.Fatalf("symlink: %v, %v", s, err)
 	}
 }
 
 func TestInspectRefusesAnInvalidSlug(t *testing.T) {
-	_, _, err := Inspect(t.TempDir(), "../x", testServer, Manifest{})
+	_, _, err := Inspect(t.TempDir(), "../x", ".md", testServer, Manifest{})
 	var ue *usage.Error
 	if !errors.As(err, &ue) || !strings.Contains(ue.Msg, `invalid subagent slug "../x"`) {
 		t.Fatalf("err = %v", err)
