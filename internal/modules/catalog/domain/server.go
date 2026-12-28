@@ -332,6 +332,10 @@ func (s *Server) ProtocolCleared() bool { return s.protocolCleared }
 // CanBeUsedBy reports whether the actor may use this server (see CanUse).
 func (s *Server) CanBeUsedBy(a Actor) bool { return CanUse(s.s.Access, s.s.Status, a) }
 
+// AccessReasons is every reason the server's access lets the actor in, none when it does not. It is
+// about the access alone: a disabled server may have reasons, and nobody can use it.
+func (s *Server) AccessReasons(a Actor) []kernel.AccessReason { return reasons(s.s.Access, a) }
+
 // SealedSecret is the encrypted secret (nil: none), a copy, for the repository and for opening it
 // in a use case. Never serialise it.
 func (s *Server) SealedSecret() []byte {

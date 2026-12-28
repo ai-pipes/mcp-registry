@@ -32,10 +32,12 @@ export {
 } from './connections.ts';
 export {
   AccessInput,
+  AccessReason,
   AuthInput,
   CreateServerRequest,
   NewTools,
   OAuthConfig,
+  PersonServers,
   ServerInput,
   ServerList,
   ServerStatus,
@@ -80,7 +82,6 @@ export {
 export { VersionResponse } from './version.ts';
 export { LicenseStatus, LicenseView } from './license.ts';
 export {
-  AccessReason,
   ArtifactAccess,
   ArtifactKind,
   ArtifactList,

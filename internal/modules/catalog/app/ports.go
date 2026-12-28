@@ -111,11 +111,15 @@ type SyncCredentials interface {
 	PersonalSecret(ctx context.Context, server ServerCallTarget, userID string) (PersonalCredential, error)
 }
 
-// People answers which user ids name an existing person or service account (identity's), for an
-// access that grants a server to people by id. Existing returns the subset of ids that exist (any
-// order); an unexpected failure is the error.
+// People answers questions about the people and service accounts identity stores, by user id.
+// Existing returns the subset of ids that exist (any order), for an access that grants a server to
+// people by id. An unexpected failure is the error.
 type People interface {
 	Existing(ctx context.Context, ids []string) ([]string, error)
+	// Subject is the principal access rules see for the id now, also of an account that is disabled or
+	// suspended (nil, nil when the id names nobody). Only an administrator may ask (forbidden
+	// otherwise): it tells people's groups.
+	Subject(ctx context.Context, by Principal, id string) (*Principal, error)
 }
 
 // Logger receives the unexpected errors the module absorbs instead of returning, and one info
@@ -140,7 +144,7 @@ type Deps struct {
 	Tools   ToolRepository
 	Box     kernel.SecretBox
 	Clock   kernel.Clock
-	// People checks the people an access names (create and update).
+	// People checks the people an access names (create and update) and tells whom ServersOf is about.
 	People People
 
 	// Synchronisation only.
@@ -199,6 +203,21 @@ type MemberServerView struct {
 	// DeniedRefs are the visible tools their own rules close to this person. They are for the search
 	// filter only and must never leave the server: they name what the person may not know of.
 	DeniedRefs []string `json:"-"`
+}
+
+// PersonServerView is what an administrator is told about one server and one person.
+type PersonServerView struct {
+	Slug   string
+	Name   string
+	Status domain.ServerStatus
+	Access domain.Access
+	// Allowed is whether they may use the server: it is active and its access lets them in.
+	Allowed bool
+	// Reasons is why the access lets them in, empty when it does not. A disabled server may have some.
+	Reasons []kernel.AccessReason
+	// Tools counts the visible tools this person may use (0 unless Allowed), ToolCount all visible ones.
+	Tools     int
+	ToolCount int
 }
 
 // ToolView is a stored tool as the gateway and the admin screens see it.

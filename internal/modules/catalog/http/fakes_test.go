@@ -403,6 +403,15 @@ func (knownPeople) Existing(_ context.Context, ids []string) ([]string, error) {
 	return out, nil
 }
 
+func (knownPeople) Subject(_ context.Context, _ identity.Principal, id string) (*identity.Principal, error) {
+	for _, p := range people {
+		if p.UserID == id {
+			return &p, nil
+		}
+	}
+	return nil, nil
+}
+
 func testGuards() cathttp.Guards {
 	return cathttp.Guards{
 		Session: func(next http.Handler) http.Handler {
@@ -476,6 +485,9 @@ func newEnv(t *testing.T) *env {
 func (e *env) rebuild() {
 	logger := slog.New(slog.NewJSONHandler(e.logs, nil))
 	routes, prefixes := cathttp.RoutesWith(testGuards(), e.deps)
+	// In the server this is identity's prefix.
+	g := testGuards()
+	prefixes = append(prefixes, httpx.Prefix{Path: "/api/users", Middleware: []httpx.Middleware{g.Session, g.Admin}})
 	e.h = httpx.Chain(httpx.NewRouter(routes, prefixes, httpx.NotFound()), httpx.RequestID(logger))
 }
 

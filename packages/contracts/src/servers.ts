@@ -46,6 +46,13 @@ export const AccessInput = z.discriminatedUnion('kind', [
 ]);
 export type AccessInput = z.infer<typeof AccessInput>;
 
+/** Why an access lets somebody in; `group` comes with the kind `group` only. */
+export const AccessReason = z.object({
+  kind: z.enum(['admin', 'everyone', 'named', 'group']),
+  group: z.string().optional(),
+});
+export type AccessReason = z.infer<typeof AccessReason>;
+
 export const ServerStatus = z.enum(['active', 'disabled']);
 
 /** What a sync does with a tool name it has never seen: `hide` keeps it hidden until an admin shows it. */
@@ -118,6 +125,28 @@ export const ServerView = z.object({
 export type ServerView = z.infer<typeof ServerView>;
 
 export const ServerList = z.array(ServerView);
+
+/**
+ * `GET /api/users/{id}/servers` (admins, signed-in session): every server by slug, and whether one
+ * person or service account can use it. An account that is turned off or refused now is answered as if
+ * its access were back.
+ */
+export const PersonServers = z.array(
+  z.object({
+    slug: z.string(),
+    name: z.string(),
+    status: ServerStatus,
+    access: AccessInput,
+    allowed: z.boolean(),
+    /** Empty when the access does not let them in; a disabled server may have some. */
+    reasons: z.array(AccessReason),
+    /** The visible tools they may use; 0 unless `allowed`. */
+    tools: z.number().int(),
+    /** All visible tools. */
+    toolCount: z.number().int(),
+  }),
+);
+export type PersonServers = z.infer<typeof PersonServers>;
 
 /** `POST /api/servers/:slug/sync` */
 export const SyncResult = z.object({

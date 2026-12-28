@@ -30,6 +30,16 @@ type memUsers struct {
 	byID map[string]*domain.User
 }
 
+func (u *memUsers) FindByIDs(_ context.Context, ids []string) ([]domain.User, error) {
+	var out []domain.User
+	for _, id := range ids {
+		if user := u.byID[id]; user != nil {
+			out = append(out, *user)
+		}
+	}
+	return out, nil
+}
+
 func (u *memUsers) FindByID(_ context.Context, id string) (*domain.User, error) {
 	return u.byID[id], nil
 }

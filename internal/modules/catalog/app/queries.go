@@ -12,6 +12,59 @@ import (
 // the tools closed to them by the tools' own rules left out of the count. A server whose every tool is
 // closed stays, with 0: the person may have a connection to it that they want to remove.
 func ListServersFor(ctx context.Context, deps Deps, p Principal) ([]MemberServerView, error) {
+	actor := actorOf(p)
+	servers, err := judgedServers(ctx, deps, actor)
+	if err != nil {
+		return nil, err
+	}
+	out := []MemberServerView{}
+	for _, j := range servers {
+		if j.Server.CanBeUsedBy(actor) {
+			out = append(out, toMemberServerView(j))
+		}
+	}
+	return out, nil
+}
+
+// ServersOf tells an administrator which servers a person or a service account can use, and why:
+// every server by slug, disabled ones included. An account without access now (disabled, suspended) is
+// judged as if it were back. An unknown id is not_found.
+func ServersOf(ctx context.Context, deps Deps, by Principal, userID string) ([]PersonServerView, error) {
+	if err := requireAdmin(by); err != nil {
+		return nil, err
+	}
+	subject, err := deps.People.Subject(ctx, by, userID)
+	if err != nil {
+		return nil, err
+	}
+	if subject == nil {
+		return nil, kernel.NewDomainError(domain.CodeNotFound, "user not found")
+	}
+	actor := actorOf(*subject)
+	servers, err := judgedServers(ctx, deps, actor)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PersonServerView, 0, len(servers))
+	for _, j := range servers {
+		out = append(out, toPersonServerView(j, actor))
+	}
+	return out, nil
+}
+
+// judgedServer is a server with the refs of its visible tools that their own rules close to one
+// person. Whether the person may use the server itself is not judged here.
+type judgedServer struct {
+	ServerListing
+	denied []string
+}
+
+// open is how many visible tools the rules leave the person (never below 0: the two reads are not one
+// snapshot).
+func (j judgedServer) open() int { return max(0, j.ToolCount-len(j.denied)) }
+
+// judgedServers is every server by slug, disabled ones included.
+func judgedServers(ctx context.Context, deps Deps, actor domain.Actor) ([]judgedServer, error) {
 	listing, err := deps.Servers.List(ctx)
 	if err != nil {
 		return nil, err
@@ -22,15 +75,13 @@ func ListServersFor(ctx context.Context, deps Deps, p Principal) ([]MemberServer
 	}
 	denied := map[string][]string{}
 	for _, r := range rules {
-		if !domain.ToolRuleAllows(&r.Access, actorOf(p)) {
+		if !domain.ToolRuleAllows(&r.Access, actor) {
 			denied[r.Server] = append(denied[r.Server], domain.FormatToolRef(r.Server, r.Name))
 		}
 	}
-	out := []MemberServerView{}
+	out := make([]judgedServer, 0, len(listing))
 	for _, l := range listing {
-		if l.Server.CanBeUsedBy(actorOf(p)) {
-			out = append(out, toMemberServerView(l.Server, l.ToolCount, denied[l.Server.Slug()]))
-		}
+		out = append(out, judgedServer{ServerListing: l, denied: denied[l.Server.Slug()]})
 	}
 	return out, nil
 }

@@ -58,6 +58,16 @@ codex mcp add mcp-registry --url https://mcp.example.com/mcp \
   --bearer-token-env-var MCP_REGISTRY_TOKEN
 ```
 
+### What a person can use, and why
+
+`GET /api/users/<id>/servers`, for administrators in a signed-in session only, answers for one person or service account (the ids are in `GET /api/users`). It lists every server by slug:
+
+- `allowed`: whether they can use the server now. It is decided by the rules that let an agent in, so it agrees with the agent's `list_servers`. Whether the person has signed in to a server that asks for it is not told.
+- `reasons`: why the server's access lets them in: `admin` (administrators may use every server), `everyone`, `group` with the name of the `group`, `named`. Empty when it does not. A server that is turned off (`"status": "disabled"`) may have reasons, and nobody can use it.
+- `tools` and `toolCount`: how many of the server's visible tools they may use after the [rules of single tools](CONFIGURATION.md#adding-upstream-servers), and how many there are.
+
+An account that is disabled or whose sign-in was refused is answered as if its access were back, with the groups known now. Groups from the identity provider are those of the person's last sign-in. For a person managed by SCIM (enterprise) they are those the directory sent, and only they count: neither a local group nor being named in an access lets such a person in.
+
 ### Service accounts
 
 A CI job or a bot should not use a person's token. Create a service account for it and give it its own token:

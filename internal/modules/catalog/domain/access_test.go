@@ -1,8 +1,10 @@
 package domain_test
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
 )
 
@@ -75,6 +77,32 @@ func TestCanUseByUserID(t *testing.T) {
 	for _, c := range cases {
 		if got := domain.CanUse(c.access, c.status, c.actor); got != c.want {
 			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// AccessReasons explains the access alone, so a disabled server may have reasons; an active one is
+// usable exactly when there is one.
+func TestAccessReasons(t *testing.T) {
+	stored := domain.ServerState{Slug: "gitea", Access: usersAccess([]string{"dev", "ops"}, alice), Status: domain.StatusActive}
+	named := domain.Actor{Role: domain.RoleMember, UserID: alice, Groups: []string{"ops"}}
+	for _, c := range []struct {
+		actor domain.Actor
+		want  []kernel.AccessReason
+	}{
+		{admin, []kernel.AccessReason{{Kind: kernel.ReasonAdmin}}},
+		{named, []kernel.AccessReason{{Kind: kernel.ReasonNamed}, {Kind: kernel.ReasonGroup, Group: "ops"}}},
+		{member("qa"), nil},
+	} {
+		for _, status := range []domain.ServerStatus{domain.StatusActive, domain.StatusDisabled} {
+			stored.Status = status
+			s := domain.RehydrateServer(stored)
+			if got := s.AccessReasons(c.actor); !slices.Equal(got, c.want) {
+				t.Errorf("%+v, %s: %v, want %v", c.actor, status, got, c.want)
+			}
+			if s.CanBeUsedBy(c.actor) != (status == domain.StatusActive && len(c.want) > 0) {
+				t.Errorf("%+v, %s: usable %v", c.actor, status, s.CanBeUsedBy(c.actor))
+			}
 		}
 	}
 }

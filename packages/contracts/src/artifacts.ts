@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AccessInput } from './servers.ts';
+import { AccessInput, AccessReason } from './servers.ts';
 
 /**
  * REST shapes of the artifacts module (`/api/artifacts/**`, `/api/reviews`, `/api/folders/**`,
@@ -235,13 +235,6 @@ export const Baseline = z.object({
 export type Baseline = z.infer<typeof Baseline>;
 
 const PersonRef = z.object({ id: z.string(), name: z.string() });
-
-/** Why an access lets somebody in; `group` comes with the kind `group` only. */
-export const AccessReason = z.object({
-  kind: z.enum(['admin', 'everyone', 'named', 'group']),
-  group: z.string().optional(),
-});
-export type AccessReason = z.infer<typeof AccessReason>;
 
 /**
  * Whom of a baseline's access the skill's folder leaves out: `everyone` when the baseline is for all

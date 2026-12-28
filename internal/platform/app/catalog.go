@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -96,11 +97,24 @@ func (toolChecker) CheckTool(ctx context.Context, texts []catalog.ToolText) (cat
 }
 
 // catalogPeople is the catalog's People port over identity's root: which user ids name a stored
-// person or service account, for an access that grants a server to people by id.
+// person or service account, for an access that grants a server to people by id, and how access rules
+// see one of them.
 type catalogPeople struct{ svc *identity.Service }
 
 func (p catalogPeople) Existing(ctx context.Context, ids []string) ([]string, error) {
 	return p.svc.ExistingUsers(ctx, ids)
+}
+
+func (p catalogPeople) Subject(ctx context.Context, by catalog.Principal, id string) (*catalog.Principal, error) {
+	id = strings.ToLower(id) // as identity writes ids, the keys of the answer
+	subjects, err := p.svc.AccessSubjects(ctx, by, []string{id})
+	if err != nil {
+		return nil, err
+	}
+	if s, known := subjects[id]; known {
+		return &s.Principal, nil
+	}
+	return nil, nil
 }
 
 // module is what the catalog adds to the server: its routes with identity's guards, and the

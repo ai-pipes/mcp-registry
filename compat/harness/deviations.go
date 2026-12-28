@@ -99,6 +99,10 @@ var AllDeviations = []DeviationInfo{
 		Description: "the tokens of service accounts that need an administrator: the reference has no GET /api/users/expiring-tokens (404) -> the image under test answers administrators only (a member gets 403): of each enabled service account and token name the newest live token, else the one that expired last, if it expires within 14 days, or expired within the last 14 days after having been used; the earliest expiry first, without the token's prefix",
 	},
 	{
+		ID:          DevPersonServers,
+		Description: "what one person or service account can use: the reference has no GET /api/users/{id}/servers (404) -> the image under test answers administrators only (a member gets 403): every server by slug with its status and access, whether the person may use it, the reasons its access lets them in, and how many of its visible tools they may use; a disabled or suspended account is judged as if it were back; an unknown id is 404",
+	},
+	{
 		ID:          DevAuditActions,
 		Description: "GET /api/audit?actions=a,b: the reference ignores the parameter and answers with the whole log -> the image under test answers with the records of any of these actions (1 to 60 codes of up to 100 characters, an unknown one finds nothing), combined with the other filters; an empty code, more codes or action beside it is a 422 of actions",
 	},
@@ -169,6 +173,10 @@ const (
 	// service accounts expire soon or have just expired (GET /api/users/expiring-tokens). Judged by
 	// TestIdentityExpiringServiceTokens.
 	DevExpiringServiceTokens Deviation = "expiring-service-tokens"
+	// DevPersonServers: owner decision of 2026-12-28: administrators see which servers a person or a
+	// service account can use, and why (GET /api/users/{id}/servers). Judged by
+	// TestCatalogPersonServers.
+	DevPersonServers Deviation = "person-servers"
 	// DevAuditActions: owner decision of 2026-12-27: the audit log is read by several actions at once
 	// (GET /api/audit?actions=). Judged by TestGatewayAuditAPI.
 	DevAuditActions Deviation = "audit-actions"

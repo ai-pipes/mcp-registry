@@ -20,9 +20,11 @@ type Guards struct {
 }
 
 // Routes is everything the catalog serves under /api: GET /api/catalog for any signed-in person
-// (the guard is on the route itself) and the administration under /api/servers. The prefix guards
-// every path at or under /api/servers (session, then admin), so an unknown path there is answered
-// by the guard, not by a 404. The guards are identity's.
+// (the guard is on the route itself), the administration under /api/servers and what one person can
+// use, GET /api/users/{id}/servers. The prefix guards every path at or under /api/servers (session,
+// then admin), so an unknown path there is answered by the guard, not by a 404. The /api/users route
+// declares no prefix: identity's guard of /api/users (session, then admin) is in front of it in the
+// server, and its use case refuses a member again (app.ServersOf). The guards are identity's.
 func Routes(svc *identity.Service, d app.Deps) ([]httpx.Route, []httpx.Prefix) {
 	return RoutesWith(Guards{Session: svc.RequireSession(), Admin: identity.RequireAdmin(), Principal: identity.PrincipalOf}, d)
 }
@@ -45,6 +47,7 @@ func RoutesWith(g Guards, d app.Deps) ([]httpx.Route, []httpx.Prefix) {
 		{Method: "PUT", Path: "/api/servers/{slug}/tools/access", Handler: fn(h.setToolsAccess)},
 		{Method: "PUT", Path: "/api/servers/{slug}/tools/hidden", Handler: fn(h.setToolsHidden)},
 		{Method: "PUT", Path: "/api/servers/{slug}/tools/{name}/hidden", Handler: fn(h.setHidden)},
+		{Method: "GET", Path: "/api/users/{id}/servers", Handler: fn(h.personServers)},
 	}
 	prefixes := []httpx.Prefix{
 		{Path: "/api/servers", Middleware: []httpx.Middleware{g.Session, g.Admin}},
@@ -114,6 +117,20 @@ func (h *handlers) listServers(w http.ResponseWriter, r *http.Request) {
 		out = append(out, toServerDTO(v))
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *handlers) personServers(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	// An id that is no UUID, a NUL included, names nobody and is never sent to the database (identity).
+	views, err := app.ServersOf(r.Context(), h.d, p, httpx.PathParam(r, "id"))
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toPersonServerDTOs(views))
 }
 
 func (h *handlers) createServer(w http.ResponseWriter, r *http.Request) {

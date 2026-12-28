@@ -62,8 +62,10 @@ func CanUse(access Access, status ServerStatus, actor Actor) bool {
 	return status == StatusActive && allows(access, actor)
 }
 
-func allows(access Access, actor Actor) bool {
-	return access.Allows(kernel.Actor{UserID: actor.UserID, Groups: actor.Groups, Admin: IsAdmin(actor)})
+func allows(access Access, actor Actor) bool { return len(reasons(access, actor)) > 0 }
+
+func reasons(access Access, actor Actor) []kernel.AccessReason {
+	return access.Reasons(kernel.Actor{UserID: actor.UserID, Groups: actor.Groups, Admin: IsAdmin(actor)})
 }
 
 // ToolRuleAllows reports whether a tool's own rule lets the actor through: no rule (nil) means the

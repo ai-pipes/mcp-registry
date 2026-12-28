@@ -59,8 +59,8 @@ var sessionOf = cookie
 func catalogPaths(t *testing.T, e *wiringEnv) []httpx.Route {
 	t.Helper()
 	composed := modules(e.c.rt)[2].Routes
-	if len(composed) != 12 {
-		t.Fatalf("the catalog registers %d routes, want 12", len(composed))
+	if len(composed) != 13 {
+		t.Fatalf("the catalog registers %d routes, want 13", len(composed))
 	}
 	served := e.c.module().Routes
 	key := func(r httpx.Route) string { return r.Method + " " + r.Path }
@@ -80,6 +80,7 @@ func catalogPaths(t *testing.T, e *wiringEnv) []httpx.Route {
 // concrete turns a route pattern into a request path.
 func concrete(p string) string {
 	p = strings.ReplaceAll(p, "{slug}", "gitea")
+	p = strings.ReplaceAll(p, "{id}", "00000000-0000-4000-8000-000000000001")
 	return strings.ReplaceAll(p, "{name}", "search")
 }
 
@@ -93,7 +94,8 @@ func TestEveryCatalogRouteOfTheComposedServerIsGuarded(t *testing.T) {
 	withToken := func(q *http.Request) { q.Header.Set("Authorization", "Bearer sk_x") }
 	for _, r := range catalogPaths(t, e) {
 		path := concrete(r.Path)
-		isAdminRoute := strings.HasPrefix(r.Path, "/api/servers")
+		// What a person can use (/api/users/{id}/servers) stands behind identity's guard of /api/users.
+		isAdminRoute := r.Path != "/api/catalog"
 		do := func(mod func(*http.Request)) *httptest.ResponseRecorder {
 			return e.do(r.Method, path, `{}`, "198.51.100.1", mod)
 		}

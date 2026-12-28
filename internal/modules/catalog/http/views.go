@@ -124,6 +124,37 @@ func toServerDTO(v app.ServerView) serverDTO {
 	return d
 }
 
+type personServerDTO struct {
+	Slug      string            `json:"slug"`
+	Name      string            `json:"name"`
+	Status    string            `json:"status"`
+	Access    accessDTO         `json:"access"`
+	Allowed   bool              `json:"allowed"`
+	Reasons   []accessReasonDTO `json:"reasons"`
+	Tools     int               `json:"tools"`
+	ToolCount int               `json:"toolCount"`
+}
+
+type accessReasonDTO struct {
+	Kind  string `json:"kind"`
+	Group string `json:"group,omitempty"` // for the kind group only
+}
+
+func toPersonServerDTOs(views []app.PersonServerView) []personServerDTO {
+	out := make([]personServerDTO, 0, len(views))
+	for _, v := range views {
+		d := personServerDTO{
+			Slug: v.Slug, Name: v.Name, Status: string(v.Status), Access: toAccessDTO(v.Access),
+			Allowed: v.Allowed, Reasons: make([]accessReasonDTO, 0, len(v.Reasons)), Tools: v.Tools, ToolCount: v.ToolCount,
+		}
+		for _, r := range v.Reasons {
+			d.Reasons = append(d.Reasons, accessReasonDTO{Kind: string(r.Kind), Group: r.Group})
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
 func toAuthDTO(a domain.AuthMode) authDTO {
 	d := authDTO{Kind: string(a.Kind), Header: a.Header, Template: a.Template}
 	if a.OAuth != nil {

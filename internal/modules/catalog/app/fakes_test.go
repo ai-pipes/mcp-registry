@@ -492,6 +492,20 @@ type fakePeople struct {
 	known map[string]bool
 	err   error
 	asked [][]string
+	// subjects are the stored people as access rules see them; subjectAsked is every lookup of one.
+	subjects     map[string]identity.Principal
+	subjectAsked []string
+}
+
+func (p *fakePeople) Subject(_ context.Context, by app.Principal, id string) (*app.Principal, error) {
+	p.subjectAsked = append(p.subjectAsked, by.UserID+">"+id)
+	if p.err != nil {
+		return nil, p.err
+	}
+	if s, ok := p.subjects[id]; ok {
+		return &s, nil
+	}
+	return nil, nil
 }
 
 func (p *fakePeople) Existing(_ context.Context, ids []string) ([]string, error) {
