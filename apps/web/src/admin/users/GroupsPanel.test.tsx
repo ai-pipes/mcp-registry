@@ -135,7 +135,9 @@ describe('GroupsPanel', () => {
     [['developers'], 'developers and maybe others'],
   ])('when the account may have changed, %j are not all', async (groups, shown) => {
     open({ groups }, [], { known: false });
-    await screen.findByText('Add them on the Groups page.');
+    await screen.findByText('None');
     expect(await text(PROVIDER)).toBe(shown);
+    // The provider may manage them by now, and then a group of the gateway gives nothing.
+    expect(await text(GATEWAY)).toBe('None');
   });
 });

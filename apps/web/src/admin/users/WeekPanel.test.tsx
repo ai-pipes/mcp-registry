@@ -28,7 +28,7 @@ const links = () =>
   screen.getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')] as const);
 const CALLS = ['Calls', '/admin/calls?user=u1&time=7d'];
 const FAILED = ['What did not work', '/admin/calls?user=u1&time=7d&outcome=failed'];
-const AUDIT = ['Changes and sign-ins', '/admin/audit?actor=u1'];
+const AUDIT = ['Changes and sign-ins', '/admin/audit?actor=u1&time=7d'];
 
 describe('WeekPanel', () => {
   it('counts the calls of this account, and leads to them', async () => {
@@ -52,10 +52,10 @@ describe('WeekPanel', () => {
     expect(links()).toEqual([CALLS, AUDIT]);
   });
 
-  it('a service account does not sign in: no link to the audit', async () => {
+  it('a service account makes changes with its tokens, but does not sign in', async () => {
     open([me(3, 1)], { kind: 'service' });
     await screen.findByText('3');
-    expect(links()).toEqual([CALLS, FAILED]);
+    expect(links()).toEqual([CALLS, FAILED, ['Changes', AUDIT[1]]]);
   });
 
   it('claims nothing when the list of callers is cut before this one', async () => {

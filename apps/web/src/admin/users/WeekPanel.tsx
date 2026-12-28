@@ -69,9 +69,11 @@ export function WeekPanel({ user }: { user: UserSummary }) {
         <div className="flex flex-wrap gap-2.5">
           {link(calls, t.calls)}
           {!summary.loading && failed !== 0 && link(`${calls}&outcome=failed`, t.didNotWork)}
-          {/* A service account does neither. */}
-          {user.kind === 'person' &&
-            link(`/admin/audit?actor=${encodeURIComponent(user.id)}`, t.changes)}
+          {/* A service account never signs in, but its tokens can change skills. */}
+          {link(
+            `/admin/audit?actor=${encodeURIComponent(user.id)}&time=7d`,
+            user.kind === 'service' ? t.changes : t.changesAndSignIns,
+          )}
         </div>
       </div>
     </Panel>

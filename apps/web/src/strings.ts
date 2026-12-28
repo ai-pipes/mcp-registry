@@ -1442,7 +1442,8 @@ export const strings = {
       none: 'No calls.',
       calls: 'Calls',
       didNotWork: 'What did not work',
-      changes: 'Changes and sign-ins',
+      changes: 'Changes',
+      changesAndSignIns: 'Changes and sign-ins',
     },
     groupsPanel: {
       title: 'Groups',

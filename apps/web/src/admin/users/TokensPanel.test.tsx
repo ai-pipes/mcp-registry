@@ -45,6 +45,8 @@ const refetch = ({ queryClient }: ReturnType<typeof open>) =>
   act(() => queryClient.refetchQueries({ queryKey: queryKeys.userTokens('u1') }));
 const row = (name: string) => screen.findByRole('row', { name: new RegExp(`sk_${name}…`) });
 const state = async (name: string) => within(await row(name)).getAllByRole('cell')[1]?.textContent;
+const lastUsed = async (name: string) =>
+  within(await row(name)).getAllByRole('cell')[2]?.textContent;
 const panel = () => screen.getByRole('region', { name: 'Tokens' });
 
 describe('TokensPanel', () => {
@@ -212,12 +214,15 @@ describe('TokensPanel without the latest answer', () => {
   });
 
   it('keeps the rows, and does not say that no token works', async () => {
-    const view = open([token('laptop')]);
-    await row('laptop');
+    const view = open([token('laptop'), token('ci', { lastUsedAt: '2025-12-25T12:00:00Z' })]);
+    expect(await lastUsed('laptop')).toBe('never used');
     fail();
     await refetch(view);
     expect(await screen.findByText('The tokens may be out of date')).toBeTruthy();
     expect(await state('laptop')).toBe('Active');
+    // It may have been used since: "never" would be a reason to revoke it.
+    expect(await lastUsed('laptop')).toBe('Not known');
+    expect(await lastUsed('ci')).toContain('Dec 25, 2025');
     answer([REVOKED]);
     await refetch(view);
     expect(await screen.findByText('No tokens that work')).toBeTruthy();

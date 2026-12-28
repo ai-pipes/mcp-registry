@@ -46,10 +46,13 @@ function When({ iso, time = false }: { iso: string; time?: boolean }) {
 
 function TokenRow({
   token,
+  known,
   state,
   actions,
 }: {
   token: TokenSummary;
+  /** `token` is of the latest answer: in an earlier one it may not have been used yet. */
+  known: boolean;
   state: ReactNode;
   actions: ReactNode;
 }) {
@@ -69,7 +72,8 @@ function TokenRow({
         data-label={t.columns.lastUsed}
         className="whitespace-normal text-muted-foreground"
       >
-        {token.lastUsedAt === null ? words.never : <When iso={token.lastUsedAt} time />}
+        {token.lastUsedAt !== null && <When iso={token.lastUsedAt} time />}
+        {token.lastUsedAt === null && (known ? words.never : strings.users.groupsUnknown)}
       </TableCell>
       <TableCell data-label={t.columns.expires} className="whitespace-normal text-muted-foreground">
         <When iso={token.expiresAt} />
@@ -190,6 +194,7 @@ export function TokensPanel({
                 <TokenRow
                   key={token.id}
                   token={token}
+                  known={tokens.known !== undefined}
                   state={stateOf(token)}
                   actions={
                     <>

@@ -78,7 +78,11 @@ export function GroupsPanel({
   let localHint;
   // A group of the gateway would give nothing whom the provider manages: no invitation to add it.
   if (managed) localHint = local.length > 0 ? t.noAccess : undefined;
-  else if (gateway.known && local.length === 0) localHint = service ? t.addService : t.addPerson;
+  else if (gateway.known && local.length === 0) {
+    if (service) localHint = t.addService;
+    // By now the provider may manage them.
+    else if (known) localHint = t.addPerson;
+  }
   return (
     <Panel ref={panel} heir={panel} title={t.title}>
       <PartAlert
