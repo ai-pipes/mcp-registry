@@ -137,7 +137,18 @@ From 3.0.0 the gateway keeps skills and subagents for agents (see [MCP.md](MCP.m
   | The baseline                      | has no effect, also when `required`                       | is kept                                                                                  |
 
 - **Review.** In a folder with review, a new version waits as pending: its author and the folder's reviewers (and admins) see it, everyone else still gets the published version, and an agent never gets the pending one. Reviewers find it in `GET /api/reviews` and approve or reject it. A skill that was never published is invisible to everyone else.
-- **Baselines are admin-only** (`/api/baselines`): a skill given to everyone the access admits, `required` (cannot be hidden) or `default` (the person may hide it). People add more skills or whole folders to their own skill set by subscribing.
+- **Baselines are admin-only** (`/api/baselines`): a skill given to everyone the access admits, `required` (cannot be hidden) or `default` (the person may hide it). People add more skills or whole folders to their own skill set by subscribing. The web UI has its own words for this:
+
+  | REST API and audit log                  | Web UI                                                         |
+  | --------------------------------------- | -------------------------------------------------------------- |
+  | a baseline                              | **Manage > Team skills**: a skill that is given out            |
+  | `default`, `required`                   | "May remove it", "Cannot remove it"; to the person, "Required" |
+  | a subscription to a skill, a hidden one | "Add" and "Remove" in **Skills** and **My skills**             |
+  | a subscription to a folder              | "Follow" and "Unfollow" in **Folders**; "Folders you follow"   |
+  | unarchiving a folder                    | "Restore"                                                      |
+
+  Team skills marks a skill that is given out but reaches nobody, because it is archived ("Nobody now") or not published yet ("Nobody yet"). My skills says for each skill why the person's agents get it. An archived skill stays given out: once it is restored, people get it again.
+
 - **Subagents** are one file, `SUBAGENT.md`, whose frontmatter holds `name` (the slug), `description`, and optionally `tools` (absent: every tool), `model` (`inherit`, `sonnet`, `opus` or `haiku`) and `skills` (slugs). `tools` and `skills` are a YAML list or, as Claude Code writes them in its agent files, one comma-separated string (`tools: Read, Grep, Bash`); an empty entry (`Read,,Grep`, a trailing comma) is refused. The file is kept as written; the views and the CLI get the lists.
 - **Versions.** Every publish is a version; earlier versions can be read, compared (`/diff`) and restored as a new version. An upload carries at most 500 files, 1 MiB each and 10 MiB in all (the request body may be 11 MiB): a reverse proxy in front of the gateway must pass request bodies of at least 12 MiB (nginx `client_max_body_size 12m;`, the ingress-nginx annotation `nginx.ingress.kubernetes.io/proxy-body-size: 12m`), or it refuses larger uploads with 413 before they reach the gateway.
 - **Tokens work on the artifact API.** An `sk_` token opens `/api/artifacts`, `/api/folders`, `/api/reviews`, `/api/skill-set` and `/api/baselines` with the token owner's rights, so a CLI can read, publish, restore, archive and move skills and manage its skill set; it sends no `Origin` and no cookie. Administration (creating, editing, archiving folders, their policies, baselines) review (approve, reject) and moving a skill into a folder that requires review need a signed-in session: a token, even an admin's, gets 403 `this action needs a signed-in session`. The rest of `/api` stays session-only, and an MCP client's `oat_` token stays `/mcp`-only.

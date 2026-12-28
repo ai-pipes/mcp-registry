@@ -60,6 +60,7 @@ A log has no total and is read by a cursor: `useLogPages`, `LogResults` and `Tim
 - Approving needs the diff on screen and sends the version id it shows; rejecting does not need the diff. The content of pending files is not readable over REST.
 - Every artifact mutation ends in `invalidateArtifacts`.
 - Without `audience` in a folder's answer show nothing about who sees it: the server left it out on purpose.
+- What agents get is told by the skill set and the choices together: they are read and written as a pair (`skillset/useMySkill.ts`), or a row shows a reason that is no longer true. A chip field's Escape goes through `lib/keptOnEscape.ts`: Base UI clears every chip on it.
 - Drafts live in `sessionStorage`, tagged with the user, and are cleared at sign-out. The create page uses a key no slug can produce.
 - `subagents/subagentMd.ts` and `editor/paths.ts` copy the server's parsing rules: change them together.
 

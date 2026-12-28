@@ -48,7 +48,7 @@ The agent sees exactly seven tools, whatever the catalog contains:
 | `list_folders`  | The skill folders the person sees, to narrow `search_skills`.                                 |
 | `get_skill`     | A skill's `SKILL.md` and its file list, or one of its files.                                  |
 
-Search returns an empty list when nothing is relevant enough, rather than padding results with near misses. Clients that speak the MCP Skills Extension (SEP-2640) also get the person's skill set through `skills/list`, `skills/get` and `resources/read` (see [Skills at `/mcp`](MCP.md#skills-at-mcp)).
+Search returns an empty list when nothing is relevant enough, rather than padding results with near misses. Clients that speak the MCP Skills Extension (SEP-2640) also get the person's skill set (what an administrator gives out, what the person added and the folders they follow) through `skills/list`, `skills/get` and `resources/read` (see [Skills at `/mcp`](MCP.md#skills-at-mcp)).
 
 ## Who it is for
 
