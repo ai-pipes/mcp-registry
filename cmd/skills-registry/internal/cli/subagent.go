@@ -103,13 +103,14 @@ type subagentScope struct {
 	target   subagent.Target
 	dir      string
 	manifest subagent.Manifest
-	// passOver: this agent is only one of '*', and what it cannot take does not fail the command.
+	// passOver: the agent came with '*', which is older than it (Target.Late). What it cannot take and
+	// files there that are not ours are left alone with a warning: nobody's script begins to fail.
 	passOver bool
 }
 
 // openSubagentScopes connects and reads the manifest of each target's agents directory in the
-// project (or, global, home); an invalid manifest fails before any request.
-func openSubagentScopes(env *Env, global bool, targets []subagent.Target) ([]*subagentScope, error) {
+// project (or, global, home); an invalid manifest fails before any request. ids are those of -a.
+func openSubagentScopes(env *Env, global bool, ids []string, targets []subagent.Target) ([]*subagentScope, error) {
 	home, err := env.homeDir()
 	if err != nil {
 		return nil, err
@@ -132,15 +133,25 @@ func openSubagentScopes(env *Env, global bool, targets []subagent.Target) ([]*su
 		if err != nil {
 			return nil, err
 		}
-		scopes = append(scopes, &subagentScope{env: env, client: client, server: server, target: t, dir: dir, manifest: m})
+		scopes = append(scopes, &subagentScope{env: env, client: client, server: server, target: t, dir: dir, manifest: m, passOver: t.Late && slices.Contains(ids, "*")})
 	}
 	return scopes, nil
 }
 
-// passesOver tells whether t came with '*' alone in ids (-a) and refuses subagents: '*' is older
-// than such a target, and its users' scripts must not begin to fail.
-func passesOver(ids []string, t subagent.Target) bool {
-	return t.Refusal != nil && slices.Contains(ids, "*") && !slices.Contains(ids, t.ID)
+// skip says that slug is passed over for this agent, and that what it has stays.
+func (s *subagentScope) skip(slug, kept, reason string) {
+	if kept != "" {
+		kept = ", which " + kept
+	}
+	_, _ = fmt.Fprintf(s.env.Stderr, "warning: %s: skipped for %s%s: %s\n", safe(slug), s.target.Name, kept, safe(reason))
+}
+
+// skipForeign is skip for a file at slug's path that is not ours; false when it is not passed over.
+func (s *subagentScope) skipForeign(slug string) bool {
+	if s.passOver {
+		s.skip(slug, "", s.path(slug)+" was not installed by skills-registry or was modified")
+	}
+	return s.passOver
 }
 
 // refused tells whether the target cannot take view, which is an error, or a warning when it is
@@ -153,19 +164,22 @@ func (s *subagentScope) refused(slug string, view subagent.View) (bool, error) {
 	if reason == nil {
 		return false, nil
 	}
-	if !s.passOver {
-		return true, reason
-	}
 	state, entry, err := subagent.Inspect(s.dir, slug, s.target.Ext, s.server, s.manifest)
 	if err != nil {
 		return true, err
 	}
 	kept := ""
 	if state == subagent.Ours {
-		kept = fmt.Sprintf(", which keeps v%d", entry.Version)
+		kept = fmt.Sprintf("keeps v%d", entry.Version)
 	}
-	_, _ = fmt.Fprintf(s.env.Stderr, "warning: %s: skipped for %s%s: %s\n", safe(slug), s.target.Name, kept, safe(reason.Error()))
-	return true, nil
+	if s.passOver {
+		s.skip(slug, kept, reason.Error())
+		return true, nil
+	}
+	if kept != "" {
+		return true, fmt.Errorf("%w; %s %s", reason, s.target.Name, kept)
+	}
+	return true, reason
 }
 
 // path is the subagent's file, <dir>/<slug> with the target's extension.

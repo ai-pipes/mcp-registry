@@ -25,6 +25,7 @@ type subagentInstaller struct {
 	*subagentScope
 	force, yes bool
 	mcpServer  string
+	installed  bool // something new was written
 }
 
 // subagentInstallCmd is `subagent install <slug>... [--folder <slug>] [-g] [-a <agent>]...
@@ -56,7 +57,7 @@ func subagentInstallCmd(ctx context.Context, args []string, env *Env) (int, erro
 	if err != nil {
 		return 0, err
 	}
-	scopes, err := openSubagentScopes(env, p.bools["global"], targets)
+	scopes, err := openSubagentScopes(env, p.bools["global"], p.multi["agent"], targets)
 	if err != nil {
 		return 0, err
 	}
@@ -77,11 +78,13 @@ func subagentInstallCmd(ctx context.Context, args []string, env *Env) (int, erro
 	}
 	ok := folderOK
 	for _, s := range scopes {
-		s.passOver = passesOver(p.multi["agent"], s.target)
 		in := &subagentInstaller{subagentScope: s, force: p.bools["force"], yes: p.bools["yes"], mcpServer: mcpServer}
 		ok = eachSubagent(ctx, env, unique(slugs), func(slug string) (bool, error) { return in.installOne(ctx, slug) }) && ok
 		if ctx.Err() != nil {
 			break
+		}
+		if in.installed && s.target.ProjectNote != "" && !p.bools["global"] && !s.passOver {
+			_, _ = fmt.Fprintf(env.Stderr, "note: %s\n", s.target.ProjectNote)
 		}
 	}
 	return exitCode(ok), nil
@@ -138,6 +141,9 @@ func (in *subagentInstaller) installOne(ctx context.Context, slug string) (bool,
 	if err != nil {
 		return false, err
 	}
+	if state == subagent.Foreign && in.skipForeign(slug) {
+		return true, nil // also with --force
+	}
 	if state == subagent.Foreign && !in.force {
 		_, _ = fmt.Fprintf(stderr, "conflict: %s was not installed by skills-registry or was modified; use --force\n", safe(path))
 		return false, nil
@@ -163,6 +169,7 @@ func (in *subagentInstaller) installOne(ctx context.Context, slug string) (bool,
 	if _, err := in.write(slug, view, in.serverFor(subagent.Entry{MCPServer: defaultMCPServer})); err != nil {
 		return false, err
 	}
+	in.installed = true
 	_, _ = fmt.Fprintf(stdout, "installed %s v%d (%s) → %s\n", safe(slug), view.Version, safe(summary(view)), safe(path))
 	if in.target.OwnModel && view.Model != "inherit" {
 		_, _ = fmt.Fprintf(stderr, "note: %s: model %s is not set for %s, which uses its configured model\n", safe(slug), view.Model, in.target.Name)

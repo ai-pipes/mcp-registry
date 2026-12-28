@@ -24,6 +24,8 @@ func (h *subagentHarness) codexFile(slug string) string {
 
 const readOnlyReason = "ro may use only Read, and Codex cannot limit the tools of one agent: it would get more than its author allowed"
 
+const trustNote = "note: Codex reads .codex/agents only in a project you trust"
+
 func TestSubagentInstallForCodex(t *testing.T) {
 	h := newSubagentHarness(t, map[string]*agentDef{"devops": agent("devops", func(d *agentDef) {
 		d.model, d.skills = "sonnet", []string{"a"}
@@ -32,7 +34,7 @@ func TestSubagentInstallForCodex(t *testing.T) {
 	if want := []string{"installed devops v1 (model sonnet; tools all tools; skills a) → " + h.codexFile("devops")}; !slices.Equal(h.out(), want) {
 		t.Fatalf("stdout %q", h.out())
 	}
-	if want := []string{"note: devops: model sonnet is not set for Codex, which uses its configured model"}; !slices.Equal(h.err(), want) {
+	if want := []string{"note: devops: model sonnet is not set for Codex, which uses its configured model", trustNote}; !slices.Equal(h.err(), want) {
 		t.Fatalf("stderr %q", h.err())
 	}
 	text := readFile(t, h.codexFile("devops"))
@@ -86,6 +88,7 @@ func TestSubagentCodexRefusals(t *testing.T) {
 		"error: ro: " + readOnlyReason,
 		"error: worker: worker is an agent of Codex itself, which this one would replace",
 		"error: blank: blank has no instructions, and Codex does not load an agent without them",
+		trustNote,
 	}; !slices.Equal(h.err(), want) {
 		t.Fatalf("stderr %q", h.err())
 	}
@@ -114,7 +117,7 @@ func TestSubagentCodexUpdate(t *testing.T) {
 
 	// A version that restricts its tools: refused, also with --yes, by update and by install.
 	d.version, d.tools = 3, []string{"Read"}
-	want := []string{"error: ro: " + readOnlyReason}
+	want := []string{"error: ro: " + readOnlyReason + "; Codex keeps v2"}
 	for _, args := range [][]string{{"update"}, {"update", "ro", "--yes"}, {"install", "ro", "--yes"}} {
 		if code := h.run(withCodex(args...)...); code != 1 || !slices.Equal(h.err(), want) {
 			t.Fatalf("%v: exit %d, %q", args, code, h.err())
@@ -148,10 +151,10 @@ func TestSubagentEveryAgentPassesOverWhatCodexRefuses(t *testing.T) {
 	}
 	h.mustRun(withEvery("uninstall", "ro")...)
 
-	// Named beside '*', Codex is asked for: an error.
-	if code := h.run(withCodex(withEvery("install", "ro")...)...); code != 1 ||
-		!slices.Equal(h.err(), []string{"error: ro: " + readOnlyReason}) {
-		t.Fatalf("named: exit %d, %q", code, h.err())
+	// Named beside '*', Codex is still one of all.
+	h.mustRun(withCodex(withEvery("install", "ro")...)...)
+	if want := []string{"warning: ro: skipped for Codex: " + readOnlyReason}; !slices.Equal(h.err(), want) {
+		t.Fatalf("named: stderr %q", h.err())
 	}
 }
 
@@ -172,18 +175,92 @@ func TestSubagentEveryAgentKeepsWhatCodexHasWhenAnUpdateIsRefused(t *testing.T) 
 	}
 }
 
-// TestSubagentEveryAgentKeepsItsOtherFailures: only what Codex cannot take is passed over.
-func TestSubagentEveryAgentKeepsItsOtherFailures(t *testing.T) {
+// TestSubagentEveryAgentLeavesAForeignCodexFile: Codex's own import of Claude Code agents writes
+// .codex/agents/<slug>.toml, and no script with '*' has touched it before.
+func TestSubagentEveryAgentLeavesAForeignCodexFile(t *testing.T) {
 	h := newSubagentHarness(t, map[string]*agentDef{"mine": agent("mine")})
 	write(t, h.codexFile("mine"), "own")
+	want := []string{"warning: mine: skipped for Codex: " + h.codexFile("mine") + " was not installed by skills-registry or was modified"}
+	for _, args := range [][]string{
+		withEvery("install", "mine"), withEvery("install", "mine", "--force"), withCodex(withEvery("install", "mine", "--force")...),
+		withEvery("uninstall", "mine"),
+	} {
+		h.mustRun(args...)
+		if !slices.Equal(h.err(), want) || readFile(t, h.codexFile("mine")) != "own" {
+			t.Fatalf("%v: stderr %q", args, h.err())
+		}
+	}
+	if present(h.file("mine")) || present(h.ocFile("mine")) {
+		t.Fatal("not uninstalled for the others")
+	}
+	// Asked for by its name, Codex refuses as the others do, and --force takes the file over.
+	if code := h.run(withCodex("install", "mine")...); code != 1 || !strings.HasPrefix(h.err()[0], "conflict: ") {
+		t.Fatalf("install: exit %d, %q", code, h.err())
+	}
+	if code := h.run(withCodex("uninstall", "mine")...); code != 1 || !strings.HasPrefix(h.err()[0], "skipped ") {
+		t.Fatalf("uninstall: exit %d, %q", code, h.err())
+	}
+	h.mustRun(withCodex("install", "mine", "--force")...)
+
+	// Changed after the install.
+	write(t, h.codexFile("mine"), "own")
+	h.mustRun(withEvery("update")...)
+	if !slices.Equal(h.err(), want) || readFile(t, h.codexFile("mine")) != "own" {
+		t.Fatalf("update: stderr %q", h.err())
+	}
+	if code := h.run(withCodex("update")...); code != 1 {
+		t.Fatalf("update for codex: exit %d", code)
+	}
+}
+
+func TestSubagentEveryAgentKeepsTheFailuresOfTheOthers(t *testing.T) {
+	h := newSubagentHarness(t, map[string]*agentDef{"mine": agent("mine")})
+	write(t, h.ocFile("mine"), "own")
 	if code := h.run(withEvery("install", "mine")...); code != 1 ||
-		!slices.Equal(h.err(), []string{"conflict: " + h.codexFile("mine") + " was not installed by skills-registry or was modified; use --force"}) {
+		!slices.Equal(h.err(), []string{"conflict: " + h.ocFile("mine") + " was not installed by skills-registry or was modified; use --force"}) {
 		t.Fatalf("conflict: exit %d, %q", code, h.err())
 	}
 	if code := h.run(withEvery("update", "other")...); code != 1 || h.err()[0] != "error: other is not installed" {
 		t.Fatalf("not installed anywhere: exit %d, %q", code, h.err())
 	}
-	if readFile(t, h.codexFile("mine")) != "own" {
-		t.Fatal("a file of the user's was touched")
+}
+
+// TestSubagentEveryAgentIsSilentAboutAnEmptyCodex: an update of all of '*' speaks of Codex only
+// when something is there.
+func TestSubagentEveryAgentIsSilentAboutAnEmptyCodex(t *testing.T) {
+	h := newSubagentHarness(t, map[string]*agentDef{"a": agent("a")})
+	h.mustRun("install", "a", "-a", "claude-code", "-a", "opencode")
+	h.mustRun(withEvery("update")...)
+	if want := []string{"a is up to date (v1)", "a is up to date (v1)"}; !slices.Equal(h.out(), want) || len(h.err()) != 0 {
+		t.Fatalf("stdout %q, stderr %q", h.out(), h.err())
+	}
+	h.mustRun(withCodex("update")...)
+	if want := []string{"no subagents installed"}; !slices.Equal(h.out(), want) {
+		t.Fatalf("codex alone: %q", h.out())
+	}
+}
+
+// TestSubagentCodexSaysThatAProjectIsTrusted: without the trust the install gives nothing.
+func TestSubagentCodexSaysThatAProjectIsTrusted(t *testing.T) {
+	h := newSubagentHarness(t, map[string]*agentDef{"a": agent("a"), "b": agent("b"), "ro": agent("ro", readOnly)})
+	h.mustRun(withCodex("install", "a", "b")...)
+	if !slices.Equal(h.err(), []string{trustNote}) {
+		t.Fatalf("project: %q", h.err())
+	}
+	h.fake.agents["a"].version = 2
+	for name, args := range map[string][]string{
+		"update":            withCodex("update"),
+		"already installed": withCodex("install", "b"),
+		"global":            withCodex("install", "a", "-g"),
+		"every agent":       withEvery("install", "b"),
+		"another agent":     {"install", "a", "-a", "opencode"},
+	} {
+		h.mustRun(args...)
+		if len(h.err()) != 0 {
+			t.Errorf("%s: %q", name, h.err())
+		}
+	}
+	if h.run(withCodex("install", "ro")...); slices.Contains(h.err(), trustNote) {
+		t.Errorf("nothing written: %q", h.err())
 	}
 }

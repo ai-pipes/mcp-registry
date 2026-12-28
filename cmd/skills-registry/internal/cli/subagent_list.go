@@ -56,7 +56,7 @@ func subagentListCmd(ctx context.Context, args []string, env *Env) (int, error) 
 	if len(targets) > 1 {
 		return 0, usage.Errorf("list --installed takes one agent")
 	}
-	scopes, err := openSubagentScopes(env, p.bools["global"], targets)
+	scopes, err := openSubagentScopes(env, p.bools["global"], ids, targets)
 	if err != nil {
 		return 0, err
 	}

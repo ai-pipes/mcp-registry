@@ -30,19 +30,20 @@ func subagentUpdateCmd(ctx context.Context, args []string, env *Env) (int, error
 	if err != nil {
 		return 0, err
 	}
-	scopes, err := openSubagentScopes(env, p.bools["global"], targets)
+	scopes, err := openSubagentScopes(env, p.bools["global"], p.multi["agent"], targets)
 	if err != nil {
 		return 0, err
 	}
 	yes, ok := p.bools["yes"], true
 	for _, s := range scopes {
-		s.passOver = passesOver(p.multi["agent"], s.target)
 		slugs := p.positionals
 		if len(slugs) == 0 {
 			slugs = slices.Sorted(maps.Keys(s.manifest.Subagents))
 		}
 		if len(slugs) == 0 {
-			_, _ = fmt.Fprintln(env.Stdout, "no subagents installed")
+			if !s.passOver {
+				_, _ = fmt.Fprintln(env.Stdout, "no subagents installed")
+			}
 			continue
 		}
 		ok = eachSubagent(ctx, env, slugs, func(slug string) (bool, error) { return s.updateOne(ctx, slug, yes) }) && ok
@@ -59,7 +60,7 @@ func (s *subagentScope) updateOne(ctx context.Context, slug string, yes bool) (b
 	stderr := s.env.Stderr
 	if _, ok := s.manifest.Subagents[slug]; !ok {
 		if s.passOver {
-			_, _ = fmt.Fprintf(stderr, "warning: %s: skipped for %s: it is not installed there\n", safe(slug), s.target.Name)
+			s.skip(slug, "", "it is not installed there")
 			return true, nil
 		}
 		_, _ = fmt.Fprintf(stderr, "error: %s is not installed\n", safe(slug))
@@ -88,6 +89,9 @@ func (s *subagentScope) updateOne(ctx context.Context, slug string, yes bool) (b
 		_, _ = fmt.Fprintf(stderr, "error: %s is missing; reinstall with install\n", safe(path))
 		return false, nil
 	case subagent.Foreign:
+		if s.skipForeign(slug) {
+			return true, nil
+		}
 		_, _ = fmt.Fprintf(stderr, "conflict: %s was not installed by skills-registry or was modified; reinstall with install --force\n", safe(path))
 		return false, nil
 	}

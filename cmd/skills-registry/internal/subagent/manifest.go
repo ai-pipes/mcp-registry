@@ -39,16 +39,22 @@ type Target struct {
 	Render                         func(v View, mcpServer string) (string, error)
 	// OwnModel means that the file names no model: the agent uses the one it is configured with.
 	OwnModel bool
-	// Refusal is why the agent cannot take a subagent, nil when it can. A target that has it was
-	// added after '*' was in use: what it refuses is passed over there and does not fail the command.
+	// Refusal is why the agent cannot take a subagent, nil when it can.
 	Refusal func(v View) error
+	// Late: added when scripts already used '*'.
+	Late bool
+	// ProjectNote is what the user has to know after an install into a project.
+	ProjectNote string
 }
 
 // Targets are the coding agents subagents are installed for; the first is the default.
 var Targets = []Target{
 	{ID: "claude-code", Name: "Claude Code", Project: ".claude/agents", Global: ".claude/agents", Ext: ".md", Render: Render},
 	{ID: "opencode", Name: "OpenCode", Project: ".opencode/agents", Global: ".config/opencode/agents", Ext: ".md", Render: RenderOpenCode, OwnModel: true},
-	{ID: "codex", Name: "Codex", Project: ".codex/agents", Global: ".codex/agents", Ext: ".toml", Render: RenderCodex, OwnModel: true, Refusal: CodexRefusal},
+	{
+		ID: "codex", Name: "Codex", Project: ".codex/agents", Global: ".codex/agents", Ext: ".toml", Render: RenderCodex, OwnModel: true,
+		Refusal: CodexRefusal, Late: true, ProjectNote: "Codex reads .codex/agents only in a project you trust",
+	},
 }
 
 // Dir is the target's agents directory under cwd, or home when global.

@@ -42,7 +42,7 @@ func subagentUninstallCmd(ctx context.Context, args []string, env *Env) (int, er
 	if err != nil {
 		return 0, err
 	}
-	scopes, err := openSubagentScopes(env, p.bools["global"], targets)
+	scopes, err := openSubagentScopes(env, p.bools["global"], p.multi["agent"], targets)
 	if err != nil {
 		return 0, err
 	}
@@ -77,6 +77,9 @@ func (s *subagentScope) uninstallOne(slug string) (bool, error) {
 	}
 	switch state {
 	case subagent.Foreign:
+		if s.skipForeign(slug) {
+			return true, nil
+		}
 		_, _ = fmt.Fprintf(s.env.Stderr, "skipped %s: not installed by skills-registry\n", safe(path))
 		return false, nil
 	case subagent.Absent:
