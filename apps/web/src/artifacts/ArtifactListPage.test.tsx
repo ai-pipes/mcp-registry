@@ -271,6 +271,27 @@ describe('ArtifactListPage', () => {
     expect(await screen.findByText('No skills yet')).toBeTruthy();
   });
 
+  it.each(['Clear filters', 'Clear'])('"%s" takes what is typed and not searched', async (name) => {
+    signIn();
+    server.use(listHandler('skill', []), foldersHandler());
+    const { user } = renderWithApp(routes, { route: '/skills?folder=general' });
+    const button = await screen.findByRole('button', { name });
+    await user.type(search(), 'typed');
+    await user.click(button);
+    expect(search().value).toBe('');
+  });
+
+  it('a list that is gone leaves no hidden "Show more" behind', async () => {
+    signIn();
+    server.use(pagedHandler(['s1', 's2', 's3']));
+    const { queryClient } = renderWithApp(routes, { route: '/skills?folder=general' });
+    await screen.findByRole('button', { name: 'Show more' });
+    server.use(http.get('/api/artifacts/skill', () => errorResponse(404, 'not_found', 'gone')));
+    await act(() => queryClient.refetchQueries({ queryKey: artifactKeys.all }));
+    expect(await screen.findByText('gone')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+  });
+
   it('a failure shows what the server says and can be tried again', async () => {
     signIn();
     server.use(
@@ -537,6 +558,20 @@ describe('the list of subagents', () => {
     await user.click(copy);
     expect(await screen.findByText(/^Could not copy/)).toBeTruthy();
     expect(window.getSelection()?.toString()).toBe(COMMAND);
+  });
+
+  it('the note about a copy that failed goes with its command', async () => {
+    signIn();
+    server.use(listHandler('subagent', [subagent('code-reviewer')]));
+    const { user, queryClient } = renderWithApp(routes, { route: '/subagents' });
+    const copy = await screen.findByRole('button', { name: 'Copy the command' });
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('no'));
+    await user.click(copy);
+    await screen.findByText(/^Could not copy/);
+    server.use(listHandler('subagent', [subagent('another')]));
+    await act(() => queryClient.refetchQueries({ queryKey: artifactKeys.all }));
+    await screen.findByRole('link', { name: 'another' });
+    expect(screen.queryByText(/^Could not copy/)).toBeNull();
   });
 
   it('has no command without a subagent to install', async () => {

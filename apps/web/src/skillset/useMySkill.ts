@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-query';
 import { changeHidden, changeSubscription } from '@/api/artifactMutations.ts';
 import { artifactKeys, readChoices, readSkillSet } from '@/api/artifacts.ts';
+import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -18,6 +19,12 @@ const t = strings.skillSet.mine;
 interface Mine {
   set: SkillSetEntry[];
   choices: SkillSetChoices;
+}
+
+/** What the server says after a step. */
+interface Outcome extends Mine {
+  /** The removal is taken back, and the archived folder of the skill gives nothing. */
+  archived?: boolean;
 }
 
 /** Straight from the server: a query could join a request that left before the change. */
@@ -31,29 +38,45 @@ function reasonsIn({ set, choices }: Mine, slug: string) {
   return entry && reasonsOf(entry, choices);
 }
 
-/** Each step makes its changes and answers with what the server says after the last of them. */
+const cancelReads = (client: QueryClient) =>
+  client.cancelQueries({ queryKey: artifactKeys.skillSet });
+
+/**
+ * Each step makes its changes and answers with what the server says after the last of them. Reads of
+ * the page are cancelled before a second change too: one that began since would show the state
+ * between the two.
+ */
 const steps = {
-  async add(slug: string, before: SkillSetChoices): Promise<Mine> {
+  async add(slug: string, before: SkillSetChoices, client: QueryClient): Promise<Outcome> {
     if (before.hidden.includes(slug)) {
       await changeHidden({ slug, hidden: false });
       const now = await readMine();
       if (reasonsIn(now, slug)) return now;
+      await cancelReads(client);
+      try {
+        await changeSubscription({ action: 'subscribe', skill: slug });
+      } catch (e) {
+        if (isApiError(e) && e.code === 'archived') return { ...now, archived: true };
+        throw e;
+      }
+      return readMine();
     }
     await changeSubscription({ action: 'subscribe', skill: slug });
     return readMine();
   },
-  async remove(slug: string, before: SkillSetChoices): Promise<Mine> {
+  async remove(slug: string, before: SkillSetChoices, client: QueryClient): Promise<Outcome> {
     if (before.skills.includes(slug)) {
       await changeSubscription({ action: 'unsubscribe', skill: slug });
       const now = await readMine();
       const reasons = reasonsIn(now, slug);
       // Hiding would not take the rest out, and would keep the skill away after the folder is unfollowed.
       if (!reasons || !removable(reasons)) return now;
+      await cancelReads(client);
     }
     await changeHidden({ slug, hidden: true });
     return readMine();
   },
-  async undoAdding(slug: string): Promise<Mine> {
+  async undoAdding(slug: string): Promise<Outcome> {
     await changeSubscription({ action: 'unsubscribe', skill: slug });
     return readMine();
   },
@@ -62,15 +85,14 @@ const steps = {
 type Step = keyof typeof steps;
 
 /** Says what the set shows, not what was asked for. */
-function tell(step: Step, reason: keyof typeof t.stays | undefined) {
-  if (step === 'add') notify.success(reason ? t.added : t.addedNotServed);
+function tell(step: Step, slug: string, now: Outcome) {
+  const reason = reasonsIn(now, slug)?.[0];
+  if (now.archived) notify.success(t.archived);
+  else if (step === 'add') notify.success(reason ? t.added : t.addedNotServed);
   else if (!reason) notify.success(t.removed);
   else if (step === 'remove') notify.error(t.stays[reason]);
   else notify.success(t.stays[reason]);
 }
-
-const cancelReads = (client: QueryClient) =>
-  client.cancelQueries({ queryKey: artifactKeys.skillSet });
 
 /** Both at once: one without the other would give a skill a reason it does not have. */
 async function show(client: QueryClient, { set, choices }: Mine) {
@@ -82,6 +104,8 @@ async function show(client: QueryClient, { set, choices }: Mine) {
     put(artifactKeys.skillSet, set);
     put(artifactKeys.choices, choices);
   });
+  // Something else may have changed since the answer, and what was just put would hide it.
+  void client.invalidateQueries({ queryKey: artifactKeys.skillSet });
 }
 
 async function run(client: QueryClient, step: Step, slug: string) {
@@ -90,9 +114,9 @@ async function run(client: QueryClient, step: Step, slug: string) {
     await cancelReads(client);
     const before =
       client.getQueryData<SkillSetChoices>(artifactKeys.choices) ?? (await readChoices());
-    const now = await steps[step](slug, before);
+    const now = await steps[step](slug, before, client);
     await show(client, now);
-    tell(step, reasonsIn(now, slug)?.[0]);
+    tell(step, slug, now);
   } catch (e) {
     notify.error(artifactErrorText(e));
     try {

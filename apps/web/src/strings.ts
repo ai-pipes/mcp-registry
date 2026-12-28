@@ -498,6 +498,7 @@ export const strings = {
     mine: {
       added: 'Added: your agents get this skill',
       addedNotServed: 'Added, but your agents do not get it now: it is archived or not published.',
+      archived: 'Your agents do not get it now: it is archived.',
       removed: 'Removed: your agents no longer get it by themselves',
       /** Why the skill is still in the set, by its strongest reason. */
       stays: {

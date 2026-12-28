@@ -20,6 +20,8 @@ interface World extends SkillSetChoices {
   required: boolean;
   /** Archived or not published: in nobody's set. */
   served: boolean;
+  /** Its folder is archived: it is in nobody's set, and the server refuses to subscribe to it. */
+  folderArchived: boolean;
 }
 
 const refusal = () => errorResponse(403, 'forbidden', REFUSED);
@@ -34,6 +36,7 @@ function serve(start: Partial<World> = {}) {
     given: false,
     required: false,
     served: true,
+    folderArchived: false,
     ...start,
   };
   const seen: string[] = [];
@@ -50,9 +53,10 @@ function serve(start: Partial<World> = {}) {
     http.get('/api/skill-set', () => {
       seen.push('read');
       if (refused('read')) return refusal();
-      const { given, required, served, skills, folders, hidden } = world;
+      const { given, required, served, folderArchived, skills, folders, hidden } = world;
       const inSet =
         served &&
+        !folderArchived &&
         (required ||
           (given && !hidden.includes(SLUG)) ||
           skills.includes(SLUG) ||
@@ -61,6 +65,7 @@ function serve(start: Partial<World> = {}) {
       return HttpResponse.json(inSet ? [skillSetEntry({ slug: SLUG, folder, required })] : []);
     }),
     http.get('/api/skill-set/choices', () => {
+      if (refused('choices')) return refusal();
       const { skills, folders, hidden } = world;
       return HttpResponse.json({ skills, folders, hidden });
     }),
@@ -68,6 +73,9 @@ function serve(start: Partial<World> = {}) {
       const action = String(params['action']);
       seen.push(`${action} ${await request.text()}`);
       if (refused(action)) return refusal();
+      if (action === 'subscribe' && world.folderArchived) {
+        return errorResponse(409, 'archived', 'folder "ops" is archived');
+      }
       world.skills = [...without(world.skills), ...(action === 'subscribe' ? [SLUG] : [])];
       return new HttpResponse(null, { status: 204 });
     }),
@@ -112,8 +120,13 @@ async function open(start: Partial<World> = {}) {
   const app = renderWithApp(<Row />);
   await screen.findByTestId('row');
   fake.seen.length = 0;
-  const run = (step: 'add' | 'remove' | 'undoAdding') => act(() => hook[step](SLUG));
-  return { ...fake, ...app, shown, run, hook: () => hook };
+  /** To the last answer: after its own reads the hook has the set asked for once more. */
+  const settled = () => waitFor(() => expect(app.queryClient.isFetching()).toBe(0));
+  const run = async (step: 'add' | 'remove' | 'undoAdding') => {
+    await act(() => hook[step](SLUG));
+    await settled();
+  };
+  return { ...fake, ...app, shown, run, settled, hook: () => hook };
 }
 
 /** A toast with a failure is in the page twice: once for screen readers. */
@@ -128,7 +141,7 @@ describe('add', () => {
     const { seen, shown, run } = await open();
     await run('add');
     await told(ADDED);
-    expect(seen).toEqual([subscribe, 'read']);
+    expect(seen).toEqual([subscribe, 'read', 'read']);
     expect(shown).toEqual(['none', 'added']);
   });
 
@@ -136,7 +149,7 @@ describe('add', () => {
     const { seen, shown, run } = await open({ given: true, hidden: [SLUG] });
     await run('add');
     await told(ADDED);
-    expect(seen).toEqual([show, 'read']);
+    expect(seen).toEqual([show, 'read', 'read']);
     expect(shown).toEqual(['none', 'given']);
   });
 
@@ -144,7 +157,7 @@ describe('add', () => {
     const { seen, shown, run } = await open({ hidden: [SLUG] });
     await run('add');
     await told(ADDED);
-    expect(seen).toEqual([show, 'read', subscribe, 'read']);
+    expect(seen).toEqual([show, 'read', subscribe, 'read', 'read']);
     expect(shown).toEqual(['none', 'added']);
   });
 
@@ -156,9 +169,9 @@ describe('add', () => {
   });
 
   it.each([
-    ['the first write', 'hidden', 1, [show, 'read']],
-    ['the read between', 'read', 2, [show, 'read', 'read']],
-    ['the second write', 'subscribe', 1, [show, 'read', subscribe, 'read']],
+    ['the first write', 'hidden', 1, [show, 'read', 'read']],
+    ['the read between', 'read', 2, [show, 'read', 'read', 'read']],
+    ['the second write', 'subscribe', 1, [show, 'read', subscribe, 'read', 'read']],
   ])('a refusal of %s is shown and the set is read again', async (_name, what, n, requests) => {
     const { seen, refuse, run } = await open({ hidden: [SLUG] });
     refuse.set(what, n);
@@ -167,6 +180,38 @@ describe('add', () => {
     expect(screen.queryByText(ADDED)).toBeNull();
     expect(seen).toEqual(requests);
   });
+
+  it('of what its folder keeps archived takes the removal back and says why nothing comes', async () => {
+    const { seen, world, run } = await open({ hidden: [SLUG], folderArchived: true });
+    await run('add');
+    await told('Your agents do not get it now: it is archived.');
+    expect(screen.queryByText(/is archived$/)).toBeNull();
+    expect(world.hidden).toEqual([]);
+    expect(seen).toEqual([show, 'read', subscribe, 'read']);
+  });
+
+  it('without a removal to take back, the refusal of an archived folder is an error', async () => {
+    const { run } = await open({ folderArchived: true });
+    await run('add');
+    await told('folder "ops" is archived');
+  });
+
+  it('reads the choices first when the page does not have them', async () => {
+    const { seen, queryClient, run } = await open({ given: true, hidden: [SLUG] });
+    queryClient.removeQueries({ queryKey: artifactKeys.choices });
+    await run('add');
+    await told(ADDED);
+    expect(seen).toEqual([show, 'read', 'read']);
+  });
+
+  it('changes nothing when the choices are not on the page and cannot be read', async () => {
+    const { seen, refuse, queryClient, run } = await open({ hidden: [SLUG] });
+    queryClient.removeQueries({ queryKey: artifactKeys.choices });
+    refuse.set('choices', 2);
+    await run('add');
+    await told(REFUSED);
+    expect(seen.filter((request) => request !== 'read')).toEqual([]);
+  });
 });
 
 describe('remove', () => {
@@ -174,7 +219,7 @@ describe('remove', () => {
     const { seen, shown, run } = await open({ skills: [SLUG] });
     await run('remove');
     await told(REMOVED);
-    expect(seen).toEqual([unsubscribe, 'read']);
+    expect(seen).toEqual([unsubscribe, 'read', 'read']);
     expect(shown).toEqual(['added', 'none']);
   });
 
@@ -182,7 +227,7 @@ describe('remove', () => {
     const { seen, shown, run } = await open({ given: true });
     await run('remove');
     await told(REMOVED);
-    expect(seen).toEqual([hide, 'read']);
+    expect(seen).toEqual([hide, 'read', 'read']);
     expect(shown).toEqual(['given', 'none']);
   });
 
@@ -190,7 +235,7 @@ describe('remove', () => {
     const { seen, shown, run } = await open({ given: true, skills: [SLUG] });
     await run('remove');
     await told(REMOVED);
-    expect(seen).toEqual([unsubscribe, 'read', hide, 'read']);
+    expect(seen).toEqual([unsubscribe, 'read', hide, 'read', 'read']);
     expect(shown).toEqual(['added', 'none']);
   });
 
@@ -198,7 +243,7 @@ describe('remove', () => {
     const { seen, run } = await open({ given: true, skills: [SLUG], hidden: [SLUG] });
     await run('remove');
     await told(REMOVED);
-    expect(seen).toEqual([unsubscribe, 'read']);
+    expect(seen).toEqual([unsubscribe, 'read', 'read']);
   });
 
   it.each([
@@ -213,7 +258,7 @@ describe('remove', () => {
     await run('remove');
     await told(text);
     expect(screen.queryByText(REMOVED)).toBeNull();
-    expect(seen).toEqual([unsubscribe, 'read']);
+    expect(seen).toEqual([unsubscribe, 'read', 'read']);
   });
 
   it('does not claim it when the skill was added elsewhere meanwhile', async () => {
@@ -226,9 +271,10 @@ describe('remove', () => {
   });
 
   it.each([
-    ['the first write', 'unsubscribe', 1, [unsubscribe, 'read'], 'added'],
-    ['the read between', 'read', 2, [unsubscribe, 'read', 'read'], 'given'],
-    ['the second write', 'hidden', 1, [unsubscribe, 'read', hide, 'read'], 'given'],
+    ['the first write', 'unsubscribe', 1, [unsubscribe, 'read', 'read'], 'added'],
+    ['the read between', 'read', 2, [unsubscribe, 'read', 'read', 'read'], 'given'],
+    ['the choices between', 'choices', 2, [unsubscribe, 'read', 'read', 'read'], 'given'],
+    ['the second write', 'hidden', 1, [unsubscribe, 'read', hide, 'read', 'read'], 'given'],
   ])(
     'a refusal of %s is shown and the set is read again',
     async (_name, what, n, requests, row) => {
@@ -263,13 +309,13 @@ describe('undoAdding', () => {
     const { seen, run } = await open({ skills: [SLUG], ...rest });
     await run('undoAdding');
     await told(text);
-    expect(seen).toEqual([unsubscribe, 'read']);
+    expect(seen).toEqual([unsubscribe, 'read', 'read']);
     expect(screen.getByTestId('row').textContent).toBe(row);
   });
 });
 
 it('a double press within one tick sends one request, and the buttons wait', async () => {
-  const { seen, hook } = await open();
+  const { seen, hook, settled } = await open();
   let both!: Promise<unknown>;
   act(() => {
     both = Promise.all([hook().add(SLUG), hook().add(SLUG)]);
@@ -277,7 +323,8 @@ it('a double press within one tick sends one request, and the buttons wait', asy
   await waitFor(() => expect(hook().busy).toBe(true));
   await act(() => both);
   await idle();
-  expect(seen).toEqual([subscribe, 'read']);
+  await settled();
+  expect(seen).toEqual([subscribe, 'read', 'read']);
   expect(screen.getAllByText(ADDED)).toHaveLength(1);
 });
 
@@ -306,6 +353,66 @@ it('an older read on its way does not bring the old set back', async () => {
   await told(REMOVED);
   await waitFor(() => expect(queryClient.isFetching()).toBe(0));
   expect(screen.getByTestId('row').textContent).toBe('none');
+});
+
+it('a folder followed meanwhile is on the page at the end', async () => {
+  const { world, queryClient, run } = await open({ given: true, skills: [SLUG] });
+  server.use(
+    http.get(
+      '/api/skill-set/choices',
+      async () => {
+        // The answer is from before the follow, and comes after it.
+        world.folders = ['ops'];
+        await queryClient.invalidateQueries({ queryKey: artifactKeys.skillSet });
+        return HttpResponse.json({ skills: [], folders: [], hidden: [] });
+      },
+      { once: true },
+    ),
+  );
+  await run('undoAdding');
+  expect(screen.getByTestId('row').textContent).toBe('folder');
+});
+
+it('a refresh that begins between two changes does not show the state between them', async () => {
+  const { shown, queryClient, run } = await open({ given: true, skills: [SLUG] });
+  let refreshed: Promise<void> | undefined;
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  server.use(
+    http.get(
+      '/api/skill-set/choices',
+      () => {
+        // The person comes back to the tab while the set is read between the changes.
+        server.use(
+          http.get(
+            '/api/skill-set/choices',
+            async () => {
+              await held;
+              return HttpResponse.json({ skills: [], folders: [], hidden: [] });
+            },
+            { once: true },
+          ),
+        );
+        refreshed = queryClient.invalidateQueries({ queryKey: artifactKeys.skillSet });
+        return HttpResponse.json({ skills: [], folders: [], hidden: [] });
+      },
+      { once: true },
+    ),
+    http.put(
+      '/api/skill-set/hidden/:slug',
+      async () => {
+        answer();
+        // Long enough for the held answer to reach the page.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      },
+      { once: true },
+    ),
+  );
+  await run('remove');
+  await refreshed;
+  expect(shown).toEqual(['added', 'none']);
 });
 
 it('leaves nothing in the cache of a session that ended meanwhile', async () => {

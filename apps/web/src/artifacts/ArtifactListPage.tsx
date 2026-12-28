@@ -86,6 +86,9 @@ function List({ kind }: { kind: ArtifactKind }) {
   // Kept while another list loads: the page would jump.
   if (!loaded.loading && example !== found) setExample(found);
 
+  // The field keeps what is typed and not searched: "Clear filters" is outside it, so it begins anew.
+  const [cleared, setCleared] = useState(0);
+
   const text = kindText(kind);
   const noun = t.noun(count, kind);
   // The state is not on the page while something is searched, so Clear leaves it.
@@ -118,7 +121,9 @@ function List({ kind }: { kind: ArtifactKind }) {
           )
         }
       />
-      {kind === 'subagent' && example !== undefined && <InstallCommand slug={example} />}
+      {kind === 'subagent' && example !== undefined && (
+        <InstallCommand key={example} slug={example} />
+      )}
       {mineFailure && (
         <ListAlert
           title={mine ? t.mine.stale : t.mine.failed}
@@ -128,6 +133,7 @@ function List({ kind }: { kind: ArtifactKind }) {
         />
       )}
       <ListFilters
+        key={cleared}
         search={{
           label: t.search,
           value: list.q,
@@ -192,6 +198,7 @@ function List({ kind }: { kind: ArtifactKind }) {
                   variant="outline"
                   onClick={() => {
                     clear();
+                    setCleared((n) => n + 1);
                     // This button disappears: the focus stays with the list.
                     results.current?.focus();
                   }}
@@ -217,7 +224,8 @@ function List({ kind }: { kind: ArtifactKind }) {
           <span role="status" className="flex-1 text-[0.8125rem] text-muted-foreground">
             {total}
           </span>
-          {pages.hasNextPage && (
+          {/* Without rows this is out of sight, and a button would take the focus there. */}
+          {count > 0 && pages.hasNextPage && (
             <HandOverButton
               heir={results}
               variant="outline"
