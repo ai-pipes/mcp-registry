@@ -5,7 +5,8 @@ import { strings } from '@/strings.ts';
 
 const t = strings.serviceAccounts;
 
-const isLocal = (group: string) => group.startsWith('local:');
+/** As the server judges it: in any case, and with blanks around. */
+const isLocal = (group: string) => group.trim().toLowerCase().startsWith('local:');
 
 /** The groups of a service account while they are edited. `onEdit`: a refusal no longer fits. */
 export function useAccountGroups(initial: string[], onEdit: () => void) {

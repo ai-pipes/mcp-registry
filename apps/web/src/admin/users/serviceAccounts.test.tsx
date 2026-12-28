@@ -115,7 +115,7 @@ describe('New service account', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/admin/service-accounts/s1'));
   });
 
-  it.each(['local:ops{Enter}', ' local:ops'])(
+  it.each(['local:ops{Enter}', ' local:ops', 'Local:ops{Enter}', ' LOCAL:ops'])(
     'refuses a group of the gateway: "%s"',
     async (text) => {
       let asked = false;
@@ -852,7 +852,7 @@ describe('the groups of an account', () => {
     await waitFor(() => expect(sent).toEqual([{ groups: [] }]));
   });
 
-  it.each(['local:ops{Enter}', ' local:ops'])(
+  it.each(['local:ops{Enter}', ' local:ops', 'Local:ops{Enter}', ' LOCAL:ops'])(
     'refuses a group of the gateway: "%s"',
     async (text) => {
       const sent = recordGroups();
