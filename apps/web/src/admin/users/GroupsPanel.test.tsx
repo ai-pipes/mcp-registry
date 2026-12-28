@@ -35,6 +35,7 @@ const links = async (name: string) =>
     .getAllByRole('link')
     .map((a) => [a.textContent, a.getAttribute('href')]);
 const PROVIDER = 'From your identity provider';
+const OUTSIDE = 'From your provider or the operator';
 const GATEWAY = 'Kept by this gateway';
 
 describe('GroupsPanel', () => {
@@ -45,19 +46,21 @@ describe('GroupsPanel', () => {
     ]);
     await screen.findByRole('link', { name: 'local:ops' });
     expect(screen.getByRole('region', { name: 'Groups' })).toBeTruthy();
-    expect(await links(PROVIDER)).toEqual([
+    expect(await links(OUTSIDE)).toEqual([
       ['developers', '/admin/groups?group=developers'],
       ['a&b', '/admin/groups?group=a%26b'],
     ]);
     expect(await links(GATEWAY)).toEqual([['local:ops', '/admin/groups?group=local%3Aops']]);
-    expect(screen.getByText('As of the last sign-in through the provider.')).toBeTruthy();
+    // There may be no provider: the first administrator has groups of the server's setup.
+    expect(screen.queryByText(PROVIDER)).toBeNull();
+    expect(screen.getByText('A sign-in through your identity provider updates them.')).toBeTruthy();
   });
 
   it('says that there are none, and where to add them', async () => {
     open({}, []);
     await screen.findByText('Add them on the Groups page.');
     // Never signed in: there is no sign-in to speak of.
-    expect(await text(PROVIDER)).toBe('None');
+    expect(await text(OUTSIDE)).toBe('None');
     expect(await text(GATEWAY)).toBe('NoneAdd them on the Groups page.');
   });
 
@@ -69,7 +72,9 @@ describe('GroupsPanel', () => {
         'They give no access while the identity provider manages this person.',
       ),
     ).toBeTruthy();
+    expect(await links(PROVIDER)).toEqual([['developers', '/admin/groups?group=developers']]);
     expect(screen.getByText('The provider keeps them up to date.')).toBeTruthy();
+    expect(screen.queryByText(OUTSIDE)).toBeNull();
     unmount();
     open(managed, []);
     await screen.findByText('None');
@@ -82,7 +87,7 @@ describe('GroupsPanel', () => {
     const { user } = open({ kind: 'service', groups: ['developers'] }, [], { onChange });
     await screen.findByText('Add it on the Groups page.');
     expect(await text('Its own')).toBe('developersChange');
-    expect(screen.queryByText(PROVIDER)).toBeNull();
+    expect(screen.queryByText(OUTSIDE)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Change' }));
     expect(onChange).toHaveBeenCalledOnce();
   });
@@ -102,7 +107,7 @@ describe('GroupsPanel', () => {
     const { user } = open({ groups: ['developers'] }, []);
     fail();
     await screen.findByText('The groups kept by this gateway could not be loaded');
-    expect(await text(PROVIDER)).toBe('developers');
+    expect(await text(OUTSIDE)).toBe('developers');
     expect(await text(GATEWAY)).toBe('Not known');
     answer([local('local:ops', 'u1')]);
     await user.click(screen.getByRole('button', { name: 'Try again' }));
@@ -117,8 +122,8 @@ describe('GroupsPanel', () => {
     await refetch(view);
     await screen.findByText('The groups kept by this gateway may be out of date');
     expect(await text(GATEWAY)).toBe('Not known');
-    // Those of the provider came with the person.
-    expect(await text(PROVIDER)).toBe('None');
+    // The others came with the person.
+    expect(await text(OUTSIDE)).toBe('None');
   });
 
   it('after a refresh that failed keeps the groups there were', async () => {
@@ -136,7 +141,7 @@ describe('GroupsPanel', () => {
   ])('when the account may have changed, %j are not all', async (groups, shown) => {
     open({ groups }, [], { known: false });
     await screen.findByText('None');
-    expect(await text(PROVIDER)).toBe(shown);
+    expect(await text(OUTSIDE)).toBe(shown);
     // The provider may manage them by now, and then a group of the gateway gives nothing.
     expect(await text(GATEWAY)).toBe('None');
   });

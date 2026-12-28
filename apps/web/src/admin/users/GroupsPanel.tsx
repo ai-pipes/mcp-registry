@@ -1,10 +1,11 @@
 import type { UserSummary } from '@mcp/contracts';
-import { useId, useRef, type ReactNode } from 'react';
+import { useRef } from 'react';
 import { Link } from 'react-router';
 import { useGroups } from '@/api/queries.ts';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { NARROW_PANEL_ALERT, Panel } from '@/components/Panel.tsx';
 import { PartAlert } from '@/components/PartAlert.tsx';
+import { TitledPart } from '@/components/TitledPart.tsx';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { VisibleText } from '@/components/VisibleText.tsx';
@@ -39,18 +40,6 @@ function Names({ names, known }: { names: string[]; known: boolean }) {
   );
 }
 
-function Keeper({ title, children }: { title: string; children: ReactNode }) {
-  const id = useId();
-  return (
-    <div role="group" aria-labelledby={id} className="flex flex-col items-start gap-1.5">
-      <h3 id={id} className="font-semibold">
-        {title}
-      </h3>
-      {children}
-    </div>
-  );
-}
-
 const Hint = ({ children }: { children: string }) => (
   <p className="text-[0.8125rem] text-muted-foreground">{children}</p>
 );
@@ -72,9 +61,11 @@ export function GroupsPanel({
   const { own, local } = groupsOf(user, gateway.data ?? []);
   const service = user.kind === 'service';
   const managed = user.directoryManaged === true;
+  let outside: string = managed ? t.provider : t.providerOrOperator;
+  if (service) outside = t.own;
   let ownHint;
   if (managed) ownHint = t.upToDate;
-  else if (!service && user.lastLoginAt !== null) ownHint = t.lastSignIn;
+  else if (!service && user.lastLoginAt !== null) ownHint = t.signInUpdates;
   let localHint;
   // A group of the gateway would give nothing whom the provider manages: no invitation to add it.
   if (managed) localHint = local.length > 0 ? t.noAccess : undefined;
@@ -93,16 +84,21 @@ export function GroupsPanel({
         className={NARROW_PANEL_ALERT}
       />
       <div className="flex flex-col gap-4 px-4 pb-5 md:px-6">
-        <Keeper title={service ? t.own : t.provider}>
+        <TitledPart title={outside}>
           <Names names={own} known={known} />
           {ownHint && <Hint>{ownHint}</Hint>}
           {service && onChange && (
-            <HandOverButton heir={panel} variant="outline" className="mt-1" onClick={onChange}>
+            <HandOverButton
+              heir={panel}
+              variant="outline"
+              className="mt-1 self-start"
+              onClick={onChange}
+            >
               {t.change}
             </HandOverButton>
           )}
-        </Keeper>
-        <Keeper title={t.gateway}>
+        </TitledPart>
+        <TitledPart title={t.gateway}>
           {gateway.loading ? (
             <div role="status">
               <span className="sr-only">{strings.common.loading}</span>
@@ -112,7 +108,7 @@ export function GroupsPanel({
             <Names names={local} known={gateway.known !== undefined} />
           )}
           {localHint && <Hint>{localHint}</Hint>}
-        </Keeper>
+        </TitledPart>
       </div>
     </Panel>
   );

@@ -150,12 +150,7 @@ describe('the list of groups', () => {
     await screen.findByRole('link', { name: 'bots' });
     await waitFor(async () => expect((await cells('bots'))[3]).toBe('No server'));
     expect(await cells('bots')).toEqual(['bots', 'Set on service accounts', '1', 'No server']);
-    expect(await cells('developers')).toEqual([
-      'developers',
-      'Your identity provider',
-      '1',
-      'Gitea',
-    ]);
+    expect(await cells('developers')).toEqual(['developers', 'Provider or operator', '1', 'Gitea']);
     expect(await cells('local:dev')).toEqual(['local:dev', 'This gateway', 'None', 'No server']);
     expect(await cells('local:ops')).toEqual(['local:ops', 'This gateway', '1', 'Gitea, Grafana']);
     expect(names()).toEqual(['bots', 'developers', 'local:dev', 'local:ops']);
@@ -166,6 +161,31 @@ describe('the list of groups', () => {
       'Known members',
       'Named in the access of',
     ]);
+  });
+
+  it('does not credit a provider with the groups of the first administrator', async () => {
+    const { user, router } = open('', {
+      users: [
+        userSummary({
+          sub: 'local-admin',
+          name: 'Local admin',
+          role: 'admin',
+          groups: ['mcp-admins', 'mcp-users'],
+          lastLoginAt: '2026-12-22T10:05:00Z',
+        }),
+      ],
+      groups: [],
+      servers: [],
+    });
+    expect((await cells('mcp-admins')).slice(0, 2)).toEqual(['mcp-admins', 'Provider or operator']);
+    await user.click(screen.getByRole('combobox', { name: 'Kept by' }));
+    await user.click(await screen.findByRole('option', { name: 'Provider or operator' }));
+    expect(router.state.location.search).toBe('?kept=provider');
+    expect(names()).toEqual(['mcp-admins', 'mcp-users']);
+    await user.click(await link('mcp-admins'));
+    const members = await part('mcp-admins', 'Known members');
+    expect(members.getByText(/from the operator of the server/)).toBeTruthy();
+    expect(screen.queryByText(/your identity provider/i)).toBeNull();
   });
 
   it('finds a group by its name and by who keeps it, all in the address', async () => {
@@ -377,14 +397,14 @@ describe('the panel of a group', () => {
     },
   );
 
-  it('shows a group of the provider without a way to change it', async () => {
+  it('shows a group from outside the gateway without a way to change it', async () => {
     const { user, router } = open(at('developers'), {
       users: [anna, { ...bot, groups: ['developers'] }],
     });
     const members = await part('developers', 'Known members');
     expect(
       members.getByText(
-        'People are listed as your identity provider reported them. Change their groups there.',
+        'People have it from the identity provider or from the operator of the server. It cannot be changed here.',
       ),
     ).toBeTruthy();
     expect(

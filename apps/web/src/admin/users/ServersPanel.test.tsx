@@ -70,6 +70,15 @@ async function choose(user: ReturnType<typeof open>['user'], option: string) {
 }
 
 describe('ServersPanel', () => {
+  it('writes large numbers of tools as the rest of the page does', async () => {
+    open({}, [
+      can('Big', { tools: 1204, toolCount: 1204 }),
+      can('Part', { tools: 1000, toolCount: 1204 }),
+    ]);
+    expect((await cells('Big')).at(-1)).toBe('1,204');
+    expect((await cells('Part')).at(-1)).toBe('1,000 of 1,204');
+  });
+
   it('tells of every server whether they can use it, why, and how many tools', async () => {
     open();
     expect(await screen.findByText('Can use 2 of 4')).toBeTruthy();

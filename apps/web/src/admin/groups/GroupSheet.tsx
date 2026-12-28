@@ -1,5 +1,5 @@
 import type { LocalGroup, ServerView, UserSummary } from '@mcp/contracts';
-import { useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { PeoplePicker } from '@/admin/users/PeoplePicker.tsx';
 import { personPath } from '@/admin/users/people.ts';
@@ -9,6 +9,7 @@ import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { ListPager } from '@/components/ListPager.tsx';
 import { NARROW_ALERT } from '@/components/Panel.tsx';
 import { PartAlert } from '@/components/PartAlert.tsx';
+import { TitledPart } from '@/components/TitledPart.tsx';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -62,18 +63,6 @@ const Hint = ({ children, id }: { children: string; id?: string }) => (
   </p>
 );
 
-function Part({ title, children }: { title: string; children: ReactNode }) {
-  const id = useId();
-  return (
-    <div role="group" aria-labelledby={id} className="flex flex-col gap-1.5">
-      <h3 id={id} className="font-semibold">
-        {title}
-      </h3>
-      {children}
-    </div>
-  );
-}
-
 function NamedBy({ group, servers }: { group: GroupRow; servers: GroupSources['servers'] }) {
   if (servers.loading) {
     return (
@@ -111,8 +100,8 @@ function KnownMembers({ group: { keeper, members } }: { group: GroupRow }) {
   const [page, setPage] = useState(1);
   const { rows, ...paged } = paginate(members, page, MEMBERS_PAGE);
   return (
-    <Part title={t.columns.members}>
-      {keeper === 'provider' && <Hint>{t.fromProvider}</Hint>}
+    <TitledPart title={t.columns.members}>
+      {keeper === 'provider' && <Hint>{t.fromOutside}</Hint>}
       {members.some(({ kind }) => kind === 'service') && <Hint>{t.ofAccounts}</Hint>}
       <ul>
         {rows.map((member) => (
@@ -132,7 +121,7 @@ function KnownMembers({ group: { keeper, members } }: { group: GroupRow }) {
       <div className="pt-1.5">
         <ListPager {...paged} noun={t.memberNoun} onPage={setPage} label={t.memberPages} />
       </div>
-    </Part>
+    </TitledPart>
   );
 }
 
@@ -292,9 +281,9 @@ export function GroupSheet({
   if (group) {
     body = (
       <>
-        <Part title={t.columns.servers}>
+        <TitledPart title={t.columns.servers}>
           <NamedBy group={group} servers={servers} />
-        </Part>
+        </TitledPart>
         {group.id === undefined ? (
           <KnownMembers key={shown} group={group} />
         ) : (

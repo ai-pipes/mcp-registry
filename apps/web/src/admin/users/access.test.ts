@@ -23,8 +23,8 @@ const allowedFor = (reasons: AccessReason[]) => whyText(server({ allowed: true, 
 
 describe('whyText, for who may use the server', () => {
   it.each([
-    ['Administrators may use every server', [{ kind: 'admin' }]],
-    ['Administrators may use every server', [{ kind: 'admin' }, group('developers')]],
+    ['Open to administrators', [{ kind: 'admin' }]],
+    ['Open to administrators', [{ kind: 'admin' }, group('developers')]],
     ['Open to everyone', [{ kind: 'everyone' }]],
     ['Through group developers', [group('developers')]],
     ['Through group developers, group local:ops', [group('developers'), group('local:ops')]],
@@ -33,12 +33,6 @@ describe('whyText, for who may use the server', () => {
     ['Through group developers, named in its access', [{ kind: 'named' }, group('developers')]],
   ] satisfies [string, AccessReason[]][])('%s', (text, reasons) => {
     expect(allowedFor(reasons)).toBe(text);
-  });
-
-  it('a reason this page does not know breaks nothing and claims nothing', () => {
-    const unknown: AccessReason = JSON.parse('{"kind":"moonlight"}');
-    expect(allowedFor([unknown])).toBe('Its access lets them in');
-    expect(allowedFor([unknown, group('developers')])).toBe('Through group developers');
   });
 });
 

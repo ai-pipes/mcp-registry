@@ -382,7 +382,7 @@ export const strings = {
     getsNothing: 'The baseline names them, but they do not get the skill.',
     notInBaseline: 'The baseline does not name them.',
     groupsAsOf: (date: string) =>
-      `Groups from the identity provider are those of their last sign-in, ${date}.`,
+      `Last sign-in: ${date}. A sign-in through your identity provider updates their groups.`,
     neverSignedIn: 'They have never signed in: their groups may change at the first sign-in.',
     managed:
       'Managed by the identity provider: only its groups count, not local groups or a grant by name.',
@@ -1380,13 +1380,11 @@ export const strings = {
     /** Why a person may use a server, or may not. */
     why: {
       off: 'The server is turned off',
-      admin: 'Administrators may use every server',
+      admin: 'Open to administrators',
       everyone: 'Open to everyone',
       through: (groups: string[], named: boolean) =>
         `Through ${[...groups.map((g) => `group ${g}`), ...(named ? ['named in its access'] : [])].join(', ')}`,
       named: 'Named in its access',
-      /** A reason of a newer server. */
-      other: 'Its access lets them in',
       notIn: (groups: string[]) => {
         const last = groups.length > 3 ? `${groups.length - 2} more` : groups.at(-1);
         const first = groups.slice(0, groups.length > 3 ? 2 : -1);
@@ -1409,7 +1407,8 @@ export const strings = {
       any: 'Can and cannot use',
       count: (n: number, of: number) => `Can use ${n} of ${of}`,
       countLater: (when: string, n: number, of: number) => `None now. ${when}: ${n} of ${of}`,
-      tools: (n: number, of: number) => (n === of ? `${n}` : `${n} of ${of}`),
+      tools: (n: number, of: number) =>
+        n === of ? formatCount(n) : `${formatCount(n)} of ${formatCount(of)}`,
       emptyHint: 'What the gateway connects to shows up here.',
       cannotTell: 'Cannot tell which those are',
       cannotTellHint: 'It takes the latest list, which could not be loaded.',
@@ -1448,13 +1447,19 @@ export const strings = {
     },
     groupsPanel: {
       title: 'Groups',
+      /** Of a person whom the provider manages. */
       provider: 'From your identity provider',
+      /**
+       * Of anybody else: the operator's setup gives groups too, also without a provider, and the API
+       * does not say where one came from.
+       */
+      providerOrOperator: 'From your provider or the operator',
       /** Of a service account. */
       own: 'Its own',
       gateway: 'Kept by this gateway',
       change: 'Change',
       upToDate: 'The provider keeps them up to date.',
-      lastSignIn: 'As of the last sign-in through the provider.',
+      signInUpdates: 'A sign-in through your identity provider updates them.',
       noAccess: 'They give no access while the identity provider manages this person.',
       addPerson: 'Add them on the Groups page.',
       addService: 'Add it on the Groups page.',
@@ -1548,13 +1553,13 @@ export const strings = {
     createHint:
       'Local groups are kept by the gateway, not by your identity provider. Their members get the group among their groups, so a server open to local:<name> is open to them. People managed by the identity provider through SCIM get no access from local groups.',
     empty: 'No groups yet',
-    emptyHint: 'Groups of your identity provider show up here with the people who have them.',
+    emptyHint: 'The groups that people and service accounts have show up here.',
     search: 'Find a group',
     noun: (n: number) => plural(n, { one: 'group', other: 'groups' }),
     anyKeeper: 'Kept by anyone',
     keepers: {
       gateway: 'This gateway',
-      provider: 'Your identity provider',
+      provider: 'Provider or operator',
       accounts: 'Set on service accounts',
     },
     usersFailed: 'The people and service accounts could not be loaded',
@@ -1585,8 +1590,8 @@ export const strings = {
       servers: 'Named in the access of',
     },
     noServer: 'No server',
-    fromProvider:
-      'People are listed as your identity provider reported them. Change their groups there.',
+    fromOutside:
+      'People have it from the identity provider or from the operator of the server. It cannot be changed here.',
     ofAccounts: 'The groups of a service account are changed on its own page.',
     serviceAccount: 'Service account',
     memberNoun: (n: number) => plural(n, { one: 'member', other: 'members' }),

@@ -1,7 +1,7 @@
 import type { LocalGroup, LocalGroupMember, ServerView, UserSummary } from '@mcp/contracts';
 import { LOCALE } from '@/lib/locale.ts';
 
-/** `provider`: at least one person has it. `accounts`: only service accounts do. */
+/** `provider`: at least one person has it, from the provider or from the operator's setup. `accounts`: only service accounts do. */
 export type Keeper = 'gateway' | 'provider' | 'accounts';
 
 export interface GroupRow {

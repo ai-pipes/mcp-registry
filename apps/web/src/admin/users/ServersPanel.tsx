@@ -76,7 +76,7 @@ function ServerRow({
       </TableCell>
       <TableCell
         className={cn(
-          'whitespace-normal wrap-anywhere text-muted-foreground @min-[760px]:min-w-68',
+          'whitespace-normal wrap-anywhere text-muted-foreground @min-[780px]:min-w-76',
           unknown && '@max-[640px]:hidden',
         )}
       >

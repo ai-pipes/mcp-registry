@@ -168,7 +168,11 @@ describe('AccessPanel', () => {
     expect(
       region.getByText('The baseline gives them the skill, required: group platform.'),
     ).toBeTruthy();
-    expect(region.getByText(/those of their last sign-in, Dec 20, 2026/)).toBeTruthy();
+    expect(
+      region.getByText(
+        /^Last sign-in: Dec 20, 2026.*\. A sign-in through your identity provider updates their groups\.$/,
+      ),
+    ).toBeTruthy();
   });
 
   it.each<[string, Partial<PersonAccess>, RegExp[]]>([
