@@ -229,17 +229,14 @@ export const useReviews = ({ enabled = true }: Enabled = {}) =>
     queryFn: () => api.get('/api/reviews', z.array(ReviewItem)),
   });
 
-export const useSkillSet = () =>
-  useQuery({
-    queryKey: artifactKeys.skillSet,
-    queryFn: () => api.get('/api/skill-set', z.array(SkillSetEntry)),
-  });
+export const readSkillSet = () => api.get('/api/skill-set', z.array(SkillSetEntry));
 
-export const useChoices = () =>
-  useQuery({
-    queryKey: artifactKeys.choices,
-    queryFn: () => api.get('/api/skill-set/choices', SkillSetChoices),
-  });
+export const useSkillSet = () =>
+  useQuery({ queryKey: artifactKeys.skillSet, queryFn: readSkillSet });
+
+export const readChoices = () => api.get('/api/skill-set/choices', SkillSetChoices);
+
+export const useChoices = () => useQuery({ queryKey: artifactKeys.choices, queryFn: readChoices });
 
 export const useBaselines = ({ enabled = true }: Enabled = {}) =>
   useQuery({

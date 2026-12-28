@@ -107,27 +107,26 @@ function useSkillSetMutation<V>(fn: (v: V) => Promise<void>) {
   });
 }
 
-export const useSubscription = () =>
-  useSkillSetMutation(
-    ({
-      action,
-      skill,
-      folder,
-    }: {
-      action: 'subscribe' | 'unsubscribe';
-      skill?: string;
-      folder?: string;
-    }) =>
-      api.post(`/api/skill-set/${action}`, {
-        ...(skill ? { skill } : {}),
-        ...(folder ? { folder } : {}),
-      }),
-  );
+interface SubscriptionChange {
+  action: 'subscribe' | 'unsubscribe';
+  skill?: string;
+  folder?: string;
+}
 
-export const useSetHidden = () =>
-  useSkillSetMutation(({ slug, hidden }: { slug: string; hidden: boolean }) =>
-    api.put(`/api/skill-set/hidden/${seg(slug)}`, { hidden }),
-  );
+/** The request alone: whoever calls it makes the skill set out of date. */
+export const changeSubscription = ({ action, skill, folder }: SubscriptionChange) =>
+  api.post(`/api/skill-set/${action}`, {
+    ...(skill ? { skill } : {}),
+    ...(folder ? { folder } : {}),
+  });
+
+/** The request alone, as `changeSubscription`. */
+export const changeHidden = ({ slug, hidden }: { slug: string; hidden: boolean }) =>
+  api.put(`/api/skill-set/hidden/${seg(slug)}`, { hidden });
+
+export const useSubscription = () => useSkillSetMutation(changeSubscription);
+
+export const useSetHidden = () => useSkillSetMutation(changeHidden);
 
 function useBaselineMutation<V>(fn: (v: V) => Promise<void>) {
   const client = useQueryClient();

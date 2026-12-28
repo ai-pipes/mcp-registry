@@ -465,6 +465,18 @@ export const strings = {
     show: 'Show again',
     shown: 'Skill is back in your set',
     version: (n: number) => `v${n}`,
+    mine: {
+      added: 'Added: your agents get this skill',
+      addedNotServed: 'Added, but your agents do not get it now: it is archived or not published.',
+      removed: 'Removed: your agents no longer get it by themselves',
+      /** Why the skill is still in the set, by its strongest reason. */
+      stays: {
+        required: 'Your agents still get it: an administrator requires it.',
+        folder: 'Your agents still get it: it is in a folder you follow.',
+        added: 'Your agents still get it: you added it.',
+        given: 'Your agents still get it: an administrator gives it to you.',
+      },
+    },
   },
   baselines: {
     title: 'Baselines',
