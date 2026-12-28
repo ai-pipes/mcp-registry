@@ -52,7 +52,8 @@ function ServerRow({
   const unknown = !allowed && !known;
   return (
     <TableRow>
-      <TableCell className="whitespace-normal wrap-anywhere">
+      {/* The widths leave a short name whole and most reasons on one line, however long the others are. */}
+      <TableCell className="whitespace-normal wrap-anywhere @min-[640px]:min-w-48">
         <div className="flex items-center gap-2.5">
           <Monogram name={name} />
           <Link
@@ -75,8 +76,7 @@ function ServerRow({
       </TableCell>
       <TableCell
         className={cn(
-          // Wide enough for most reasons on one line: a long name of a server would take the room.
-          'whitespace-normal wrap-anywhere text-muted-foreground @min-[760px]:min-w-74',
+          'whitespace-normal wrap-anywhere text-muted-foreground @min-[760px]:min-w-68',
           unknown && '@max-[640px]:hidden',
         )}
       >
