@@ -114,7 +114,6 @@ for (const { name, user, width = 1280 } of [
   { name: 'off-by-provider', user: OFF_BY_PROVIDER },
   { name: 'off', user: OFF },
   { name: 'off', user: OFF, width: 390 },
-  { name: 'managed', user: MANAGED_PERSON },
   { name: 'self', user: SELF },
 ]) {
   test(`a person: ${name}, ${width}px`, async ({ page, visual }) => {
@@ -124,6 +123,19 @@ for (const { name, user, width = 1280 } of [
     await visual.expectPicture(`person-${name}-light-${width}`, { fullPage: true });
   });
 }
+
+// Those she cannot use, so that a group of the gateway that opens nothing to her is among them.
+test('a person whom the provider manages', async ({ page, visual }) => {
+  const { path, api } = one(MANAGED_PERSON);
+  await visual.open(path, { ...LIGHT, api });
+  await shown(page, MANAGED_PERSON);
+  const servers = page.getByRole('region', { name: 'Servers', exact: true });
+  await servers.getByRole('combobox').click();
+  await page.getByRole('option', { name: 'Cannot use', exact: true }).click();
+  await expect(servers.getByText('Only groups from the identity provider count')).toBeVisible();
+  await page.mouse.move(0, 0);
+  await visual.expectPicture('person-managed-light-1280', { fullPage: true });
+});
 
 test('a person: the old tokens', async ({ page, visual }) => {
   const { path, api } = one(PERSON);
@@ -210,10 +222,19 @@ for (const { list, path, api, count } of LISTS) {
     await expectNoOverflow(page, PARTS);
   });
 }
-for (const user of [PERSON, DEPLOY_BOT]) {
-  test(`the page of ${user.name}: nothing scrolls sideways`, async ({ page, visual }) => {
+// At 1266px the list of servers is only just wide enough for its widest columns.
+for (const { user, width } of [
+  { user: PERSON, width: 900 },
+  { user: DEPLOY_BOT, width: 900 },
+  { user: SELF, width: 1266 },
+  { user: REFUSED, width: 1266 },
+]) {
+  test(`the page of ${user.name}: nothing scrolls sideways at ${width}px`, async ({
+    page,
+    visual,
+  }) => {
     const { path, api } = one(user);
-    await visual.open(path, { theme: 'light', width: 900, api });
+    await visual.open(path, { theme: 'light', width, api });
     await shown(page, user);
     await expectNoOverflow(page, PARTS);
   });

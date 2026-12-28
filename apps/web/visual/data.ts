@@ -50,6 +50,7 @@ const OWN_ACCOUNT: ServerView['auth'] = {
 };
 
 const groups = (...names: string[]) => ({ kind: 'groups' as const, groups: names });
+/** `PERSON` and somebody whom no list has. */
 const PEOPLE = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
 
 type Rest = Partial<ServerView>;
@@ -923,7 +924,9 @@ const bot = (name: string, own: string[], rest: Partial<UserSummary> = {}) =>
 const MANAGED = { directoryManaged: true, linked: true };
 const MORNING = '2026-12-25T08:14:00Z';
 
-export const PERSON = member('Daniel Okafor', ['developers'], '2026-12-22T10:05:00Z');
+export const PERSON = member('Daniel Okafor', ['developers'], '2026-12-22T10:05:00Z', {
+  id: PEOPLE[0]!,
+});
 /** The administrator of `ADMIN`: their page is their own. */
 export const SELF = member('Anna Petrova', ['mcp-admins'], MORNING, {
   id: ADMIN.userId,
@@ -1009,9 +1012,10 @@ export const LOCAL_GROUPS: LocalGroup[] = [
 
 /** The answer of the server about somebody: what the access of each server says of them. */
 export function serversOf(user: UserSummary): PersonServers {
+  const managed = user.directoryManaged === true;
   const all = new Set([
     ...user.groups,
-    ...(user.directoryManaged === true
+    ...(managed
       ? []
       : LOCAL_GROUPS.filter(({ members }) => members.some(({ id }) => id === user.id)).map(
           ({ name }) => name,
@@ -1025,6 +1029,7 @@ export function serversOf(user: UserSummary): PersonServers {
       reasons = access.groups
         .filter((named) => all.has(named))
         .map((named) => ({ kind: 'group', group: named }));
+      if (!managed && access.users?.includes(user.id)) reasons.push({ kind: 'named' });
     }
     const allowed = status === 'active' && reasons.length > 0;
     // Six tools of GitLab are for others.
@@ -1052,7 +1057,11 @@ export const TOKENS_OF_PERSON = [
 export const TOKENS_OF_BOT = [
   token('deploy', { lastUsedAt: LAST_USED, expiresAt: '2026-12-31T20:00:00Z' }),
   token('staging', { lastUsedAt: '2026-12-24T21:15:00Z' }),
-  token('deploy-2025', { expiresAt: '2026-12-02T10:00:00Z', lastUsedAt: '2026-12-01T10:00:00Z' }),
+  token('deploy-2025', {
+    createdAt: '2026-09-03T10:00:00Z',
+    expiresAt: '2026-12-02T10:00:00Z',
+    lastUsedAt: '2026-12-01T10:00:00Z',
+  }),
 ];
 export const SIGN_INS_OF_BOT: ConnectionSummary[] = [
   signIn('gitlab', 'GitLab', 'oauth_user', 'ready'),
