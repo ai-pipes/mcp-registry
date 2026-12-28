@@ -206,14 +206,16 @@ func IsUserActiveAdmin(ctx context.Context, deps Deps, userID string) (bool, err
 	return domain.IsActiveAdmin(u), nil
 }
 
-// IsAccessSuspended reports whether a refused sign-in suspended the person's access (false for an
-// unknown person), for operator commands that warn about it.
-func IsAccessSuspended(ctx context.Context, deps Deps, userID string) (bool, error) {
+// AccessSuspension reports whether the person's access is suspended (false for an unknown person)
+// and whether the suspension is the directory's, for operator commands that warn about it.
+// byDirectory says what gives access back: their groups at the identity provider, not a sign-in.
+// Until the directory has set their groups a sign-in still does.
+func AccessSuspension(ctx context.Context, deps Deps, userID string) (suspended, byDirectory bool, err error) {
 	u, err := deps.Users.FindByID(ctx, userID)
-	if err != nil {
-		return false, err
+	if err != nil || !domain.IsAccessSuspended(u) {
+		return false, false, err
 	}
-	return domain.IsAccessSuspended(u), nil
+	return true, deps.ownsGroups(u), nil
 }
 
 // ProvisionInput is the input of ProvisionUser.

@@ -37,7 +37,7 @@ People, service accounts, sessions, tokens, groups and the gateway's own OAuth s
 
 ## Directory calls (SCIM's seam)
 
-- The core holds the rules, the enterprise module only speaks SCIM. Everything the provider "owns" applies only while directory mode is on (`domain.IDPOwns`); it is switched on at wiring and never off, and the CLI and the core edition run with it off.
+- The core holds the rules, the enterprise module only speaks SCIM. Everything the provider "owns" applies only while directory mode is on (`domain.IDPOwns`); it is switched on at wiring and never off. The enterprise CLI has it on too, but judges the licence afresh at every run, so after a lapse it may be off there while a running server still has it on; the core edition runs with it off.
 - People are linked by exact subject, never by email. `local-admin` cannot be provisioned.
 - After adoption the claim keeps deciding groups and role until the directory's first group push (`DirectoryOwnsGroups`), or adopting an admin would demote them.
 - An admin's **block** is separate from the directory's `active`: the directory never lifts a block, and unblocking does not re-enable a person it deactivated.

@@ -37,6 +37,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - **"Check a person" on the page of a skill no longer promises that a sign-in restores access** to somebody whose groups the identity provider sends (SCIM): it says that the login group has to be restored there.
+- **`create-token` and `rotate-token` no longer promise that a sign-in restores access** to somebody whose groups the identity provider sends (SCIM): the warning about suspended access says that their groups there have to give access again. For everyone else it is the same as before.
 - **Signing in from Codex through the browser failed** with "This client is not registered here, or its metadata document could not be used". Codex names itself by a document on a site that answers in HTTP/2, which the gateway offered but could not read. It affected every client whose document is on such a site.
 - **The connect commands show the gateway's own address.** The web UI took it from the page, which was wrong when `PUBLIC_URL` has a path or the page is open at another address.
 - **A failed background request no longer loses typed text.** The editors of skills and subagents, the page of a team folder and the field for a personal token stay open when the server does not answer for a while; before, the text could be gone or replaced by an older one.

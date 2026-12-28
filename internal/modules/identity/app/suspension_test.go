@@ -275,25 +275,67 @@ func TestADisabledPersonRefusedByGroupsIsSuspendedToo(t *testing.T) {
 	if !domain.IsAccessSuspended(onlyUser(t, f)) {
 		t.Fatal("re-enabling lifted the suspension")
 	}
-	suspended, err := app.IsAccessSuspended(ctx, f.Deps, onlyUser(t, f).ID)
+	suspended, _, err := app.AccessSuspension(ctx, f.Deps, onlyUser(t, f).ID)
 	if err != nil || !suspended {
-		t.Fatalf("IsAccessSuspended = %v, %v", suspended, err)
+		t.Fatalf("AccessSuspension = %v, %v", suspended, err)
 	}
 	if _, _, err := oidcLogin(t, f, claims("mcp-users"), "/"); err != nil {
 		t.Fatal(err)
 	}
-	if suspended, err := app.IsAccessSuspended(ctx, f.Deps, onlyUser(t, f).ID); err != nil || suspended {
-		t.Fatalf("IsAccessSuspended after a sign-in = %v, %v", suspended, err)
+	if suspended, _, err := app.AccessSuspension(ctx, f.Deps, onlyUser(t, f).ID); err != nil || suspended {
+		t.Fatalf("AccessSuspension after a sign-in = %v, %v", suspended, err)
 	}
 }
 
-func TestIsAccessSuspendedOfNobodyAndAFailingStore(t *testing.T) {
-	f := newFixture()
-	if suspended, err := app.IsAccessSuspended(ctx, f.Deps, "ghost"); err != nil || suspended {
-		t.Fatalf("unknown person: %v, %v", suspended, err)
+// Whose suspension it is, and so what lifts it: the directory's only once it has set the person's
+// groups and while its mode is on; before that, and for anyone else, a sign-in still helps.
+func TestAccessSuspension(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for name, c := range map[string]struct {
+		user                   domain.User
+		modeOff                bool
+		suspended, byDirectory bool
+	}{
+		"not suspended": {user: domain.User{}},
+		"not suspended, groups from the directory": {
+			user: domain.User{DirectoryManaged: true, DirectoryGroupsSet: true},
+		},
+		"by a sign-in": {user: domain.User{AccessSuspendedAt: &at}, suspended: true},
+		"linked, groups from the directory": {
+			user:      domain.User{DirectoryManaged: true, DirectoryGroupsSet: true, AccessSuspendedAt: &at},
+			suspended: true, byDirectory: true,
+		},
+		"linked, no groups from the directory yet": {
+			user:      domain.User{DirectoryManaged: true, AccessSuspendedAt: &at},
+			suspended: true,
+		},
+		"linked, groups from the directory, the mode off": {
+			user:    domain.User{DirectoryManaged: true, DirectoryGroupsSet: true, AccessSuspendedAt: &at},
+			modeOff: true, suspended: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			if !c.modeOff {
+				f.directoryModeOn()
+			}
+			c.user.ID, c.user.OIDCSub, c.user.Name, c.user.Role = "u", "sub-u", "u", domain.RoleMember
+			f.seed(c.user)
+			suspended, byDirectory, err := app.AccessSuspension(ctx, f.Deps, "u")
+			if err != nil || suspended != c.suspended || byDirectory != c.byDirectory {
+				t.Fatalf("AccessSuspension = %v, %v, %v; want %v, %v", suspended, byDirectory, err, c.suspended, c.byDirectory)
+			}
+		})
+	}
+}
+
+func TestAccessSuspensionOfNobodyAndAFailingStore(t *testing.T) {
+	f := newFixture().directoryModeOn()
+	if suspended, byDirectory, err := app.AccessSuspension(ctx, f.Deps, "ghost"); err != nil || suspended || byDirectory {
+		t.Fatalf("unknown person: %v, %v, %v", suspended, byDirectory, err)
 	}
 	f.Deps.Users = faultyUsers{f.Deps.Users, faults{"users.FindByID": true}}
-	if _, err := app.IsAccessSuspended(ctx, f.Deps, "ghost"); err != errBoom {
+	if _, _, err := app.AccessSuspension(ctx, f.Deps, "ghost"); err != errBoom {
 		t.Fatalf("err = %v", err)
 	}
 }

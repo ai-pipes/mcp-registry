@@ -195,13 +195,16 @@ func (w identityWiring) createToken(ctx context.Context, cio CLIIO, args []strin
 }
 
 // suspensionWarning is the warning: line create-token and rotate-token print for a person whose
-// access is suspended by a refused sign-in, or "". ActAs is permissive for such a person (the
-// operator is trusted); the token is still refused until they sign in again, which the operator
-// is told.
+// access is suspended, or "". ActAs is permissive for such a person (the operator is trusted); the
+// token is still refused until they get access back, and the operator is told how: by a sign-in, or
+// by their groups at the identity provider when it is the one that sets them.
 func (w identityWiring) suspensionWarning(ctx context.Context, userID, sub string) (string, error) {
-	suspended, err := idapp.IsAccessSuspended(ctx, w.deps, userID)
+	suspended, byDirectory, err := idapp.AccessSuspension(ctx, w.deps, userID)
 	if err != nil || !suspended {
 		return "", err
+	}
+	if byDirectory {
+		return "warning: " + sub + "'s access is suspended by the identity provider: this token is refused until their groups there give access again\n", nil
 	}
 	return "warning: " + sub + "'s access is suspended by a refused sign-in: this token is refused until they sign in again\n", nil
 }

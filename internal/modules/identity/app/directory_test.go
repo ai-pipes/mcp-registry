@@ -198,8 +198,8 @@ func TestApplyDirectoryGroupsSuspendsAndLifts(t *testing.T) {
 	if !reflect.DeepEqual(recs[1].Meta, map[string]any{"reason": "scim"}) {
 		t.Fatalf("meta %v", recs[1].Meta)
 	}
-	if suspended, err := app.IsAccessSuspended(ctx, f.Deps, "m"); err != nil || !suspended {
-		t.Fatalf("IsAccessSuspended %v %v", suspended, err)
+	if suspended, _, err := app.AccessSuspension(ctx, f.Deps, "m"); err != nil || !suspended {
+		t.Fatalf("AccessSuspension %v %v", suspended, err)
 	}
 	if err := app.ApplyDirectoryGroups(ctx, f.Deps, []app.DirectoryGroups{{UserID: "m", Groups: []string{"dev", "mcp-users"}}}); err != nil {
 		t.Fatal(err)

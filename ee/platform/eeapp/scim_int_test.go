@@ -454,6 +454,47 @@ func TestOktaProvisioning(t *testing.T) {
 	}
 }
 
+// The commands of the edition run in the directory mode too: for a person whose last group with
+// access SCIM took away, create-token and rotate-token say that their groups at the identity
+// provider give access back, and once those do, the tokens work without a sign-in.
+func TestSCIMSuspendedPersonInTheTokenCommands(t *testing.T) {
+	s, token := licensedStack(t, nil)
+	created := s.mustSCIM(201, token, "POST", "/scim/v2/Users", `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],
+		"userName":"ann@example.com","externalId":"ann-sub","displayName":"Ann","active":true}`)
+	uid, _ := created["id"].(string)
+	group := s.mustSCIM(201, token, "POST", "/scim/v2/Groups", `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],
+		"displayName":"mcp-users","members":[{"value":"`+uid+`"}]}`)
+	members := func(op string) {
+		t.Helper()
+		code, m := s.scim(token, "PATCH", "/scim/v2/Groups/"+group["id"].(string),
+			`{`+patchOp+`,"Operations":[{"op":"`+op+`","path":"members","value":[{"value":"`+uid+`"}]}]}`)
+		if code != 200 && code != 204 {
+			t.Fatalf("%s member: %d %v", op, code, m)
+		}
+	}
+	members("remove")
+
+	const warning = "warning: ann-sub's access is suspended by the identity provider: this token is refused until their groups there give access again\n"
+	var tokens []string
+	for _, command := range []string{"create-token", "rotate-token"} {
+		code, out, errOut := s.cli(command, "ann-sub", "--name", "ci")
+		if code != 0 || !strings.HasPrefix(out, "sk_") || !strings.HasPrefix(errOut, warning) {
+			t.Fatalf("%s: exit %d, stderr %q", command, code, errOut)
+		}
+		sk, _, _ := strings.Cut(out, "\n")
+		if code := s.toolsList(sk); code != 401 {
+			t.Fatalf("%s: tools/list while suspended: %d", command, code)
+		}
+		tokens = append(tokens, sk)
+	}
+	members("add")
+	for i, sk := range tokens {
+		if code := s.toolsList(sk); code != 200 {
+			t.Errorf("token %d after the group came back: %d", i, code)
+		}
+	}
+}
+
 // The SCIM token opens /scim/v2 only; a session or an sk_ token never opens it. /scim is kept from
 // the web UI; the discovery documents need the token too.
 func TestSCIMCredentialsStayApart(t *testing.T) {

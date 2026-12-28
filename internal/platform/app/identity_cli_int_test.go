@@ -67,6 +67,8 @@ type cliEnv struct {
 	url string
 	key []byte
 	cfg config.Config
+	// modules replaces the core's module list (withDirectoryMode); nil is the core's.
+	modules func(Runtime) []Module
 }
 
 func newCLIEnv(t *testing.T) *cliEnv {
@@ -84,7 +86,7 @@ func (e *cliEnv) run(args ...string) cliRun {
 	var out, errOut bytes.Buffer
 	code := RunCLI(context.Background(), CLIOptions{
 		Config: e.cfg, Version: "9.9.9-test", Args: args, Stdin: strings.NewReader(""),
-		Stdout: &out, Stderr: &errOut, Env: map[string]string{},
+		Stdout: &out, Stderr: &errOut, Env: map[string]string{}, modules: e.modules,
 	})
 	return cliRun{code, out.String(), errOut.String()}
 }
@@ -384,6 +386,29 @@ func TestCLICreateToken(t *testing.T) {
 	}
 	if n := e.count(`select count(*) from identity.tokens`); n != before {
 		t.Errorf("refused runs created tokens: %d -> %d", before, n)
+	}
+	eventuallyNoConnections(t, e.url)
+}
+
+// With the directory mode on, the warning of create-token names what gives access back: the groups
+// at the identity provider once it has set them, a sign-in for everyone else.
+func TestCLICreateTokenWarnsWhoSuspended(t *testing.T) {
+	e := newCLIEnv(t)
+	e.modules = withDirectoryMode
+	const bySignIn = "'s access is suspended by a refused sign-in: this token is refused until they sign in again\n"
+	for _, c := range []struct{ sub, set, want string }{
+		{"dir", "directory_managed = true, directory_groups_set = true", "'s access is suspended by the identity provider: this token is refused until their groups there give access again\n"},
+		{"adopted", "directory_managed = true, directory_groups_set = false", bySignIn},
+		{"plain", "directory_managed = false", bySignIn},
+	} {
+		e.ok("create-user", "--sub", c.sub, "--name", c.sub)
+		exec(t, e.url, `update identity.users set access_suspended_at = now(), `+c.set+` where oidc_sub = $1`, c.sub)
+		r := e.run("create-token", c.sub, "--name", "laptop")
+		lines := strings.Split(strings.TrimSuffix(r.stdout, "\n"), "\n")
+		if r.code != 0 || len(lines) != 2 || !strings.HasPrefix(lines[0], "sk_") || !strings.HasPrefix(lines[1], "claude mcp add ") ||
+			r.stderr != "warning: "+c.sub+c.want+"The token is shown only once; store it now.\n" {
+			t.Errorf("%s: exit %d, %d lines on stdout, stderr %q", c.sub, r.code, len(lines), r.stderr)
+		}
 	}
 	eventuallyNoConnections(t, e.url)
 }

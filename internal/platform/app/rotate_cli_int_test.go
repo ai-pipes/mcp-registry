@@ -131,3 +131,20 @@ func TestCLIRotateTokenWarnsForASuspendedOwner(t *testing.T) {
 	}
 	eventuallyNoConnections(t, e.url)
 }
+
+// An owner whose groups the identity provider sets gets access back from those groups, not from a
+// sign-in: the warning says so, and stdout is still the token alone.
+func TestCLIRotateTokenWarnsForAnOwnerTheDirectorySuspended(t *testing.T) {
+	e := newCLIEnv(t)
+	e.modules = withDirectoryMode
+	e.ok("create-user", "--sub", "rot-dir", "--name", "Suspended")
+	e.ok("create-token", "rot-dir", "--name", "ci")
+	exec(t, e.url, `update identity.users set access_suspended_at = now(), directory_managed = true, directory_groups_set = true where oidc_sub = 'rot-dir'`)
+	r := e.run("rotate-token", "rot-dir", "--name", "ci")
+	const warning = "warning: rot-dir's access is suspended by the identity provider: this token is refused until their groups there give access again\n"
+	if r.code != 0 || !strings.HasPrefix(r.stdout, "sk_") || strings.Count(r.stdout, "\n") != 1 ||
+		!strings.HasPrefix(r.stderr, warning) || !stopLine.MatchString(strings.TrimPrefix(r.stderr, warning)) {
+		t.Fatalf("exit %d, %d lines on stdout, stderr %q", r.code, strings.Count(r.stdout, "\n"), r.stderr)
+	}
+	eventuallyNoConnections(t, e.url)
+}
