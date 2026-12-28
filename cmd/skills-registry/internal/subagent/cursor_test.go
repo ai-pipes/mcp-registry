@@ -96,7 +96,7 @@ func TestCursorRefuses(t *testing.T) {
 	}{
 		"restricted tools": {
 			func(v *View) { v.Tools = []string{"Bash", "Read"} },
-			"devops may use only Bash, Read, and Cursor's documentation has no list of tools for a subagent: it could get more than its author allowed",
+			"devops may use only Bash, Read, and Cursor does not keep to a subagent's list of tools: it would get more than its author allowed",
 		},
 		"nothing to say": {
 			func(v *View) { v.Skills, v.Content = nil, "---\nname: devops\n---\n \n\t\n" },

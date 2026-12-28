@@ -15,7 +15,7 @@ func (h *subagentHarness) cursorFile(slug string) string {
 	return filepath.Join(h.cursorDir(), slug+".md")
 }
 
-const readOnlyCursor = "ro may use only Read, and Cursor's documentation has no list of tools for a subagent: it could get more than its author allowed"
+const readOnlyCursor = "ro may use only Read, and Cursor does not keep to a subagent's list of tools: it would get more than its author allowed"
 
 func TestSubagentInstallForCursor(t *testing.T) {
 	h := newSubagentHarness(t, map[string]*agentDef{"devops": agent("devops", func(d *agentDef) { d.model = "sonnet" })})
