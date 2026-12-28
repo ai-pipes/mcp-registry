@@ -232,6 +232,29 @@ describe('the list', () => {
     expect(reads).toBe(1);
   });
 
+  it('goes on calling a skill archived while a refresh reads the active skills again', async () => {
+    const { world } = setup([deploy, baseline({ skill: 'gone' })]);
+    const { queryClient } = open();
+    expect(await (await row('gone')).findByText('Nobody now')).toBeTruthy();
+    const later = deferred();
+    let reads = 0;
+    server.use(
+      http.get('/api/artifacts/skill', () => {
+        reads += 1;
+        return later.promise;
+      }),
+    );
+    world.given = [...world.given, baseline({ skill: 'fresh' })];
+    await refreshed(queryClient);
+    await waitFor(() => expect(reads).toBe(1));
+    expect((await row('gone')).getByText('Nobody now')).toBeTruthy();
+    // Of this one no answer has said so yet.
+    expect((await row('fresh')).queryByText('Nobody now')).toBeNull();
+    later.resolve(HttpResponse.json({ artifacts: [skill('deploy-docker'), skill('gone')] }));
+    expect(await (await row('fresh')).findByText('Nobody now')).toBeTruthy();
+    expect((await row('gone')).queryByText('Nobody now')).toBeNull();
+  });
+
   it('asks once when that reading fails', async () => {
     const { world } = setup([deploy]);
     const { queryClient } = open();
@@ -618,6 +641,16 @@ describe('Change', () => {
         screen.getByRole('button', { name: 'Change who gets code-review' }),
       ),
     );
+  });
+
+  it.each(['Groups', 'People'])('one Escape in the field %s closes the window', async (name) => {
+    setup();
+    server.use(http.get('/api/users', () => HttpResponse.json([])));
+    const { user } = open();
+    const dialog = await change(user, 'code-review');
+    act(() => dialog.getByRole('combobox', { name }).focus());
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   const CHANGED =

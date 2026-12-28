@@ -159,15 +159,19 @@ function StopDialog({
 }
 
 /**
- * True while a skill that is given out is missing from active skills read before the list of what is
- * given out: it may be new. They are then read again, once for each answer of that list.
+ * Whether a skill that is given out gets to anybody. One that is missing from active skills read
+ * before the list of what is given out may be new. They are then read again, once for each answer of
+ * that list, and until they come only a skill that was missing before is called archived.
  */
-function useCatchUp(given: Loaded<Baseline[]>, active: Loaded<ArtifactSummary[]>): boolean {
+function useReach(given: Loaded<Baseline[]>, active: Loaded<ArtifactSummary[]>) {
   const slugs = new Set(active.known?.map(({ slug }) => slug));
+  const missing = (given.data ?? []).map(({ skill }) => skill).filter((slug) => !slugs.has(slug));
   const behind =
-    active.known !== undefined &&
-    active.updatedAt < given.updatedAt &&
-    given.data?.some(({ skill }) => !slugs.has(skill)) === true;
+    active.known !== undefined && active.updatedAt < given.updatedAt && missing.length > 0;
+  const [confirmed, setConfirmed] = useState<string[]>([]);
+  if (active.known !== undefined && !behind && confirmed.join() !== missing.join()) {
+    setConfirmed(missing);
+  }
   const asked = useRef(0);
   const { onRetry, retrying } = active.retry;
   useEffect(() => {
@@ -176,7 +180,10 @@ function useCatchUp(given: Loaded<Baseline[]>, active: Loaded<ArtifactSummary[]>
     asked.current = given.updatedAt;
     onRetry();
   }, [behind, retrying, given.updatedAt, onRetry]);
-  return behind;
+  return (b: Baseline): Reach => {
+    const reach = reachOf(b, active.known);
+    return reach === 'archived' && behind && !confirmed.includes(b.skill) ? 'unknown' : reach;
+  };
 }
 
 /** `/admin/baselines`: the skills that people's agents get without asking (admins only). */
@@ -184,7 +191,7 @@ export function TeamSkillsPage() {
   const results = useRef<HTMLDivElement>(null);
   const given = useLoaded(useBaselines());
   const active = useLoaded(useAllActiveArtifacts('skill'));
-  const behind = useCatchUp(given, active);
+  const reachIn = useReach(given, active);
   // Only for the names: a folder that is not among them shows its slug.
   const folders = useLoaded(useFolders('all'));
   // `n` counts the openings: each begins anew.
@@ -225,11 +232,6 @@ export function TeamSkillsPage() {
   );
   const filled = all.length > 0;
   const empty = data?.length === 0 && known;
-
-  const reachIn = (b: Baseline): Reach => {
-    const reach = reachOf(b, active.known);
-    return behind && reach === 'archived' ? 'unknown' : reach;
-  };
 
   const giveOut = (
     <Button onClick={() => openSheet()}>
