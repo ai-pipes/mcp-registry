@@ -115,7 +115,7 @@ for (const width of [320, 390]) {
       lines(['Works right away', '3 tools']),
       lines(['Connected', 'Replace the token'], ['Disconnect', '1 tool']),
       lines(['Sign-in expired', 'Sign in again'], ['Disconnect', '2 tools']),
-      lines(['Not connected', 'Connect'], ['1204 tools']),
+      lines(['Not connected', 'Connect'], ['1,204 tools']),
       lines(['Works right away', 'No tools']),
       lines(['Not connected', 'Connect'], ['3 tools']),
       lines(['Works right away', '2 tools']),
@@ -127,9 +127,9 @@ for (const width of [320, 390]) {
     const ready = { ...own, authKind: 'pat_user', status: 'ready' };
     const api = answer(send(SERVICES), send([ready]));
     await visual.open(`${PATH}?q=section_12`, { theme: 'light', width, api });
-    await expect(page.getByText('16 of 1204 tools')).toBeVisible();
+    await expect(page.getByText('16 of 1,204 tools')).toBeVisible();
     expect(await actionLines(page)).toEqual([
-      lines(['Connected', 'Replace the token'], ['Disconnect', '16 of 1204 tools']),
+      lines(['Connected', 'Replace the token'], ['Disconnect', '16 of 1,204 tools']),
     ]);
     expect(await overflow(page, 'html, article')).toEqual([0, 0]);
   });
@@ -167,7 +167,7 @@ for (const width of [320, 390]) {
       lines(['3 tools']),
       lines(['1 tool']),
       lines(['2 tools']),
-      lines(['1204 tools']),
+      lines(['1,204 tools']),
       lines(['No tools']),
       lines(['3 tools']),
       lines(['2 tools']),

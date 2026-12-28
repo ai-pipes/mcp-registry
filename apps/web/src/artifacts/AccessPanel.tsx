@@ -25,6 +25,8 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function verdict(person: PersonAccess, folder: string): string {
+  if (person.denied === 'suspended' && person.managed)
+    return t.denied.suspendedManaged(person.name);
   if (person.denied !== null) return t.denied[person.denied](person.name, folder);
   return t.sees(person.name, reasonsText(person.reasons, t.reasons));
 }

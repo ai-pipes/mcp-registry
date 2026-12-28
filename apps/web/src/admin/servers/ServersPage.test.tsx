@@ -89,7 +89,7 @@ describe('ServersPage', () => {
       serverView({
         url: 'https://gitea.example.com:8443/mcp',
         access: { kind: 'groups', groups: ['dev', 'ops'] },
-        toolCount: 48,
+        toolCount: 1204,
         lastSyncAt: at,
       }),
     ]);
@@ -109,7 +109,7 @@ describe('ServersPage', () => {
       'Working',
       'dev, ops',
       'No sign-in',
-      '48',
+      '1,204',
       formatShortDateTime(at),
     ]);
     // What a phone shows in front of the value.

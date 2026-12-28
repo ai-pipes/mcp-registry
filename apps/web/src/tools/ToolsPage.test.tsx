@@ -180,6 +180,18 @@ describe('the list of services', () => {
     expect(refs()).toEqual(tools.slice(0, 10).map((x) => x.ref));
   });
 
+  it('writes a large number of tools with a separator, whole and found', async () => {
+    const tools = Array.from({ length: 1204 }, (_, i) => tool(`big.tool_${i + 1}`));
+    answerCatalog = json([catalogRow('big', 'Big', tools)]);
+    answerConnections = json([]);
+    const { user } = open();
+    await row('Big');
+    expect(button('1,204 tools, Big')).toBeTruthy();
+    await user.type(searchField(), 'tool_1');
+    // tool_1, tool_10 to 19, 100 to 199 and 1000 to 1204.
+    await waitFor(() => expect(button('316 of 1,204 tools, Big')).toBeTruthy());
+  });
+
   it('shows ten services at a time and keeps the page in the address', async () => {
     const many = Array.from({ length: 12 }, (_, i) => catalogRow(`s${i + 1}`, `Service ${i + 1}`));
     answerCatalog = json(many);

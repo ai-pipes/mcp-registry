@@ -195,7 +195,21 @@ describe('AccessPanel', () => {
       { denied: 'disabled', baseline: null },
       [/account is disabled/, /does not name them/],
     ],
-    ['suspended', { denied: 'suspended' }, [/refused their last sign-in/]],
+    [
+      'whose sign-in was refused',
+      { denied: 'suspended' },
+      [
+        /refused their last sign-in\. Their tokens and sessions are refused until they sign in again/,
+      ],
+    ],
+    [
+      // Once the provider sends the groups, no sign-in of theirs brings the access back.
+      'whom the provider manages and gives no access',
+      { denied: 'suspended', managed: true },
+      [
+        /last gave them no access.*until the login group is restored there\. If the provider does not send groups, they also have to sign in again/,
+      ],
+    ],
     ['a draft', { denied: 'unpublished' }, [/neither its author nor a reviewer/]],
     [
       'managed by the provider',

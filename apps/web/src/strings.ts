@@ -49,7 +49,8 @@ export const strings = {
     clear: 'Clear',
     pages: 'Pages',
     results: 'Results',
-    range: (from: number, to: number, total: number) => `${from}–${to} of ${total}`,
+    range: (from: number, to: number, total: number) =>
+      `${formatCount(from)}–${formatCount(to)} of ${formatCount(total)}`,
     count: (n: number, noun: string) => `${n} ${noun}`,
     previous: 'Previous',
     next: 'Next',
@@ -369,7 +370,11 @@ export const strings = {
     denied: {
       disabled: (name: string) => `${name} does not see it: the account is disabled.`,
       suspended: (name: string) =>
-        `${name} does not see it: the identity provider refused their last sign-in, so their access is suspended until they sign in again.`,
+        `${name} does not see it: the identity provider refused their last sign-in. Their tokens and sessions are refused until they sign in again.`,
+      // Whom the provider manages: a sign-in helps only if it does not send their groups. The API
+      // does not say whether it does, the words hold in both cases.
+      suspendedManaged: (name: string) =>
+        `${name} does not see it: the identity provider last gave them no access. Their tokens and sessions do not work until the login group is restored there. If the provider does not send groups, they also have to sign in again.`,
       folder: (name: string, folder: string) =>
         `${name} does not see it: the folder “${folder}” is not visible to them.`,
       unpublished: (name: string) =>
@@ -1111,10 +1116,10 @@ export const strings = {
     hint: 'Services your agents can use, and how you are signed in to each. Agents act under your name.',
     empty: 'No services yet',
     emptyHint: 'An administrator has not added any services yet, or none are open to you.',
-    tools: (n: number) => `${n} ${plural(n, { one: 'tool', other: 'tools' })}`,
+    tools: (n: number) => `${formatCount(n)} ${plural(n, { one: 'tool', other: 'tools' })}`,
     /** While a search lists only some of them. */
     toolsFound: (n: number, total: number) =>
-      `${n} of ${total} ${plural(total, { one: 'tool', other: 'tools' })}`,
+      `${formatCount(n)} of ${formatCount(total)} ${plural(total, { one: 'tool', other: 'tools' })}`,
     toolsAria: (tools: string, name: string) => `${tools}, ${name}`,
     toolPages: (name: string) => `Pages of ${name} tools`,
     noTools: 'No tools',

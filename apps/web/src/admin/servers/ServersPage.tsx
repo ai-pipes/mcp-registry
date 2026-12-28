@@ -24,6 +24,7 @@ import {
 import { formatDateTime, formatShortDateTime } from '@/lib/format.ts';
 import { paginate, useListState } from '@/lib/listState.ts';
 import { isRowClick } from '@/lib/rowClick.ts';
+import { formatCount } from '@/lib/count.ts';
 import { strings } from '@/strings.ts';
 import {
   audienceOptions,
@@ -121,7 +122,7 @@ function ServerRow({ server }: { server: ServerView }) {
         {t.signIn[server.auth.kind]}
       </TableCell>
       <TableCell data-label={t.columns.tools} className="text-right tabular-nums">
-        {server.toolCount}
+        {formatCount(server.toolCount)}
       </TableCell>
       <TableCell data-label={t.phone.updated} className="whitespace-normal text-muted-foreground">
         <ToolsUpdated server={server} />

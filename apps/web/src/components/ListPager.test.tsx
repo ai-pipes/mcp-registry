@@ -31,6 +31,11 @@ const button = (name: string) => screen.getByRole('button', { name });
 const isDisabled = (name: string) => button(name).getAttribute('aria-disabled') === 'true';
 
 describe('ListPager', () => {
+  it('writes large numbers with a separator', () => {
+    renderPager(1204);
+    expect(screen.getByRole('status').textContent).toBe('1–20 of 1,204');
+  });
+
   it.each([
     [6, '6 servers'],
     [1, '1 server'],
