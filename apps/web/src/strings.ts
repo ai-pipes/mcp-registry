@@ -1067,7 +1067,8 @@ export const strings = {
     tokenFor: (name: string) => `Token for ${name}`,
     saveToken: (name: string) => `Save token for ${name}`,
     tokenSaved: (name: string) => `Token for ${name} saved`,
-    tokenHint: 'Personal access token. It is not shown again after saving.',
+    tokenPlaceholder: 'Personal access token',
+    tokenHint: 'It is not shown again after saving.',
     errorTitle: 'Connection failed',
     errors: {
       unauthenticated: 'Your session expired. Sign in again and retry the connection.',

@@ -73,7 +73,7 @@ function TokenRow({
         className="whitespace-normal text-muted-foreground"
       >
         {token.lastUsedAt !== null && <When iso={token.lastUsedAt} time />}
-        {token.lastUsedAt === null && (known ? words.never : strings.users.groupsUnknown)}
+        {token.lastUsedAt === null && (known ? strings.users.never : strings.users.groupsUnknown)}
       </TableCell>
       <TableCell data-label={t.columns.expires} className="whitespace-normal text-muted-foreground">
         <When iso={token.expiresAt} />

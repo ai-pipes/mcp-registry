@@ -67,7 +67,7 @@ describe('TokensPanel', () => {
     ]);
     const cells = within(await row('laptop')).getAllByRole('cell');
     expect(cells[0]?.textContent).toMatch(/^laptopsk_laptop… created /);
-    expect(cells[2]?.textContent).toBe('never used');
+    expect(cells[2]?.textContent).toBe('Never');
     expect(screen.getAllByRole('row')).toHaveLength(2);
     // Those are for service accounts.
     expect(screen.queryByRole('button', { name: /Rotate|Create/ })).toBeNull();
@@ -227,7 +227,7 @@ describe('TokensPanel without the latest answer', () => {
 
   it('keeps the rows, and does not say that no token works', async () => {
     const view = open([token('laptop'), token('ci', { lastUsedAt: '2025-12-25T12:00:00Z' })]);
-    expect(await lastUsed('laptop')).toBe('never used');
+    expect(await lastUsed('laptop')).toBe('Never');
     fail();
     await refetch(view);
     expect(await screen.findByText('The tokens may be out of date')).toBeTruthy();

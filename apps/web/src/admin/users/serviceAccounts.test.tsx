@@ -542,6 +542,8 @@ describe('ServiceAccountPage connections', () => {
     server.use(http.put(PAT, () => errorResponse(500, 'internal')));
     const { user, queryClient } = renderAccountPage();
     const field = await screen.findByLabelText('Token for Tracker');
+    const hint = document.getElementById(field.getAttribute('aria-describedby') ?? '');
+    expect(hint?.textContent).toBe('It is not shown again after saving.');
     await user.type(field, 'bot-pat{Enter}');
     expect(await screen.findByRole('alert')).toBeTruthy();
     const mutations = () => queryClient.getMutationCache().getAll();

@@ -75,7 +75,8 @@ function ServerRow({
       </TableCell>
       <TableCell
         className={cn(
-          'whitespace-normal wrap-anywhere text-muted-foreground',
+          // Wide enough for most reasons on one line: a long name of a server would take the room.
+          'whitespace-normal wrap-anywhere text-muted-foreground @min-[760px]:min-w-74',
           unknown && '@max-[640px]:hidden',
         )}
       >

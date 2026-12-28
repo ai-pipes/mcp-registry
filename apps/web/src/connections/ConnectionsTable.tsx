@@ -1,6 +1,6 @@
 import { ConnectCallbackError, type ConnectionSummary } from '@mcp/contracts';
 import type { UseQueryResult } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { describeError, ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -38,6 +38,7 @@ function PatForm({
   const [token, setToken] = useState('');
   const [error, setError] = useState<string | null>(null);
   const save = useSavePat(target);
+  const hint = useId();
   function submit(e: FormEvent) {
     e.preventDefault();
     if (token === '') return;
@@ -61,7 +62,8 @@ function PatForm({
           type="password"
           autoComplete="off"
           aria-label={visibleText(t.tokenFor(connection.name))}
-          placeholder={t.tokenHint}
+          aria-describedby={hint}
+          placeholder={t.tokenPlaceholder}
           maxLength={4096}
           value={token}
           onChange={(e) => setToken(e.target.value)}
@@ -75,6 +77,9 @@ function PatForm({
           {strings.common.save}
         </Button>
       </div>
+      <p id={hint} className="text-left text-[0.8125rem] text-muted-foreground">
+        {t.tokenHint}
+      </p>
       {error !== null && <ErrorAlert message={error} />}
     </form>
   );
