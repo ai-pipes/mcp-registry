@@ -66,6 +66,14 @@ const settingsOf = (given: Baseline | undefined): Settings => ({
   mode: given?.mode ?? 'default',
 });
 
+/** Whether both give a skill to the same people on the same terms. */
+function sameSettings(...both: Pick<Baseline, 'access' | 'mode'>[]): boolean {
+  const [a, b] = both.map(({ access, mode }) =>
+    JSON.stringify(access.kind === 'all' ? [mode] : [mode, access.groups, access.users ?? []]),
+  );
+  return a === b;
+}
+
 function SkillPicker({
   value,
   onChange,
@@ -88,8 +96,16 @@ function SkillPicker({
         <Combobox
           items={(skills.data ?? []).map((s) => s.slug)}
           value={value}
-          onValueChange={(skill: string | null) => {
+          onValueChange={(skill: string | null, { isCanceled }) => {
+            if (isCanceled) return;
             if (skill !== value) onChange(skill);
+          }}
+          onInputValueChange={(text, details) => {
+            // Escape with the list closed would clear the skill. Here it closes the panel.
+            if (details.reason === 'escape-key' && text === '' && value !== null) {
+              details.cancel();
+              details.allowPropagation();
+            }
           }}
         >
           <ComboboxInput
@@ -117,12 +133,6 @@ function SkillPicker({
   );
 }
 
-const Note = ({ children }: { children: string }) => (
-  <p role="status" className="rounded-xl bg-muted px-4.5 py-3.5">
-    {children}
-  </p>
-);
-
 function GiveOutForm({
   skill: fixed,
   given,
@@ -136,31 +146,51 @@ function GiveOutForm({
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   const skill = fixed ?? picked;
-  const row = given.data?.find((b) => b.skill === skill);
-  // Another administrator may stop giving the skill while this is open.
-  const [opened] = useState(row);
-  const start = useMemo(() => settingsOf(row ?? opened), [row, opened]);
+  // Whose settings are shown: an emptied field does not change them.
+  const [last, setLast] = useState<string | null>(null);
+  const subject = fixed ?? last;
+  const row = given.data?.find((b) => b.skill === subject);
+  // The last there was: another administrator may stop giving the skill while this is open.
+  const [seen, setSeen] = useState(row);
+  if (row && row !== seen) setSeen(row);
+  const latest = row ?? seen;
+  const start = useMemo(() => settingsOf(latest), [latest]);
   // Null until something is changed: until then the latest settings show. Afterwards a refresh does
-  // not undo the change.
-  const [edited, setEdited] = useState<Settings | null>(null);
+  // not undo the change; `from` is what it began from, undefined when that was not given out.
+  const [edited, setEdited] = useState<(Settings & { from: Baseline | undefined }) | null>(null);
   const { access, mode } = edited ?? start;
   const edit = (patch: Partial<Settings>) =>
-    setEdited((before) => ({ ...(before ?? start), ...patch }));
+    setEdited((before) => ({ ...(before ?? { ...start, from: latest }), ...patch }));
   const [errors, setErrors] = useState<Errors>({});
   // A group still being typed is not judged yet. A failed check only leaves the warning out.
   const check = useBaselineCheck(skill, accessInputOf({ ...access, groupsDraft: '' }));
   const guard = useLeaveGuard({ dirty: edited !== null, doneRef: useRef(false) });
 
-  const now = {
-    row: row !== undefined,
+  function choose(next: string | null) {
+    setPicked(next);
+    setErrors({});
+    if (next === null || next === last) return;
+    setLast(next);
+    const its = given.data?.find((b) => b.skill === next);
+    setSeen(its);
+    // What was entered here is for any skill; the settings of one that is given out are its own.
+    if (its || (edited ? edited.from : latest)) setEdited(null);
+  }
+
+  function noteOf(): string | undefined {
+    if (skill === null) return undefined;
     // Without the latest list nobody can tell whether the skill is in it.
-    note:
-      fixed === undefined && skill !== null
-        ? given.known === undefined
-          ? t.maybeGiven
-          : row && t.given
-        : undefined,
-  };
+    if (given.known === undefined) return fixed === undefined ? t.maybeGiven : t.maybeStale;
+    if (!row) return seen && t.notGiven;
+    if (edited && !sameSettings(row, { access: accessInputOf(access), mode })) {
+      if (!edited.from) return t.givenMeanwhile;
+      if (!sameSettings(row, edited.from)) return t.changed;
+    }
+    return fixed === undefined ? t.given : undefined;
+  }
+  const gone = given.known !== undefined && !row;
+  const already = fixed === undefined ? skill !== null && row !== undefined : !gone;
+  const now = { note: noteOf(), submit: already ? t.save : t.give };
   // The list has the skill before the panel closes: that is not what "already" is about.
   const [sent, setSent] = useState(now);
   const shown = save.isPending || save.isSuccess ? sent : now;
@@ -184,22 +214,15 @@ function GiveOutForm({
 
   // The skill has a field only while it is chosen here.
   const formError = errors.form ?? (fixed === undefined ? undefined : errors.skill);
-  const submitLabel = fixed !== undefined || shown.row ? t.save : t.give;
   return (
     <form className="flex flex-col gap-6" noValidate onSubmit={(e) => void submit(e)}>
       {fixed === undefined && (
-        <SkillPicker
-          value={picked}
-          onChange={(next) => {
-            setPicked(next);
-            setEdited(null);
-            setErrors({});
-          }}
-          given={given.known}
-          error={errors.skill}
-        />
+        <SkillPicker value={picked} onChange={choose} given={given.known} error={errors.skill} />
       )}
-      {shown.note && <Note>{shown.note}</Note>}
+      {/* There before its text, or a screen reader may not tell it. Empty, it takes no room. */}
+      <div role="status" className="empty:absolute">
+        {shown.note && <p className="rounded-xl bg-muted px-4.5 py-3.5">{shown.note}</p>}
+      </div>
       <AccessFieldset
         legend={t.who}
         idPrefix="give-out"
@@ -231,8 +254,12 @@ function GiveOutForm({
         <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
           {strings.confirm.cancel}
         </Button>
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending ? t.saving : submitLabel}
+        <Button
+          type="submit"
+          // Saving what nobody changed here could undo what another administrator has changed.
+          disabled={save.isPending || (fixed !== undefined && edited === null && !gone)}
+        >
+          {save.isPending ? t.saving : shown.submit}
         </Button>
       </div>
       {guard}

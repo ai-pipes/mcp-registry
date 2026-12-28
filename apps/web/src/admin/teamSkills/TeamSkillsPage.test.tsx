@@ -116,6 +116,10 @@ function deferred() {
   return { promise, resolve };
 }
 
+async function refreshed(queryClient: ReturnType<typeof open>['queryClient']) {
+  await act(() => queryClient.invalidateQueries({ queryKey: artifactKeys.baselines }));
+}
+
 async function giveOut(user: User) {
   // The button moves when nothing is given out.
   await waitFor(() => expect(within(results()).queryByText('Loading…')).toBeNull());
@@ -199,6 +203,51 @@ describe('the list', () => {
     broken = true;
     await act(() => queryClient.invalidateQueries({ queryKey: artifactKeys.all }));
     expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.queryByText('Nobody now')).toBeNull();
+  });
+
+  it('reads the active skills again before it calls a skill archived that others have just given out', async () => {
+    const { world } = setup([deploy]);
+    const { queryClient } = open();
+    await row('deploy-docker');
+    const later = deferred();
+    let reads = 0;
+    server.use(
+      http.get('/api/artifacts/skill', () => {
+        reads += 1;
+        return later.promise;
+      }),
+    );
+    // Created and given out elsewhere; and one that is archived.
+    world.given = [deploy, baseline({ skill: 'fresh' }), baseline({ skill: 'gone' })];
+    await act(() => queryClient.invalidateQueries({ queryKey: artifactKeys.baselines }));
+    expect((await row('fresh')).getByText('Everyone')).toBeTruthy();
+    await waitFor(() => expect(reads).toBe(1));
+    expect(screen.queryByText('Nobody now')).toBeNull();
+    later.resolve(HttpResponse.json({ artifacts: [skill('deploy-docker'), skill('fresh')] }));
+    expect(await (await row('gone')).findByText('Nobody now')).toBeTruthy();
+    expect((await row('fresh')).queryByText('Nobody now')).toBeNull();
+    // Missing still, from an answer that is not older: not asked again.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(reads).toBe(1);
+  });
+
+  it('asks once when that reading fails', async () => {
+    const { world } = setup([deploy]);
+    const { queryClient } = open();
+    await row('deploy-docker');
+    let reads = 0;
+    server.use(
+      http.get('/api/artifacts/skill', () => {
+        reads += 1;
+        return errorResponse(500, 'internal');
+      }),
+    );
+    world.given = [baseline({ skill: 'gone' })];
+    await act(() => queryClient.invalidateQueries({ queryKey: artifactKeys.baselines }));
+    expect(await screen.findByText(/could not be checked/)).toBeTruthy();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(reads).toBe(1);
     expect(screen.queryByText('Nobody now')).toBeNull();
   });
 
@@ -368,6 +417,80 @@ describe('Give out a skill', () => {
     });
   });
 
+  it('keeps what was entered before the skill, also after it was asked for', async () => {
+    const { calls } = setup();
+    const { user } = open();
+    const dialog = await giveOut(user);
+    await user.type(dialog.getByRole('combobox', { name: 'Groups' }), 'dev{Enter}');
+    await user.click(dialog.getByText('No, it is required'));
+    await user.click(dialog.getByRole('button', { name: 'Give out' }));
+    await dialog.findByText('Choose a skill');
+    await pick(user, dialog, 'sql-style');
+    expect(dialog.queryByText('Choose a skill', { selector: 'p' })).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Give out' }));
+    await waitFor(() => expect(calls.puts).toHaveLength(1));
+    expect(calls.puts[0]).toEqual({
+      slug: 'sql-style',
+      body: { access: { kind: 'groups', groups: ['dev'] }, mode: 'required' },
+    });
+  });
+
+  it('shows the settings of a skill that is given out, whatever was entered before', async () => {
+    setup();
+    const { user } = open();
+    const dialog = await giveOut(user);
+    await user.type(dialog.getByRole('combobox', { name: 'Groups' }), 'mine{Enter}');
+    await pick(user, dialog, 'code-review');
+    expect(await dialog.findByText(ALREADY)).toBeTruthy();
+    expect(dialog.queryByRole('button', { name: 'Remove group mine' })).toBeNull();
+    expect(dialog.getByRole('button', { name: 'Remove group qa' })).toBeTruthy();
+    // Also changed ones are of that skill, not of the next.
+    await user.click(dialog.getByRole('button', { name: 'Remove group qa' }));
+    await pick(user, dialog, 'sql-style');
+    expect(checked(dialog)).toEqual(START);
+    expect(dialog.queryByRole('button', { name: /^Remove group/ })).toBeNull();
+  });
+
+  it('an emptied field changes no settings, and the same skill can be chosen again', async () => {
+    setup();
+    const { user } = open();
+    const dialog = await giveOut(user);
+    await pick(user, dialog, 'code-review');
+    await user.click(dialog.getByRole('button', { name: 'Remove group qa' }));
+    const field = dialog.getByRole('combobox', { name: 'Skill' });
+    await user.clear(field);
+    const names = () =>
+      dialog
+        .getAllByRole('button', { name: /^Remove group/, hidden: true })
+        .map((b) => b.getAttribute('aria-label'));
+    expect(names()).toEqual(['Remove group dev']);
+    await pick(user, dialog, 'code-review');
+    expect(names()).toEqual(['Remove group dev']);
+    expect(await dialog.findByText(ALREADY)).toBeTruthy();
+  });
+
+  it('Escape in the field of the skill closes the window and does not clear the skill', async () => {
+    setup();
+    const { user } = open();
+    const dialog = await giveOut(user);
+    await pick(user, dialog, 'sql-style');
+    const field = dialog.getByRole<HTMLInputElement>('combobox', { name: 'Skill' });
+    await user.click(dialog.getByRole('radio', { name: 'No, it is required' }));
+    act(() => field.focus());
+    await user.keyboard('{Escape}');
+    expect(field.value).toBe('sql-style');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('announces the note in a region that is there before it', async () => {
+    setup();
+    const { user } = open();
+    const dialog = await giveOut(user);
+    const region = dialog.getAllByRole('status').find((el) => el.textContent === '')!;
+    await pick(user, dialog, 'code-review');
+    expect((await dialog.findByText(ALREADY)).closest('[role=status]')).toBe(region);
+  });
+
   it('marks in the choice what is given out', async () => {
     setup();
     const { user } = open();
@@ -497,6 +620,86 @@ describe('Change', () => {
     );
   });
 
+  const CHANGED =
+    'Somebody else has changed who gets this skill. Save replaces that with what is here.';
+  const NOT_GIVEN = 'This skill is no longer given out. Give out starts it again.';
+
+  it('saves only what was changed here, and warns that it replaces what others did', async () => {
+    const { world } = setup();
+    const { user, queryClient } = open();
+    const dialog = await change(user, 'code-review');
+    const save = () => dialog.getByRole('button', { name: 'Save' });
+    expect(save().hasAttribute('disabled')).toBe(true);
+    world.given = [{ ...review, mode: 'default' }, deploy];
+    await refreshed(queryClient);
+    await waitFor(() => expect(checked(dialog)[1]).toBe('Yes, for themselves'));
+    expect(dialog.queryByText(CHANGED)).toBeNull();
+    expect(save().hasAttribute('disabled')).toBe(true);
+    await user.click(dialog.getByRole('button', { name: 'Remove group qa' }));
+    expect(save().hasAttribute('disabled')).toBe(false);
+    await refreshed(queryClient);
+    expect(dialog.queryByText(CHANGED)).toBeNull();
+    world.given = [{ ...review, access: { kind: 'all' } }, deploy];
+    await refreshed(queryClient);
+    expect(await dialog.findByText(CHANGED)).toBeTruthy();
+    // The same as here: nothing to replace.
+    world.given = [
+      { ...review, mode: 'default', access: { kind: 'groups', groups: ['dev'], users: [PERSON] } },
+      deploy,
+    ];
+    await refreshed(queryClient);
+    await waitFor(() => expect(dialog.queryByText(CHANGED)).toBeNull());
+  });
+
+  it('says that the skill is no longer given out, with the settings it had last', async () => {
+    const { world, calls } = setup();
+    const { user, queryClient } = open();
+    const dialog = await change(user, 'code-review');
+    world.given = [{ ...review, access: { kind: 'groups', groups: ['last'] } }, deploy];
+    await refreshed(queryClient);
+    await dialog.findByRole('button', { name: 'Remove group last' });
+    world.given = [deploy];
+    await refreshed(queryClient);
+    expect(await dialog.findByText(NOT_GIVEN)).toBeTruthy();
+    expect(dialog.getByRole('button', { name: 'Remove group last' })).toBeTruthy();
+    expect(dialog.queryByRole('button', { name: 'Save' })).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Give out' }));
+    await waitFor(() => expect(calls.puts).toHaveLength(1));
+    expect(calls.puts[0]?.body).toEqual({
+      access: { kind: 'groups', groups: ['last'] },
+      mode: 'required',
+    });
+  });
+
+  it('says when the settings may be out of date', async () => {
+    setup();
+    const { user, queryClient } = open();
+    const dialog = await change(user, 'code-review');
+    server.use(http.get('/api/baselines', () => errorResponse(500, 'internal')));
+    await refreshed(queryClient);
+    expect(
+      await dialog.findByText(
+        'The latest list could not be loaded: these settings may be out of date.',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('says so when others give out the chosen skill first', async () => {
+    const { world } = setup([review]);
+    const { user, queryClient } = open();
+    const dialog = await giveOut(user);
+    await pick(user, dialog, 'sql-style');
+    await user.type(dialog.getByRole('combobox', { name: 'Groups' }), 'mine{Enter}');
+    world.given = [review, baseline({ skill: 'sql-style' })];
+    await refreshed(queryClient);
+    expect(
+      await dialog.findByText(
+        'This skill is given out already. Save replaces who gets it with what is here.',
+      ),
+    ).toBeTruthy();
+    expect(dialog.getByRole('button', { name: 'Remove group mine', hidden: true })).toBeTruthy();
+  });
+
   it('a refresh shows what others changed, until something is changed here', async () => {
     const { world } = setup();
     const { user, queryClient } = open();
@@ -543,6 +746,7 @@ describe('Change', () => {
     setup(undefined, { put: () => saved.promise });
     const { user } = open();
     const dialog = await change(user, 'deploy-docker');
+    await user.click(dialog.getByRole('radio', { name: 'No, it is required' }));
     await user.click(dialog.getByRole('button', { name: 'Save' }));
     expect(await dialog.findByRole('button', { name: 'Saving…' })).toBeTruthy();
     await user.keyboard('{Escape}');

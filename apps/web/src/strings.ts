@@ -613,6 +613,13 @@ export const strings = {
       given: 'This skill is given out already. You are changing who gets it.',
       maybeGiven:
         'It is not known now whether this skill is given out already. If it is, this replaces who gets it.',
+      /** Given out by somebody else while the settings were entered here. */
+      givenMeanwhile:
+        'This skill is given out already. Save replaces who gets it with what is here.',
+      changed:
+        'Somebody else has changed who gets this skill. Save replaces that with what is here.',
+      notGiven: 'This skill is no longer given out. Give out starts it again.',
+      maybeStale: 'The latest list could not be loaded: these settings may be out of date.',
       who: 'Who gets it',
       remove: 'Can they remove it?',
       may: 'Yes, for themselves',
