@@ -68,7 +68,7 @@ export interface AccountListProps {
   alert?: Pick<ComponentProps<typeof PartAlert>, 'part' | 'failed' | 'stale'>;
   /**
    * The table of one page. The users have all of their groups in `groups`; without `groupsKnown`
-   * those of the gateway may be missing.
+   * these may be incomplete or out of date.
    */
   children: (users: UserSummary[], groupsKnown: boolean) => ReactNode;
 }
