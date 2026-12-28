@@ -14,24 +14,28 @@ export function formatExactDateTime(iso: string): string {
   );
 }
 
-function formatShort(iso: string, seconds?: Intl.DateTimeFormatOptions): string {
+function formatShort(iso: string, time?: Intl.DateTimeFormatOptions): string {
   const date = new Date(iso);
   const thisYear = date.getFullYear() === new Date().getFullYear();
   return new Intl.DateTimeFormat(LOCALE, {
     ...(!thisYear && { year: 'numeric' }),
     month: 'short',
     day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    ...seconds,
+    ...time,
   }).format(date);
 }
 
+const MINUTES = { hour: 'numeric', minute: '2-digit' } as const;
+
 /** For a list: the date and time without the year when it is the current one, both in the reader's zone. */
-export const formatShortDateTime = (iso: string): string => formatShort(iso);
+export const formatShortDateTime = (iso: string): string => formatShort(iso, MINUTES);
 
 /** For a log: as `formatShortDateTime`, with the seconds. */
-export const formatLogTime = (iso: string): string => formatShort(iso, { second: '2-digit' });
+export const formatLogTime = (iso: string): string =>
+  formatShort(iso, { ...MINUTES, second: '2-digit' });
+
+/** The day without the time, with the year when it is not the current one. */
+export const formatShortDate = (iso: string): string => formatShort(iso);
 
 /** The day and the month, for a date near enough to need no year. */
 export function formatDay(iso: string): string {

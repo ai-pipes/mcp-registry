@@ -3,6 +3,7 @@ import {
   formatDateTime,
   formatDay,
   formatLogTime,
+  formatShortDate,
   formatShortDateTime,
   formatWeekday,
 } from './format.ts';
@@ -43,6 +44,15 @@ describe('formatShortDateTime', () => {
     at('2026-12-26T10:00:00Z');
     expect(formatDateTime('2026-12-25T18:12:00Z')).toBe('Dec 25, 2026, 6:12 PM');
   });
+});
+
+it.each([
+  ['this year', '2027-01-01T03:00:00Z', 'Dec 31'],
+  ['another year', '2027-03-04T10:00:00Z', 'Mar 4, 2027'],
+])('formatShortDate has no time, %s', (_, iso, text) => {
+  vi.stubEnv('TZ', 'America/New_York');
+  at('2026-12-26T10:00:00Z');
+  expect(formatShortDate(iso)).toBe(text);
 });
 
 describe('formatLogTime', () => {

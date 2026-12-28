@@ -57,6 +57,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { paginate } from '@/lib/listState.ts';
+import { AccountPanels } from './AccountPanels.tsx';
 
 const VARIANTS = ['default', 'outline', 'secondary', 'ghost', 'destructive', 'link'] as const;
 const SIZES = ['xs', 'sm', 'default', 'lg'] as const;
@@ -600,6 +601,9 @@ export function Gallery() {
       <Fields />
       <Surfaces />
       <ListParts />
+      <Section title="Parts of the page of an account">
+        <AccountPanels />
+      </Section>
       <Popups />
     </div>
   );

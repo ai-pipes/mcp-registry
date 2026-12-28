@@ -13,6 +13,8 @@ export const CARD = 'overflow-hidden rounded-xl border bg-card';
 export const PANEL_TITLE = 'text-lg leading-[1.3] font-semibold tracking-[-0.02em]';
 /** An alert between the title of a panel and its content. */
 export const PANEL_ALERT = 'mx-4 mb-5 w-auto md:mx-6';
+/** The same in a narrow panel of a wide window: the button stays under the text, as on a phone. */
+export const NARROW_PANEL_ALERT = `${PANEL_ALERT} md:has-[>svg]:grid-cols-[auto_1fr] md:[&>button]:col-start-2 md:[&>button]:row-span-1 md:[&>button]:row-start-auto md:[&>button]:mt-2`;
 
 /** A part of a page that is made of cards. */
 export function Part({
