@@ -237,7 +237,7 @@ test('an admin connects a service account through a provider on another site', a
   const admin = await newPerson('plain', 'Bot Keeper', true);
   await signInWith(page, admin.link);
   const sa = strings.serviceAccounts;
-  await openDocument(page, `${stack.baseURL}/admin/users`);
+  await openDocument(page, `${stack.baseURL}/admin/service-accounts`);
   await shellReady(page);
   await page.getByRole('button', { name: sa.create }).click();
   const dialog = page.getByRole('dialog');

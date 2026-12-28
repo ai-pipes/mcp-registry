@@ -34,7 +34,8 @@ const ADDRESSES: [string, Mode, SectionId | undefined, string | undefined][] = [
   ['/admin/servers/new', 'manage', 'servers', '/admin/servers'],
   ['/admin/servers/gitlab', 'manage', 'servers', '/admin/servers'],
   ['/admin/users', 'manage', 'people', '/admin/users'],
-  ['/admin/service-accounts/1', 'manage', 'people', '/admin/users'],
+  ['/admin/service-accounts', 'manage', 'people', '/admin/service-accounts'],
+  ['/admin/service-accounts/1', 'manage', 'people', '/admin/service-accounts'],
   ['/admin/groups', 'manage', 'people', '/admin/groups'],
   ['/admin/baselines', 'manage', 'teamSkills', '/admin/baselines'],
   ['/admin/calls', 'manage', 'activity', '/admin/calls'],
@@ -100,7 +101,7 @@ describe('ariaCurrent', () => {
   it.each([
     ['/admin/users', '/admin/users', 'page'],
     ['/Admin/Users/', '/admin/users', 'page'],
-    ['/admin/service-accounts/1', '/admin/users', 'true'],
+    ['/admin/service-accounts/1', '/admin/service-accounts', 'true'],
     ['/skills/pdf', '/skills', 'true'],
     ['/', '/', 'page'],
   ])('%s, a link to %s: %s', (pathname, to, current) => {
@@ -122,7 +123,7 @@ describe('sections', () => {
       ['work', 'My agents', ['Tokens']],
       ['manage', 'Overview', ['Overview']],
       ['manage', 'Servers', ['Servers']],
-      ['manage', 'People', ['Users', 'Groups']],
+      ['manage', 'People', ['People', 'Service accounts', 'Groups']],
       ['manage', 'Team skills', ['Baselines']],
       ['manage', 'Activity', ['Call log', 'Audit']],
     ]);

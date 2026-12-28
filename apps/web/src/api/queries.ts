@@ -10,6 +10,7 @@ import {
   KnownGroups,
   LocalGroupList,
   OAuthGrantList,
+  PersonServers,
   ServerList,
   ServerView,
   TokenSummary,
@@ -43,6 +44,7 @@ export const queryKeys = {
   anyUserTokens: ['users', 'tokens'] as const,
   userTokens: (id: string) => ['users', 'tokens', id] as const,
   expiringTokens: ['users', 'tokens', 'expiring'] as const,
+  userServers: (id: string) => ['users', id, 'servers'] as const,
   userConnections: (id: string) => ['users', id, 'connections'] as const,
   groups: ['groups'] as const,
   knownGroups: ['groups', 'known'] as const,
@@ -67,6 +69,13 @@ export const useUserConnections = (id: string, { enabled = true }: { enabled?: b
     enabled,
     queryFn: () =>
       api.get(`/api/users/${encodeURIComponent(id)}/connections`, z.array(ConnectionSummary)),
+  });
+
+/** What one person or service account can use, and why (admin). */
+export const useUserServers = (id: string) =>
+  useQuery({
+    queryKey: queryKeys.userServers(id),
+    queryFn: () => api.get(`/api/users/${encodeURIComponent(id)}/servers`, PersonServers),
   });
 
 /** An admin's view of one person's (or service account's) tokens. */

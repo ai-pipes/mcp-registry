@@ -117,7 +117,8 @@ export const SECTIONS: readonly Section[] = [
     label: nav.people,
     icon: UsersIcon,
     pages: [
-      page('/admin/users', nav.users, '/admin/service-accounts'),
+      page('/admin/users', nav.users),
+      page('/admin/service-accounts', nav.serviceAccounts),
       page('/admin/groups', nav.groups),
     ],
   },

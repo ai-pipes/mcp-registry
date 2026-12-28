@@ -177,7 +177,7 @@ test('a token of a service account that expires soon is on Overview until it is 
   await signInWith(page, admin.link);
 
   const sa = strings.serviceAccounts;
-  await openPage(page, nav.users);
+  await openPage(page, nav.serviceAccounts);
   await page.getByRole('button', { name: sa.create }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel(sa.name).fill(bot);

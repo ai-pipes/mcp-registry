@@ -10,7 +10,7 @@ import { renderWithApp } from '../../../test/setup.ts';
 import { expectSetupOfEveryAgent } from '../../../test/tokenDialog.ts';
 import { parseGroups } from './groups.ts';
 import { ServiceAccountPage } from './ServiceAccountPage.tsx';
-import { UsersPage } from './UsersPage.tsx';
+import { ServiceAccountsPage } from './ServiceAccountsPage.tsx';
 
 const base = {
   email: null,
@@ -74,31 +74,14 @@ describe('parseGroups', () => {
   });
 });
 
-describe('UsersPage with service accounts', () => {
-  it('lists people and service accounts apart, by kind', async () => {
-    server.use(http.get('/api/users', () => HttpResponse.json([person, bot])));
-    renderWithApp(<UsersPage />, { route: '/admin/users' });
-    const section = await screen.findByRole('region', { name: 'Service accounts' });
-    const people = screen.getAllByRole('table')[0]!;
-    expect(within(people).getByText('Boris')).toBeTruthy();
-    expect(within(people).queryByText('CI Bot')).toBeNull();
-    expect(within(section).queryByText('Boris')).toBeNull();
-    const row = within(section).getByText('CI Bot').closest('tr')!;
-    expect(within(row).getByText('svc-ci-bot')).toBeTruthy();
-    expect(within(row).getByText('ops')).toBeTruthy();
-    expect(within(row).getByText('Active')).toBeTruthy();
-    expect(within(row).getByRole('link', { name: 'CI Bot' }).getAttribute('href')).toBe(
-      '/admin/service-accounts/s1',
-    );
-  });
+/** What the list asks for besides the accounts. */
+const listHandlers = () => [
+  http.get('/api/groups', () => HttpResponse.json([])),
+  http.get('/api/users/expiring-tokens', () => HttpResponse.json([])),
+];
 
-  it('shows an empty section when there are no service accounts', async () => {
-    server.use(http.get('/api/users', () => HttpResponse.json([person])));
-    renderWithApp(<UsersPage />, { route: '/admin/users' });
-    const section = await screen.findByRole('region', { name: 'Service accounts' });
-    expect(within(section).getByText('No service accounts yet')).toBeTruthy();
-    expect(within(section).queryByRole('table')).toBeNull();
-  });
+describe('New service account', () => {
+  beforeEach(() => server.use(...listHandlers()));
 
   it('creates one with its groups and opens its page', async () => {
     let body: unknown;
@@ -109,7 +92,9 @@ describe('UsersPage with service accounts', () => {
         return HttpResponse.json(bot, { status: 201 });
       }),
     );
-    const { user, router } = renderWithApp(<UsersPage />, { route: '/admin/users' });
+    const { user, router } = renderWithApp(<ServiceAccountsPage />, {
+      route: '/admin/service-accounts',
+    });
     await user.click(await screen.findByRole('button', { name: 'New service account' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
@@ -136,7 +121,7 @@ describe('UsersPage with service accounts', () => {
         ),
       ),
     );
-    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
+    const { user } = renderWithApp(<ServiceAccountsPage />, { route: '/admin/service-accounts' });
     await user.click(await screen.findByRole('button', { name: 'New service account' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'CI Bot');
@@ -596,6 +581,8 @@ const groupRefusal = () =>
   );
 
 describe('service account forms and pages', () => {
+  beforeEach(() => server.use(...listHandlers()));
+
   it('opens the new account page without a "not found" while the list reloads', async () => {
     let created = false;
     const { promise: held, resolve: release } = deferred();
@@ -614,10 +601,10 @@ describe('service account forms and pages', () => {
     );
     const { user, router } = renderWithApp(
       [
-        { path: '/admin/users', element: <UsersPage /> },
+        { path: '/admin/service-accounts', element: <ServiceAccountsPage /> },
         { path: '/admin/service-accounts/:id', element: <ServiceAccountPage /> },
       ],
-      { route: '/admin/users' },
+      { route: '/admin/service-accounts' },
     );
     await user.click(await screen.findByRole('button', { name: 'New service account' }));
     const dialog = await screen.findByRole('dialog');
@@ -634,7 +621,7 @@ describe('service account forms and pages', () => {
       http.get('/api/users', () => HttpResponse.json([person])),
       http.post('/api/users/service-accounts', groupRefusal),
     );
-    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
+    const { user } = renderWithApp(<ServiceAccountsPage />, { route: '/admin/service-accounts' });
     await user.click(await screen.findByRole('button', { name: 'New service account' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'CI Bot');
@@ -661,7 +648,7 @@ describe('service account forms and pages', () => {
         ),
       ),
     );
-    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
+    const { user } = renderWithApp(<ServiceAccountsPage />, { route: '/admin/service-accounts' });
     await user.click(await screen.findByRole('button', { name: 'New service account' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), '!!!');

@@ -21,6 +21,7 @@ const adminLinks = [
   nav.servers,
   nav.people,
   nav.users,
+  nav.serviceAccounts,
   nav.groups,
   nav.teamSkills,
   nav.baselines,
@@ -68,6 +69,7 @@ test('a member sees no administration and is denied /admin/calls and /admin/audi
   await denied('/admin/audit');
   await denied('/admin/servers');
   await denied('/admin/users');
+  await denied('/admin/service-accounts');
   // Nothing of the log or the audit is on a denied page.
   await expect(page.getByRole('table')).toHaveCount(0);
 });
@@ -92,6 +94,7 @@ test('an admin sees the menu, the call log with a call just made, and the audit 
   };
   await opens(nav.servers, strings.servers.title);
   await opens(nav.users, strings.users.title);
+  await opens(nav.serviceAccounts, strings.serviceAccounts.title);
   await opens(nav.calls, strings.calls.title);
   await opens(nav.audit, strings.audit.title);
 

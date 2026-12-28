@@ -4,13 +4,11 @@ import {
   type UserSummary as UserSummaryType,
 } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { PlusIcon } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 import { api } from '@/api/client.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -22,24 +20,12 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { parseGroups, refusedField } from './groups.ts';
+import { personPath } from './people.ts';
 
 const t = strings.serviceAccounts;
-
-/** The page of one service account. */
-function serviceAccountPath(id: string): string {
-  return `/admin/service-accounts/${encodeURIComponent(id)}`;
-}
 
 function useCreateServiceAccount() {
   const client = useQueryClient();
@@ -59,7 +45,7 @@ function useCreateServiceAccount() {
 }
 
 /** "New service account": a name and its groups; on success the account's page opens. */
-function CreateServiceAccountDialog({
+export function CreateServiceAccountDialog({
   open,
   onOpenChange,
 }: {
@@ -101,7 +87,7 @@ function CreateServiceAccountDialog({
     setNameError(false);
     create.mutate(
       { name: name.trim(), groups: parseGroups(groups) },
-      { onSuccess: (created) => void navigate(serviceAccountPath(created.id)) },
+      { onSuccess: (created) => void navigate(personPath(created)) },
     );
   }
 
@@ -168,66 +154,5 @@ function CreateServiceAccountDialog({
         </form>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/** The service accounts on `/admin/users`: a table and the button that creates one. */
-export function ServiceAccountsSection({ accounts }: { accounts: UserSummaryType[] }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <section aria-labelledby="service-accounts-title" className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="service-accounts-title" className="text-xl font-semibold">
-          {t.title}
-        </h2>
-        <Button onClick={() => setOpen(true)}>
-          <PlusIcon aria-hidden />
-          {t.create}
-        </Button>
-      </div>
-      <p className="text-sm text-muted-foreground">{t.hint}</p>
-      {accounts.length === 0 ? (
-        <p className="text-muted-foreground">{t.empty}</p>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t.columns.name}</TableHead>
-              <TableHead>{t.columns.sub}</TableHead>
-              <TableHead>{t.columns.groups}</TableHead>
-              <TableHead>{t.columns.status}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {accounts.map((a) => (
-              <TableRow key={a.id}>
-                <TableCell className="font-medium">
-                  <Link
-                    className="underline-offset-4 hover:underline"
-                    to={serviceAccountPath(a.id)}
-                  >
-                    {a.name}
-                  </Link>
-                </TableCell>
-                <TableCell className="font-mono text-xs">{a.sub}</TableCell>
-                <TableCell className="whitespace-normal text-xs">
-                  {a.groups.length > 0 ? (
-                    a.groups.join(', ')
-                  ) : (
-                    <span className="text-muted-foreground">{t.noGroups}</span>
-                  )}
-                </TableCell>
-                <TableCell>
-                  <Badge variant={a.disabled ? 'secondary' : 'outline'}>
-                    {a.disabled ? strings.users.disabled : strings.users.active}
-                  </Badge>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-      <CreateServiceAccountDialog open={open} onOpenChange={setOpen} />
-    </section>
   );
 }

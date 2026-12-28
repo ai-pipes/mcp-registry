@@ -62,8 +62,12 @@ describe('top bar', () => {
       false,
     );
     const pages = screen.getByRole('navigation', { name: 'People' });
-    expect(labels(within(pages).getAllByRole('link'))).toEqual(['Users', 'Groups']);
-    expect(within(pages).getByRole('link', { name: 'Users' }).getAttribute('aria-current')).toBe(
+    expect(labels(within(pages).getAllByRole('link'))).toEqual([
+      'People',
+      'Service accounts',
+      'Groups',
+    ]);
+    expect(within(pages).getByRole('link', { name: 'People' }).getAttribute('aria-current')).toBe(
       'page',
     );
     expect(within(pages).getByRole('link', { name: 'Groups' }).hasAttribute('aria-current')).toBe(
@@ -73,7 +77,7 @@ describe('top bar', () => {
 
   it.each([
     ['/admin/groups', 'People', 'Groups', 'page'],
-    ['/admin/service-accounts/1', 'People', 'Users', 'true'],
+    ['/admin/service-accounts/1', 'People', 'Service accounts', 'true'],
     ['/admin/folders/team', 'Library', 'Folders', 'true'],
     ['/skills/pdf/history', 'Library', 'Skills', 'true'],
   ])('%s is inside %s', async (route, section, page, current) => {

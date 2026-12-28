@@ -70,7 +70,7 @@ describe('routes and access', () => {
     renderWithApp(routes, { route: '/admin/users' });
     expect(await screen.findByText('Access denied')).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'People' })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Users' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Service accounts' })).toBeNull();
     expect(screen.queryByText('Manage')).toBeNull();
     expect(screen.getByRole('link', { name: 'My agents' })).toBeTruthy();
   });

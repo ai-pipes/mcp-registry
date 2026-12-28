@@ -1,4 +1,4 @@
-import type { AuditEntry, CallsSummary, UsageResponse } from '@mcp/contracts';
+import type { AuditEntry, CallsSummary, PersonServers, UsageResponse } from '@mcp/contracts';
 import { focusManager, QueryClientProvider, type UseQueryResult } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
@@ -12,6 +12,7 @@ import {
   useLastChanges,
   useTokens,
   useUsage,
+  useUserServers,
 } from './queries.ts';
 import { createQueryClient } from './queryClient.ts';
 
@@ -322,5 +323,29 @@ describe('useLastChanges', () => {
       expect(result.current.failureReason).toMatchObject({ code: 'bad_response' }),
     );
     expect(result.current.data).toBeUndefined();
+  });
+});
+
+describe('useUserServers', () => {
+  it('asks for one person, and again when the people change', async () => {
+    const servers: PersonServers = [
+      {
+        slug: 'jira',
+        name: 'Jira',
+        status: 'active',
+        access: { kind: 'groups', groups: ['developers'] },
+        allowed: true,
+        reasons: [{ kind: 'group', group: 'developers' }],
+        tools: 4,
+        toolCount: 5,
+      },
+    ];
+    const asked = countingHandler('/api/users/:id/servers', () => HttpResponse.json(servers));
+    const { client, wrapper } = setup();
+    const { result } = renderHook(() => useUserServers('a/b'), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual(servers));
+    expect(new URL(asked[0]!).pathname).toBe('/api/users/a%2Fb/servers');
+    await act(() => client.invalidateQueries({ queryKey: queryKeys.users }));
+    expect(asked).toHaveLength(2);
   });
 });

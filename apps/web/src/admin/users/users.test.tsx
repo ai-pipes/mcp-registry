@@ -1,275 +1,325 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import type { UserSummary } from '@mcp/contracts';
+import { act, createEvent, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
-import { server } from '../../../test/msw/handlers.ts';
+import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { queryKeys } from '@/api/queries.ts';
+import { formatDateTime, formatShortDateTime } from '@/lib/format.ts';
+import { userSummary } from '../../../test/fixtures.ts';
+import { errorResponse, server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
 import { UsersPage } from './UsersPage.tsx';
 
+const at = '2026-12-23T21:40:00Z';
+const answer = (users: UserSummary[]) =>
+  server.use(http.get('/api/users', () => HttpResponse.json(users)));
+const localGroup = (name: string, ...ids: string[]) => ({
+  id: name,
+  name,
+  members: ids.map((id) => ({ id, name: id, kind: 'person' })),
+  createdAt: at,
+});
+const answerGroups = (...groups: ReturnType<typeof localGroup>[]) =>
+  server.use(http.get('/api/groups', () => HttpResponse.json(groups)));
+
+const anna = userSummary({
+  id: 'u1',
+  name: 'Anna',
+  email: 'anna@example.com',
+  sub: 'idp|77',
+  role: 'admin',
+  groups: ['mcp-admins'],
+  lastLoginAt: at,
+});
+const boris = userSummary({ id: 'u2', name: 'Boris', sub: '00u1boris', groups: ['mcp-users'] });
+const clara = userSummary({ id: 'u3', name: 'Clara', sub: 'clara', directoryManaged: true });
+const bot = userSummary({ id: 's1', name: 'CI Bot', sub: 'svc-ci-bot', kind: 'service' });
+/** `Person 01` to `Person 24`; the last two are turned off. */
+const many = Array.from({ length: 24 }, (_, i) => {
+  const n = String(i + 1).padStart(2, '0');
+  return userSummary({ id: `p${n}`, name: `Person ${n}`, sub: `sub-${n}`, disabled: i >= 22 });
+});
+
+function mount(search = '') {
+  return renderWithApp(
+    [
+      { path: '/admin/users', element: <UsersPage /> },
+      { path: '/admin/users/:id', element: <p>The page of a person</p> },
+    ],
+    { route: `/admin/users${search}` },
+  );
+}
+
+const row = (name: string) => screen.findByRole('row', { name: new RegExp(name) });
+const cells = async (name: string) =>
+  within(await row(name))
+    .getAllByRole('cell')
+    .map((c) => c.textContent);
+const state = async (name: string) => (await cells(name))[1];
+const names = () =>
+  screen
+    .getAllByRole('row')
+    .slice(1)
+    .map((r) => within(r).getByRole('link').textContent);
+const search = () => screen.getByRole('searchbox', { name: 'Find by name, email or ID' });
+const filter = (name: string) => screen.getByRole('combobox', { name });
+
+async function choose(user: ReturnType<typeof mount>['user'], name: string, option: string) {
+  await user.click(filter(name));
+  await user.click(await screen.findByRole('option', { name: option }));
+}
+
+/** An answer that waits for `send`. */
+function hold() {
+  let send!: () => void;
+  const sent = new Promise<void>((resolve) => {
+    send = resolve;
+  });
+  return { sent, send };
+}
+
 describe('UsersPage', () => {
-  it('disables a user after confirmation', async () => {
-    let body: unknown;
+  beforeEach(() => answerGroups());
+
+  it('shows each person in a row under the names of the columns', async () => {
+    answer([anna, boris, clara]);
+    answerGroups(localGroup('local:ops', 'u1'), localGroup('local:qa', 'u3'));
+    const { container } = mount();
+    expect(await cells('Anna')).toEqual([
+      'AAnnaanna@example.com',
+      'Active',
+      'Administrator',
+      'mcp-admins, local:ops',
+      formatShortDateTime(at),
+    ]);
+    expect(await cells('Boris')).toEqual([
+      'BBoris00u1boris',
+      'Active',
+      'Member',
+      'mcp-users',
+      'Never',
+    ]);
+    expect((await cells('Clara')).slice(1, 4)).toEqual([
+      'ActiveManaged by the provider',
+      'Member',
+      'local:qa',
+    ]);
+    expect(screen.getByRole('heading', { level: 1, name: 'People' })).toBeTruthy();
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+      'Name',
+      'State',
+      'Role',
+      'Groups',
+      'Last sign-in',
+    ]);
+    // The subject stands in for a missing email, and tells namesakes apart in the title of the link.
+    expect(screen.getByText('00u1boris').closest('[title]')?.getAttribute('title')).toBe(
+      'Subject (sub)',
+    );
+    expect(screen.getByRole('link', { name: 'Anna' }).title).toBe('idp|77');
+    expect(container.querySelector('time')?.title).toBe(formatDateTime(at));
+    expect(screen.getByRole('status').textContent).toBe('3 people');
+  });
+
+  it('names the state of each, the strongest one when several are true', async () => {
+    const managed = { directoryManaged: true, disabled: true };
+    answer([
+      userSummary({ id: 'a', name: 'Ann', accessSuspendedAt: at }),
+      userSummary({ id: 'b', name: 'Bob', disabled: true, accessSuspendedAt: at }),
+      userSummary({ id: 'c', name: 'Cat', ...managed }),
+      userSummary({ id: 'd', name: 'Dan', ...managed, blocked: true }),
+    ]);
+    mount();
+    expect(await state('Ann')).toBe('Sign-in refused');
+    expect(await state('Bob')).toBe('Turned off');
+    expect(await state('Cat')).toBe('Turned off by the providerManaged by the provider');
+    expect(await state('Dan')).toBe('BlockedManaged by the provider');
+  });
+
+  it('has no service accounts, nor their groups', async () => {
+    answer([boris, { ...bot, groups: ['bots'] }]);
+    const { user } = mount();
+    await row('Boris');
+    expect(names()).toEqual(['Boris']);
+    await user.click(filter('Group'));
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual([
+      'Any group',
+      'No group',
+      'mcp-users',
+    ]);
+  });
+
+  it('marks the hidden characters of a name, an email and a group', async () => {
+    answer([
+      userSummary({ name: 'An\u202Ena', email: 'a\u200Bb@example.com', groups: ['de\u202Ev'] }),
+    ]);
+    const { container } = mount();
+    await screen.findByRole('table');
+    expect([...container.querySelectorAll('mark')].map((m) => m.textContent)).toEqual([
+      'U+202E',
+      'U+200B',
+      'U+202E',
+    ]);
+  });
+
+  it('shortens a long list of groups, and finds the person by one it does not name', async () => {
+    answer([{ ...anna, groups: ['a', 'b', 'c', 'd', 'hidden'] }, boris]);
+    mount('?group=hidden');
+    expect((await cells('Anna'))[3]).toBe('a, b, c and 2 more');
+    expect(names()).toEqual(['Anna']);
+  });
+
+  it('keeps the filters in the address: Back undoes one, Clear all of them', async () => {
+    answer([anna, boris, clara]);
+    answerGroups(localGroup('local:ops', 'u2'));
+    const { user, router } = mount();
+    await row('Anna');
+    await choose(user, 'Role', 'Member');
+    await waitFor(() => expect(names()).toEqual(['Boris', 'Clara']));
+    await choose(user, 'Group', 'local:ops');
+    await waitFor(() => expect(names()).toEqual(['Boris']));
+    expect(router.state.location.search).toBe('?role=member&group=local%3Aops');
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(names()).toEqual(['Boris', 'Clara']));
+    await choose(user, 'Managed by', 'Your identity provider');
+    await waitFor(() => expect(names()).toEqual(['Clara']));
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(names()).toEqual(['Anna', 'Boris', 'Clara']));
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('applies what the address says', async () => {
+    answer(many);
+    mount('?state=off');
+    expect(await screen.findByText('2 people')).toBeTruthy();
+    expect(names()).toEqual(['Person 23', 'Person 24']);
+  });
+
+  it('finds a person by the email and by the subject, also one that is not shown', async () => {
+    answer([anna, boris]);
+    const { user } = mount();
+    await row('Anna');
+    await user.type(search(), 'IDP|7');
+    await waitFor(() => expect(names()).toEqual(['Anna']));
+    await user.clear(search());
+    await user.type(search(), 'anna@');
+    await waitFor(() => expect(names()).toEqual(['Anna']));
+  });
+
+  it('shows 20 people a page', async () => {
+    answer(many);
+    const { user } = mount();
+    expect(await screen.findByText('1–20 of 24')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('21–24 of 24')).toBeTruthy();
+    expect(names()).toHaveLength(4);
+  });
+
+  it('says that nothing is found, and keeps the focus in the list after clearing', async () => {
+    answer([anna]);
+    const { user, router } = mount('?q=zzz');
+    expect(await screen.findByRole('heading', { name: 'Nothing found' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('0 people');
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await row('Anna');
+    expect(router.state.location.search).toBe('');
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
+  });
+
+  it('a group of the address that nobody has finds nobody, and stays in view', async () => {
+    answer([anna]);
+    mount('?group=gone');
+    expect(await screen.findByRole('heading', { name: 'Nothing found' })).toBeTruthy();
+    expect(filter('Group').textContent).toContain('gone');
+  });
+
+  it('a click on the row opens the person, the end of selecting text does not', async () => {
+    answer([anna]);
+    const { router } = mount();
+    const text = within(await row('Anna')).getByText('Administrator');
+    window.getSelection()?.selectAllChildren(text);
+    fireEvent.click(text);
+    expect(router.state.location.pathname).toBe('/admin/users');
+    window.getSelection()?.removeAllRanges();
+    fireEvent(text, createEvent.click(text, { ctrlKey: true }));
+    expect(router.state.location.pathname).toBe('/admin/users');
+    fireEvent.click(text);
+    expect(await screen.findByText('The page of a person')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/admin/users/u1');
+  });
+
+  it('says so while it loads and when there is nobody', async () => {
+    const { sent, send } = hold();
     server.use(
-      http.get('/api/users', () =>
-        HttpResponse.json([
-          {
-            id: 'u2',
-            name: 'Boris',
-            email: 'b@example.com',
-            role: 'member',
-            groups: ['mcp-users'],
-            disabled: false,
-            createdAt: '2026-10-01T10:00:00Z',
-            lastLoginAt: null,
-            accessSuspendedAt: null,
-            kind: 'person',
-            sub: 'boris',
-          },
-        ]),
-      ),
-      http.post('/api/users/u2/disabled', async ({ request }) => {
-        body = await request.json();
-        return new HttpResponse(null, { status: 204 });
+      http.get('/api/users', async () => {
+        await sent;
+        return HttpResponse.json([bot]);
       }),
     );
-    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
-    await user.click(await screen.findByRole('button', { name: 'Disable' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(
-      within(dialog).getByText(
-        'Their sessions end, their tokens are revoked and their connections to services are deleted; after enabling they connect again.',
-      ),
-    ).toBeTruthy();
-    await user.click(within(dialog).getByRole('button', { name: 'Disable' }));
-    await waitFor(() => expect(body).toEqual({ disabled: true }));
+    mount();
+    expect((await screen.findByRole('status')).textContent).toBe('Loading…');
+    send();
+    expect(await screen.findByRole('heading', { name: 'No people yet' })).toBeTruthy();
+    expect(screen.queryByRole('searchbox')).toBeNull();
   });
 
-  it("shows a person's tokens and revokes one after confirmation", async () => {
-    const token = {
-      id: 't1',
-      name: 'laptop',
-      prefix: 'sk_abcd',
-      createdAt: '2026-10-01T10:00:00Z',
-      lastUsedAt: null,
-      revokedAt: null as string | null,
-      expiresAt: '2099-01-01T00:00:00Z',
-    };
-    const calls: string[] = [];
-    server.use(
-      http.get('/api/users', () =>
-        HttpResponse.json([
-          {
-            id: 'u2',
-            name: 'Boris',
-            email: null,
-            role: 'member',
-            groups: [],
-            disabled: false,
-            createdAt: '2026-10-01T10:00:00Z',
-            lastLoginAt: null,
-            accessSuspendedAt: null,
-            kind: 'person',
-            sub: 'boris',
-          },
-        ]),
-      ),
-      http.get('/api/users/u2/tokens', () => HttpResponse.json([token])),
-      http.delete('/api/tokens/t1', () => {
-        calls.push('DELETE /api/tokens/t1');
-        token.revokedAt = '2026-12-01T00:00:00Z';
-        return new HttpResponse(null, { status: 204 });
-      }),
-    );
-    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
-    await user.click(await screen.findByRole('button', { name: 'Tokens' }));
-    expect(await screen.findByText('laptop')).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Revoke' }));
-    const dialog = await screen.findByRole('alertdialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Revoke' }));
-    await waitFor(() => expect(calls).toEqual(['DELETE /api/tokens/t1']));
-    expect(await screen.findByText('Revoked')).toBeTruthy();
+  it('tries again after an error', async () => {
+    server.use(http.get('/api/users', () => errorResponse(500, 'internal')));
+    const { user } = mount();
+    expect(await screen.findByText('The people could not be loaded')).toBeTruthy();
+    expect(screen.queryByText('Loading…')).toBeNull();
+    answer([anna]);
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await row('Anna');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
   });
 
-  it("shows each person's subject under their name", async () => {
-    const person = {
-      email: null,
-      role: 'member',
-      groups: [],
-      disabled: false,
-      createdAt: '2026-10-01T10:00:00Z',
-      lastLoginAt: null,
-      accessSuspendedAt: null,
-      kind: 'person',
-    };
-    server.use(
-      http.get('/api/users', () =>
-        HttpResponse.json([
-          { ...person, id: 'u1', name: 'Anna', sub: '6f1c2a90-oid-of-anna' },
-          { ...person, id: 'u2', name: 'Boris', sub: '00u1boris' },
-        ]),
-      ),
-    );
-    renderWithApp(<UsersPage />, { route: '/admin/users' });
-    const anna = (await screen.findByText('Anna')).closest('tr')!;
-    const boris = screen.getByText('Boris').closest('tr')!;
-    const sub = within(anna).getByText('6f1c2a90-oid-of-anna');
-    expect(sub.getAttribute('title')).toBe('Subject (sub)');
-    expect(within(boris).getByText('00u1boris')).toBeTruthy();
-    expect(within(anna).queryByText('00u1boris')).toBeNull();
+  it('keeps the list when a later refresh fails, and says that it may be old', async () => {
+    answer([anna]);
+    const { queryClient } = mount();
+    await row('Anna');
+    server.use(http.get('/api/users', () => errorResponse(500, 'internal')));
+    await act(() => queryClient.refetchQueries({ queryKey: queryKeys.users, exact: true }));
+    expect(await screen.findByText('This list may be out of date')).toBeTruthy();
+    expect(names()).toEqual(['Anna']);
+  });
+});
+
+describe('UsersPage without the groups of the gateway', () => {
+  beforeEach(() => {
+    answer([anna, clara]);
+    server.use(http.get('/api/groups', () => errorResponse(500, 'internal')));
   });
 
-  it('marks a person whose access a refused sign-in suspended', async () => {
-    const person = {
-      email: null,
-      role: 'member',
-      groups: [],
-      disabled: false,
-      createdAt: '2026-10-01T10:00:00Z',
-      lastLoginAt: '2026-10-02T10:00:00Z',
-      kind: 'person',
-      sub: 'someone',
-    };
-    server.use(
-      http.get('/api/users', () =>
-        HttpResponse.json([
-          { ...person, id: 'u1', name: 'Anna', accessSuspendedAt: '2026-10-03T10:00:00Z' },
-          { ...person, id: 'u2', name: 'Boris', accessSuspendedAt: null },
-        ]),
-      ),
-    );
-    renderWithApp(<UsersPage />, { route: '/admin/users' });
-    const anna = (await screen.findByText('Anna')).closest('tr')!;
-    const boris = screen.getByText('Boris').closest('tr')!;
-    expect(within(anna).getByText('Suspended')).toBeTruthy();
-    expect(within(boris).queryByText('Suspended')).toBeNull();
+  it('shows the people, and does not present their groups as complete', async () => {
+    const { user } = mount();
+    expect((await cells('Anna'))[3]).toBe('mcp-admins and maybe others');
+    expect((await cells('Clara'))[3]).toBe('Not known');
+    expect(screen.getByText('The groups kept by this gateway could not be loaded')).toBeTruthy();
+    answerGroups(localGroup('local:ops', 'u1'));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(async () => expect((await cells('Anna'))[3]).toBe('mcp-admins, local:ops'));
+    expect((await cells('Clara'))[3]).toBe('None');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('blocks a person the identity provider keeps, and unblocks a blocked one', async () => {
-    const bodies: Array<{ id: string; body: unknown }> = [];
-    const person = {
-      email: null,
-      role: 'member',
-      groups: ['mcp-users'],
-      createdAt: '2026-10-01T10:00:00Z',
-      lastLoginAt: null,
-      accessSuspendedAt: null,
-      kind: 'person',
-      directoryManaged: true,
-    };
-    server.use(
-      http.get('/api/users', () =>
-        HttpResponse.json([
-          { ...person, id: 'u1', name: 'Anna', sub: 'anna', disabled: false, blocked: false },
-          { ...person, id: 'u2', name: 'Boris', sub: 'boris', disabled: true, blocked: true },
-          {
-            ...person,
-            id: 'u3',
-            name: 'Clara',
-            sub: 'clara',
-            disabled: false,
-            directoryManaged: false,
-            blocked: false,
-          },
-        ]),
-      ),
-      http.post('/api/users/:id/disabled', async ({ params, request }) => {
-        bodies.push({ id: String(params.id), body: await request.json() });
-        return new HttpResponse(null, { status: 204 });
-      }),
-    );
-    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
-    const anna = (await screen.findByText('Anna')).closest('tr')!;
-    const boris = screen.getByText('Boris').closest('tr')!;
-    const clara = screen.getByText('Clara').closest('tr')!;
-    expect(within(anna).getByText('Managed by IdP')).toBeTruthy();
-    expect(within(clara).queryByText('Managed by IdP')).toBeNull();
-    expect(within(clara).getByRole('button', { name: 'Disable' })).toBeTruthy();
-    expect(within(anna).queryByRole('button', { name: 'Disable' })).toBeNull();
-    expect(within(boris).getByText('Blocked')).toBeTruthy();
-
-    await user.click(within(anna).getByRole('button', { name: 'Block' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(
-      within(dialog).getByText(
-        'Blocks access until an admin unblocks it. The identity provider cannot lift a block.',
-      ),
-    ).toBeTruthy();
-    await user.click(within(dialog).getByRole('button', { name: 'Block' }));
-    await waitFor(() => expect(bodies).toEqual([{ id: 'u1', body: { disabled: true } }]));
-
-    await user.click(within(boris).getByRole('button', { name: 'Unblock' }));
-    await waitFor(() =>
-      expect(bodies).toEqual([
-        { id: 'u1', body: { disabled: true } },
-        { id: 'u2', body: { disabled: false } },
-      ]),
-    );
+  it.each(['-', 'local:ops'])('claims nothing about who is in %s', async (group) => {
+    const { user } = mount(`?group=${group}`);
+    expect(await screen.findByRole('heading', { name: 'Cannot tell who that is' })).toBeTruthy();
+    expect(screen.queryByText('0 people')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(names()).toEqual(['Anna', 'Clara']));
   });
 
-  it('unlinks a linked person after confirming, and offers it only for linked people', async () => {
-    const unlinked: string[] = [];
-    const person = {
-      email: null,
-      role: 'member',
-      groups: ['mcp-users'],
-      createdAt: '2026-10-01T10:00:00Z',
-      lastLoginAt: null,
-      accessSuspendedAt: null,
-      kind: 'person',
-      disabled: false,
-      blocked: false,
-    };
-    server.use(
-      http.get('/api/users', () =>
-        HttpResponse.json([
-          { ...person, id: 'u1', name: 'Anna', sub: 'anna', directoryManaged: true, linked: true },
-          // Linked while the directory mode is off: not managed, still unlinkable.
-          {
-            ...person,
-            id: 'u2',
-            name: 'Boris',
-            sub: 'boris',
-            directoryManaged: false,
-            linked: true,
-            blocked: true,
-          },
-          {
-            ...person,
-            id: 'u3',
-            name: 'Clara',
-            sub: 'clara',
-            directoryManaged: false,
-            linked: false,
-          },
-        ]),
-      ),
-      http.post('/api/users/:id/unlink', ({ params }) => {
-        unlinked.push(String(params.id));
-        return new HttpResponse(null, { status: 204 });
-      }),
-    );
-    const { user } = renderWithApp(<UsersPage />, { route: '/admin/users' });
-    const anna = (await screen.findByText('Anna')).closest('tr')!;
-    const boris = screen.getByText('Boris').closest('tr')!;
-    const clara = screen.getByText('Clara').closest('tr')!;
-    expect(
-      within(clara).queryByRole('button', { name: 'Unlink from identity provider' }),
-    ).toBeNull();
-    expect(within(boris).getByRole('button', { name: 'Disable' })).toBeTruthy();
-    expect(within(boris).queryByText('Blocked')).toBeNull();
-    expect(
-      within(boris).getByRole('button', { name: 'Unlink from identity provider' }),
-    ).toBeTruthy();
+  it('still filters by a group of the provider', async () => {
+    mount('?group=mcp-admins');
+    await row('Anna');
+    expect(names()).toEqual(['Anna']);
+  });
 
-    await user.click(within(anna).getByRole('button', { name: 'Unlink from identity provider' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByText('Unlink Anna from the identity provider?')).toBeTruthy();
-    expect(
-      within(dialog).getByText(
-        'The gateway will manage this person from now on; if the identity provider provisions them again they are linked again.',
-      ),
-    ).toBeTruthy();
-    await user.click(within(dialog).getByRole('button', { name: 'Unlink' }));
-    await waitFor(() => expect(unlinked).toEqual(['u1']));
-    expect(await screen.findByText('Unlinked')).toBeTruthy();
+  it('does not wait for the next attempt once one has failed', async () => {
+    renderWithApp(<UsersPage />, { route: '/admin/users', retry: 3 });
+    await row('Anna');
+    expect(screen.queryByText('The groups kept by this gateway could not be loaded')).toBeNull();
   });
 });

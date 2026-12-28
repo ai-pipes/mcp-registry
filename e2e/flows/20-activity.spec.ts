@@ -44,7 +44,7 @@ test('an administrator finds a call of a service account by its name and the tim
   await signInWith(page, admin.link);
 
   const bot = `Bot ${Math.random().toString(36).slice(2, 8)}`;
-  await openPage(page, nav.users);
+  await openPage(page, nav.serviceAccounts);
   await page.getByRole('button', { name: sa.create }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel(sa.name).fill(bot);

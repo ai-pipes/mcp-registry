@@ -210,7 +210,7 @@ export function ServiceAccountPage() {
   const users = useUsers();
   const back = (
     <Link
-      to="/admin/users"
+      to="/admin/service-accounts"
       className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline"
     >
       <ArrowLeftIcon aria-hidden className="size-4" />
