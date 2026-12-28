@@ -25,6 +25,7 @@ package harness
 //	GET    /api/users/:id/tokens             200 TokenSummary[] (admin)
 //	GET    /api/users/expiring-tokens        200 ExpiringServiceTokens (admin)
 //	POST   /api/users/service-accounts       201 UserSummary (admin)
+//	GET    /api/users/:id/servers            200 PersonServers (admin)
 //	PUT    /api/users/:id/groups             204 no body (admin, a service account)
 //	POST   /api/users/:id/tokens             201 CreateTokenResponse (admin, a service account)
 //	POST   /api/users/:id/disabled           204 no body

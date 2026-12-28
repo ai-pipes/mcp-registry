@@ -62,11 +62,11 @@ codex mcp add mcp-registry --url https://mcp.example.com/mcp \
 
 `GET /api/users/<id>/servers`, for administrators in a signed-in session only, answers for one person or service account (the ids are in `GET /api/users`). It lists every server by slug:
 
-- `allowed`: whether they can use the server now. It is decided by the rules that let an agent in, so it agrees with the agent's `list_servers`. Whether the person has signed in to a server that asks for it is not told.
+- `allowed`: whether they can use the server while their account is neither disabled nor suspended. It is decided by the rules that let an agent in, so for such an account it agrees with the agent's `list_servers`. Whether the person has signed in to a server that asks for it is not told.
 - `reasons`: why the server's access lets them in: `admin` (administrators may use every server), `everyone`, `group` with the name of the `group`, `named`. Empty when it does not. A server that is turned off (`"status": "disabled"`) may have reasons, and nobody can use it.
 - `tools` and `toolCount`: how many of the server's visible tools they may use after the [rules of single tools](CONFIGURATION.md#adding-upstream-servers), and how many there are.
 
-An account that is disabled or whose sign-in was refused is answered as if its access were back, with the groups known now. Groups from the identity provider are those of the person's last sign-in. For a person managed by SCIM (enterprise) they are those the directory sent, and only they count: neither a local group nor being named in an access lets such a person in.
+An account that is disabled or whose sign-in was refused is answered as if its access were back, with the groups known now. Groups from the identity provider are those of the person's last sign-in. For a person [managed by SCIM](CONFIGURATION.md#oidc-setup) (enterprise) they are those the directory sent, or those of the last sign-in until it sends any, and only they count: neither a local group nor being named in an access lets such a person in.
 
 ### Service accounts
 
