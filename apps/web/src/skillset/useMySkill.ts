@@ -10,6 +10,7 @@ import { changeHidden, changeSubscription } from '@/api/artifactMutations.ts';
 import { artifactKeys, readChoices, readSkillSet } from '@/api/artifacts.ts';
 import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
+import { visibleText } from '@/lib/hiddenText.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { reasonsOf, removable } from './reasons.ts';
@@ -108,7 +109,7 @@ async function show(client: QueryClient, { set, choices }: Mine) {
   void client.invalidateQueries({ queryKey: artifactKeys.skillSet });
 }
 
-async function run(client: QueryClient, step: Step, slug: string) {
+async function run(client: QueryClient, { step, slug }: { step: Step; slug: string }) {
   try {
     // A read under way could answer between two changes, and the row would show that state.
     await cancelReads(client);
@@ -127,23 +128,55 @@ async function run(client: QueryClient, step: Step, slug: string) {
   }
 }
 
+interface Follow {
+  slug: string;
+  name: string;
+  follow: boolean;
+}
+
+async function changeFollow(client: QueryClient, { slug, name, follow }: Follow) {
+  try {
+    await changeSubscription({ action: follow ? 'subscribe' : 'unsubscribe', folder: slug });
+    await client.invalidateQueries({ queryKey: artifactKeys.skillSet });
+    notify.success(strings.skillSet.follow[follow ? 'followed' : 'unfollowed'](visibleText(name)));
+  } catch (e) {
+    notify.error(artifactErrorText(e));
+  }
+}
+
 const KEY = ['skill-set', 'mine'];
 
 /**
- * Puts a skill into the person's set or takes it out, in as many requests as that needs. The set on
- * the page changes once, at the end. The promises never reject: every outcome is told in a toast.
- * `busy` and the refusal of a second press hold for every row and page, whichever has the hook.
+ * One change of the person's set at a time, whichever button and page it comes from: a skill is
+ * added or removed in several requests, and what they find must not change between them. `busy` and
+ * the refusal of a second press hold for every button.
  */
-export function useMySkill() {
+function useOneChange<V>(change: (client: QueryClient, v: V) => Promise<void>) {
   const client = useQueryClient();
   const busy = useIsMutating({ mutationKey: KEY }) > 0;
   const { mutateAsync } = useMutation({
     mutationKey: KEY,
-    mutationFn: ({ step, slug }: { step: Step; slug: string }) => run(client, step, slug),
+    mutationFn: (v: V) => change(client, v),
   });
-  const start = (step: Step) => async (slug: string) => {
+  const start = async (v: V) => {
     // Asked of the client: `busy` is that of the last render, and a second press may come before the next.
-    if (client.isMutating({ mutationKey: KEY }) === 0) await mutateAsync({ step, slug });
+    if (client.isMutating({ mutationKey: KEY }) === 0) await mutateAsync(v);
   };
-  return { add: start('add'), remove: start('remove'), undoAdding: start('undoAdding'), busy };
+  return { start, busy };
+}
+
+/**
+ * Puts a skill into the person's set or takes it out, in as many requests as that needs. The set on
+ * the page changes once, at the end. The promises never reject: every outcome is told in a toast.
+ */
+export function useMySkill() {
+  const { start, busy } = useOneChange(run);
+  const by = (step: Step) => (slug: string) => start({ step, slug });
+  return { add: by('add'), remove: by('remove'), undoAdding: by('undoAdding'), busy };
+}
+
+/** Follows a folder, or stops it. The promise never rejects, as those of `useMySkill`. */
+export function useFollow() {
+  const { start, busy } = useOneChange(changeFollow);
+  return { change: start, busy };
 }

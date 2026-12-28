@@ -1,5 +1,5 @@
 import type { FolderView } from '@mcp/contracts';
-import { screen, within } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
@@ -7,7 +7,7 @@ import { artifactView, folderView } from '../../test/fixtures.ts';
 import { artifactPageHandlers, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
-// Where a folder is chosen or listed, its audience stands next to its name, as text; a folder the
+// Where a folder is chosen, its audience stands next to its name, as text; a folder the
 // server says nothing about carries no guess.
 const open = folderView({ audience: 'everyone' });
 const closed = folderView({ slug: 'ops', name: 'Ops', audience: 'restricted' });
@@ -38,9 +38,6 @@ const described = (el: HTMLElement) =>
     .split(' ')
     .map((id) => document.getElementById(id)?.textContent ?? '')
     .join('');
-
-const row = async (name: string) =>
-  within((await screen.findByRole('link', { name })).closest('tr')!);
 
 describe('the audience of a folder', () => {
   it.each(['skill', 'subagent'])('follows the choice when creating a %s', async (kind) => {
@@ -83,14 +80,5 @@ describe('the audience of a folder', () => {
     await user.click(folder);
     await user.click(await screen.findByRole('option', { name: 'Silent' }));
     expect(shown(folder)).toBe('Silent');
-  });
-
-  it('is in the folder list, only where the server tells it', async () => {
-    setup('/folders', [open, closed, silent]);
-    expect((await row('General')).getByText('Visible to everyone')).toBeTruthy();
-    expect((await row('Ops')).getByText('Restricted')).toBeTruthy();
-    const none = await row('Silent');
-    expect(none.queryByText('Restricted')).toBeNull();
-    expect(none.queryByText('Visible to everyone')).toBeNull();
   });
 });

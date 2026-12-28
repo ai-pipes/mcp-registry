@@ -465,7 +465,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/subagents', 'Library', 'Subagents', 'Reviews changes'],
   ['/subagents/reviewer', 'Library', 'reviewer', 'Review the diff.'],
   ['/subagents/new', 'Library', 'New subagent', 'Inherit all tools'],
-  ['/folders', 'Library', 'Folders', 'Review required'],
+  ['/folders', 'Library', 'Folders', 'Changes are reviewed'],
   ['/admin/folders/general', 'Library', 'General', 'local:ops'],
   ['/reviews', 'Reviews', 'Reviews', 'Add the rollback step'],
   ['/reviews/skill/deploy-docker', 'Reviews', 'Review: deploy-docker', 'Rollback'],
@@ -642,7 +642,11 @@ test('the access panel, the move dialog and the baseline warning work under the 
   await page.route(/\/api\/folders(\?|$)/, (route) =>
     route.fulfill({
       json: [
-        { ...folder, audience: 'restricted' },
+        {
+          ...folder,
+          audience: 'restricted',
+          policy: { ...folder.policy, visibility: { kind: 'groups', groups: ['local:ops'] } },
+        },
         { ...folder, slug: 'docs', name: 'Docs', audience: 'everyone' },
       ],
     }),
@@ -665,7 +669,7 @@ test('the access panel, the move dialog and the baseline warning work under the 
   await checkCsp();
 
   await page.goto('/folders');
-  await expect(page.getByText('Restricted', { exact: true })).toBeVisible();
+  await expect(page.getByText('Seen by local:ops', { exact: true })).toBeVisible();
   await page.goto('/subagents/new');
   const folderField = page.getByRole('combobox', { name: 'Folder' });
   await folderField.click();

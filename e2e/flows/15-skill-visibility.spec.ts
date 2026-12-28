@@ -135,12 +135,12 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   // The member may publish there: the list and the form of a new skill say who will see it. The
   // open folder says the opposite, and the choice is what the form shows.
   await openDocument(memberPage, `${base}/folders`);
-  await expect(
-    memberPage.getByRole('row', { name: new RegExp(names.closed) }).getByText(label.restricted),
-  ).toBeVisible();
-  await expect(
-    memberPage.getByRole('row', { name: new RegExp(names.open) }).getByText(label.everyone),
-  ).toBeVisible();
+  const inList = (name: string) =>
+    memberPage
+      .getByRole('listitem')
+      .filter({ has: memberPage.getByRole('link', { name, exact: true }) });
+  await expect(inList(names.closed).getByText(strings.folders.list.seenBySome)).toBeVisible();
+  await expect(inList(names.open).getByText(strings.folders.list.seenByEveryone)).toBeVisible();
   await openDocument(memberPage, `${base}/skills/new`);
   await chooseFolder(memberPage, names.closed, 'restricted');
   await chooseFolder(memberPage, names.open, 'everyone');

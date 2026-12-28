@@ -1,173 +1,375 @@
 import type { SkillSetChoices, SkillSetEntry } from '@mcp/contracts';
-import { screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
+import { z } from 'zod';
+import { artifactKeys } from '@/api/artifacts.ts';
 import { routes } from '@/app/routes.tsx';
 import { folderView, skillSetEntry } from '../../test/fixtures.ts';
 import { errorResponse, foldersHandler, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
-const ops = { slug: 'ops', name: 'Ops' };
+const OPS = { slug: 'ops', name: 'Ops' };
+const folders = [
+  folderView(),
+  folderView({ ...OPS }),
+  folderView({ slug: 'bare', name: 'Nothing in it' }),
+  folderView({ slug: 'old', name: 'Old tools', status: 'archived' }),
+];
+
+const entry = (slug: string, rest: Partial<SkillSetEntry> = {}) =>
+  skillSetEntry({ slug, name: slug, description: `About ${slug}`, ...rest });
+const entries = [
+  entry('must', { required: true }),
+  entry('mine', { version: 3 }),
+  entry('followed', { folder: OPS }),
+  entry('given'),
+];
+const choices: SkillSetChoices = { skills: ['mine'], folders: ['ops'], hidden: ['gone'] };
+const Choice = z.object({ skill: z.string().optional(), folder: z.string().optional() });
+const NONE: SkillSetChoices = { skills: [], folders: [], hidden: [] };
+
+/** Answers with this set and these choices; `sent` is every change that was asked for. */
+function setup(set: SkillSetEntry[] = entries, own: SkillSetChoices = choices) {
+  const world = { set, own };
+  const sent: unknown[] = [];
+  signIn('member');
+  server.use(
+    foldersHandler(folders),
+    http.get('/api/skill-set', () => HttpResponse.json(world.set)),
+    http.get('/api/skill-set/choices', () => HttpResponse.json(world.own)),
+    http.post('/api/skill-set/:action', async ({ request, params }) => {
+      const body = Choice.parse(await request.json());
+      sent.push({ [String(params['action'])]: body });
+      world.own = {
+        ...world.own,
+        skills: world.own.skills.filter((slug) => slug !== body.skill),
+        folders: world.own.folders.filter((slug) => slug !== body.folder),
+      };
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.put('/api/skill-set/hidden/:slug', async ({ request, params }) => {
+      const slug = String(params['slug']);
+      const { hidden } = z.object({ hidden: z.boolean() }).parse(await request.json());
+      sent.push({ [slug]: { hidden } });
+      const others = world.own.hidden.filter((s) => s !== slug);
+      world.own = { ...world.own, hidden: hidden ? [...others, slug] : others };
+      world.set = hidden ? world.set.filter((e) => e.slug !== slug) : [...world.set, entry(slug)];
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  return { world, sent };
+}
+
+const open = (query = '') => renderWithApp(routes, { route: `/my-skills${query}` });
+const results = () => screen.getByRole('region', { name: 'Results' });
+const shown = () =>
+  within(results())
+    .queryAllByRole('listitem')
+    .map((li) => within(li).getByRole('link').textContent);
+const row = async (name: string) =>
+  within(
+    (
+      await within(await screen.findByRole('region', { name: 'Results' })).findByRole('link', {
+        name,
+      })
+    ).closest('li')!,
+  );
+const buttons = (scope: Pick<typeof screen, 'queryAllByRole'>) =>
+  scope.queryAllByRole('button').map((b) => b.textContent);
+const followedFolders = async () =>
+  within(await screen.findByRole('region', { name: 'Folders you follow' }));
+const removed = async () => within(await screen.findByRole('region', { name: 'Removed by you' }));
+
+describe('the skills', () => {
+  it('each says why the agents get it, and only what can be removed has Remove', async () => {
+    setup();
+    open();
+    await screen.findByRole('button', { name: 'Remove mine' });
+    const mine = await row('mine');
+    expect(mine.getByRole('link').getAttribute('href')).toBe('/skills/mine');
+    expect(mine.getByText('About mine')).toBeTruthy();
+    expect(mine.getByText('General')).toBeTruthy();
+    expect(mine.getByText('Version 3')).toBeTruthy();
+    expect(mine.getByText('You added it')).toBeTruthy();
+    expect((await row('must')).getByText('Required by an administrator')).toBeTruthy();
+    expect((await row('given')).getByText('Given by an administrator')).toBeTruthy();
+    expect((await row('followed')).getByText('From Ops')).toBeTruthy();
+    expect(buttons(mine)).toEqual(['Remove']);
+    expect(buttons(await row('given'))).toEqual(['Remove']);
+    expect(buttons(await row('must'))).toEqual([]);
+    expect(buttons(await row('followed'))).toEqual([]);
+    expect(screen.queryByText('You also added it')).toBeNull();
+    expect(screen.getByText('4 skills')).toBeTruthy();
+  });
+
+  it('shows every reason there is, and undoes an adding that changes nothing now', async () => {
+    const { sent } = setup(
+      [entry('both', { folder: OPS, required: true }), entry('must', { required: true })],
+      { skills: ['both', 'must'], folders: ['ops'], hidden: [] },
+    );
+    const { user } = open();
+    const both = await row('both');
+    expect(both.getByText('Required by an administrator')).toBeTruthy();
+    expect(both.getByText('From Ops')).toBeTruthy();
+    expect(both.getByText('You also added it')).toBeTruthy();
+    expect(buttons(both)).toEqual(['Undo adding']);
+    await user.click(screen.getByRole('button', { name: 'Undo adding both' }));
+    const why = 'Your agents still get it: an administrator requires it.';
+    expect(await screen.findByText(why)).toBeTruthy();
+    expect(sent).toEqual([{ unsubscribe: { skill: 'both' } }]);
+    expect(both.queryByText('You also added it')).toBeNull();
+    expect(document.activeElement).toBe(results());
+    expect((await row('must')).getByText('You also added it')).toBeTruthy();
+  });
+
+  it('undoes the adding of what comes with a folder', async () => {
+    setup([entry('followed', { folder: OPS })], { ...choices, skills: ['followed'] });
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Undo adding followed' }));
+    const why = 'Your agents still get it: it is in a folder you follow.';
+    expect(await screen.findByText(why)).toBeTruthy();
+  });
+
+  it('Remove takes the skill out of the list, and it can be added again', async () => {
+    const { sent } = setup();
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Remove given' }));
+    const back = await (await removed()).findByRole('button', { name: 'Add again given' });
+    expect(shown()).toEqual(['must', 'mine', 'followed']);
+    expect(document.activeElement).toBe(results());
+    await user.click(back);
+    expect(await screen.findByText('Added: your agents get this skill')).toBeTruthy();
+    expect((await row('given')).getByText('Given by an administrator')).toBeTruthy();
+    expect((await removed()).queryByText('given')).toBeNull();
+    expect(sent).toEqual([{ given: { hidden: true } }, { given: { hidden: false } }]);
+  });
+
+  it('finds by the name and the description, and by the reason', async () => {
+    setup();
+    const { user, router } = open('?from=given');
+    await row('given');
+    expect(shown()).toEqual(['given']);
+    const choose = async (name: string) => {
+      await user.click(screen.getByRole('combobox', { name: 'Where from' }));
+      await user.click(await screen.findByRole('option', { name }));
+    };
+    await choose('Required');
+    expect(shown()).toEqual(['must']);
+    await choose('Added by you');
+    expect(shown()).toEqual(['mine']);
+    await choose('From a folder');
+    expect(shown()).toEqual(['followed']);
+    expect(router.state.location.search).toBe('?from=folder');
+    await choose('From anywhere');
+    const search = screen.getByRole('searchbox', { name: 'Find one of these skills' });
+    await user.type(search, ' ABOUT m');
+    expect(shown()).toEqual(['must', 'mine']);
+    await user.type(search, 'x');
+    expect(await screen.findByText('Nothing found')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(shown()).toHaveLength(4);
+    expect(document.activeElement).toBe(results());
+  });
+
+  it('shows twenty at a time', async () => {
+    setup(
+      Array.from({ length: 21 }, (_, i) => entry(`s${i}`)),
+      NONE,
+    );
+    open('?page=2');
+    await row('s20');
+    expect(shown()).toEqual(['s20']);
+    expect(screen.getByText('21–21 of 21')).toBeTruthy();
+  });
+
+  it('shows the hidden characters of a name, a description and a folder', async () => {
+    setup([
+      entry('s', {
+        name: 'a\u200bb',
+        description: 'c\u200bd',
+        folder: folderView({ name: 'e\u200bf' }),
+      }),
+    ]);
+    open();
+    const link = await screen.findByRole('link', { name: 'aU+200Bb' });
+    expect(link.closest('li')!.querySelectorAll('mark')).toHaveLength(3);
+  });
+
+  it('an empty set says so and leads to the skills', async () => {
+    setup([], NONE);
+    open();
+    expect(await screen.findByText('Your agents get no skills by themselves')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Browse skills' }).getAttribute('href')).toBe(
+      '/skills',
+    );
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect((await followedFolders()).getByText('None.')).toBeTruthy();
+    expect((await removed()).getByText('Nothing.')).toBeTruthy();
+  });
+});
+
+describe('the folders and what was removed', () => {
+  it('names each folder, also one without skills, and marks an archived one', async () => {
+    setup(entries, { ...choices, folders: ['bare', 'old', 'ops'] });
+    open();
+    const panel = await followedFolders();
+    const href = async (name: string) =>
+      (await panel.findByRole('link', { name })).getAttribute('href');
+    expect(await href('Nothing in it')).toBe('/skills?folder=bare');
+    expect(await href('Ops')).toBe('/skills?folder=ops');
+    expect(await href('Old tools')).toBe('/skills?folder=old&status=archived');
+    expect(panel.getAllByText('Archived: nothing comes from it now')).toHaveLength(1);
+    expect(buttons(panel)).toEqual(['Unfollow', 'Unfollow', 'Unfollow']);
+  });
+
+  it('calls a folder by its slug when the folders do not load', async () => {
+    setup(entries, { ...choices, folders: ['bare'] });
+    server.use(http.get('/api/folders', () => errorResponse(403, 'forbidden')));
+    open();
+    expect(await (await followedFolders()).findByRole('link', { name: 'bare' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('Unfollow stops it and hands the focus to the panel', async () => {
+    const { sent } = setup();
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Unfollow Ops' }));
+    expect(await screen.findByText('You no longer follow Ops')).toBeTruthy();
+    const panel = screen.getByRole('region', { name: 'Folders you follow' });
+    expect(within(panel).getByText('None.')).toBeTruthy();
+    expect(document.activeElement).toBe(panel);
+    expect(sent).toEqual([{ unsubscribe: { folder: 'ops' } }]);
+  });
+
+  it('no skill is changed while a folder is', async () => {
+    const { sent } = setup();
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    server.use(
+      http.post('/api/skill-set/unsubscribe', async () => {
+        await held;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Unfollow Ops' }));
+    const remove = screen.getByRole('button', { name: 'Remove given' });
+    await waitFor(() => expect(remove.getAttribute('aria-disabled')).toBe('true'));
+    await user.click(remove);
+    answer();
+    await screen.findByText('You no longer follow Ops');
+    expect(remove.getAttribute('aria-disabled')).not.toBe('true');
+    expect(sent).toEqual([]);
+  });
+
+  it('what was removed and still comes with a folder is not among the removed', async () => {
+    setup(entries, { ...choices, hidden: ['followed', 'gone'] });
+    open();
+    const panel = await removed();
+    expect(panel.getAllByRole('link').map((l) => l.getAttribute('href'))).toEqual(['/skills/gone']);
+  });
+});
+
+describe('when something does not load', () => {
+  it('without the choices the skills are there, without reasons and buttons', async () => {
+    setup();
+    server.use(http.get('/api/skill-set/choices', () => errorResponse(403, 'forbidden', 'no')));
+    const { user } = open('?from=given');
+    const alert = await screen.findByRole('alert');
+    expect(
+      within(alert).getByText(
+        'Why your agents get these skills could not be loaded, so nothing can be changed here now',
+      ),
+    ).toBeTruthy();
+    expect(within(alert).getByText('no')).toBeTruthy();
+    expect(shown()).toEqual(['must', 'mine', 'followed', 'given']);
+    expect(buttons(within(results()))).toEqual([]);
+    expect(within(results()).queryByText(/administrator|You added|^From/)).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Where from' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Folders you follow' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Removed by you' })).toBeNull();
+    server.use(http.get('/api/skill-set/choices', () => HttpResponse.json(choices)));
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await screen.findByRole('button', { name: 'Remove given' });
+    expect(shown()).toEqual(['given']);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('without the set the folders are there, without buttons', async () => {
+    setup();
+    server.use(http.get('/api/skill-set', () => errorResponse(403, 'forbidden', 'not for you')));
+    const { user } = open();
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('Your skills could not be loaded')).toBeTruthy();
+    expect(within(alert).getByText('not for you')).toBeTruthy();
+    const panel = await followedFolders();
+    expect(await panel.findByRole('link', { name: 'Ops' })).toBeTruthy();
+    expect(buttons(panel)).toEqual([]);
+    // Without the set nobody knows whether it still comes.
+    expect(screen.queryByRole('region', { name: 'Removed by you' })).toBeNull();
+    expect(screen.queryByText('Your agents get no skills by themselves')).toBeNull();
+    server.use(http.get('/api/skill-set', () => HttpResponse.json(entries)));
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await row('mine');
+  });
+
+  it('denies nothing by answers that are out of date', async () => {
+    const { world } = setup([], { ...NONE, hidden: ['gone'] });
+    const { queryClient } = open();
+    await screen.findByText('Your agents get no skills by themselves');
+    const refresh = () =>
+      act(() => queryClient.refetchQueries({ queryKey: artifactKeys.skillSet }));
+    server.use(http.get('/api/skill-set', () => errorResponse(500, 'internal')));
+    await refresh();
+    expect(await screen.findByText('This page may be out of date')).toBeTruthy();
+    expect(screen.queryByText('Your agents get no skills by themselves')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add again gone' })).toBeNull();
+
+    world.own = NONE;
+    server.use(
+      http.get('/api/skill-set', () => HttpResponse.json(entries)),
+      http.get('/api/skill-set/choices', () => HttpResponse.json(NONE)),
+    );
+    await refresh();
+    await (await removed()).findByText('Nothing.');
+    server.use(http.get('/api/skill-set/choices', () => errorResponse(500, 'internal')));
+    await refresh();
+    await screen.findByText('This page may be out of date');
+    expect(screen.queryByText('Nothing.')).toBeNull();
+    expect(screen.queryByText('None.')).toBeNull();
+    expect(shown()).toHaveLength(4);
+  });
+
+  it('says that the skills load', async () => {
+    setup();
+    server.use(http.get('/api/skill-set', () => new Promise<never>(() => {})));
+    open();
+    await waitFor(() => expect(within(results()).getByText('Loading…')).toBeTruthy());
+  });
+});
 
 const names = (nav: HTMLElement) =>
   within(nav)
     .getAllByRole('link')
     .map((l) => l.textContent);
 
-interface Seen {
-  posts: { path: string; body: unknown }[];
-  puts: { path: string; body: unknown }[];
-}
-
-function setup(entries: SkillSetEntry[], choices: SkillSetChoices): Seen {
-  const seen: Seen = { posts: [], puts: [] };
-  server.use(
-    foldersHandler([folderView()]),
-    http.get('/api/skill-set', () => HttpResponse.json(entries)),
-    http.get('/api/skill-set/choices', () => HttpResponse.json(choices)),
-    http.post('/api/skill-set/:action', async ({ request, params }) => {
-      seen.posts.push({ path: String(params.action), body: await request.json() });
-      return new HttpResponse(null, { status: 204 });
-    }),
-    http.put('/api/skill-set/hidden/:slug', async ({ request, params }) => {
-      seen.puts.push({ path: String(params.slug), body: await request.json() });
-      return new HttpResponse(null, { status: 204 });
-    }),
-  );
-  return seen;
-}
-
-const row = (name: string) => screen.getByRole('link', { name }).closest('li')!;
-
-const entries = [
-  skillSetEntry({ slug: 'req', name: 'Required skill', required: true }),
-  skillSetEntry({ slug: 'mine', name: 'Mine skill', version: 3 }),
-  skillSetEntry({ slug: 'fromf', name: 'Folder skill', folder: ops }),
-  skillSetEntry({ slug: 'plain', name: 'Plain skill' }),
-];
-const choices: SkillSetChoices = { skills: ['mine'], folders: ['ops'], hidden: ['old'] };
-
-describe('MySkillsPage', () => {
-  it.each(['/api/skill-set', '/api/skill-set/choices'])(
-    'a refusal of %s shows the server text',
-    async (path) => {
-      signIn();
-      setup(entries, choices);
-      server.use(http.get(path, () => errorResponse(403, 'forbidden', 'not for you')));
-      renderWithApp(routes, { route: '/my-skills' });
-      expect(await screen.findByText('not for you')).toBeTruthy();
-    },
-  );
-
-  it('shows the set with required, subscribed, folder and default reasons', async () => {
-    signIn();
-    setup(entries, choices);
-    renderWithApp(routes, { route: '/my-skills' });
-    expect(await screen.findByRole('heading', { name: 'Your skill set' })).toBeTruthy();
-    await screen.findByRole('link', { name: 'Plain skill' });
-    expect(screen.getByText(/receive over MCP/)).toBeTruthy();
-    const link = screen.getByRole('link', { name: 'Mine skill' });
-    expect(link.getAttribute('href')).toBe('/skills/mine');
-    expect(within(row('Required skill')).getByText('Required')).toBeTruthy();
-    const mine = within(row('Mine skill'));
-    expect(mine.getByText('Subscribed')).toBeTruthy();
-    expect(mine.getByText('v3')).toBeTruthy();
-    expect(mine.getByText('General')).toBeTruthy();
-    expect(within(row('Folder skill')).getByText('From folder Ops')).toBeTruthy();
-    expect(within(row('Plain skill')).getByText('Default')).toBeTruthy();
-    expect(within(row('Mine skill')).queryByText('Default')).toBeNull();
-  });
-
-  it('hide is offered only for a default-only entry and sends hidden: true', async () => {
-    signIn();
-    const seen = setup(entries, choices);
-    const { user } = renderWithApp(routes, { route: '/my-skills' });
-    await screen.findByRole('link', { name: 'Plain skill' });
-    expect(screen.getAllByRole('button', { name: 'Hide' })).toHaveLength(1);
-    await user.click(within(row('Plain skill')).getByRole('button', { name: 'Hide' }));
-    expect(await screen.findByText('Skill hidden')).toBeTruthy();
-    expect(seen.puts).toEqual([{ path: 'plain', body: { hidden: true } }]);
-  });
-
-  it('a required entry has neither Hide nor Remove', async () => {
-    signIn();
-    setup(entries, choices);
-    renderWithApp(routes, { route: '/my-skills' });
-    await screen.findByRole('link', { name: 'Plain skill' });
-    const req = within(row('Required skill'));
-    expect(req.queryByRole('button', { name: 'Hide' })).toBeNull();
-    expect(req.queryByRole('button', { name: 'Remove' })).toBeNull();
-  });
-
-  it('a required entry says why it cannot be removed; other entries do not', async () => {
-    signIn();
-    setup(entries, choices);
-    renderWithApp(routes, { route: '/my-skills' });
-    await screen.findByRole('link', { name: 'Plain skill' });
-    const hint = 'Required by an administrator, so it stays in your set and cannot be removed.';
-    expect(within(row('Required skill')).getByText(hint)).toBeTruthy();
-    expect(screen.getAllByText(hint)).toHaveLength(1);
-  });
-
-  it('a required entry that is also subscribed can still be removed (F12)', async () => {
-    signIn();
-    setup(entries, { ...choices, skills: ['mine', 'req'] });
-    renderWithApp(routes, { route: '/my-skills' });
-    await screen.findByRole('link', { name: 'Plain skill' });
-    const req = within(row('Required skill'));
-    expect(req.getByRole('button', { name: 'Remove' })).toBeTruthy();
-    expect(req.queryByRole('button', { name: 'Hide' })).toBeNull();
-  });
-
-  it('remove unsubscribes the skill; unsubscribe drops a folder; show again unhides', async () => {
-    signIn();
-    const seen = setup(entries, choices);
-    const { user } = renderWithApp(routes, { route: '/my-skills' });
-    await screen.findByRole('link', { name: 'Plain skill' });
-    await user.click(within(row('Mine skill')).getByRole('button', { name: 'Remove' }));
-    expect(await screen.findByText('Skill removed from your set')).toBeTruthy();
-    const folders = screen.getByRole('region', { name: 'Subscribed folders' });
-    expect(within(folders).getByText('Ops')).toBeTruthy();
-    await user.click(within(folders).getByRole('button', { name: 'Unsubscribe' }));
-    const hidden = screen.getByRole('region', { name: 'Hidden skills' });
-    expect(within(hidden).getByText('old')).toBeTruthy();
-    await user.click(within(hidden).getByRole('button', { name: 'Show again' }));
-    await screen.findByText('Skill is back in your set');
-    expect(seen.posts).toEqual([
-      { path: 'unsubscribe', body: { skill: 'mine' } },
-      { path: 'unsubscribe', body: { folder: 'ops' } },
-    ]);
-    expect(seen.puts).toEqual([{ path: 'old', body: { hidden: false } }]);
-  });
-
-  it('an empty set says so and links to the skills', async () => {
-    signIn();
-    setup([], { skills: [], folders: [], hidden: [] });
-    renderWithApp(routes, { route: '/my-skills' });
-    expect(await screen.findByText('Your skill set is empty')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Browse skills' }).getAttribute('href')).toBe(
-      '/skills',
-    );
-    expect(screen.getByText('You are not subscribed to any folder')).toBeTruthy();
-    expect(screen.getByText('You have hidden no skills')).toBeTruthy();
-  });
-
-  it('is the last page of Library; Baselines are in the menu of an administrator', async () => {
-    signIn('member');
-    setup([], { skills: [], folders: [], hidden: [] });
-    const first = renderWithApp(routes, { route: '/my-skills' });
-    const pages = await screen.findByRole('navigation', { name: 'Library' });
-    await screen.findByText('Your skill set is empty');
-    expect(names(pages)).toEqual(['Skills', 'Subagents', 'Folders', 'My skills']);
-    first.unmount();
-    signIn('admin');
-    server.use(http.get('/api/baselines', () => HttpResponse.json([])));
-    renderWithApp(routes, { route: '/admin/baselines' });
-    const adminNav = await screen.findByRole('navigation', { name: 'Navigation' });
-    await screen.findByText('No baselines yet');
-    expect(names(adminNav)).toEqual(['Overview', 'Servers', 'People', 'Team skills', 'Activity']);
-    expect(
-      within(adminNav).getByRole('link', { name: 'Team skills' }).getAttribute('aria-current'),
-    ).toBe('page');
-  });
+it('is the last page of Library; Baselines are in the menu of an administrator', async () => {
+  setup([], NONE);
+  const first = open();
+  const pages = await screen.findByRole('navigation', { name: 'Library' });
+  await screen.findByText('Your agents get no skills by themselves');
+  expect(names(pages)).toEqual(['Skills', 'Subagents', 'Folders', 'My skills']);
+  first.unmount();
+  signIn('admin');
+  server.use(http.get('/api/baselines', () => HttpResponse.json([])));
+  renderWithApp(routes, { route: '/admin/baselines' });
+  const adminNav = await screen.findByRole('navigation', { name: 'Navigation' });
+  await screen.findByText('No baselines yet');
+  expect(names(adminNav)).toEqual(['Overview', 'Servers', 'People', 'Team skills', 'Activity']);
+  expect(
+    within(adminNav).getByRole('link', { name: 'Team skills' }).getAttribute('aria-current'),
+  ).toBe('page');
 });

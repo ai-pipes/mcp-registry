@@ -27,7 +27,6 @@ import {
   useSetBaseline,
   useSetFolderArchived,
   useSetFolderPolicy,
-  useSetHidden,
   useSubscription,
   useUpdateFolder,
 } from './artifactMutations.ts';
@@ -294,7 +293,6 @@ describe('mutations', () => {
         clearPolicy: useClearFolderPolicy('general'),
         archiveFolder: useSetFolderArchived('general'),
         subscription: useSubscription(),
-        hidden: useSetHidden(),
         setBaseline: useSetBaseline(),
         removeBaseline: useRemoveBaseline(),
       }),
@@ -345,7 +343,6 @@ describe('mutations', () => {
     await step('subscription', () =>
       h.subscription.mutateAsync({ action: 'unsubscribe', folder: 'general' }),
     );
-    await step('hidden', () => h.hidden.mutateAsync({ slug, hidden: true }));
     await step('setBaseline', () =>
       h.setBaseline.mutateAsync({ slug, body: { access: { kind: 'all' }, mode: 'default' } }),
     );
@@ -368,7 +365,6 @@ describe('mutations', () => {
       'POST /api/folders/general/unarchive',
       `POST /api/skill-set/subscribe {"skill":"${slug}"}`,
       'POST /api/skill-set/unsubscribe {"folder":"general"}',
-      `PUT /api/skill-set/hidden/${slug} {"hidden":true}`,
       `PUT /api/baselines/${slug} {"access":{"kind":"all"},"mode":"default"}`,
       `DELETE /api/baselines/${slug}`,
     ]);
@@ -387,7 +383,6 @@ describe('mutations', () => {
       clearPolicy: artifactChange,
       archiveFolder: artifactChange,
       subscription: skillSetChange,
-      hidden: skillSetChange,
       setBaseline: baselineChange,
       removeBaseline: baselineChange,
     });

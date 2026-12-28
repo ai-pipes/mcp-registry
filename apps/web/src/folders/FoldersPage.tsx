@@ -1,166 +1,296 @@
-import { type FolderView } from '@mcp/contracts';
+import type { FolderView } from '@mcp/contracts';
 import { FolderIcon, PlusIcon } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router';
-import { useSetFolderArchived } from '@/api/artifactMutations.ts';
-import { useFolders } from '@/api/artifacts.ts';
+import { useRef, useState, type RefObject } from 'react';
+import { Link } from 'react-router';
+import { useChoices, useFolders } from '@/api/artifacts.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
-import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Badge } from '@/components/ui/badge';
+import { HandOverButton } from '@/components/HandOverButton.tsx';
+import { ItemRow } from '@/components/ItemRow.tsx';
+import { ListAlert } from '@/components/ListAlert.tsx';
+import { ListFilters } from '@/components/ListFilters.tsx';
+import { ListPager } from '@/components/ListPager.tsx';
+import { PageHeader } from '@/components/PageHeader.tsx';
+import { CARD } from '@/components/Panel.tsx';
+import { StatusLabel } from '@/components/StatusLabel.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { FolderSubscribeButton } from '@/skillset/FolderSubscribeButton.tsx';
-import { notify } from '@/lib/notify.ts';
+import { VisibleText } from '@/components/VisibleText.tsx';
+import { visibleText } from '@/lib/hiddenText.ts';
+import { paginate, useListState } from '@/lib/listState.ts';
+import { useLoaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
+import { FollowButton } from '@/skillset/FollowButton.tsx';
 import { strings } from '@/strings.ts';
+import { ArchiveFolderDialog } from './ArchiveFolderDialog.tsx';
+import { filterFolders, folderAudience, folderUrl } from './folderList.ts';
 
 const t = strings.folders;
 
 /** The folder every artifact can fall back to; the server refuses to archive it. */
 const GENERAL = 'general';
 
-type FolderStatus = 'active' | 'archived';
+const FOLLOW = ['yes', 'no'] as const;
 
-function ArchiveButton({ folder }: { folder: FolderView }) {
-  const mutation = useSetFolderArchived(folder.slug);
-  const archived = folder.status === 'archived';
-  const label = archived ? t.unarchive : t.archive;
+/** Edit, and Archive or Restore. */
+function Manage({
+  folder: { slug, name, status },
+  onArchive,
+  heir,
+}: {
+  folder: FolderView;
+  onArchive: () => void;
+  heir: RefObject<HTMLElement | null>;
+}) {
+  const shown = visibleText(name);
+  const archived = status === 'archived';
   return (
-    <ConfirmDialog
-      trigger={<Button variant="outline">{label}</Button>}
-      title={archived ? t.unarchiveTitle(folder.name) : t.archiveTitle(folder.name)}
-      description={
-        archived
-          ? undefined
-          : t.archiveDescription(folder.counts.skill.active, folder.counts.subagent.active)
-      }
-      confirmLabel={label}
-      destructive={!archived}
-      errorText={artifactErrorText}
-      onConfirm={async () => {
-        await mutation.mutateAsync(!archived);
-        notify.success(archived ? t.unarchived : t.archived);
-      }}
-    />
-  );
-}
-
-function FolderRow({ folder, isAdmin }: { folder: FolderView; isAdmin: boolean }) {
-  const slug = encodeURIComponent(folder.slug);
-  return (
-    <TableRow>
-      <TableCell>
-        <Link
-          to={`/skills?folder=${slug}`}
-          className="font-medium underline-offset-4 hover:underline"
+    <>
+      <Link
+        to={`/admin/folders/${encodeURIComponent(slug)}`}
+        aria-label={t.editAria(shown)}
+        className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+      >
+        {t.edit}
+      </Link>
+      {(archived || slug !== GENERAL) && (
+        <HandOverButton
+          heir={heir}
+          variant={archived ? 'outline' : 'ghost'}
+          className={cn(!archived && 'text-destructive hover:text-destructive')}
+          aria-label={archived ? t.restoreAria(shown) : t.archiveAria(shown)}
+          onClick={onArchive}
         >
-          {folder.name}
-        </Link>
-        <div className="font-mono text-xs text-muted-foreground">{folder.slug}</div>
-      </TableCell>
-      <TableCell className="max-w-md whitespace-normal">{folder.description}</TableCell>
-      <TableCell>
-        <div className="flex flex-wrap items-center gap-2">
-          <span>{t.skills(folder.counts.skill.active)}</span>
-          <span>{t.subagents(folder.counts.subagent.active)}</span>
-          {folder.audience !== undefined && (
-            <Badge variant="outline">{t.audience[folder.audience]}</Badge>
-          )}
-          {folder.review === 'required' && <Badge variant="outline">{t.reviewRequired}</Badge>}
-          {folder.canPublish && <Badge variant="secondary">{t.canPublish}</Badge>}
-        </div>
-      </TableCell>
-      <TableCell>
-        <div className="flex flex-wrap justify-end gap-2">
-          {folder.status === 'active' && <FolderSubscribeButton folder={folder.slug} />}
-          {isAdmin && (
-            <>
-              <Link
-                to={`/admin/folders/${slug}`}
-                className={cn(buttonVariants({ variant: 'outline' }))}
-              >
-                {t.edit}
-              </Link>
-              {(folder.status === 'archived' || folder.slug !== GENERAL) && (
-                <ArchiveButton folder={folder} />
-              )}
-            </>
-          )}
-        </div>
-      </TableCell>
-    </TableRow>
+          {archived ? t.restore : t.archive}
+        </HandOverButton>
+      )}
+    </>
   );
 }
 
-/** `/folders`: the folders the caller can see; admins also create, edit and archive them. */
+function FolderRow({
+  folder,
+  following,
+  onArchive,
+  heir,
+}: {
+  folder: FolderView;
+  /** Undefined when the page cannot tell. */
+  following: boolean | undefined;
+  /** Only for an administrator. */
+  onArchive: (() => void) | undefined;
+  heir: RefObject<HTMLElement | null>;
+}) {
+  const { slug, name, description, status, counts, review, canPublish } = folder;
+  const active = status === 'active';
+  const audience = folderAudience(folder);
+  return (
+    <ItemRow
+      icon={FolderIcon}
+      to={folderUrl(folder)}
+      name={name}
+      beside={
+        <code className="font-mono text-[0.8125rem] text-muted-foreground">
+          <VisibleText text={slug} />
+        </code>
+      }
+      description={description}
+      facts={
+        <>
+          <span>{t.list.counts(counts.skill[status], counts.subagent[status])}</span>
+          {audience !== undefined && (
+            <span>
+              <VisibleText text={audience} />
+            </span>
+          )}
+          {review === 'required' && <span>{t.list.reviewed}</span>}
+          {active && canPublish && <span>{t.list.canPublish}</span>}
+        </>
+      }
+    >
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 empty:hidden md:justify-end">
+        {onArchive && <Manage folder={folder} onArchive={onArchive} heir={heir} />}
+        {active && following !== undefined && (
+          // Together on one line.
+          <div className="flex items-center gap-x-2.5">
+            {following && (
+              <StatusLabel tone="success">{strings.skillSet.follow.following}</StatusLabel>
+            )}
+            <FollowButton slug={slug} name={name} following={following} heir={heir} />
+          </div>
+        )}
+      </div>
+    </ItemRow>
+  );
+}
+
+/** `/folders`: the folders the person can see; an administrator also creates, edits and archives them. */
 export function FoldersPage() {
-  const [params, setParams] = useSearchParams();
-  const status: FolderStatus = params.get('status') === 'archived' ? 'archived' : 'active';
   const { me } = useAuth();
   const isAdmin = me?.role === 'admin';
-  const folders = useFolders(status);
+  const choices = useLoaded(useChoices());
+  // Without the choices nobody can tell what is followed: the filter goes, whatever the address says.
+  const list = useListState({ follow: choices.data ? FOLLOW : [], status: ['archived'] });
+  const status = list.filters.status === 'archived' ? 'archived' : 'active';
+  const follow = FOLLOW.find((value) => value === list.filters.follow) ?? '';
+  const folders = useLoaded(useFolders(status), status);
+  const results = useRef<HTMLDivElement>(null);
+  const [asked, setAsked] = useState<FolderView>();
+  const [asking, setAsking] = useState(false);
+
+  const followed = choices.data?.folders ?? [];
+  /** Follow rests on the latest answer; what was followed may at least be unfollowed. */
+  const following = (slug: string) =>
+    followed.includes(slug) || (choices.known === undefined ? undefined : false);
+
+  // The choices come with the folders. Once an attempt has failed, the folders do not wait for the next.
+  const waiting =
+    folders.loading || (folders.data !== undefined && choices.loading && !choices.retrying);
+  const data = waiting ? undefined : folders.data;
+  const { rows, ...paged } = paginate(
+    filterFolders(data ?? [], { q: list.q, follow }, followed),
+    list.page,
+  );
+  const none = data?.length === 0;
+  const known =
+    folders.known !== undefined && (follow === '' || none || choices.known !== undefined);
+  const { nothingFound, nothingFoundHint } = strings.servers.list;
+  const { earlierEmpty, earlierNothingFound, earlierHint } = strings.users;
 
   let body;
-  if (folders.isError) body = <ErrorAlert message={artifactErrorText(folders.error)} />;
-  else if (folders.data === undefined) body = <Skeleton className="h-32 w-full" />;
-  else if (folders.data.length === 0) {
+  /** What the status under the list says in place of "0 folders". */
+  let nothing: string | undefined;
+  if (rows.length > 0) {
     body = (
-      <EmptyState icon={FolderIcon} title={status === 'archived' ? t.emptyArchived : t.empty} />
+      <ul role="list" className={CARD}>
+        {rows.map((folder) => (
+          <FolderRow
+            key={folder.slug}
+            folder={folder}
+            following={following(folder.slug)}
+            onArchive={
+              isAdmin
+                ? () => {
+                    setAsked(folder);
+                    setAsking(true);
+                  }
+                : undefined
+            }
+            heir={results}
+          />
+        ))}
+      </ul>
     );
-  } else {
+  } else if (none) {
+    if (!known) nothing = earlierEmpty;
+    if (!known) body = <EmptyState title={earlierEmpty} description={earlierHint} />;
+    else if (status === 'archived') body = <EmptyState title={t.list.emptyArchived} />;
+    else body = <EmptyState title={t.list.empty} description={t.list.emptyHint} />;
+  } else if (data) {
+    if (!known) nothing = earlierNothingFound;
     body = (
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t.columns.name}</TableHead>
-            <TableHead>{t.columns.description}</TableHead>
-            <TableHead>{t.columns.contents}</TableHead>
-            <TableHead />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {folders.data.map((f) => (
-            <FolderRow key={f.slug} folder={f} isAdmin={isAdmin} />
-          ))}
-        </TableBody>
-      </Table>
+      <EmptyState
+        title={nothing ?? nothingFound}
+        description={known ? nothingFoundHint : earlierHint}
+        action={
+          <Button
+            variant="outline"
+            onClick={() => {
+              list.clear();
+              // This button disappears: the focus stays with the list.
+              results.current?.focus();
+            }}
+          >
+            {strings.log.clearFilters}
+          </Button>
+        }
+      />
     );
   }
 
+  const followFilter = {
+    name: 'follow',
+    label: t.list.following,
+    any: t.list.anyFollowing,
+    value: follow,
+    options: FOLLOW.map((value) => ({ value, label: t.list.followingOptions[value] })),
+    onChange: (v: string) => list.setFilter('follow', v),
+  };
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">{t.title}</h1>
-        {isAdmin && (
-          <Link to="/admin/folders/new" className={cn(buttonVariants())}>
-            <PlusIcon aria-hidden className="size-4" />
-            {t.new}
-          </Link>
+    <div className="flex w-full flex-col gap-7">
+      <PageHeader
+        title={t.title}
+        description={t.list.description}
+        actions={
+          isAdmin && (
+            <Link to="/admin/folders/new" className={buttonVariants()}>
+              <PlusIcon aria-hidden />
+              {t.new}
+            </Link>
+          )
+        }
+      />
+      {choices.failure && (
+        <ListAlert
+          title={choices.data ? t.list.choicesStale : t.list.choicesFailed}
+          error={choices.failure}
+          {...choices.retry}
+          results={results}
+        />
+      )}
+      <ListFilters
+        search={{ label: t.list.search, value: list.q, onChange: list.setQ }}
+        filters={[
+          ...(choices.data ? [followFilter] : []),
+          {
+            name: 'status',
+            label: t.list.state,
+            any: t.list.active,
+            value: list.filters.status,
+            options: [{ value: 'archived', label: t.list.archived }],
+            onChange: (v) => list.setFilter('status', v),
+          },
+        ]}
+        active={list.active}
+        onClear={list.clear}
+      />
+      <div
+        ref={results}
+        role="region"
+        aria-label={strings.list.results}
+        tabIndex={-1}
+        // Not a control: it only holds the place, and the next Tab goes to the list.
+        className="flex flex-col gap-7 outline-none"
+      >
+        {folders.failure && (
+          <ListAlert
+            title={folders.data ? t.list.stale : t.list.failed}
+            message={artifactErrorText(folders.failure)}
+            {...folders.retry}
+            results={results}
+          />
+        )}
+        {waiting && (
+          <div role="status">
+            <span className="sr-only">{strings.common.loading}</span>
+            <Skeleton className="h-64 w-full rounded-xl" />
+          </div>
+        )}
+        {body}
+        {data && (
+          <ListPager {...paged} noun={t.list.noun} onPage={list.setPage} nothing={nothing} />
         )}
       </div>
-      <Tabs
-        value={status}
-        onValueChange={(v) =>
-          setParams(v === 'archived' ? { status: 'archived' } : {}, { replace: true })
-        }
-      >
-        <TabsList aria-label={t.status}>
-          <TabsTrigger value="active">{t.statusActive}</TabsTrigger>
-          <TabsTrigger value="archived">{t.statusArchived}</TabsTrigger>
-        </TabsList>
-      </Tabs>
-      {body}
+      {asked && (
+        <ArchiveFolderDialog
+          key={`${asked.slug} ${asked.status}`}
+          folder={asked}
+          open={asking}
+          onOpenChange={setAsking}
+          heir={results}
+        />
+      )}
     </div>
   );
 }

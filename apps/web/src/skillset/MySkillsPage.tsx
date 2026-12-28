@@ -1,214 +1,275 @@
 import type { SkillSetChoices, SkillSetEntry } from '@mcp/contracts';
-import { BookmarkIcon } from 'lucide-react';
+import { FolderIcon, LibraryIcon, LockIcon } from 'lucide-react';
+import { useRef, type RefObject } from 'react';
 import { Link } from 'react-router';
-import { useSetHidden, useSubscription } from '@/api/artifactMutations.ts';
 import { useChoices, useSkillSet } from '@/api/artifacts.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
+import { artifactUrl } from '@/artifacts/kinds.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Badge } from '@/components/ui/badge';
+import { HandOverButton } from '@/components/HandOverButton.tsx';
+import { Held, ItemRow } from '@/components/ItemRow.tsx';
+import { ListAlert } from '@/components/ListAlert.tsx';
+import { ListFilters } from '@/components/ListFilters.tsx';
+import { ListPager } from '@/components/ListPager.tsx';
+import { PageHeader } from '@/components/PageHeader.tsx';
+import { CARD } from '@/components/Panel.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { notify } from '@/lib/notify.ts';
+import { VisibleText } from '@/components/VisibleText.tsx';
+import { visibleText } from '@/lib/hiddenText.ts';
+import { paginate, useListState } from '@/lib/listState.ts';
+import { together, useLoaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
+import { FollowedFolders, RemovedSkills } from './MySkillsPanels.tsx';
+import { reasonsOf, removable, type Reason } from './reasons.ts';
+import { useMySkill } from './useMySkill.ts';
 
-const t = strings.skillSet;
+const t = strings.skillSet.page;
+const list = strings.artifacts.list;
 
-/** Runs a skill-set mutation and toasts its outcome; a refusal is toasted as the server sent it. */
-async function attempt(action: () => Promise<unknown>, done: string) {
-  try {
-    await action();
-    notify.success(done);
-  } catch (e) {
-    notify.error(artifactErrorText(e));
-  }
-}
+const FROM: readonly Reason[] = ['required', 'given', 'added', 'folder'];
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function BrowseSkills({ variant }: { variant: 'default' | 'outline' }) {
   return (
-    <section aria-label={title} className="flex flex-col gap-2">
-      <h2 className="text-xl font-semibold">{title}</h2>
-      {children}
-    </section>
+    <Link to={artifactUrl('skill')} className={buttonVariants({ variant })}>
+      <LibraryIcon aria-hidden />
+      {t.browse}
+    </Link>
   );
 }
 
-function Reasons({ entry, choices }: { entry: SkillSetEntry; choices: SkillSetChoices }) {
-  const subscribed = choices.skills.includes(entry.slug);
-  const viaFolder = choices.folders.includes(entry.folder.slug);
-  const reasons: string[] = [];
-  if (entry.required) reasons.push(t.reasons.required);
-  if (subscribed) reasons.push(t.reasons.subscribed);
-  if (viaFolder) reasons.push(t.reasons.folder(entry.folder.name));
-  if (reasons.length === 0) reasons.push(t.reasons.default);
+/** Why the agents get the skill, every reason, and what the person can do about it. */
+function Why({
+  entry: { slug, name, folder },
+  reasons,
+  heir,
+}: {
+  entry: SkillSetEntry;
+  reasons: Reason[];
+  heir: RefObject<HTMLElement | null>;
+}) {
+  const { remove, undoAdding, busy } = useMySkill();
+  const shown = visibleText(name);
+  const button = { heir, variant: 'ghost', disabled: busy, focusableWhenDisabled: true } as const;
+  const own = 'flex flex-wrap items-center gap-x-3.5 gap-y-1 md:justify-end';
+  const small = 'text-[0.8125rem] text-muted-foreground';
   return (
-    <>
-      {reasons.map((r) => (
-        <Badge key={r} variant="secondary">
-          {r}
-        </Badge>
-      ))}
-    </>
-  );
-}
-
-function Entry({ entry, choices }: { entry: SkillSetEntry; choices: SkillSetChoices }) {
-  const subscription = useSubscription();
-  const hidden = useSetHidden();
-  const subscribed = choices.skills.includes(entry.slug);
-  const defaultOnly =
-    !entry.required && !subscribed && !choices.folders.includes(entry.folder.slug);
-
-  return (
-    <li className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            to={`/skills/${encodeURIComponent(entry.slug)}`}
-            className="font-medium underline-offset-4 hover:underline"
+    <div className="flex flex-col gap-1 md:items-end">
+      {reasons.includes('required') && <Held icon={LockIcon}>{t.reasons.required}</Held>}
+      {reasons.includes('folder') && (
+        <Held icon={FolderIcon}>
+          <VisibleText text={list.mine.from(folder.name)} />
+        </Held>
+      )}
+      {removable(reasons) ? (
+        <div className={own}>
+          <span className={small}>
+            {reasons.includes('added') ? t.reasons.added : t.reasons.given}
+          </span>
+          <HandOverButton
+            {...button}
+            aria-label={list.mine.removeAria(shown)}
+            onClick={() => void remove(slug)}
           >
-            {entry.name}
-          </Link>
-          <span className="text-xs text-muted-foreground">{t.version(entry.version)}</span>
-          <span className="text-xs text-muted-foreground">{entry.folder.name}</span>
-          <Reasons entry={entry} choices={choices} />
+            {list.mine.remove}
+          </HandOverButton>
         </div>
-        <p className="text-sm text-muted-foreground">{entry.description}</p>
-        {entry.required && <p className="text-xs text-muted-foreground">{t.requiredHint}</p>}
-      </div>
-      {subscribed && (
-        <Button
-          variant="outline"
-          disabled={subscription.isPending}
-          onClick={() =>
-            void attempt(
-              () => subscription.mutateAsync({ action: 'unsubscribe', skill: entry.slug }),
-              t.removed,
-            )
-          }
-        >
-          {t.remove}
-        </Button>
+      ) : (
+        reasons.includes('added') && (
+          <div className={own}>
+            <span className={small}>{t.alsoAdded}</span>
+            <HandOverButton
+              {...button}
+              aria-label={t.undoAddingAria(shown)}
+              onClick={() => void undoAdding(slug)}
+            >
+              {t.undoAdding}
+            </HandOverButton>
+          </div>
+        )
       )}
-      {defaultOnly && (
-        <Button
-          variant="outline"
-          disabled={hidden.isPending}
-          onClick={() =>
-            void attempt(() => hidden.mutateAsync({ slug: entry.slug, hidden: true }), t.hidden)
-          }
-        >
-          {t.hide}
-        </Button>
-      )}
-    </li>
+    </div>
   );
 }
 
-function FolderEntry({ slug, name }: { slug: string; name: string }) {
-  const subscription = useSubscription();
-  return (
-    <li className="flex items-center justify-between gap-2 rounded-lg border p-3">
-      <span className="font-medium">{name}</span>
-      <Button
-        variant="outline"
-        disabled={subscription.isPending}
-        onClick={() =>
-          void attempt(
-            () => subscription.mutateAsync({ action: 'unsubscribe', folder: slug }),
-            t.folderUnsubscribed,
-          )
-        }
-      >
-        {t.folderUnsubscribe}
-      </Button>
-    </li>
-  );
-}
-
-function HiddenEntry({ slug }: { slug: string }) {
-  const hidden = useSetHidden();
-  return (
-    <li className="flex items-center justify-between gap-2 rounded-lg border p-3">
-      <span className="font-mono text-sm">{slug}</span>
-      <Button
-        variant="outline"
-        disabled={hidden.isPending}
-        onClick={() => void attempt(() => hidden.mutateAsync({ slug, hidden: false }), t.shown)}
-      >
-        {t.show}
-      </Button>
-    </li>
-  );
-}
-
-/** `/my-skills`: the caller's skill set with why each skill is in it, and their own choices. */
-export function MySkillsPage() {
-  const set = useSkillSet();
-  const choices = useChoices();
-  // Folder names: the set's entries know them; a folder without a skill shows its slug.
-  const names = new Map((set.data ?? []).map((e) => [e.folder.slug, e.folder.name]));
-
-  let setBody;
-  if (set.isError) setBody = <ErrorAlert message={artifactErrorText(set.error)} />;
-  else if (set.data === undefined || choices.data === undefined) {
-    setBody = choices.isError ? (
-      <ErrorAlert message={artifactErrorText(choices.error)} />
-    ) : (
-      <Skeleton className="h-32 w-full" />
+/** The skills of the set that match the search and the reason; without the choices no reason is known. */
+function filterSet(
+  set: SkillSetEntry[],
+  choices: SkillSetChoices | undefined,
+  f: { q: string; from: string },
+) {
+  const q = f.q.trim().toLowerCase();
+  return set
+    .map((entry) => ({ entry, reasons: choices && reasonsOf(entry, choices) }))
+    .filter(
+      ({ entry, reasons }) =>
+        [entry.name, entry.description].some((text) => text.toLowerCase().includes(q)) &&
+        (f.from === '' || reasons?.some((reason) => reason === f.from)),
     );
-  } else if (set.data.length === 0) {
-    setBody = (
+}
+
+/** `/my-skills`: what the person's agents get by themselves and why, and the person's own choices. */
+export function MySkillsPage() {
+  const page = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const set = useLoaded(useSkillSet());
+  const choices = useLoaded(useChoices());
+  const { failure, retry } = together([set, choices]);
+  const state = useListState({ from: choices.data ? FROM : [] });
+  const { from } = state.filters;
+
+  // The choices come with the set. Once an attempt has failed, the set does not wait for the next.
+  const waiting = set.loading || (set.data !== undefined && choices.loading && !choices.retrying);
+  const data = waiting ? undefined : set.data;
+  const { rows, ...paged } = paginate(
+    filterSet(data ?? [], choices.data, { q: state.q, from }),
+    state.page,
+  );
+  const known = set.known !== undefined && (from === '' || choices.known !== undefined);
+  const filled = data !== undefined && data.length > 0;
+  const empty = data?.length === 0 && set.known !== undefined;
+
+  let title: string = t.stale;
+  if (!set.data) title = t.failed;
+  else if (!choices.data) title = t.choicesFailed;
+
+  /** What the status under the list says in place of "0 skills". */
+  const nothing = known ? undefined : strings.users.earlierNothingFound;
+  let body;
+  if (waiting) {
+    body = (
+      <div role="status">
+        <span className="sr-only">{strings.common.loading}</span>
+        <Skeleton className="h-64 w-full rounded-xl" />
+      </div>
+    );
+  } else if (empty) {
+    body = (
       <EmptyState
-        icon={BookmarkIcon}
         title={t.empty}
         description={t.emptyHint}
-        action={
-          <Link to="/skills" className={cn(buttonVariants({ variant: 'outline' }))}>
-            {t.browse}
-          </Link>
-        }
+        action={<BrowseSkills variant="default" />}
       />
     );
-  } else {
-    const loaded = choices.data;
-    setBody = (
-      <ul className="flex flex-col gap-2">
-        {set.data.map((e) => (
-          <Entry key={e.slug} entry={e} choices={loaded} />
+  } else if (rows.length > 0) {
+    body = (
+      <ul role="list" className={CARD}>
+        {rows.map(({ entry, reasons }) => (
+          <ItemRow
+            key={entry.slug}
+            to={artifactUrl('skill', entry.slug)}
+            name={entry.name}
+            description={entry.description}
+            facts={
+              <>
+                <span>
+                  <VisibleText text={entry.folder.name} />
+                </span>
+                <span>{list.version(entry.version)}</span>
+              </>
+            }
+          >
+            {reasons && <Why entry={entry} reasons={reasons} heir={results} />}
+          </ItemRow>
         ))}
       </ul>
     );
+  } else if (filled) {
+    body = (
+      <EmptyState
+        title={nothing ?? list.nothingFound}
+        description={known ? list.nothingFoundHint : strings.users.earlierHint}
+        action={
+          <Button
+            variant="outline"
+            onClick={() => {
+              state.clear();
+              // This button disappears: the focus stays with the list.
+              results.current?.focus();
+            }}
+          >
+            {list.clearFilters}
+          </Button>
+        }
+      />
+    );
   }
 
+  const fromFilter = {
+    name: 'from',
+    label: t.from,
+    any: t.fromAnywhere,
+    value: from,
+    options: FROM.map((value) => ({ value, label: t.fromOptions[value] })),
+    onChange: (v: string) => state.setFilter('from', v),
+  };
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-      <h1 className="text-2xl font-semibold">{t.title}</h1>
-      <p className="text-sm text-muted-foreground">{t.explain}</p>
-      <Section title={t.setTitle}>{setBody}</Section>
-      <Section title={t.foldersTitle}>
-        {choices.data === undefined ? null : choices.data.folders.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t.foldersEmpty}</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {choices.data.folders.map((slug) => (
-              <FolderEntry key={slug} slug={slug} name={names.get(slug) ?? slug} />
-            ))}
-          </ul>
+    <div ref={page} tabIndex={-1} className="flex w-full flex-col gap-7 outline-none">
+      <PageHeader
+        title={t.title}
+        description={t.description}
+        // The empty state has the same link.
+        actions={!empty && <BrowseSkills variant="outline" />}
+      />
+      {failure && (
+        <ListAlert title={title} message={artifactErrorText(failure)} {...retry} results={page} />
+      )}
+      <div
+        className={cn(
+          'grid items-start gap-6',
+          choices.data && set.data && 'lg:grid-cols-[minmax(0,1fr)_19.5rem]',
         )}
-      </Section>
-      <Section title={t.hiddenTitle}>
-        {choices.data === undefined ? null : choices.data.hidden.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t.hiddenEmpty}</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {choices.data.hidden.map((slug) => (
-              <HiddenEntry key={slug} slug={slug} />
-            ))}
-          </ul>
+      >
+        {(waiting || set.data) && (
+          <div className="flex min-w-0 flex-col gap-4">
+            {filled && (
+              <ListFilters
+                search={{ label: t.search, value: state.q, onChange: state.setQ }}
+                filters={choices.data ? [fromFilter] : []}
+                active={state.active}
+                onClear={state.clear}
+              />
+            )}
+            <div
+              ref={results}
+              role="region"
+              aria-label={strings.list.results}
+              tabIndex={-1}
+              // Not a control: it only holds the place, and the next Tab goes to the list.
+              className="flex flex-col gap-7 outline-none"
+            >
+              {body}
+              {filled && (
+                <ListPager
+                  {...paged}
+                  noun={(n) => list.noun(n, 'skill')}
+                  onPage={state.setPage}
+                  nothing={nothing}
+                />
+              )}
+            </div>
+          </div>
         )}
-      </Section>
+        {choices.data && !waiting && (
+          <div className="flex min-w-0 flex-col gap-4">
+            <FollowedFolders
+              followed={choices.data.folders}
+              set={set.data}
+              known={choices.known !== undefined}
+              heir={page}
+            />
+            {set.data && (
+              <RemovedSkills
+                set={set.data}
+                choices={choices.data}
+                known={set.known !== undefined && choices.known !== undefined}
+                heir={page}
+              />
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
