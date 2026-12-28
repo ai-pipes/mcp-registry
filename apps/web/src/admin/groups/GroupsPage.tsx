@@ -1,14 +1,14 @@
-import { LocalGroup, type LocalGroup as LocalGroupType } from '@mcp/contracts';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { PlusIcon } from 'lucide-react';
-import { useId, useState, type FormEvent } from 'react';
-import { api } from '@/api/client.ts';
+import { useId, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { isApiError } from '@/api/errors.ts';
-import { queryKeys, useGroups } from '@/api/queries.ts';
-import { PeoplePicker } from '@/admin/users/PeoplePicker.tsx';
-import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
+import { useGroups, useServers, useUsers } from '@/api/queries.ts';
+import { groupNames } from '@/admin/servers/serverList.ts';
+import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Badge } from '@/components/ui/badge';
+import { HandOverLink } from '@/components/HandOverLink.tsx';
+import { ListFilters } from '@/components/ListFilters.tsx';
+import { ListPager } from '@/components/ListPager.tsx';
+import { PageHeader } from '@/components/PageHeader.tsx';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -29,10 +29,19 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { notify } from '@/lib/notify.ts';
+import { VisibleText } from '@/components/VisibleText.tsx';
+import { put, useAddress } from '@/lib/address.ts';
+import { focusAfterDialog } from '@/lib/focus.ts';
+import { paginate, useListState } from '@/lib/listState.ts';
+import { isRowClick } from '@/lib/rowClick.ts';
+import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
+import { filterGroups, groupRows, type GroupRow, type Keeper } from './groupRows.ts';
+import { GroupAlerts, GroupSheet, type GroupSources } from './GroupSheet.tsx';
+import { useCreateGroup } from './mutations.ts';
 
 const t = strings.groups;
+const u = strings.users;
 
 /** A refused name: invalid (422) or taken (409 `group_exists`); the server's text goes under the field. */
 function refusedName(error: unknown): string | undefined {
@@ -53,14 +62,7 @@ function CreateGroupDialog({
   const errorId = `${id}-error`;
   const [name, setName] = useState('');
   const [empty, setEmpty] = useState(false);
-  const client = useQueryClient();
-  const create = useMutation({
-    mutationFn: (body: { name: string }) => api.post('/api/groups', body, LocalGroup),
-    onSuccess: () => {
-      notify.success(t.createdToast);
-      return client.invalidateQueries({ queryKey: queryKeys.groups });
-    },
-  });
+  const create = useCreateGroup();
   const refused = create.isError ? refusedName(create.error) : undefined;
   const message = empty ? t.nameRequired : (refused ?? '');
 
@@ -89,7 +91,7 @@ function CreateGroupDialog({
       <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{t.createTitle}</DialogTitle>
-          <DialogDescription>{t.hint}</DialogDescription>
+          <DialogDescription>{t.createHint}</DialogDescription>
         </DialogHeader>
         <form className="flex flex-col gap-4" noValidate onSubmit={submit}>
           <div className="flex flex-col gap-1.5">
@@ -133,151 +135,233 @@ function CreateGroupDialog({
   );
 }
 
-/** The members of one group, edited as a whole list (`PUT /api/groups/:id/members`). */
-function MembersDialog({ group, onClose }: { group: LocalGroupType; onClose: () => void }) {
-  const id = useId();
-  const errorId = `${id}-error`;
-  const [members, setMembers] = useState(() => group.members.map((m) => m.id));
-  const client = useQueryClient();
-  const save = useMutation({
-    mutationFn: (userIds: string[]) =>
-      api.put(`/api/groups/${encodeURIComponent(group.id)}/members`, { userIds }),
-    onSuccess: () => {
-      notify.success(t.membersSavedToast);
-      return client.invalidateQueries({ queryKey: queryKeys.groups });
-    },
-  });
-  const refused = save.isError && isApiError(save.error) && save.error.status === 422;
+const KEEPER_LABELS: Record<Keeper, string> = t.keepers;
+const KEEPERS = Object.entries(KEEPER_LABELS).map(([value, label]) => ({ value, label }));
 
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    save.mutate(members, { onSuccess: onClose });
+/** The names of the servers in a cell, a long list cut. */
+function ServersCell({ group, servers }: { group: GroupRow; servers: GroupSources['servers'] }) {
+  if (servers.loading) return <Skeleton className="h-4 w-32" />;
+  const known = servers.known !== undefined;
+  const names = groupNames(group.servers.map(({ name }) => name)).join(' ');
+  if (names === '') {
+    return <span className="text-muted-foreground">{known ? t.noServer : u.groupsUnknown}</span>;
   }
-
   return (
-    <Dialog open onOpenChange={(next) => !next && !save.isPending && onClose()}>
-      <DialogContent showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle>{t.membersTitle(group.name)}</DialogTitle>
-          <DialogDescription>{t.membersHint}</DialogDescription>
-        </DialogHeader>
-        <form className="flex flex-col gap-4" noValidate onSubmit={submit}>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={id}>{t.members}</Label>
-            <PeoplePicker
-              id={id}
-              value={members}
-              onChange={setMembers}
-              invalid={refused || undefined}
-              describedBy={refused ? errorId : undefined}
-            />
-            {refused && (
-              <p id={errorId} className="text-sm text-destructive">
-                {save.error.message}
-              </p>
-            )}
-          </div>
-          {save.isError && !refused && <ErrorAlert error={save.error} />}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
-              {strings.confirm.cancel}
-            </Button>
-            <Button type="submit" disabled={save.isPending}>
-              {save.isPending ? t.savingMembers : t.saveMembers}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <>
+      <VisibleText text={names} />
+      {!known && <span className="text-muted-foreground"> {u.maybeMoreGroups}</span>}
+    </>
   );
 }
 
-function useDeleteGroup() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.delete(`/api/groups/${encodeURIComponent(id)}`),
-    onSuccess: () => {
-      notify.success(t.deletedToast);
-      return client.invalidateQueries({ queryKey: queryKeys.groups });
-    },
-  });
+function GroupTable({
+  groups,
+  sources: { local, servers },
+  results,
+}: {
+  groups: GroupRow[];
+  sources: GroupSources;
+  results: RefObject<HTMLElement | null>;
+}) {
+  const { params, change } = useAddress();
+  const withGroup = (name: string) => {
+    const next = new URLSearchParams(params);
+    put(next, 'group', name);
+    return next.toString();
+  };
+  return (
+    <div className="@container overflow-hidden rounded-xl border bg-card">
+      <Table className="@max-[700px]:table-stacked">
+        <TableHeader>
+          <TableRow>
+            <TableHead>{t.columns.name}</TableHead>
+            <TableHead>{t.columns.keptBy}</TableHead>
+            <TableHead>{t.columns.members}</TableHead>
+            <TableHead>{t.columns.servers}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {groups.map((group) => (
+            // The link in the row is the way in for everyone; the row itself is only a larger target.
+            <TableRow
+              key={group.name}
+              className="cursor-pointer"
+              onClick={(e) => {
+                if (!isRowClick(e)) return;
+                change((p) => put(p, 'group', group.name), {
+                  replace: false,
+                  preventScrollReset: true,
+                });
+              }}
+            >
+              <TableCell className="whitespace-normal wrap-anywhere">
+                <HandOverLink
+                  heir={results}
+                  to={{ search: withGroup(group.name) }}
+                  preventScrollReset
+                  data-group={group.name}
+                  className="font-semibold underline-offset-4 hover:underline"
+                >
+                  <VisibleText text={group.name} />
+                </HandOverLink>
+              </TableCell>
+              <TableCell data-label={t.columns.keptBy} className="text-muted-foreground">
+                {KEEPER_LABELS[group.keeper]}
+              </TableCell>
+              <TableCell data-label={t.columns.members} className="tabular-nums">
+                {group.members.length > 0 ? (
+                  group.members.length
+                ) : (
+                  // Only a group of the gateway is there without members.
+                  <span className="text-muted-foreground">
+                    {local.known ? u.noGroups : u.groupsUnknown}
+                  </span>
+                )}
+              </TableCell>
+              <TableCell data-label={t.columns.servers} className="whitespace-normal wrap-anywhere">
+                <ServersCell group={group} servers={servers} />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
 }
 
-/** `/admin/groups`: the local groups, their members, creating and deleting them. */
+/** `/admin/groups`: the groups of the gateway and those somebody has; `?group=` opens one. */
 export function GroupsPage() {
-  const groups = useGroups();
-  const remove = useDeleteGroup();
+  const users = useLoaded(useUsers());
+  const local = useLoaded(useGroups());
+  const servers = useLoaded(useServers());
+  const sources = { users, local, servers };
   const [creating, setCreating] = useState(false);
-  const [editing, setEditing] = useState<LocalGroupType | null>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const { params, change } = useAddress();
+  const list = useListState({ kept: KEEPERS.map(({ value }) => value) });
+  const rows = useMemo(
+    () => groupRows(users.data ?? [], local.data ?? [], servers.data ?? []),
+    [users.data, local.data, servers.data],
+  );
+  // The groups come from both. That there are none, or none such, only the latest of both can tell.
+  const known = users.known !== undefined && local.known !== undefined;
+  // Once an attempt has failed, the rest does not wait for the next.
+  const waiting = [users, local].some((part) => part.loading && !part.retrying);
+  const ready = !waiting && (users.data ?? local.data) !== undefined;
+  const filled = ready && rows.length > 0;
+  const { rows: page, ...paged } = paginate(
+    filterGroups(rows, { q: list.q, kept: list.filters.kept }),
+    list.page,
+  );
 
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">{t.title}</h1>
-        <Button onClick={() => setCreating(true)}>
-          <PlusIcon aria-hidden />
-          {t.create}
-        </Button>
+  let body;
+  /** What the status under the list says in place of "0 groups". */
+  let nothing: string | undefined;
+  if (!ready) {
+    body = !(users.failure && local.failure) && (
+      <div role="status">
+        <span className="sr-only">{strings.common.loading}</span>
+        <Skeleton className="h-64 w-full rounded-xl" />
       </div>
-      <p className="text-sm text-muted-foreground">{t.hint}</p>
-      {groups.isPending ? (
-        <Skeleton className="h-24 w-full" />
-      ) : groups.isError ? (
-        <ErrorAlert error={groups.error} />
-      ) : groups.data.length === 0 ? (
-        <p className="text-muted-foreground">{t.empty}</p>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t.columns.name}</TableHead>
-              <TableHead>{t.columns.members}</TableHead>
-              <TableHead className="text-right">{t.columns.actions}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {groups.data.map((g) => (
-              <TableRow key={g.id}>
-                <TableCell className="font-mono text-sm">{g.name}</TableCell>
-                <TableCell className="whitespace-normal">
-                  {g.members.length === 0 ? (
-                    <span className="text-sm text-muted-foreground">{t.noMembers}</span>
-                  ) : (
-                    <div className="flex flex-wrap gap-1">
-                      {g.members.map((m) => (
-                        <Badge key={m.id} variant={m.kind === 'service' ? 'outline' : 'secondary'}>
-                          {m.name}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                </TableCell>
-                <TableCell className="text-right">
-                  <div className="flex justify-end gap-2">
-                    <Button variant="outline" size="sm" onClick={() => setEditing(g)}>
-                      {t.editMembers}
-                    </Button>
-                    <ConfirmDialog
-                      trigger={
-                        <Button variant="outline" size="sm">
-                          {t.delete}
-                        </Button>
-                      }
-                      title={t.deleteTitle(g.name)}
-                      description={t.deleteDescription}
-                      confirmLabel={t.delete}
-                      destructive
-                      onConfirm={() => remove.mutateAsync(g.id)}
-                    />
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+    );
+  } else if (!filled) {
+    body = known ? (
+      <EmptyState title={t.empty} description={t.emptyHint} />
+    ) : (
+      <EmptyState title={t.partialEmpty} description={t.partialHint} />
+    );
+  } else if (page.length === 0) {
+    const { nothingFound, nothingFoundHint } = strings.servers.list;
+    if (!known) nothing = t.partialNothingFound;
+    body = (
+      <EmptyState
+        title={nothing ?? nothingFound}
+        description={known ? nothingFoundHint : t.partialHint}
+        action={
+          <Button
+            variant="outline"
+            onClick={() => {
+              list.clear();
+              // This button disappears: the focus stays with the list.
+              results.current?.focus();
+            }}
+          >
+            {strings.log.clearFilters}
+          </Button>
+        }
+      />
+    );
+  } else {
+    body = <GroupTable groups={page} sources={sources} results={results} />;
+  }
+  return (
+    <div className="mx-auto flex w-full max-w-[1132px] flex-col gap-7">
+      <PageHeader
+        title={t.title}
+        description={t.description}
+        actions={
+          <Button onClick={() => setCreating(true)}>
+            <PlusIcon aria-hidden />
+            {t.create}
+          </Button>
+        }
+      />
+      <GroupAlerts sources={sources} heir={results} />
+      {filled && (
+        <ListFilters
+          search={{ label: t.search, value: list.q, onChange: list.setQ }}
+          filters={[
+            {
+              name: 'kept',
+              label: t.columns.keptBy,
+              any: t.anyKeeper,
+              value: list.filters.kept,
+              options: KEEPERS,
+              onChange: (v) => list.setFilter('kept', v),
+            },
+          ]}
+          active={list.active}
+          onClear={list.clear}
+        />
       )}
+      {/* Always there: it takes the focus of what goes from the page. */}
+      <div
+        ref={results}
+        role="region"
+        aria-label={strings.list.results}
+        tabIndex={-1}
+        className="flex flex-col gap-7 outline-none"
+      >
+        {body}
+        {filled && (
+          <ListPager
+            {...paged}
+            noun={known ? t.noun : t.nounLoaded}
+            onPage={list.setPage}
+            nothing={nothing}
+          />
+        )}
+      </div>
       <CreateGroupDialog open={creating} onOpenChange={setCreating} />
-      {editing && <MembersDialog group={editing} onClose={() => setEditing(null)} />}
+      <GroupSheet
+        name={params.get('group') ?? ''}
+        rows={rows}
+        sources={sources}
+        finalFocus={(name) => {
+          const links = results.current?.querySelectorAll<HTMLElement>('a[data-group]') ?? [];
+          const link = Array.from(links).find((a) => a.dataset.group === name);
+          return focusAfterDialog(link ?? null, results);
+        }}
+        onClose={(name) =>
+          // An answer may close the panel late, when another group is open.
+          change(
+            (p) => {
+              if (p.get('group') === name) p.delete('group');
+            },
+            { replace: true, preventScrollReset: true },
+          )
+        }
+      />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 // Scenario 13: an admin makes a local group, adds a member to it and opens a server to that group
 // alone; the member sees the server in the catalog, another member does not, until the admin names
-// that person in the server's access.
+// that person in the server's access. With the group deleted, its member loses the server.
 import {
   expect,
   strings,
@@ -61,15 +61,16 @@ test('a server open to a local group is in the catalog of its member, and of a p
 
   // Its member, picked by name.
   const row = page.getByRole('row', { name: new RegExp(group) });
-  await expect(row.getByText(g.noMembers)).toBeVisible();
-  await row.getByRole('button', { name: g.editMembers }).click();
-  const members = page.getByRole('dialog', { name: g.membersTitle(group) });
-  await members.getByRole('combobox', { name: g.members }).fill(member.name);
+  await expect(row.getByText(strings.users.noGroups, { exact: true })).toBeVisible();
+  await row.getByRole('link', { name: group }).click();
+  const panel = page.getByRole('dialog', { name: group });
+  await expect(panel.getByText(g.noServer)).toBeVisible();
+  await panel.getByRole('combobox', { name: g.members }).fill(member.name);
   await page.getByRole('option', { name: new RegExp(member.name) }).click();
-  await members.getByRole('button', { name: g.saveMembers }).click();
+  await panel.getByRole('button', { name: g.saveMembers }).click();
   await expect(page.getByText(g.membersSavedToast)).toBeVisible();
-  await expect(members).toBeHidden();
-  await expect(row.getByText(member.name)).toBeVisible();
+  await expect(panel).toBeHidden();
+  await expect(row.getByRole('cell', { name: '1', exact: true })).toBeVisible();
 
   // The server, open to the group alone.
   await openDocument(page, `${base}/admin/servers/${server.slug}`);
@@ -100,4 +101,17 @@ test('a server open to a local group is in the catalog of its member, and of a p
   await expect(page.getByText(strings.servers.saved)).toBeVisible();
   await catalogShows(outsiderPage, base, server.slug, server.name, true);
   await catalogShows(memberPage, base, server.slug, server.name, true);
+
+  // The group, by its address, says which server names it; so does the question before it goes.
+  await openDocument(page, `${base}/admin/groups?group=${encodeURIComponent(group)}`);
+  await expect(panel.getByRole('link', { name: server.name })).toBeVisible();
+  await expect(panel.getByText(member.name)).toBeVisible();
+  await panel.getByRole('button', { name: g.deleteGroup }).click();
+  const question = page.getByRole('alertdialog', { name: g.deleteTitle(group) });
+  await expect(question.getByText(g.deleteServers([server.name], true))).toBeVisible();
+  await question.getByRole('button', { name: g.delete }).click();
+  await expect(page.getByText(g.deletedToast)).toBeVisible();
+  await expect(panel).toBeHidden();
+  await expect(row).toHaveCount(0);
+  await catalogShows(memberPage, base, server.slug, server.name, false);
 });

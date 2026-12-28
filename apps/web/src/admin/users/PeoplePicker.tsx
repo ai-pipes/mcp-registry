@@ -1,3 +1,4 @@
+import type { LocalGroupMember } from '@mcp/contracts';
 import { useMemo } from 'react';
 import { useUsers } from '@/api/queries.ts';
 import {
@@ -12,6 +13,7 @@ import {
   ComboboxValue,
   useComboboxAnchor,
 } from '@/components/ui/combobox';
+import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.people;
@@ -31,6 +33,12 @@ export interface PeoplePickerProps {
   onChange: (ids: string[]) => void;
   invalid?: true | undefined;
   describedBy?: string | undefined;
+  /** Names those picked whom the list does not have. */
+  members?: Pick<LocalGroupMember, 'id' | 'name'>[];
+  /** Shows the hidden characters of the names. */
+  showHidden?: boolean;
+  /** Says that nobody was found, when the list may lack somebody. */
+  noMatch?: string | undefined;
 }
 
 const matches = (p: Person, query: string) =>
@@ -38,9 +46,18 @@ const matches = (p: Person, query: string) =>
 
 /**
  * A multi-select of people and service accounts (`GET /api/users`, admin), as chips. A picked id
- * the list does not know (yet) shows as the id itself.
+ * that neither the list nor `members` knows (yet) shows as the id itself.
  */
-export function PeoplePicker({ id, value, onChange, invalid, describedBy }: PeoplePickerProps) {
+export function PeoplePicker({
+  id,
+  value,
+  onChange,
+  invalid,
+  describedBy,
+  members = [],
+  showHidden = false,
+  noMatch = t.empty,
+}: PeoplePickerProps) {
   const users = useUsers();
   const anchor = useComboboxAnchor();
   const options = useMemo<Person[]>(
@@ -55,8 +72,14 @@ export function PeoplePicker({ id, value, onChange, invalid, describedBy }: Peop
     [users.data],
   );
   const selected = value.map(
-    (uid) => options.find((o) => o.id === uid) ?? { id: uid, name: uid, detail: '' },
+    (uid) =>
+      options.find((o) => o.id === uid) ?? {
+        id: uid,
+        name: members.find((m) => m.id === uid)?.name ?? uid,
+        detail: '',
+      },
   );
+  const shown = (text: string) => (showHidden ? visibleText(text) : text);
   return (
     <Combobox
       multiple
@@ -72,8 +95,8 @@ export function PeoplePicker({ id, value, onChange, invalid, describedBy }: Peop
           {(picked: Person[]) => (
             <>
               {picked.map((p) => (
-                <ComboboxChip key={p.id} removeLabel={t.remove(p.name)}>
-                  {p.name}
+                <ComboboxChip key={p.id} removeLabel={shown(t.remove(p.name))}>
+                  {shown(p.name)}
                 </ComboboxChip>
               ))}
               <ComboboxChipsInput
@@ -87,12 +110,12 @@ export function PeoplePicker({ id, value, onChange, invalid, describedBy }: Peop
         </ComboboxValue>
       </ComboboxChips>
       <ComboboxContent anchor={anchor}>
-        <ComboboxEmpty>{t.empty}</ComboboxEmpty>
+        <ComboboxEmpty>{noMatch}</ComboboxEmpty>
         <ComboboxList>
           {(p: Person) => (
             <ComboboxItem key={p.id} value={p}>
-              <span>{p.name}</span>
-              <span className="text-xs text-muted-foreground">{p.detail}</span>
+              <span>{shown(p.name)}</span>
+              <span className="text-xs text-muted-foreground">{shown(p.detail)}</span>
             </ComboboxItem>
           )}
         </ComboboxList>

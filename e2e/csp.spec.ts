@@ -453,7 +453,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/admin/users/u1', 'People', 'Anna', 'Can use 1 of 1'],
   ['/admin/service-accounts', 'People', 'Service accounts', 'None expires soon'],
   ['/admin/service-accounts/s1', 'People', 'CI Bot', 'Can use 1 of 1'],
-  ['/admin/groups', 'People', 'Groups'],
+  ['/admin/groups', 'People', 'Groups', 'Set on service accounts'],
   ['/admin/calls', 'Activity', 'Call log', 'create_issue'],
   ['/admin/audit', 'Activity', 'Audit', 'Added a server'],
   ['/skills', 'Library', 'Skills', 'Deploy with Docker'],
@@ -606,7 +606,7 @@ test('the filters of the call log work under the strict CSP', async ({ page }) =
 });
 
 // The group and people pickers are Base UI Combobox popups positioned by script: opening them in
-// the server form and in the members dialog must not trip the policy either.
+// the server form and in the panel of a group must not trip the policy either.
 test('the group and people pickers open under the strict CSP', async ({ page }) => {
   const checkCsp = await watchCsp(page);
   await stubApi(page);
@@ -622,9 +622,13 @@ test('the group and people pickers open under the strict CSP', async ({ page }) 
   await checkCsp();
 
   await page.goto('/admin/groups');
-  await page.getByRole('button', { name: 'Members' }).click();
-  await page.getByRole('dialog').getByRole('combobox', { name: 'Members' }).fill('CI');
+  await page.getByRole('link', { name: 'local:ops' }).click();
+  const panel = page.getByRole('dialog', { name: 'local:ops' });
+  await panel.getByRole('combobox', { name: 'Members' }).fill('CI');
   await expect(page.getByRole('option', { name: /CI Bot/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await panel.getByRole('button', { name: 'Delete the group' }).click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
   await checkCsp();
 });
 
