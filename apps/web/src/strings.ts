@@ -192,8 +192,8 @@ export const strings = {
       copyCommand: 'Copy the command',
       installsInto: (dir: string) =>
         `Goes into ${dir} of the project you are in; add -g for all your projects.`,
-      installsForCursor:
-        'Goes into .claude/agents of the project you are in, which Cursor reads too; add -g for all your projects. Cursor does not keep to the list of tools of a subagent.',
+      installsIntoCursor:
+        'Goes into .cursor/agents of the project you are in; add -g for all your projects. For Cursor the installer takes only subagents that may use every tool.',
       noInstaller:
         'The installer does not know other agents. If yours keeps subagents in a folder, open one here and copy its description and prompt into a file there.',
       installsIntoCodex:

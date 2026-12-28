@@ -612,14 +612,16 @@ describe('the list of subagents', () => {
     expect(document.body.textContent).not.toContain('Codex reads');
   });
 
-  it('gives Cursor the command of Claude Code, whose folder it reads', async () => {
+  it('gives Cursor a command of its own, and says what it does not take', async () => {
     signIn();
-    server.use(listHandler('subagent', [subagent('explorer')]));
+    // Cursor has agents of its own with the first three names, however they are written.
+    const names = ['explore', 'browser-use', 'debug-agent', 'explorer', 'reviewer'];
+    server.use(listHandler('subagent', names.map(subagent)));
     const { user } = renderWithApp(routes, { route: '/subagents' });
     await user.click(await screen.findByRole('radio', { name: 'Cursor' }));
-    expect(command()).toBe('skills-registry subagent install explorer');
+    expect(command()).toBe('skills-registry subagent install explorer -a cursor');
     expect(document.body.textContent).toContain(
-      'Goes into .claude/agents of the project you are in, which Cursor reads too; add -g for all your projects. Cursor does not keep to the list of tools of a subagent.',
+      'Goes into .cursor/agents of the project you are in; add -g for all your projects. For Cursor the installer takes only subagents that may use every tool.',
     );
   });
 
@@ -646,12 +648,6 @@ describe('the list of subagents', () => {
     await screen.findByText(/^Could not copy/);
     expect(window.getSelection()?.toString()).toBe(`${COMMAND} -a codex`);
     await user.click(screen.getByRole('radio', { name: 'OpenCode' }));
-    expect(screen.queryByText(/^Could not copy/)).toBeNull();
-    // Also between two agents with the same command.
-    await user.click(screen.getByRole('radio', { name: 'Claude Code' }));
-    await user.click(screen.getByRole('button', { name: 'Copy the command' }));
-    await screen.findByText(/^Could not copy/);
-    await user.click(screen.getByRole('radio', { name: 'Cursor' }));
     expect(screen.queryByText(/^Could not copy/)).toBeNull();
   });
 

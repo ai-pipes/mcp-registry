@@ -9,8 +9,20 @@ import { strings } from '@/strings.ts';
 
 const t = strings.artifacts.list;
 
-/** Codex's own agents: the CLI refuses a subagent with such a name (`codexBuiltins` there). */
+// The CLI refuses a subagent with the name of an agent that Codex or Cursor has itself:
+// `codexBuiltins` and `cursorBuiltins` there.
 const CODEX_OWN = new Set(['default', 'explorer', 'worker']);
+const CURSOR_OWN = new Set(
+  (
+    'bash bestofnrunner browser browseruse bugbot ciinvestigator claudecodetutor computeruse ' +
+    'computerusev2 coordinator cursorblamelearning cursorguide debug explore generalpurpose ' +
+    'grindswarm mediareview pastconversationexplorer proofverifier securityreview shell ' +
+    'videoreview vmsetuphelper watchvideo worker'
+  ).split(' '),
+);
+/** Cursor compares names without hyphens and such an ending. */
+const cursorName = (slug: string) =>
+  slug.replaceAll('-', '').replace(/(.)(?:subagenttype|subagent|agent|mode|type)$/, '$1');
 
 const installs = (slugs: string[], option = '') =>
   slugs[0] && `skills-registry subagent install ${slugs[0]}${option}`;
@@ -30,8 +42,14 @@ const HOW: Record<AgentKind, { command: (slugs: string[]) => string | undefined;
     command: (slugs) => installs(slugs, ' -a opencode'),
     hint: t.installsInto('.opencode/agents'),
   },
-  // It reads the folder of Claude Code.
-  cursor: { command: (slugs) => installs(slugs), hint: t.installsForCursor },
+  cursor: {
+    command: (slugs) =>
+      installs(
+        slugs.filter((slug) => !CURSOR_OWN.has(cursorName(slug))),
+        ' -a cursor',
+      ),
+    hint: t.installsIntoCursor,
+  },
   other: { command: () => undefined, hint: t.noInstaller },
 };
 
@@ -91,8 +109,8 @@ export function InstallCommand({ slugs }: { slugs: string[] }) {
       <BotIcon aria-hidden className="mt-2.75 size-4.5 shrink-0 text-brand-text max-md:hidden" />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <AgentChoice agent={agent} onChange={setAgent} />
-        {/* Of one agent and command only: what the button said about another goes with it. */}
-        {command && <Command key={`${agent} ${command}`} command={command} />}
+        {/* Of one command only: what the button said about another goes with it. */}
+        {command && <Command key={command} command={command} />}
         <p className="text-[0.8125rem] text-muted-foreground">
           <WholeWords text={hint} />
         </p>
