@@ -1,5 +1,6 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
+import { useListState } from '@/lib/listState.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { ListFilters } from './ListFilters.tsx';
 
@@ -86,5 +87,82 @@ describe('ListFilters', () => {
     expect(buttons.map((b) => b.textContent)).toEqual(['Dates', 'Clear']);
     await user.click(screen.getByRole('button', { name: 'Clear' }));
     expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Search and filters' }));
+  });
+});
+
+/** A search that is made with a button, over the address as on a page. */
+function Submitted() {
+  const list = useListState({ state: ['failed'] });
+  return (
+    <ListFilters
+      search={{
+        label: 'Describe it',
+        value: list.q,
+        onChange: list.submitQ,
+        submit: 'Search',
+        maxLength: 500,
+      }}
+      filters={[]}
+      active={list.active}
+      onClear={() => list.clear()}
+    />
+  );
+}
+
+const open = (route = '/list') => {
+  const app = renderWithApp(<Submitted />, { route });
+  return { ...app, address: () => app.router.state.location.search };
+};
+const field = () => screen.getByRole<HTMLInputElement>('searchbox', { name: 'Describe it' });
+const press = () => screen.getByRole('button', { name: 'Search' });
+
+describe('ListFilters with a button for the search', () => {
+  it('searches by Enter and by the button, not by every letter', async () => {
+    const { user, address } = open();
+    await user.type(field(), 'review');
+    expect(field().value).toBe('review');
+    expect(address()).toBe('');
+    await user.keyboard('{Enter}');
+    expect(address()).toBe('?q=review');
+    await user.type(field(), ' code');
+    expect(address()).toBe('?q=review');
+    await user.click(press());
+    expect(address()).toBe('?q=review+code');
+    expect(field().value).toBe('review code');
+  });
+
+  it('Back returns the search before with its text', async () => {
+    const { user, address, router } = open();
+    await user.type(field(), 'one{Enter}');
+    await user.clear(field());
+    await user.type(field(), 'two{Enter}');
+    await user.type(field(), ' not searched');
+    await act(() => router.navigate(-1));
+    expect(address()).toBe('?q=one');
+    expect(field().value).toBe('one');
+    await act(() => router.navigate(-1));
+    expect(address()).toBe('');
+    expect(field().value).toBe('');
+  });
+
+  it('Clear also takes what is typed and not searched', async () => {
+    const { user, address } = open('/list?q=one');
+    await user.type(field(), ' two');
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(address()).toBe('');
+    expect(field().value).toBe('');
+  });
+
+  it('Clear takes the text when only a filter was on', async () => {
+    const { user, address } = open('/list?state=failed');
+    await user.type(field(), 'two');
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(address()).toBe('');
+    expect(field().value).toBe('');
+  });
+
+  it('takes no more than the search can', () => {
+    open();
+    expect(field().maxLength).toBe(500);
   });
 });

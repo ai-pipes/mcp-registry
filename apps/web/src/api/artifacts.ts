@@ -123,6 +123,8 @@ interface Enabled {
   enabled?: boolean;
 }
 
+const LIST_PAGE = 20;
+
 /**
  * A list read page by page, the next one on demand (`fetchNextPage`): for showing artifacts. The
  * server applies the filters, so they cover the whole catalog. What needs every artifact uses
@@ -132,7 +134,12 @@ export const useArtifactPages = (kind: ArtifactKind, q: ArtifactListQuery) =>
   useInfiniteQuery({
     queryKey: artifactKeys.list(kind, q),
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => api.get(listPath(kind, q, { cursor: pageParam }), ArtifactList),
+    queryFn: ({ pageParam }) =>
+      // A search is one page, as long as the server lets it be.
+      api.get(
+        listPath(kind, q, q.q?.trim() ? {} : { limit: LIST_PAGE, cursor: pageParam }),
+        ArtifactList,
+      ),
     getNextPageParam: (last) => last.nextCursor,
   });
 
@@ -231,12 +238,13 @@ export const useReviews = ({ enabled = true }: Enabled = {}) =>
 
 export const readSkillSet = () => api.get('/api/skill-set', z.array(SkillSetEntry));
 
-export const useSkillSet = () =>
-  useQuery({ queryKey: artifactKeys.skillSet, queryFn: readSkillSet });
+export const useSkillSet = ({ enabled = true }: Enabled = {}) =>
+  useQuery({ queryKey: artifactKeys.skillSet, enabled, queryFn: readSkillSet });
 
 export const readChoices = () => api.get('/api/skill-set/choices', SkillSetChoices);
 
-export const useChoices = () => useQuery({ queryKey: artifactKeys.choices, queryFn: readChoices });
+export const useChoices = ({ enabled = true }: Enabled = {}) =>
+  useQuery({ queryKey: artifactKeys.choices, enabled, queryFn: readChoices });
 
 export const useBaselines = ({ enabled = true }: Enabled = {}) =>
   useQuery({

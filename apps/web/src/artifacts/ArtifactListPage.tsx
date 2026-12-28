@@ -1,233 +1,244 @@
-import { type ArtifactKind, type ArtifactSummary } from '@mcp/contracts';
-import { SearchIcon, SparklesIcon } from 'lucide-react';
-import { type SubmitEventHandler } from 'react';
+import type { ArtifactKind } from '@mcp/contracts';
+import { PlusIcon } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { useArtifactPages, useFolders, type ListStatus } from '@/api/artifacts.ts';
+import {
+  useArtifactPages,
+  useChoices,
+  useFolders,
+  useSkillSet,
+  type ArtifactListQuery,
+  type ListStatus,
+} from '@/api/artifacts.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { HandOverButton } from '@/components/HandOverButton.tsx';
+import { ListAlert } from '@/components/ListAlert.tsx';
+import { ListFilters } from '@/components/ListFilters.tsx';
+import { PageHeader } from '@/components/PageHeader.tsx';
+import { CARD } from '@/components/Panel.tsx';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { formatDateTime } from '@/lib/format.ts';
+import { useListState } from '@/lib/listState.ts';
+import { together, useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
+import { ArtifactRow, type MySet } from './ArtifactRow.tsx';
 import { artifactErrorText } from './errors.ts';
+import { InstallCommand } from './InstallCommand.tsx';
 import { artifactUrl, kindText } from './kinds.ts';
 import { usePublishableFolders } from './rights.ts';
 
-const t = strings.artifacts;
-const ALL = 'all';
+const t = strings.artifacts.list;
 
-const STATUSES: ListStatus[] = ['active', 'archived', 'all'];
-const STATUS_LABEL: Record<ListStatus, string> = {
-  active: t.statusActive,
-  archived: t.statusArchived,
-  all: t.statusAll,
-};
+/** Besides the active ones, which an address without a state means. */
+const STATES = ['archived', 'all'] as const;
+const statusOf = (state: string): ListStatus => STATES.find((s) => s === state) ?? 'active';
 
-/**
- * A filter dropdown. Base UI Select, not a native `<select>` (a native one breaks the strict CSP in
- * WebKit, see e2e/csp.spec.ts).
- */
-function FilterSelect({
-  id,
-  value,
-  onChange,
-  items,
-  disabled,
-}: {
-  id: string;
-  value: string;
-  onChange: (value: string) => void;
-  items: { value: string; label: string }[];
-  disabled?: boolean;
-}) {
-  return (
-    <Select
-      value={value}
-      onValueChange={(v) => onChange(String(v))}
-      items={items}
-      disabled={disabled}
-    >
-      <SelectTrigger id={id} size="sm" className="min-w-40">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {items.map((i) => (
-          <SelectItem key={i.value} value={i.value}>
-            {i.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
+/** The folders to choose from. The one in the address is among them, whatever the server says of it. */
+function useFolderOptions(chosen: string) {
+  const options = (useFolders('all').data ?? []).map(({ slug, name, status }) => ({
+    value: slug,
+    label: status === 'archived' ? t.archivedFolder(name) : name,
+  }));
+  return chosen === '' || options.some(({ value }) => value === chosen)
+    ? options
+    : [...options, { value: chosen, label: chosen }];
 }
 
-function ArtifactRow({ item, kind }: { item: ArtifactSummary; kind: ArtifactKind }) {
-  return (
-    <Card size="sm">
-      <CardHeader>
-        <CardTitle className="flex flex-wrap items-center gap-2">
-          <Link to={artifactUrl(kind, item.slug)} className="hover:underline">
-            {item.name}
-          </Link>
-          {item.version === null ? (
-            <Badge variant="outline">{t.pendingBadge}</Badge>
-          ) : (
-            <span className="text-xs font-normal text-muted-foreground">
-              {t.version(item.version)}
-            </span>
-          )}
-          {item.status === 'archived' && <Badge variant="secondary">{t.archivedBadge}</Badge>}
-        </CardTitle>
-        <CardDescription>{item.description}</CardDescription>
-        <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-          <span>{item.folder.name}</span>
-          <time dateTime={item.updatedAt}>{formatDateTime(item.updatedAt)}</time>
-        </p>
-      </CardHeader>
-    </Card>
-  );
+/** The skills that the person's agents get. Nothing is asked for in the list of subagents. */
+function useMySet(kind: ArtifactKind) {
+  const enabled = kind === 'skill';
+  const set = useLoaded(useSkillSet({ enabled }));
+  const choices = useLoaded(useChoices({ enabled }));
+  const mine: MySet | undefined =
+    enabled && set.data && choices.data
+      ? {
+          set: set.data,
+          choices: choices.data,
+          known: set.known !== undefined && choices.known !== undefined,
+        }
+      : undefined;
+  return { mine, ...together(enabled ? [set, choices] : []) };
 }
 
-function asStatus(v: string | null): ListStatus {
-  return STATUSES.find((s) => s === v) ?? 'active';
-}
+function List({ kind }: { kind: ArtifactKind }) {
+  const [params] = useSearchParams();
+  const folders = useFolderOptions(params.get('folder') ?? '');
+  const list = useListState({ folder: folders.map(({ value }) => value), status: STATES });
+  const q = list.q.trim();
+  const { folder, status } = list.filters;
+  // A search finds only what is active and published, so the state does not apply to it.
+  const query: ArtifactListQuery = q ? { q, folder } : { folder, status: statusOf(status) };
+  const pages = useArtifactPages(kind, query);
+  const loaded = useLoaded(pages, JSON.stringify(query));
+  const items = loaded.data?.pages.flatMap((page) => page.artifacts);
+  const count = items?.length ?? 0;
+  const none = loaded.known !== undefined && count === 0;
+  // The next page failed, not the ones on the screen.
+  const stuck = items !== undefined && pages.isFetchNextPageError;
 
-/**
- * `/skills` and `/subagents`: the list with search; `?q=&status=&folder=` drive the request. The
- * list comes a page at a time, "Show more" adds the next one; a search is one page.
- */
-export function ArtifactListPage({ kind }: { kind: ArtifactKind }) {
-  const [params, setParams] = useSearchParams();
-  const q = (params.get('q') ?? '').trim();
-  const status = asStatus(params.get('status'));
-  const folder = params.get('folder') ?? '';
-  const text = kindText(kind);
-  const folders = useFolders('all');
+  const { mine, failure: mineFailure, retry: retryMine } = useMySet(kind);
   const publishable = usePublishableFolders();
-  // Search finds active published artifacts only, so the status does not apply to it.
-  const list = useArtifactPages(kind, q ? { q, folder } : { folder, status });
-  const items = list.data?.pages.flatMap((page) => page.artifacts);
+  const results = useRef<HTMLDivElement>(null);
 
-  const update = (key: string, value: string) =>
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (value) next.set(key, value);
-        else next.delete(key);
-        return next;
-      },
-      { replace: true },
-    );
+  const found = items?.find((item) => item.status === 'active' && item.version !== null)?.slug;
+  const [example, setExample] = useState(found);
+  // Kept while another list loads: the page would jump.
+  if (!loaded.loading && example !== found) setExample(found);
 
-  const onSubmit: SubmitEventHandler<HTMLFormElement> = (e) => {
-    e.preventDefault();
-    const value = new FormData(e.currentTarget).get('q');
-    update('q', typeof value === 'string' ? value.trim() : '');
+  const text = kindText(kind);
+  const noun = t.noun(count, kind);
+  // The state is not on the page while something is searched, so Clear leaves it.
+  const clear = () => list.clear(q ? 'status' : undefined);
+  const stateFilter = {
+    name: 'status',
+    label: t.state,
+    any: t.active,
+    value: status,
+    options: STATES.map((value) => ({ value, label: t.states[value] })),
+    onChange: (v: string) => list.setFilter('status', v),
   };
 
-  const folderItems = [
-    { value: ALL, label: t.allFolders },
-    ...(folders.data ?? []).map((f) => ({
-      value: f.slug,
-      label: f.status === 'archived' ? t.archivedFolder(f.name) : f.name,
-    })),
-  ];
-
-  let body;
-  if (items === undefined) {
-    body = list.isError ? null : <Skeleton className="h-32 w-full" />;
-  } else if (items.length === 0) {
-    body = q ? (
-      <EmptyState title={t.nothingFound} description={t.nothingFoundHint} />
-    ) : (
-      <EmptyState icon={SparklesIcon} title={text.empty} description={text.emptyHint} />
-    );
-  } else {
-    body = (
-      <ul className="flex flex-col gap-3">
-        {items.map((item) => (
-          <li key={item.slug}>
-            <ArtifactRow item={item} kind={kind} />
-          </li>
-        ))}
-      </ul>
-    );
+  let total = '';
+  if (!q && (count > 0 || none)) {
+    total = pages.hasNextPage ? t.shown(count, noun) : strings.list.count(count, noun);
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">{text.title}</h1>
-        {publishable.length > 0 && (
-          <Button render={<Link to={artifactUrl(kind, undefined, 'new')} />}>{text.create}</Button>
-        )}
-      </div>
-      <form onSubmit={onSubmit} role="search" className="flex gap-2">
-        <Input
-          key={q}
-          type="search"
-          name="q"
-          aria-label={t.search}
-          placeholder={t.searchPlaceholder}
-          defaultValue={q}
-          maxLength={500}
+    <div className="flex w-full flex-col gap-7">
+      <PageHeader
+        title={text.title}
+        description={text.description}
+        actions={
+          publishable.length > 0 && (
+            <Link to={artifactUrl(kind, undefined, 'new')} className={buttonVariants()}>
+              <PlusIcon aria-hidden />
+              {text.create}
+            </Link>
+          )
+        }
+      />
+      {kind === 'subagent' && example !== undefined && <InstallCommand slug={example} />}
+      {mineFailure && (
+        <ListAlert
+          title={mine ? t.mine.stale : t.mine.failed}
+          error={mineFailure}
+          {...retryMine}
+          results={results}
         />
-        <Button type="submit" variant="secondary">
-          <SearchIcon aria-hidden />
-          {t.searchSubmit}
-        </Button>
-      </form>
-      <div className="flex flex-wrap gap-4">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`${kind}-status`}>{t.status}</Label>
-          <FilterSelect
-            id={`${kind}-status`}
-            value={status}
-            onChange={(v) => update('status', v === 'active' ? '' : v)}
-            items={STATUSES.map((s) => ({ value: s, label: STATUS_LABEL[s] }))}
-            disabled={q !== ''}
+      )}
+      <ListFilters
+        search={{
+          label: t.search,
+          value: list.q,
+          onChange: (v) => list.submitQ(v.trim()),
+          submit: t.submit,
+          maxLength: 500,
+        }}
+        filters={[
+          {
+            name: 'folder',
+            label: t.folder,
+            any: t.allFolders,
+            value: folder,
+            options: folders,
+            onChange: (v) => list.setFilter('folder', v),
+          },
+          ...(q ? [] : [stateFilter]),
+        ]}
+        active={list.active}
+        onClear={clear}
+      />
+      <div
+        ref={results}
+        role="region"
+        aria-label={strings.list.results}
+        tabIndex={-1}
+        // Not a control: it only holds the place, and the next Tab goes to the list.
+        className="flex flex-col gap-7 outline-none"
+      >
+        {/* There before its text, or a screen reader may not tell it. Empty, it takes no room. */}
+        <p role="status" className="text-[0.8125rem] text-muted-foreground empty:absolute">
+          {q && (count > 0 || none) && t.found(count, noun)}
+        </p>
+        {loaded.failure && !stuck && (
+          <ListAlert
+            title={items ? t.stale : t.failed(text.many)}
+            message={artifactErrorText(loaded.failure)}
+            {...loaded.retry}
+            results={results}
           />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`${kind}-folder`}>{t.folder}</Label>
-          <FilterSelect
-            id={`${kind}-folder`}
-            value={folder === '' ? ALL : folder}
-            onChange={(v) => update('folder', v === ALL ? '' : v)}
-            items={folderItems}
+        )}
+        {loaded.loading && (
+          <div role="status">
+            <span className="sr-only">{strings.common.loading}</span>
+            <Skeleton className="h-64 w-full rounded-xl" />
+          </div>
+        )}
+        {items && count > 0 && (
+          <ul role="list" className={CARD}>
+            {items.map((item) => (
+              <ArtifactRow key={item.slug} item={item} mine={mine} heir={results} />
+            ))}
+          </ul>
+        )}
+        {none &&
+          (list.active ? (
+            <EmptyState
+              title={t.nothingFound}
+              description={t.nothingFoundHint}
+              action={
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    clear();
+                    // This button disappears: the focus stays with the list.
+                    results.current?.focus();
+                  }}
+                >
+                  {t.clearFilters}
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState title={text.empty} description={text.emptyHint} />
+          ))}
+        {/* By the button that asks for the page, which is also the way to try again. */}
+        {stuck && (
+          <ErrorAlert
+            title={t.moreFailed(text.many)}
+            message={artifactErrorText(loaded.failure)}
+            failures={loaded.retry.failures}
           />
+        )}
+        <div
+          className={count > 0 && !q ? 'flex min-h-8.5 flex-wrap items-center gap-2.5' : 'sr-only'}
+        >
+          <span role="status" className="flex-1 text-[0.8125rem] text-muted-foreground">
+            {total}
+          </span>
+          {pages.hasNextPage && (
+            <HandOverButton
+              heir={results}
+              variant="outline"
+              disabled={pages.isFetchingNextPage}
+              focusableWhenDisabled
+              onClick={() => void pages.fetchNextPage()}
+            >
+              {t.more}
+            </HandOverButton>
+          )}
         </div>
       </div>
-      {q && items !== undefined && (
-        <p className="text-sm text-muted-foreground" role="status">
-          {t.found(items.length, kind)}
-        </p>
-      )}
-      {body}
-      {/* Below the artifacts already shown: a page that fails does not take them away. */}
-      {list.isError && <ErrorAlert error={list.error} message={artifactErrorText(list.error)} />}
-      {list.hasNextPage && (
-        <div>
-          <Button
-            variant="outline"
-            disabled={list.isFetchingNextPage}
-            onClick={() => void list.fetchNextPage()}
-          >
-            {t.loadMore}
-          </Button>
-        </div>
-      )}
     </div>
   );
+}
+
+/**
+ * `/skills` and `/subagents`: `?q=&status=&folder=` drive the request. The list comes a page at a
+ * time, "Show more" adds the next one; a search is one page.
+ */
+export function ArtifactListPage({ kind }: { kind: ArtifactKind }) {
+  // The router keeps the page between the two addresses: each list begins anew.
+  return <List key={kind} kind={kind} />;
 }

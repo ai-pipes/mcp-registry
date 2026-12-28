@@ -12,9 +12,12 @@ export interface ListState<F extends string> {
   /** Something is searched or filtered. */
   active: boolean;
   setQ: (v: string) => void;
+  /** For a search made with a button, not letter by letter: Back returns to the one before. */
+  submitQ: (v: string) => void;
   setFilter: (name: F, v: string) => void;
   setPage: (n: number) => void;
-  clear: () => void;
+  /** `keep`: a filter that the page does not show now. */
+  clear: (keep?: F) => void;
 }
 
 // The overload gives the result the names of `allowed`; a loop over them loses the type.
@@ -46,20 +49,22 @@ export function useListState<F extends string>(
   const { params, change } = useAddress();
   const q = params.get('q') ?? '';
   const filters = readFilters(allowed, params);
+  const search = (v: string, replace: boolean) =>
+    change(
+      (p) => {
+        put(p, 'q', v);
+        p.delete('page');
+      },
+      { replace, preventScrollReset: true },
+    );
 
   return {
     q,
     filters,
     page: readPage(params),
     active: q.trim() !== '' || Object.values(filters).some((v) => v !== ''),
-    setQ: (v) =>
-      change(
-        (p) => {
-          put(p, 'q', v);
-          p.delete('page');
-        },
-        { replace: true, preventScrollReset: true },
-      ),
+    setQ: (v) => search(v, true),
+    submitQ: (v) => search(v, false),
     setFilter: (name, v) =>
       change(
         (p) => {
@@ -73,11 +78,14 @@ export function useListState<F extends string>(
         replace: false,
         preventScrollReset: false,
       }),
-    clear: () =>
-      change((p) => ['q', 'page', ...Object.keys(allowed)].forEach((name) => p.delete(name)), {
-        replace: false,
-        preventScrollReset: true,
-      }),
+    clear: (keep) =>
+      change(
+        (p) =>
+          ['q', 'page', ...Object.keys(allowed)]
+            .filter((name) => name !== keep)
+            .forEach((name) => p.delete(name)),
+        { replace: false, preventScrollReset: true },
+      ),
   };
 }
 

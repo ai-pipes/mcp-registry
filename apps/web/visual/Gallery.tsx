@@ -442,6 +442,27 @@ function Filters({ active }: { active: boolean }) {
   );
 }
 
+/** A search that is made with its button. */
+function SearchWithButton() {
+  return (
+    <ListFilters
+      search={{ label: 'Describe what you need', value: '', onChange: ignore, submit: 'Search' }}
+      filters={[
+        {
+          name: 'folder',
+          label: 'Folder',
+          any: 'All folders',
+          value: '',
+          options: [],
+          onChange: ignore,
+        },
+      ]}
+      active={false}
+      onClear={ignore}
+    />
+  );
+}
+
 function Pager({ total, page }: { total: number; page: number }) {
   const { rows: _, ...paged } = paginate(SERVERS.slice(0, total), page);
   return <ListPager {...paged} noun={servers} onPage={ignore} />;
@@ -490,6 +511,7 @@ function ListParts() {
       <Section title="List filters">
         <Filters active={false} />
         <Filters active />
+        <SearchWithButton />
       </Section>
       <Section title="List pager">
         <Pager total={6} page={1} />

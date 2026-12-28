@@ -1,9 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import type { SkillSetChoices, SkillSetEntry } from '@mcp/contracts';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
-import { artifactSummary, folderView } from '../../test/fixtures.ts';
+import { artifactKeys } from '@/api/artifacts.ts';
+import { artifactSummary, folderView, skillSetEntry } from '../../test/fixtures.ts';
 import { errorResponse, foldersHandler, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
@@ -28,6 +29,27 @@ function pagedHandler(slugs: string[], seen: URL[] = []) {
   });
 }
 
+/** What the person's agents get, and what of it is the person's own choice. */
+function mineHandlers(set: SkillSetEntry[] = [], choices: Partial<SkillSetChoices> = {}) {
+  return [
+    http.get('/api/skill-set', () => HttpResponse.json(set)),
+    http.get('/api/skill-set/choices', () =>
+      HttpResponse.json({ skills: [], folders: [], hidden: [], ...choices }),
+    ),
+  ];
+}
+beforeEach(() => server.use(...mineHandlers()));
+
+const row = (name: string) => screen.getByRole('link', { name }).closest('li')!;
+const rowButtons = (name: string) =>
+  within(row(name))
+    .queryAllByRole('button')
+    .map((b) => b.textContent);
+const says = (name: string, text: string) => within(row(name)).queryByText(text) !== null;
+const search = () => screen.getByRole<HTMLInputElement>('searchbox', { name: SEARCH });
+const SEARCH = 'Describe what you need';
+const LOOKS = 'Search looks only at what is published and active.';
+
 const shownSkills = () =>
   screen
     .getAllByRole('link')
@@ -35,35 +57,55 @@ const shownSkills = () =>
     .filter((href) => /^\/skills\/s\d$/.test(href));
 
 describe('ArtifactListPage', () => {
-  it('lists skills with folder, version and a link', async () => {
+  it('lists skills with folder, version, day and a link', async () => {
     signIn();
     server.use(listHandler('skill', [artifactSummary()]), foldersHandler());
     renderWithApp(routes, { route: '/skills' });
     const link = await screen.findByRole('link', { name: 'deploy-docker' });
     expect(link.getAttribute('href')).toBe('/skills/deploy-docker');
-    expect(screen.getByText('v1')).toBeTruthy();
-    expect(screen.getByText('General')).toBeTruthy();
-    expect(screen.getByText('Deploy with Docker')).toBeTruthy();
+    const shown = within(row('deploy-docker'));
+    expect(shown.getByText('Version 1')).toBeTruthy();
+    expect(shown.getByText('General')).toBeTruthy();
+    expect(shown.getByText('Deploy with Docker')).toBeTruthy();
+    expect(shown.getByText(/^Updated/).textContent).toMatch(/^Updated Dec 1/);
+    expect(screen.getByText('1 skill')).toBeTruthy();
+  });
+
+  it('shows the hidden characters of a name, a description and a folder', async () => {
+    signIn();
+    const item = artifactSummary({
+      name: 'na\u200bme',
+      description: 'te\u200bxt',
+      folder: { slug: 'ops', name: 'O\u200bps' },
+    });
+    server.use(listHandler('skill', [item]));
+    renderWithApp(routes, { route: '/skills' });
+    const link = await screen.findByRole('link', { name: 'naU+200Bme' });
+    expect(link.closest('li')!.querySelectorAll('mark')).toHaveLength(3);
   });
 
   it('"Show more" adds the next page until the last, with the filters', async () => {
     signIn();
     const seen: URL[] = [];
     server.use(pagedHandler(['s1', 's2', 's3', 's4', 's5'], seen), foldersHandler());
-    const user = userEvent.setup();
-    renderWithApp(routes, { route: '/skills?folder=general&status=all' });
+    const { user } = renderWithApp(routes, { route: '/skills?folder=general&status=all' });
     await screen.findByRole('link', { name: 's2' });
     expect(shownSkills()).toEqual(['/skills/s1', '/skills/s2']);
+    // The server does not say how many there are.
+    expect(screen.getByText('2 skills shown')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Show more' }));
     await screen.findByRole('link', { name: 's4' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show more' }));
     await user.click(screen.getByRole('button', { name: 'Show more' }));
     await screen.findByRole('link', { name: 's5' });
     expect(shownSkills()).toEqual([1, 2, 3, 4, 5].map((n) => `/skills/s${n}`));
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
+    expect(screen.getByText('5 skills')).toBeTruthy();
     expect(seen.map((u) => u.search)).toEqual([
-      '?status=all&folder=general',
-      '?status=all&folder=general&cursor=2',
-      '?status=all&folder=general&cursor=4',
+      '?status=all&folder=general&limit=20',
+      '?status=all&folder=general&limit=20&cursor=2',
+      '?status=all&folder=general&limit=20&cursor=4',
     ]);
   });
 
@@ -80,10 +122,13 @@ describe('ArtifactListPage', () => {
       ),
       foldersHandler(),
     );
-    const user = userEvent.setup();
-    renderWithApp(routes, { route: '/skills' });
+    const { user } = renderWithApp(routes, { route: '/skills' });
     await user.click(await screen.findByRole('button', { name: 'Show more' }));
-    expect(await screen.findByRole('alert')).toBeTruthy();
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('More skills could not be loaded')).toBeTruthy();
+    // By the button that asked for it.
+    const last = screen.getByRole('link', { name: 's1' });
+    expect(last.compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(shownSkills()).toEqual(['/skills/s1']);
     server.use(pagedHandler(['s1', 's2', 's3']));
     await user.click(screen.getByRole('button', { name: 'Show more' }));
@@ -91,15 +136,20 @@ describe('ArtifactListPage', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('a never-published skill shows "Pending review" instead of a version', async () => {
+  it('tells a first version that waits from one that was rejected', async () => {
     signIn();
     server.use(
-      listHandler('skill', [artifactSummary({ version: null, hasPending: true })]),
-      foldersHandler(),
+      listHandler('skill', [
+        artifactSummary({ slug: 'waits', name: 'waits', version: null, hasPending: true }),
+        // Without a version to read, the server has no name either.
+        artifactSummary({ slug: 'rejected', name: '', description: '', version: null }),
+      ]),
     );
     renderWithApp(routes, { route: '/skills' });
-    expect(await screen.findByText('Pending review')).toBeTruthy();
-    expect(screen.queryByText(/^v\d/, { selector: 'span' })).toBeNull();
+    await screen.findByRole('link', { name: 'waits' });
+    expect(within(row('waits')).getByText('Waits for the first review')).toBeTruthy();
+    expect(within(row('rejected')).getByText('Not published')).toBeTruthy();
+    expect(screen.queryByText(/^Version/)).toBeNull();
   });
 
   it('marks archived artifacts', async () => {
@@ -109,33 +159,70 @@ describe('ArtifactListPage', () => {
     expect(await screen.findByText('Archived', { selector: '[data-slot=badge]' })).toBeTruthy();
   });
 
-  it('searching sends q and shows the count', async () => {
+  it('a search asks by meaning at once and says what it covers', async () => {
     signIn();
     const seen: URL[] = [];
-    server.use(listHandler('skill', [artifactSummary()], seen), foldersHandler());
-    const user = userEvent.setup();
-    const { router } = renderWithApp(routes, { route: '/skills' });
+    server.use(
+      listHandler('skill', [artifactSummary(), artifactSummary({ slug: 'b', name: 'b' })], seen),
+    );
+    const { user, router } = renderWithApp(routes, { route: '/skills' });
     await screen.findByRole('link', { name: 'deploy-docker' });
-    await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'docker{Enter}');
-    expect(await screen.findByText('1 skill found')).toBeTruthy();
-    expect(seen.at(-1)?.searchParams.get('q')).toBe('docker');
+    await user.type(search(), ' docker ');
+    expect(seen).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByText(`2 skills found, the best match first. ${LOOKS}`)).toBeTruthy();
+    // The number of answers is the server's: it has its own limit for a search.
+    expect(seen.at(-1)?.search).toBe('?q=docker');
     expect(router.state.location.search).toBe('?q=docker');
+    expect(screen.queryByText('2 skills')).toBeNull();
   });
 
-  it('the status filter sends status=archived and is disabled while searching', async () => {
+  it('a search has no state, and the state is back after it', async () => {
     signIn();
     const seen: URL[] = [];
-    server.use(listHandler('skill', [], seen), foldersHandler());
-    const user = userEvent.setup();
-    renderWithApp(routes, { route: '/skills' });
-    await user.click(await screen.findByRole('combobox', { name: 'Status' }));
-    await user.click(await screen.findByRole('option', { name: 'Archived' }));
-    await waitFor(() => expect(seen.at(-1)?.searchParams.get('status')).toBe('archived'));
+    server.use(listHandler('skill', [artifactSummary()], seen));
+    const { user, router } = renderWithApp(routes, { route: '/skills?status=archived&q=x' });
+    await screen.findByText(/^1 skill found/);
+    expect(seen.map((u) => u.search)).toEqual(['?q=x']);
+    expect(screen.queryByRole('combobox', { name: 'State' })).toBeNull();
 
-    await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'x{Enter}');
-    await waitFor(() => expect(seen.at(-1)?.searchParams.get('q')).toBe('x'));
-    expect(seen.at(-1)?.searchParams.has('status')).toBe(false);
-    expect(screen.getByRole('combobox', { name: 'Status' }).hasAttribute('disabled')).toBe(true);
+    await user.clear(search());
+    await user.keyboard('{Enter}');
+    const state = await screen.findByRole('combobox', { name: 'State' });
+    expect(within(state).getByText('Archived')).toBeTruthy();
+    expect(router.state.location.search).toBe('?status=archived');
+    await waitFor(() => expect(seen.at(-1)?.search).toBe('?status=archived&limit=20'));
+  });
+
+  it('Clear takes away the search and the folder, not the state it does not show', async () => {
+    signIn();
+    server.use(listHandler('skill', [artifactSummary()]), foldersHandler());
+    const { user, router } = renderWithApp(routes, {
+      route: '/skills?status=archived&q=x&folder=general',
+    });
+    await screen.findByText(/^1 skill found/);
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(router.state.location.search).toBe('?status=archived');
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('the state goes into the request and the address', async () => {
+    signIn();
+    const seen: URL[] = [];
+    server.use(listHandler('skill', [artifactSummary()], seen));
+    const { user, router } = renderWithApp(routes, { route: '/skills' });
+    const choose = async (name: string) => {
+      await user.click(await screen.findByRole('combobox', { name: 'State' }));
+      await user.click(await screen.findByRole('option', { name }));
+    };
+    await choose('Archived');
+    await waitFor(() => expect(seen.at(-1)?.searchParams.get('status')).toBe('archived'));
+    await choose('Active and archived');
+    await waitFor(() => expect(seen.at(-1)?.searchParams.get('status')).toBe('all'));
+    await choose('Active');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(seen[0]?.searchParams.get('status')).toBe('active');
   });
 
   it('the folder filter sends folder and marks archived folders', async () => {
@@ -148,23 +235,43 @@ describe('ArtifactListPage', () => {
         folderView({ slug: 'old', name: 'Old', status: 'archived', canPublish: false }),
       ]),
     );
-    const user = userEvent.setup();
-    renderWithApp(routes, { route: '/skills' });
-    await user.click(await screen.findByRole('combobox', { name: 'Folder' }));
+    const { user } = renderWithApp(routes, { route: '/skills' });
+    // The way to a new skill comes with the folders.
+    await screen.findByRole('link', { name: 'New skill' });
+    await user.click(screen.getByRole('combobox', { name: 'Folder' }));
     await user.click(await screen.findByRole('option', { name: 'Old (archived)' }));
     await waitFor(() => expect(seen.at(-1)?.searchParams.get('folder')).toBe('old'));
   });
 
-  it('searching an archived folder shows "Nothing found", not an error', async () => {
+  it.each([
+    ['do not answer', () => new Promise<never>(() => {})],
+    ['fail', () => errorResponse(403, 'forbidden')],
+    ['do not have it', () => HttpResponse.json([folderView()])],
+  ])('the folder of the address is asked for when the folders %s', async (_name, answer) => {
     signIn();
-    server.use(listHandler('skill', []), foldersHandler());
-    renderWithApp(routes, { route: '/skills?folder=old&q=x' });
-    expect(await screen.findByText('Nothing found')).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByText('0 skills found')).toBeTruthy();
+    const seen: URL[] = [];
+    server.use(listHandler('skill', [artifactSummary()], seen), http.get('/api/folders', answer));
+    renderWithApp(routes, { route: '/skills?folder=ops' });
+    await screen.findByRole('link', { name: 'deploy-docker' });
+    expect(seen.map((u) => u.search)).toEqual(['?status=active&folder=ops&limit=20']);
+    const filter = screen.getByRole('combobox', { name: 'Folder' });
+    expect(within(filter).getByText('ops')).toBeTruthy();
   });
 
-  it('an unknown folder in a search shows the server message', async () => {
+  it('nothing found is said with a way to clear the filters', async () => {
+    signIn();
+    server.use(listHandler('skill', []), foldersHandler());
+    const { user, router } = renderWithApp(routes, { route: '/skills?folder=old&q=x' });
+    expect(await screen.findByText('Nothing found')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(`0 skills found. ${LOOKS}`)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(router.state.location.search).toBe('');
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
+    expect(await screen.findByText('No skills yet')).toBeTruthy();
+  });
+
+  it('a failure shows what the server says and can be tried again', async () => {
     signIn();
     server.use(
       http.get('/api/artifacts/skill', () =>
@@ -172,16 +279,44 @@ describe('ArtifactListPage', () => {
       ),
       foldersHandler(),
     );
-    renderWithApp(routes, { route: '/skills?folder=x&q=y' });
+    const { user } = renderWithApp(routes, { route: '/skills?folder=x&q=y' });
     const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('The skills could not be loaded')).toBeTruthy();
     expect(within(alert).getByText('folder "x" not found')).toBeTruthy();
+    expect(screen.queryByText('Nothing found')).toBeNull();
+    server.use(listHandler('skill', [artifactSummary()]));
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await screen.findByRole('link', { name: 'deploy-docker' });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('shows the empty state without a filter', async () => {
+  it('a refresh that fails keeps the list, and an empty one is not repeated', async () => {
     signIn();
-    server.use(listHandler('skill', []), foldersHandler());
-    renderWithApp(routes, { route: '/skills' });
+    server.use(listHandler('skill', [artifactSummary()]));
+    const { queryClient } = renderWithApp(routes, { route: '/skills' });
+    await screen.findByRole('link', { name: 'deploy-docker' });
+    const refresh = () => act(() => queryClient.refetchQueries({ queryKey: artifactKeys.all }));
+    server.use(http.get('/api/artifacts/skill', () => errorResponse(500, 'internal')));
+    await refresh();
+    expect(await screen.findByText('This list may be out of date')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'deploy-docker' })).toBeTruthy();
+
+    server.use(listHandler('skill', []));
+    await refresh();
     expect(await screen.findByText('No skills yet')).toBeTruthy();
+    server.use(http.get('/api/artifacts/skill', () => errorResponse(500, 'internal')));
+    await refresh();
+    expect(await screen.findByText('This list may be out of date')).toBeTruthy();
+    expect(screen.queryByText('No skills yet')).toBeNull();
+  });
+
+  it('says that the list loads', async () => {
+    signIn();
+    server.use(http.get('/api/artifacts/skill', () => new Promise<never>(() => {})));
+    renderWithApp(routes, { route: '/skills' });
+    const results = await screen.findByRole('region', { name: 'Results' });
+    expect(within(results).getByText('Loading…')).toBeTruthy();
+    expect(screen.getByRole('searchbox', { name: SEARCH })).toBeTruthy();
   });
 
   it('"New skill" appears only when some active folder can be published into', async () => {
@@ -193,9 +328,12 @@ describe('ArtifactListPage', () => {
         folderView({ slug: 'old', name: 'Old', status: 'archived' }),
       ]),
     );
-    renderWithApp(routes, { route: '/skills' });
+    const { user } = renderWithApp(routes, { route: '/skills' });
     await screen.findByText('No skills yet');
-    expect(screen.queryByRole('link', { name: 'New skill' })).toBeNull();
+    await user.click(screen.getByRole('combobox', { name: 'Folder' }));
+    // The folders are there.
+    await screen.findByRole('option', { name: 'General' });
+    expect(screen.queryByRole('link', { name: 'New skill', hidden: true })).toBeNull();
   });
 
   it('"New skill" links to the new page when a folder can be published into', async () => {
@@ -204,20 +342,6 @@ describe('ArtifactListPage', () => {
     renderWithApp(routes, { route: '/skills' });
     const link = await screen.findByRole('link', { name: 'New skill' });
     expect(link.getAttribute('href')).toBe('/skills/new');
-  });
-
-  it('the subagent list reads /api/artifacts/subagent and links to /subagents/<slug>', async () => {
-    signIn();
-    server.use(
-      listHandler('subagent', [
-        artifactSummary({ kind: 'subagent', slug: 'code-reviewer', name: 'code-reviewer' }),
-      ]),
-      foldersHandler(),
-    );
-    renderWithApp(routes, { route: '/subagents' });
-    const link = await screen.findByRole('link', { name: 'code-reviewer' });
-    expect(link.getAttribute('href')).toBe('/subagents/code-reviewer');
-    expect(screen.getByRole('link', { name: 'New subagent' })).toBeTruthy();
   });
 
   it('Library offers Skills and Subagents first', async () => {
@@ -229,5 +353,210 @@ describe('ArtifactListPage', () => {
       .getAllByRole('link')
       .map((a) => a.textContent);
     expect(names.slice(0, 2)).toEqual(['Skills', 'Subagents']);
+  });
+});
+
+describe('what the agents of the person get', () => {
+  const GET_IT = 'Your agents get it';
+  const ops = { slug: 'ops', name: 'Ops' };
+
+  it('says for each skill whether they get it and why it stays', async () => {
+    signIn();
+    const names = ['other', 'own', 'given', 'must', 'followed', 'mustToo'];
+    server.use(
+      listHandler(
+        'skill',
+        names.map((slug) => artifactSummary({ slug, name: slug })),
+      ),
+      ...mineHandlers(
+        [
+          skillSetEntry({ slug: 'own' }),
+          skillSetEntry({ slug: 'given' }),
+          skillSetEntry({ slug: 'must', required: true }),
+          skillSetEntry({ slug: 'followed', folder: ops }),
+          skillSetEntry({ slug: 'mustToo', folder: ops, required: true }),
+        ],
+        { skills: ['own', 'followed'], folders: ['ops'] },
+      ),
+    );
+    renderWithApp(routes, { route: '/skills' });
+    await screen.findByRole('button', { name: 'Add other' });
+    expect(names.map(rowButtons)).toEqual([['Add'], ['Remove'], ['Remove'], [], [], []]);
+    expect(screen.getByRole('button', { name: 'Remove own' })).toBeTruthy();
+    expect(names.map((name) => says(name, GET_IT))).toEqual([
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    expect(names.map((name) => says(name, 'Required'))).toEqual([
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+    ]);
+    expect(says('followed', 'From Ops')).toBe(true);
+  });
+
+  it('says nothing of a skill that is archived or not published', async () => {
+    signIn();
+    server.use(
+      listHandler('skill', [
+        artifactSummary({ slug: 'active', name: 'active' }),
+        artifactSummary({ slug: 'archived', name: 'archived', status: 'archived' }),
+        artifactSummary({ slug: 'waits', name: 'waits', version: null, hasPending: true }),
+      ]),
+    );
+    renderWithApp(routes, { route: '/skills?status=all' });
+    await screen.findByRole('button', { name: 'Add active' });
+    expect(rowButtons('archived')).toEqual([]);
+    expect(rowButtons('waits')).toEqual([]);
+  });
+
+  it('Add and Remove change the row and keep the focus on its button', async () => {
+    signIn();
+    server.use(listHandler('skill', [artifactSummary()]));
+    const { user } = renderWithApp(routes, { route: '/skills' });
+    const add = await screen.findByRole('button', { name: 'Add deploy-docker' });
+    const sent: unknown[] = [];
+    server.use(
+      http.post('/api/skill-set/subscribe', async ({ request }) => {
+        sent.push(await request.json());
+        server.use(...mineHandlers([skillSetEntry()], { skills: ['deploy-docker'] }));
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.post('/api/skill-set/unsubscribe', async ({ request }) => {
+        sent.push(await request.json());
+        server.use(...mineHandlers());
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    await user.click(add);
+    const remove = await screen.findByRole('button', { name: 'Remove deploy-docker' });
+    expect(screen.getByText(GET_IT)).toBeTruthy();
+    expect(document.activeElement).toBe(remove);
+    await user.click(remove);
+    await screen.findByRole('button', { name: 'Add deploy-docker' });
+    expect(sent).toEqual([{ skill: 'deploy-docker' }, { skill: 'deploy-docker' }]);
+  });
+
+  it.each(['/api/skill-set', '/api/skill-set/choices'])(
+    'the list stands without %s, and it can be tried again',
+    async (path) => {
+      signIn();
+      server.use(
+        listHandler('skill', [artifactSummary()]),
+        http.get(path, () => errorResponse(500, 'internal')),
+      );
+      const { user } = renderWithApp(routes, { route: '/skills' });
+      const alert = await screen.findByRole('alert');
+      expect(
+        within(alert).getByText(
+          'What your agents get could not be loaded, so nothing can be added here now',
+        ),
+      ).toBeTruthy();
+      await screen.findByRole('link', { name: 'deploy-docker' });
+      expect(rowButtons('deploy-docker')).toEqual([]);
+      server.use(...mineHandlers());
+      await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+      await screen.findByRole('button', { name: 'Add deploy-docker' });
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
+
+  it('does not offer Add by an answer that is out of date', async () => {
+    signIn();
+    server.use(
+      listHandler('skill', [
+        artifactSummary({ slug: 'mine', name: 'mine' }),
+        artifactSummary({ slug: 'other', name: 'other' }),
+      ]),
+      ...mineHandlers([skillSetEntry({ slug: 'mine' })], { skills: ['mine'] }),
+    );
+    const { queryClient } = renderWithApp(routes, { route: '/skills' });
+    await screen.findByRole('button', { name: 'Add other' });
+    server.use(http.get('/api/skill-set', () => errorResponse(500, 'internal')));
+    await act(() => queryClient.refetchQueries({ queryKey: artifactKeys.skillSet }));
+    await screen.findByText(
+      'What your agents get may be out of date, so nothing can be added here now',
+    );
+    expect(rowButtons('other')).toEqual([]);
+    expect(rowButtons('mine')).toEqual(['Remove']);
+  });
+});
+
+const subagent = (slug: string, rest = {}) =>
+  artifactSummary({ kind: 'subagent', slug, name: slug, ...rest });
+/** The words of the command are elements of their own. */
+const command = () => document.querySelector('code')?.textContent;
+
+describe('the list of subagents', () => {
+  const COMMAND = 'skills-registry subagent install code-reviewer';
+
+  it('reads the subagents, not the skill set, and says how to install one', async () => {
+    signIn();
+    const asked = vi.fn<() => void>();
+    server.use(
+      listHandler('subagent', [
+        subagent('archived', { status: 'archived' }),
+        subagent('draft', { version: null }),
+        subagent('code-reviewer'),
+        subagent('later'),
+      ]),
+      foldersHandler(),
+      http.get('/api/skill-set', () => {
+        asked();
+        return HttpResponse.json([]);
+      }),
+      http.get('/api/skill-set/choices', () => {
+        asked();
+        return HttpResponse.json({ skills: [], folders: [], hidden: [] });
+      }),
+    );
+    const { user } = renderWithApp(routes, { route: '/subagents?status=all' });
+    const link = await screen.findByRole('link', { name: 'code-reviewer' });
+    expect(link.getAttribute('href')).toBe('/subagents/code-reviewer');
+    expect(await screen.findByRole('link', { name: 'New subagent' })).toBeTruthy();
+    expect(command()).toBe(COMMAND);
+    await user.click(screen.getByRole('button', { name: 'Copy the command' }));
+    expect(await navigator.clipboard.readText()).toBe(COMMAND);
+    expect(rowButtons('code-reviewer')).toEqual([]);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('without a clipboard the command is selected', async () => {
+    signIn();
+    server.use(listHandler('subagent', [subagent('code-reviewer')]));
+    const { user } = renderWithApp(routes, { route: '/subagents' });
+    const copy = await screen.findByRole('button', { name: 'Copy the command' });
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('no'));
+    await user.click(copy);
+    expect(await screen.findByText(/^Could not copy/)).toBeTruthy();
+    expect(window.getSelection()?.toString()).toBe(COMMAND);
+  });
+
+  it('has no command without a subagent to install', async () => {
+    signIn();
+    server.use(listHandler('subagent', [subagent('draft', { version: null, hasPending: true })]));
+    renderWithApp(routes, { route: '/subagents' });
+    await screen.findByRole('link', { name: 'draft' });
+    expect(command()).toBeUndefined();
+  });
+
+  it('begins anew after the list of skills', async () => {
+    signIn();
+    server.use(
+      listHandler('skill', [artifactSummary()]),
+      listHandler('subagent', [subagent('code-reviewer')]),
+    );
+    const { user } = renderWithApp(routes, { route: '/skills' });
+    await user.type(await screen.findByRole('searchbox', { name: SEARCH }), 'not searched');
+    await user.click(screen.getByRole('link', { name: 'Subagents' }));
+    await screen.findByRole('link', { name: 'code-reviewer' });
+    expect(search().value).toBe('');
   });
 });

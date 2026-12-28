@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse, type JsonBodyType } from 'msw';
 import { createElement, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -130,6 +130,27 @@ describe('read hooks', () => {
     await waitFor(() => expect(list.result.current.data?.pages[0]?.artifacts).toHaveLength(1));
     await waitFor(() => expect(one.result.current.data?.slug).toBe('deploy-docker'));
     await waitFor(() => expect(text.result.current.data).toBe('echo hi'));
+  });
+
+  it('useArtifactPages asks for 20 a page, and leaves the number of a search to the server', async () => {
+    const seen: string[] = [];
+    server.use(
+      http.get('/api/artifacts/skill', ({ request }) => {
+        const { search } = new URL(request.url);
+        seen.push(search);
+        return HttpResponse.json({
+          artifacts: [artifactSummary()],
+          ...(search === '?folder=ops&limit=20' && { nextCursor: 'n' }),
+        });
+      }),
+    );
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useArtifactPages('skill', { folder: 'ops' }), { wrapper });
+    await waitFor(() => expect(result.current.hasNextPage).toBe(true));
+    await act(() => result.current.fetchNextPage());
+    renderHook(() => useArtifactPages('skill', { q: 'x' }), { wrapper });
+    await waitFor(() => expect(seen).toHaveLength(3));
+    expect(seen).toEqual(['?folder=ops&limit=20', '?folder=ops&limit=20&cursor=n', '?q=x']);
   });
 
   it('useAllActiveArtifacts reads every page, and fails whole when one fails', async () => {

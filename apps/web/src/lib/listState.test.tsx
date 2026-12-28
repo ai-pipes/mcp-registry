@@ -21,6 +21,8 @@ function Probe() {
       <button onClick={() => list.setFilter('state', 'failed')}>failed</button>
       <button onClick={() => list.setFilter('state', '')}>any state</button>
       <button onClick={() => list.setFilter('auth', 'none')}>no sign-in</button>
+      <button onClick={() => list.submitQ('sent')}>search</button>
+      <button onClick={() => list.clear('state')}>clear but state</button>
       <button onClick={() => list.setPage(1)}>page 1</button>
       <button onClick={() => list.setPage(3)}>page 3</button>
     </>
@@ -53,6 +55,20 @@ describe('useListState', () => {
   it.each(['abc', '-1', '0', '1.5', '', '1e3', 'Infinity'])('reads page=%s as page 1', (page) => {
     renderList(`?page=${page}`);
     expect(state()).toEqual(['', { state: '', auth: '' }, 1, false]);
+  });
+
+  it('a search made at once can be undone by Back, and begins at the first page', async () => {
+    const { click, address, back } = renderList('?q=git&page=2');
+    await click('search');
+    expect(address()).toBe('?q=sent');
+    await back();
+    expect(address()).toBe('?q=git&page=2');
+  });
+
+  it('clears all but a filter that is not on the page', async () => {
+    const { click, address } = renderList('?q=git&state=failed&auth=none&page=2');
+    await click('clear but state');
+    expect(address()).toBe('?state=failed');
   });
 
   it('does not count a search of spaces as a search', () => {

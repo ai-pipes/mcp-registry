@@ -6,6 +6,7 @@ import {
   MEMBER,
   reviews,
   SERVERS,
+  SKILL_SET,
   SKILLS,
 } from '../../apps/web/visual/data.ts';
 import { expect, LOOKS, overflow, test, THEMES, type Api } from './page.ts';
@@ -18,13 +19,20 @@ const get = (path: string, json: unknown): Api => ({
   [`GET ${path}`]: (route: Route) => route.fulfill({ json }),
 });
 
+/** What the list of skills asks for. */
+const library: Api = {
+  ...get('/api/artifacts/skill', { artifacts: SKILLS }),
+  ...get('/api/skill-set', SKILL_SET),
+  ...get('/api/skill-set/choices', { skills: [], folders: [], hidden: [] }),
+};
+
 const administrator = (waiting = 2): Api => ({
   ...get('/api/auth/me', ADMIN),
   ...get('/api/connections', connections(waiting)),
   ...get('/api/reviews', reviews(waiting)),
   ...get('/api/servers', SERVERS),
   ...get('/api/folders', FOLDERS),
-  ...get('/api/artifacts/skill', { artifacts: SKILLS }),
+  ...library,
   ...get('/api/version', { version: '3.1.0' }),
 });
 
@@ -33,7 +41,7 @@ const member: Api = {
   ...get('/api/auth/me', MEMBER),
   ...get('/api/connections', connections(2)),
   ...get('/api/folders', FOLDERS),
-  ...get('/api/artifacts/skill', { artifacts: SKILLS }),
+  ...library,
 };
 
 const serversShown = (page: Page) => expect(page.getByText('1–20 of 24')).toBeVisible();
