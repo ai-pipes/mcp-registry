@@ -1,4 +1,4 @@
-import { SYNC_NEEDS_CONNECTION, type ServerView } from '@mcp/contracts';
+import { SYNC_NEEDS_CONNECTION, type AccessInput, type ServerView } from '@mcp/contracts';
 import { LOCALE } from '@/lib/locale.ts';
 import { strings } from '@/strings.ts';
 
@@ -36,7 +36,7 @@ export function groupNames(groups: readonly string[]): string[] {
  * Groups by name, a long list cut, then people as a number: the list of servers does not have their
  * names. A sentence in parts to join with spaces: a line should break only between them.
  */
-export function serverAudience(access: ServerView['access']): string[] {
+export function serverAudience(access: AccessInput): string[] {
   if (access.kind === 'all') return [t.everyone];
   const { groups, users = [] } = access;
   const parts = groupNames(groups);
@@ -48,22 +48,25 @@ export function serverAudience(access: ServerView['access']): string[] {
 }
 
 const EVERYONE = 'everyone';
-// The prefix keeps a group named "everyone" apart from the servers open to everyone.
+// The prefix keeps a group named "everyone" apart from what is for everyone.
 const groupValue = (group: string) => `g:${group}`;
 
-const audienceValues = ({ access }: ServerView): string[] =>
-  access.kind === 'all' ? [EVERYONE] : access.groups.map(groupValue);
+/** Whether an access is for the choice `value` of `audienceOptions`. */
+export const isForAudience = (access: AccessInput, value: string): boolean =>
+  access.kind === 'all'
+    ? value === EVERYONE
+    : access.groups.some((group) => groupValue(group) === value);
 
 // Only a name that reads like the choice for everyone needs to say that it is a group.
 const groupLabel = (group: string) =>
   group.toLowerCase() === t.everyone.toLowerCase() ? t.group(group) : group;
 
-/** The choices of the access filter: everyone, then the groups the servers name. */
+/** The choices of the access filter: everyone, then the groups the rows of a list name. */
 export function audienceOptions(
-  servers: readonly ServerView[],
+  rows: readonly { access: AccessInput }[],
 ): { value: string; label: string }[] {
   const groups = new Set(
-    servers.flatMap(({ access }) => (access.kind === 'groups' ? access.groups : [])),
+    rows.flatMap(({ access }) => (access.kind === 'groups' ? access.groups : [])),
   );
   return [
     { value: EVERYONE, label: t.everyone },
@@ -85,7 +88,7 @@ export function filterServers(
         text.toLowerCase().includes(q),
       ) &&
       (f.state === '' || serverState(s) === f.state) &&
-      (f.access === '' || audienceValues(s).includes(f.access)) &&
+      (f.access === '' || isForAudience(s.access, f.access)) &&
       (f.auth === '' || s.auth.kind === f.auth),
   );
 }

@@ -470,7 +470,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/reviews', 'Reviews', 'Reviews', 'Add the rollback step'],
   ['/reviews/skill/deploy-docker', 'Reviews', 'Review: deploy-docker', 'Rollback'],
   ['/my-skills', 'Library', 'My skills', 'Required by an administrator'],
-  ['/admin/baselines', 'Team skills', 'Baselines', 'deploy-docker'],
+  ['/admin/baselines', 'Team skills', 'Team skills', 'Cannot remove it'],
 ];
 
 for (const [path, section, heading, shows] of pages) {
@@ -632,9 +632,9 @@ test('the group and people pickers open under the strict CSP', async ({ page }) 
   await checkCsp();
 });
 
-// Who sees a skill, the check of a person, the move that opens it to everyone and the baseline
-// warning: a popup and dialogs over the panels, all under the policy.
-test('the access panel, the move dialog and the baseline warning work under the strict CSP', async ({
+// Who sees a skill, the check of a person, the move that opens it to everyone and who is
+// given it: a popup and dialogs over the panels, all under the policy.
+test('the access panel, the move dialog and the panel of a given skill work under the strict CSP', async ({
   page,
 }) => {
   const checkCsp = await watchCsp(page);
@@ -678,7 +678,7 @@ test('the access panel, the move dialog and the baseline warning work under the 
   await checkCsp();
 
   await page.goto('/admin/baselines');
-  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Change who gets deploy-docker' }).click();
   await expect(page.getByRole('dialog').getByText(/is not visible to everyone/)).toBeVisible();
   await checkCsp();
 });

@@ -439,7 +439,7 @@ const names = (nav: HTMLElement) =>
     .getAllByRole('link')
     .map((l) => l.textContent);
 
-it('is the last page of Library; Baselines are in the menu of an administrator', async () => {
+it('is the last page of Library; Team skills are in the menu of an administrator', async () => {
   setup([], NONE);
   const first = open();
   const pages = await screen.findByRole('navigation', { name: 'Library' });
@@ -447,10 +447,13 @@ it('is the last page of Library; Baselines are in the menu of an administrator',
   expect(names(pages)).toEqual(['Skills', 'Subagents', 'Folders', 'My skills']);
   first.unmount();
   signIn('admin');
-  server.use(http.get('/api/baselines', () => HttpResponse.json([])));
+  server.use(
+    http.get('/api/baselines', () => HttpResponse.json([])),
+    http.get('/api/artifacts/skill', () => HttpResponse.json({ artifacts: [] })),
+  );
   renderWithApp(routes, { route: '/admin/baselines' });
   const adminNav = await screen.findByRole('navigation', { name: 'Navigation' });
-  await screen.findByText('No baselines yet');
+  await screen.findByText('No skill is given out yet');
   expect(names(adminNav)).toEqual(['Overview', 'Servers', 'People', 'Team skills', 'Activity']);
   expect(
     within(adminNav).getByRole('link', { name: 'Team skills' }).getAttribute('aria-current'),

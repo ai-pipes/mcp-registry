@@ -24,7 +24,6 @@ const adminLinks = [
   nav.serviceAccounts,
   nav.groups,
   nav.teamSkills,
-  nav.baselines,
   nav.activity,
   nav.calls,
   nav.audit,
@@ -95,6 +94,7 @@ test('an admin sees the menu, the call log with a call just made, and the audit 
   await opens(nav.servers, strings.servers.title);
   await opens(nav.users, strings.users.title);
   await opens(nav.serviceAccounts, strings.serviceAccounts.title);
+  await opens(nav.teamSkills, strings.teamSkills.title);
   await opens(nav.calls, strings.calls.title);
   await opens(nav.audit, strings.audit.title);
 

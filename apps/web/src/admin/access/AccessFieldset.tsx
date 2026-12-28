@@ -83,6 +83,7 @@ export function AccessFieldset({
                 id={id}
                 value={value.users}
                 onChange={(users) => change({ users })}
+                showHidden
                 invalid={invalid}
                 describedBy={describedBy}
               />

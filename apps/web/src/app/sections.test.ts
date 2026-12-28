@@ -124,7 +124,7 @@ describe('sections', () => {
       ['manage', 'Overview', ['Overview']],
       ['manage', 'Servers', ['Servers']],
       ['manage', 'People', ['People', 'Service accounts', 'Groups']],
-      ['manage', 'Team skills', ['Baselines']],
+      ['manage', 'Team skills', ['Team skills']],
       ['manage', 'Activity', ['Call log', 'Audit']],
     ]);
   });

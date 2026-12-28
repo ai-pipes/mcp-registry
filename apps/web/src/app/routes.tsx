@@ -5,7 +5,7 @@ import { LinkLogin } from '@/auth/LinkLogin.tsx';
 import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
 import { FolderPage } from '@/admin/folders/FolderPage.tsx';
-import { BaselinesPage } from '@/admin/baselines/BaselinesPage.tsx';
+import { TeamSkillsPage } from '@/admin/teamSkills/TeamSkillsPage.tsx';
 import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
 import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
@@ -104,7 +104,7 @@ export const routes: RouteObject[] = [
                   { path: 'service-accounts', element: <ServiceAccountsPage /> },
                   { path: 'service-accounts/:id', element: <ServiceAccountPage /> },
                   { path: 'groups', element: <GroupsPage /> },
-                  { path: 'baselines', element: <BaselinesPage /> },
+                  { path: 'baselines', element: <TeamSkillsPage /> },
                   { path: 'calls', element: <CallsPage /> },
                   { path: 'audit', element: <AuditPage /> },
                 ],

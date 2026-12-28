@@ -1,4 +1,5 @@
 import type { Unreached } from '@mcp/contracts';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { strings } from '@/strings.ts';
 import { Warning } from './Warning.tsx';
 
@@ -8,16 +9,24 @@ const t = strings.artifactAccess;
 export function UnreachedWarnings({ folder, unreached }: { folder: string; unreached: Unreached }) {
   return (
     <>
-      {unreached.everyone && <Warning>{t.unreachedEveryone(folder)}</Warning>}
+      {unreached.everyone && (
+        <Warning>
+          <VisibleText text={t.unreachedEveryone(folder)} />
+        </Warning>
+      )}
       {unreached.groups.length > 0 && (
-        <Warning>{t.unreachedGroups(folder, unreached.groups)}</Warning>
+        <Warning>
+          <VisibleText text={t.unreachedGroups(folder, unreached.groups)} />
+        </Warning>
       )}
       {unreached.people.length > 0 && (
         <Warning>
-          {t.unreachedPeople(
-            folder,
-            unreached.people.map((p) => p.name || p.id),
-          )}
+          <VisibleText
+            text={t.unreachedPeople(
+              folder,
+              unreached.people.map((p) => p.name || p.id),
+            )}
+          />
         </Warning>
       )}
     </>

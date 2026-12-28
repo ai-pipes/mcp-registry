@@ -113,7 +113,6 @@ export const strings = {
     users: 'People',
     serviceAccounts: 'Service accounts',
     groups: 'Groups',
-    baselines: 'Baselines',
     calls: 'Call log',
     audit: 'Audit',
     logout: 'Sign out',
@@ -405,7 +404,7 @@ export const strings = {
     unpublished:
       'Nothing is published yet: only its authors, the reviewers of the folder and administrators know about it.',
     unreachedEveryone: (folder: string) =>
-      `The baseline is for everyone, but the folder “${folder}” is not visible to everyone: those who do not see it will not get the skill.`,
+      `It is given to everyone, but the folder “${folder}” is not visible to everyone: those who do not see it will not get the skill.`,
     unreachedGroups: (folder: string, groups: string[]) =>
       `The folder “${folder}” is not visible to the ${plural(groups.length, { one: 'group', other: 'groups' })} ${groups.join(', ')}: ${plural(groups.length, { one: 'its', other: 'their' })} members will not get the skill, unless they see the folder for another reason.`,
     unreachedPeople: (folder: string, people: string[]) =>
@@ -553,42 +552,76 @@ export const strings = {
       },
     },
   },
-  baselines: {
-    title: 'Baselines',
-    hint: 'A baseline gives a skill to everyone its access admits. A default skill can be hidden by people; a required one cannot.',
+  /** What administrators give out; the API calls it a baseline. */
+  teamSkills: {
+    title: 'Team skills',
+    description:
+      "Skills that people's agents get without asking. Everything else people add themselves in Library.",
+    give: 'Give out a skill',
     columns: {
       skill: 'Skill',
       folder: 'Folder',
-      access: 'Access',
-      mode: 'Mode',
+      who: 'Who gets it',
+      people: 'People',
       actions: 'Actions',
     },
-    empty: 'No baselines yet',
-    add: 'Add baseline',
-    edit: 'Edit',
-    remove: 'Remove',
-    everyone: 'Everyone',
-    accessSummary: (groups: number, people: number) =>
-      `${groups} ${plural(groups, { one: 'group', other: 'groups' })}, ${people} ${plural(people, { one: 'person', other: 'people' })}`,
-    modeDefault: 'Default',
-    modeRequired: 'Required',
-    dialogAdd: 'Add baseline',
-    dialogEdit: (slug: string) => `Edit baseline for ${slug}`,
-    skill: 'Skill',
-    skillPlaceholder: 'Pick an active skill',
-    skillNone: 'No skills found',
-    skillRequired: 'Pick a skill',
-    access: 'Who gets it',
-    mode: 'Mode',
-    defaultHint: 'People may hide it from their set.',
-    requiredHint: 'It cannot be hidden.',
-    save: 'Save',
-    saving: 'Saving…',
-    saved: 'Baseline saved',
-    removeTitle: (slug: string) => `Remove the baseline for "${slug}"?`,
-    removeDescription:
-      'The skill stays in the registry; people who only had it from this baseline lose it.',
-    removed: 'Baseline removed',
+    /** In front of the value on a phone. */
+    whoShort: 'Gets it',
+    everyoneAlone: 'Everyone',
+    /** In the middle of a sentence. */
+    everyone: 'everyone',
+    /** A skill that is given out and reaches nobody. */
+    nobody: {
+      archived: {
+        state: 'Nobody now',
+        why: (who: string) => `The skill is archived. It was for ${who}.`,
+      },
+      unpublished: {
+        state: 'Nobody yet',
+        why: (who: string) => `It is not published yet. It is for ${who}.`,
+      },
+    },
+    removal: { may: 'May remove it', cannot: 'Cannot remove it' },
+    search: 'Find a skill',
+    anyFolder: 'All folders',
+    anyWho: 'Given to anyone',
+    anyRemoval: 'Can or cannot remove',
+    noun: (n: number) => plural(n, { one: 'skill', other: 'skills' }),
+    failed: 'The list could not be loaded',
+    stale: 'This list may be out of date',
+    reachFailed: 'Which of these skills are archived or not published could not be checked',
+    empty: 'No skill is given out yet',
+    emptyHint: 'Give one to everyone or to a group, and their agents get it at once.',
+    change: 'Change',
+    changeAria: (skill: string) => `Change who gets ${skill}`,
+    stop: 'Stop giving',
+    stopAria: (skill: string) => `Stop giving ${skill}`,
+    stopTitle: (skill: string) => `Stop giving ${skill}?`,
+    stopDescription:
+      'It stays in Library. People who did not add it themselves and do not follow its folder stop getting it.',
+    stopped: 'No longer given out',
+    /** Gives out a skill, or changes who gets it. */
+    sheet: {
+      title: 'Give out a skill',
+      titleOf: (skill: string) => `Who gets ${skill}`,
+      skill: 'Skill',
+      skillPlaceholder: 'Choose a skill',
+      skillNone: 'No skills found',
+      skillRequired: 'Choose a skill',
+      /** After the name, in the list to choose from. */
+      givenMark: 'given out already',
+      given: 'This skill is given out already. You are changing who gets it.',
+      maybeGiven:
+        'It is not known now whether this skill is given out already. If it is, this replaces who gets it.',
+      who: 'Who gets it',
+      remove: 'Can they remove it?',
+      may: 'Yes, for themselves',
+      cannot: 'No, it is required',
+      give: 'Give out',
+      save: 'Save',
+      saving: 'Saving…',
+      saved: 'Saved',
+    },
   },
   skillFiles: {
     files: 'Files',
@@ -1902,9 +1935,9 @@ export const strings = {
       'artifact.archive': (kind: string) => `Archived a ${kind}`,
       'artifact.unarchive': (kind: string) => `Unarchived a ${kind}`,
       'artifact.import': (kind: string) => `Imported a ${kind}`,
-      /** The record does not say who the baseline is for. */
-      'skillset.baseline_set': 'Set the baseline of a skill',
-      'skillset.baseline_remove': 'Removed the baseline of a skill',
+      /** The record does not say to whom. */
+      'skillset.baseline_set': 'Changed who is given a skill',
+      'skillset.baseline_remove': 'Stopped giving out a skill',
       'secrets.rotate': 'Rotated the encryption key',
       'secrets.key_check_reset': 'Reset the check of the encryption key',
       'scim.token_create': 'Created a SCIM token',

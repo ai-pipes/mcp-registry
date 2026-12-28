@@ -127,7 +127,7 @@ export const SECTIONS: readonly Section[] = [
     mode: 'manage',
     label: nav.teamSkills,
     icon: LayersIcon,
-    pages: [page('/admin/baselines', nav.baselines)],
+    pages: [page('/admin/baselines', nav.teamSkills)],
   },
   {
     id: 'activity',

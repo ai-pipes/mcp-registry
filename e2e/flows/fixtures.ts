@@ -340,7 +340,7 @@ const MENU: Record<keyof typeof nav.modes, Record<string, string[]>> = {
     [nav.overview]: [nav.overview],
     [nav.servers]: [nav.servers],
     [nav.people]: [nav.users, nav.serviceAccounts, nav.groups],
-    [nav.teamSkills]: [nav.baselines],
+    [nav.teamSkills]: [nav.teamSkills],
     [nav.activity]: [nav.calls, nav.audit],
   },
 };
