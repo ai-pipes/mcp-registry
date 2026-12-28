@@ -99,7 +99,7 @@ export const useSetFolderArchived = (slug: string) =>
     ),
   );
 
-interface SubscriptionChange {
+export interface SubscriptionChange {
   action: 'subscribe' | 'unsubscribe';
   skill?: string;
   folder?: string;
@@ -115,14 +115,6 @@ export const changeSubscription = ({ action, skill, folder }: SubscriptionChange
 /** The request alone, as `changeSubscription`. */
 export const changeHidden = ({ slug, hidden }: { slug: string; hidden: boolean }) =>
   api.put(`/api/skill-set/hidden/${seg(slug)}`, { hidden });
-
-export function useSubscription() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: changeSubscription,
-    onSuccess: () => client.invalidateQueries({ queryKey: artifactKeys.skillSet }),
-  });
-}
 
 function useBaselineMutation<V>(fn: (v: V) => Promise<void>) {
   const client = useQueryClient();

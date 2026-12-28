@@ -2,7 +2,7 @@ import type { RefObject } from 'react';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
-import { useFollow } from './useMySkill.ts';
+import { useSubscription } from './useMySkill.ts';
 
 const t = strings.skillSet.follow;
 
@@ -19,7 +19,7 @@ export function FollowButton({
   /** Takes the focus when the button goes with its row. */
   heir: RefObject<HTMLElement | null>;
 }) {
-  const { change, busy } = useFollow();
+  const { change, busy } = useSubscription();
   const shown = visibleText(name);
   return (
     <HandOverButton
@@ -28,7 +28,13 @@ export function FollowButton({
       aria-label={following ? t.unfollowAria(shown) : t.followAria(shown)}
       disabled={busy}
       focusableWhenDisabled
-      onClick={() => void change({ slug, name, follow: !following })}
+      onClick={() =>
+        void change({
+          action: following ? 'unsubscribe' : 'subscribe',
+          folder: slug,
+          done: following ? t.unfollowed(shown) : t.followed(shown),
+        })
+      }
     >
       {following ? t.unfollow : t.follow}
     </HandOverButton>

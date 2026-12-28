@@ -66,7 +66,8 @@ export function ConfirmDialog({
   function onOpenChange(next: boolean) {
     if (pending) return; // no closing mid-request
     setOpen(next);
-    if (next) setError(null);
+    // On closing too: a dialog that code opens does not come here before it is open.
+    setError(null);
   }
 
   async function confirm() {

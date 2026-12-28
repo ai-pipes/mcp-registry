@@ -38,8 +38,8 @@ function InMySet({
   const { add, remove, busy } = useMySkill();
   const entry = set.find((e) => e.slug === slug);
   if (!entry && !known) return null;
-  const reasons = entry && reasonsOf(entry, choices);
-  if (entry && reasons && !removable(reasons)) {
+  const reasons = entry && reasonsOf(entry, choices, known);
+  if (entry && reasons && reasons.length > 0 && !removable(reasons)) {
     return reasons.includes('required') ? (
       <Held icon={LockIcon}>{t.mine.required}</Held>
     ) : (
@@ -52,18 +52,20 @@ function InMySet({
   return (
     <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
       {entry && <StatusLabel tone="success">{t.mine.get}</StatusLabel>}
-      {/* One button for both, so that it keeps the focus when it changes. */}
-      <HandOverButton
-        heir={heir}
-        variant={entry ? 'ghost' : 'outline'}
-        aria-label={entry ? t.mine.removeAria(shown) : t.mine.addAria(shown)}
-        disabled={busy}
-        focusableWhenDisabled
-        onClick={() => void (entry ? remove : add)(slug)}
-      >
-        {!entry && <PlusIcon aria-hidden />}
-        {entry ? t.mine.remove : t.mine.add}
-      </HandOverButton>
+      {reasons?.length !== 0 && (
+        // One button for both, so that it keeps the focus when it changes.
+        <HandOverButton
+          heir={heir}
+          variant={entry ? 'ghost' : 'outline'}
+          aria-label={entry ? t.mine.removeAria(shown) : t.mine.addAria(shown)}
+          disabled={busy}
+          focusableWhenDisabled
+          onClick={() => void (entry ? remove : add)(slug)}
+        >
+          {!entry && <PlusIcon aria-hidden />}
+          {entry ? t.mine.remove : t.mine.add}
+        </HandOverButton>
+      )}
     </div>
   );
 }

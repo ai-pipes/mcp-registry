@@ -209,6 +209,20 @@ describe('the skills', () => {
   });
 });
 
+async function beforeUnfollow() {
+  const { world } = setup([entry('followed', { folder: OPS }), entry('mine')]);
+  const app = open();
+  // As in the app: a 5xx is asked for again, and that takes seconds.
+  app.queryClient.setDefaultOptions({ queries: { retry: 3 } });
+  const button = await screen.findByRole('button', { name: 'Unfollow Ops' });
+  return { ...app, world, button };
+}
+
+function neverGiven() {
+  expect(screen.queryByText('Given by an administrator')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Remove followed' })).toBeNull();
+}
+
 describe('the folders and what was removed', () => {
   it('names each folder, also one without skills, and marks an archived one', async () => {
     setup(entries, { ...choices, folders: ['bare', 'old', 'ops'] });
@@ -227,7 +241,9 @@ describe('the folders and what was removed', () => {
     setup(entries, { ...choices, folders: ['bare'] });
     server.use(http.get('/api/folders', () => errorResponse(403, 'forbidden')));
     open();
-    expect(await (await followedFolders()).findByRole('link', { name: 'bare' })).toBeTruthy();
+    const link = await (await followedFolders()).findByRole('link', { name: 'bare' });
+    // Whether it is archived is not known.
+    expect(link.getAttribute('href')).toBe('/skills?folder=bare&status=all');
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -265,6 +281,69 @@ describe('the folders and what was removed', () => {
     expect(sent).toEqual([]);
   });
 
+  describe('after Unfollow', () => {
+    it('the skills of the folder stay as they were until both answers are there', async () => {
+      const { user, world, button } = await beforeUnfollow();
+      let answer!: () => void;
+      const held = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      let asked = false;
+      server.use(
+        http.get('/api/skill-set', async () => {
+          asked = true;
+          await held;
+          return HttpResponse.json(world.set);
+        }),
+      );
+      await user.click(button);
+      await waitFor(() => expect(asked).toBe(true));
+      // Long enough for the choices, which are not held, to reach the page.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect((await row('followed')).getByText('From Ops')).toBeTruthy();
+      neverGiven();
+      world.set = [entry('mine')];
+      answer();
+      await screen.findByText('You no longer follow Ops');
+      expect(shown()).toEqual(['mine']);
+    });
+
+    it.each([403, 500])('a set refused with %i is not explained by the choices', async (status) => {
+      const { user, button } = await beforeUnfollow();
+      server.use(http.get('/api/skill-set', () => errorResponse(status, 'internal')));
+      await user.click(button);
+      await screen.findByText('You no longer follow Ops', {}, { timeout: 900 });
+      await screen.findByRole('alert');
+      neverGiven();
+      expect((await followedFolders()).getByText('None.')).toBeTruthy();
+      expect(button.isConnected).toBe(false);
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    });
+
+    it('choices refused do not leave the folder without a mark that it may be old', async () => {
+      const { user, button } = await beforeUnfollow();
+      server.use(http.get('/api/skill-set/choices', () => errorResponse(500, 'internal')));
+      await user.click(button);
+      await screen.findByText('You no longer follow Ops', {}, { timeout: 900 });
+      expect(await screen.findByText('This page may be out of date')).toBeTruthy();
+      await waitFor(() => expect(button.getAttribute('aria-disabled')).not.toBe('true'));
+      neverGiven();
+    });
+
+    it('a refusal reads both again', async () => {
+      const { user, world, button } = await beforeUnfollow();
+      world.set = [entry('mine')];
+      world.own = { ...choices, folders: [] };
+      server.use(
+        http.post('/api/skill-set/unsubscribe', () => errorResponse(404, 'not_found', 'no folder')),
+      );
+      await user.click(button);
+      expect((await screen.findAllByText('no folder')).length).toBeGreaterThan(0);
+      expect(shown()).toEqual(['mine']);
+      expect((await followedFolders()).getByText('None.')).toBeTruthy();
+    });
+  });
+
   it('what was removed and still comes with a folder is not among the removed', async () => {
     setup(entries, { ...choices, hidden: ['followed', 'gone'] });
     open();
@@ -298,7 +377,7 @@ describe('when something does not load', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('without the set the folders are there, without buttons', async () => {
+  it('without the set the folders are there and can be unfollowed', async () => {
     setup();
     server.use(http.get('/api/skill-set', () => errorResponse(403, 'forbidden', 'not for you')));
     const { user } = open();
@@ -307,7 +386,7 @@ describe('when something does not load', () => {
     expect(within(alert).getByText('not for you')).toBeTruthy();
     const panel = await followedFolders();
     expect(await panel.findByRole('link', { name: 'Ops' })).toBeTruthy();
-    expect(buttons(panel)).toEqual([]);
+    expect(buttons(panel)).toEqual(['Unfollow']);
     // Without the set nobody knows whether it still comes.
     expect(screen.queryByRole('region', { name: 'Removed by you' })).toBeNull();
     expect(screen.queryByText('Your agents get no skills by themselves')).toBeNull();
@@ -341,6 +420,10 @@ describe('when something does not load', () => {
     expect(screen.queryByText('Nothing.')).toBeNull();
     expect(screen.queryByText('None.')).toBeNull();
     expect(shown()).toHaveLength(4);
+    // It is what is left when nothing else explains a skill: only the latest answers can tell.
+    expect(screen.queryByText('Given by an administrator')).toBeNull();
+    expect(within(results()).queryByRole('button', { name: /^Remove/ })).toBeNull();
+    expect((await row('must')).getByText('Required by an administrator')).toBeTruthy();
   });
 
   it('says that the skills load', async () => {

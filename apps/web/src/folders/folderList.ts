@@ -34,11 +34,17 @@ export function filterFolders(
   );
 }
 
-/** The skills of a folder. In an archived one everything is archived. */
-export function folderUrl({ slug, status }: Pick<FolderView, 'slug' | 'status'>): string {
+/** The skills of a folder. In an archived one everything is archived; without `status` it may be. */
+export function folderUrl({
+  slug,
+  status = 'all',
+}: {
+  slug: string;
+  status?: FolderView['status'] | 'all';
+}): string {
   const params = new URLSearchParams({
     folder: slug,
-    ...(status === 'archived' && { status }),
+    ...(status !== 'active' && { status }),
   });
   return `${artifactUrl('skill')}?${params}`;
 }

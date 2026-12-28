@@ -97,11 +97,12 @@ function Why({
 function filterSet(
   set: SkillSetEntry[],
   choices: SkillSetChoices | undefined,
+  known: boolean,
   f: { q: string; from: string },
 ) {
   const q = f.q.trim().toLowerCase();
   return set
-    .map((entry) => ({ entry, reasons: choices && reasonsOf(entry, choices) }))
+    .map((entry) => ({ entry, reasons: choices && reasonsOf(entry, choices, known) }))
     .filter(
       ({ entry, reasons }) =>
         [entry.name, entry.description].some((text) => text.toLowerCase().includes(q)) &&
@@ -122,8 +123,9 @@ export function MySkillsPage() {
   // The choices come with the set. Once an attempt has failed, the set does not wait for the next.
   const waiting = set.loading || (set.data !== undefined && choices.loading && !choices.retrying);
   const data = waiting ? undefined : set.data;
+  const bothKnown = set.known !== undefined && choices.known !== undefined;
   const { rows, ...paged } = paginate(
-    filterSet(data ?? [], choices.data, { q: state.q, from }),
+    filterSet(data ?? [], choices.data, bothKnown, { q: state.q, from }),
     state.page,
   );
   const known = set.known !== undefined && (from === '' || choices.known !== undefined);
@@ -170,7 +172,9 @@ export function MySkillsPage() {
               </>
             }
           >
-            {reasons && <Why entry={entry} reasons={reasons} heir={results} />}
+            {reasons && reasons.length > 0 && (
+              <Why entry={entry} reasons={reasons} heir={results} />
+            )}
           </ItemRow>
         ))}
       </ul>
@@ -260,12 +264,7 @@ export function MySkillsPage() {
               heir={page}
             />
             {set.data && (
-              <RemovedSkills
-                set={set.data}
-                choices={choices.data}
-                known={set.known !== undefined && choices.known !== undefined}
-                heir={page}
-              />
+              <RemovedSkills set={set.data} choices={choices.data} known={bothKnown} heir={page} />
             )}
           </div>
         )}

@@ -25,7 +25,7 @@ const listed = (parts: string[]) =>
 const didNotWork = (n: number) => `${formatCount(n)} did not work`;
 
 const folderCounts = (skills: number, subagents: number, and: string) =>
-  `${skills} ${plural(skills, { one: 'skill', other: 'skills' })}${and}${subagents} ${plural(subagents, { one: 'subagent', other: 'subagents' })}`;
+  `${formatCount(skills)} ${plural(skills, { one: 'skill', other: 'skills' })}${and}${formatCount(subagents)} ${plural(subagents, { one: 'subagent', other: 'subagents' })}`;
 
 /** Every user-facing string of the web UI (the UI is English-only). */
 export const strings = {

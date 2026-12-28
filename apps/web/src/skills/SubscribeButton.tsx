@@ -1,9 +1,7 @@
 import type { ArtifactView } from '@mcp/contracts';
 import { useChoices } from '@/api/artifacts.ts';
-import { useSubscription } from '@/api/artifactMutations.ts';
-import { artifactErrorText } from '@/artifacts/errors.ts';
 import { Button } from '@/components/ui/button';
-import { notify } from '@/lib/notify.ts';
+import { useSubscription } from '@/skillset/useMySkill.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.skillSet;
@@ -14,26 +12,21 @@ const t = strings.skillSet;
  */
 export function SubscribeButton({ artifact }: { artifact: ArtifactView }) {
   const choices = useChoices();
-  const subscription = useSubscription();
+  const { change, busy } = useSubscription();
   if (artifact.kind !== 'skill' || choices.data === undefined) return null;
 
   const subscribed = choices.data.skills.includes(artifact.slug);
   if (!subscribed && (artifact.status !== 'active' || artifact.version === null)) return null;
 
-  async function toggle() {
-    try {
-      await subscription.mutateAsync({
-        action: subscribed ? 'unsubscribe' : 'subscribe',
-        skill: artifact.slug,
-      });
-      notify.success(subscribed ? t.unsubscribed : t.subscribed);
-    } catch (e) {
-      notify.error(artifactErrorText(e));
-    }
-  }
+  const toggle = () =>
+    change({
+      action: subscribed ? 'unsubscribe' : 'subscribe',
+      skill: artifact.slug,
+      done: subscribed ? t.unsubscribed : t.subscribed,
+    });
 
   return (
-    <Button disabled={subscription.isPending} onClick={() => void toggle()}>
+    <Button disabled={busy} onClick={() => void toggle()}>
       {subscribed ? t.unsubscribe : t.subscribe}
     </Button>
   );

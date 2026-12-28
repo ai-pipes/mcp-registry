@@ -27,7 +27,6 @@ import {
   useSetBaseline,
   useSetFolderArchived,
   useSetFolderPolicy,
-  useSubscription,
   useUpdateFolder,
 } from './artifactMutations.ts';
 import {
@@ -292,7 +291,6 @@ describe('mutations', () => {
         policy: useSetFolderPolicy('general'),
         clearPolicy: useClearFolderPolicy('general'),
         archiveFolder: useSetFolderArchived('general'),
-        subscription: useSubscription(),
         setBaseline: useSetBaseline(),
         removeBaseline: useRemoveBaseline(),
       }),
@@ -337,12 +335,6 @@ describe('mutations', () => {
     await step('clearPolicy', () => h.clearPolicy.mutateAsync());
     await step('archiveFolder', () => h.archiveFolder.mutateAsync(true));
     await step('archiveFolder', () => h.archiveFolder.mutateAsync(false));
-    await step('subscription', () =>
-      h.subscription.mutateAsync({ action: 'subscribe', skill: slug }),
-    );
-    await step('subscription', () =>
-      h.subscription.mutateAsync({ action: 'unsubscribe', folder: 'general' }),
-    );
     await step('setBaseline', () =>
       h.setBaseline.mutateAsync({ slug, body: { access: { kind: 'all' }, mode: 'default' } }),
     );
@@ -363,13 +355,10 @@ describe('mutations', () => {
       'DELETE /api/folders/general/policy',
       'POST /api/folders/general/archive',
       'POST /api/folders/general/unarchive',
-      `POST /api/skill-set/subscribe {"skill":"${slug}"}`,
-      'POST /api/skill-set/unsubscribe {"folder":"general"}',
       `PUT /api/baselines/${slug} {"access":{"kind":"all"},"mode":"default"}`,
       `DELETE /api/baselines/${slug}`,
     ]);
     const artifactChange = [['artifacts'], ['baselines'], ['folders'], ['reviews'], ['skill-set']];
-    const skillSetChange = [['skill-set']];
     const baselineChange = [['baselines'], ['skill-set']];
     expect(Object.fromEntries(invalidated)).toEqual({
       create: artifactChange,
@@ -382,7 +371,6 @@ describe('mutations', () => {
       policy: artifactChange,
       clearPolicy: artifactChange,
       archiveFolder: artifactChange,
-      subscription: skillSetChange,
       setBaseline: baselineChange,
       removeBaseline: baselineChange,
     });

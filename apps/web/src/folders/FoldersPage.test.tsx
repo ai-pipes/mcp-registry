@@ -164,6 +164,17 @@ describe('the list of folders', () => {
     expect(document.activeElement).toBe(results());
   });
 
+  it('separates the thousands of the counts', async () => {
+    signIn('member');
+    const counts = {
+      skill: { active: 1234, archived: 0 },
+      subagent: { active: 1, archived: 0 },
+    };
+    listFolders([folderView({ counts })]);
+    renderWithApp(routes, { route: '/folders' });
+    expect(await screen.findByText('1,234 skills, 1 subagent')).toBeTruthy();
+  });
+
   it('shows twenty at a time', async () => {
     signIn('member');
     listFolders(
@@ -249,6 +260,23 @@ describe('following a folder', () => {
     expect(await screen.findByText('You no longer follow Ops')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Follow Ops' })).toBeTruthy();
     expect(sent).toEqual([{ subscribe: { folder: 'ops' } }, { unsubscribe: { folder: 'ops' } }]);
+  });
+
+  it('what is done is told at once when the refresh fails', async () => {
+    signIn('member');
+    listFolders();
+    const { user, queryClient } = renderWithApp(routes, { route: '/folders' });
+    // As in the app: a 5xx is asked for again, and that takes seconds.
+    queryClient.setDefaultOptions({ queries: { retry: 3 } });
+    const button = await screen.findByRole('button', { name: 'Follow Ops' });
+    server.use(http.get('/api/skill-set/choices', () => errorResponse(500, 'internal')));
+    await user.click(button);
+    await screen.findByText(/^You follow Ops/, {}, { timeout: 900 });
+    expect(
+      await screen.findByText(
+        'What you follow may be out of date, so nothing can be followed here now',
+      ),
+    ).toBeTruthy();
   });
 
   it('a refusal is told, and the folder is not followed', async () => {
@@ -385,9 +413,11 @@ describe('what an administrator does with folders', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Archive' }));
     expect(await within(dialog).findByText('already archived')).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Archive Ops' })),
-    );
+    const button = screen.getByRole('button', { name: 'Archive Ops' });
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    await user.click(button);
+    const again = await screen.findByRole('alertdialog');
+    expect(within(again).queryByText('already archived')).toBeNull();
   });
 
   it('Restore says that what was in the folder stays archived', async () => {

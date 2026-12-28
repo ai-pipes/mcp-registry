@@ -34,7 +34,6 @@ export function FollowedFolders({
   heir,
 }: {
   followed: string[];
-  /** Without the set the page only shows what it has. */
   set: SkillSetEntry[] | undefined;
   /** `followed` is of the latest answer: only then nothing in it means that nothing is followed. */
   known: boolean;
@@ -45,9 +44,10 @@ export function FollowedFolders({
   const find = (slug: string) => {
     const folder = folders.data?.find((f) => f.slug === slug);
     if (folder) return folder;
-    // The folders did not come. The set names those that have skills in it, and they are active.
-    const name = set?.find((entry) => entry.folder.slug === slug)?.folder.name ?? slug;
-    return { slug, name, status: 'active' as const };
+    // The folders did not come. The set names those that have skills in it, and they are active; of
+    // the others only the slug is known.
+    const name = set?.find((entry) => entry.folder.slug === slug)?.folder.name;
+    return name === undefined ? { slug, name: slug } : { slug, name, status: 'active' as const };
   };
   return (
     <Panel ref={panel} heir={heir} title={t.folders}>
@@ -64,11 +64,11 @@ export function FollowedFolders({
                     <Link to={folderUrl(folder)} className={LINK}>
                       <VisibleText text={folder.name} />
                     </Link>
-                    {folder.status === 'archived' && <p className={HINT}>{t.folderArchived}</p>}
+                    {'status' in folder && folder.status === 'archived' && (
+                      <p className={HINT}>{t.folderArchived}</p>
+                    )}
                   </div>
-                  {set && (
-                    <FollowButton slug={folder.slug} name={folder.name} following heir={panel} />
-                  )}
+                  <FollowButton slug={folder.slug} name={folder.name} following heir={panel} />
                 </li>
               ))}
             </ul>

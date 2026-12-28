@@ -6,11 +6,14 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query';
-import { changeHidden, changeSubscription } from '@/api/artifactMutations.ts';
+import {
+  changeHidden,
+  changeSubscription,
+  type SubscriptionChange,
+} from '@/api/artifactMutations.ts';
 import { artifactKeys, readChoices, readSkillSet } from '@/api/artifacts.ts';
 import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
-import { visibleText } from '@/lib/hiddenText.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { reasonsOf, removable } from './reasons.ts';
@@ -95,18 +98,50 @@ function tell(step: Step, slug: string, now: Outcome) {
   else notify.success(t.stays[reason]);
 }
 
-/** Both at once: one without the other would give a skill a reason it does not have. */
-async function show(client: QueryClient, { set, choices }: Mine) {
+type Answer<T> = PromiseSettledResult<T>;
+
+/**
+ * Both at once: one without the other would give a skill a reason it does not have. An answer that
+ * did not come marks what is on the page as out of date.
+ */
+async function place(
+  client: QueryClient,
+  set: Answer<SkillSetEntry[]>,
+  choices: Answer<SkillSetChoices>,
+) {
   await cancelReads(client);
-  // A session that ended meanwhile has dropped its queries: leave no data of it to the next one.
-  const put = (key: readonly string[], data: unknown) =>
-    client.getQueryState(key) && client.setQueryData(key, data);
+  const put = (queryKey: readonly string[], answer: Answer<unknown>) => {
+    // A session that ended meanwhile has dropped its queries: leave no data of it to the next one.
+    const query = client.getQueryCache().find({ queryKey, exact: true });
+    if (!query) return;
+    if (answer.status === 'fulfilled') {
+      client.setQueryData(queryKey, answer.value);
+      // Something else may have changed since the answer, and what was just put would hide it.
+      void client.invalidateQueries({ queryKey, exact: true });
+    } else {
+      // Not left to a refetch: until its last attempt the page would take the old answer for the latest.
+      query.setState({
+        status: 'error',
+        error: answer.reason,
+        errorUpdateCount: query.state.errorUpdateCount + 1,
+        errorUpdatedAt: Date.now(),
+        isInvalidated: true,
+      });
+    }
+  };
   notifyManager.batch(() => {
     put(artifactKeys.skillSet, set);
     put(artifactKeys.choices, choices);
   });
-  // Something else may have changed since the answer, and what was just put would hide it.
-  void client.invalidateQueries({ queryKey: artifactKeys.skillSet });
+}
+
+const show = (client: QueryClient, { set, choices }: Mine) =>
+  place(client, { status: 'fulfilled', value: set }, { status: 'fulfilled', value: choices });
+
+/** Never rejects, and makes one attempt: what waits for it is not held up by a server that fails. */
+async function refresh(client: QueryClient) {
+  const [set, choices] = await Promise.allSettled([readSkillSet(), readChoices()]);
+  await place(client, set, choices);
 }
 
 async function run(client: QueryClient, { step, slug }: { step: Step; slug: string }) {
@@ -120,31 +155,30 @@ async function run(client: QueryClient, { step, slug }: { step: Step; slug: stri
     tell(step, slug, now);
   } catch (e) {
     notify.error(artifactErrorText(e));
-    try {
-      await show(client, await readMine());
-    } catch {
-      await client.invalidateQueries({ queryKey: artifactKeys.skillSet });
-    }
+    await refresh(client);
   }
 }
 
-interface Follow {
-  slug: string;
-  name: string;
-  follow: boolean;
+interface OneChange extends SubscriptionChange {
+  /** What to say when it is made. */
+  done: string;
 }
 
-async function changeFollow(client: QueryClient, { slug, name, follow }: Follow) {
+async function changeOnce(client: QueryClient, { done, ...change }: OneChange) {
+  let failure: unknown;
   try {
-    await changeSubscription({ action: follow ? 'subscribe' : 'unsubscribe', folder: slug });
-    await client.invalidateQueries({ queryKey: artifactKeys.skillSet });
-    notify.success(strings.skillSet.follow[follow ? 'followed' : 'unfollowed'](visibleText(name)));
+    await cancelReads(client);
+    await changeSubscription(change);
   } catch (e) {
-    notify.error(artifactErrorText(e));
+    failure = e;
   }
+  await refresh(client);
+  if (failure === undefined) notify.success(done);
+  else notify.error(artifactErrorText(failure));
 }
 
-const KEY = ['skill-set', 'mine'];
+/** The mutation key of every change of the person's set. */
+export const SKILL_SET_CHANGE = ['skill-set', 'mine'];
 
 /**
  * One change of the person's set at a time, whichever button and page it comes from: a skill is
@@ -153,14 +187,14 @@ const KEY = ['skill-set', 'mine'];
  */
 function useOneChange<V>(change: (client: QueryClient, v: V) => Promise<void>) {
   const client = useQueryClient();
-  const busy = useIsMutating({ mutationKey: KEY }) > 0;
+  const busy = useIsMutating({ mutationKey: SKILL_SET_CHANGE }) > 0;
   const { mutateAsync } = useMutation({
-    mutationKey: KEY,
+    mutationKey: SKILL_SET_CHANGE,
     mutationFn: (v: V) => change(client, v),
   });
   const start = async (v: V) => {
     // Asked of the client: `busy` is that of the last render, and a second press may come before the next.
-    if (client.isMutating({ mutationKey: KEY }) === 0) await mutateAsync(v);
+    if (client.isMutating({ mutationKey: SKILL_SET_CHANGE }) === 0) await mutateAsync(v);
   };
   return { start, busy };
 }
@@ -175,8 +209,8 @@ export function useMySkill() {
   return { add: by('add'), remove: by('remove'), undoAdding: by('undoAdding'), busy };
 }
 
-/** Follows a folder, or stops it. The promise never rejects, as those of `useMySkill`. */
-export function useFollow() {
-  const { start, busy } = useOneChange(changeFollow);
+/** One subscription, to a skill or a folder. The promise never rejects, as those of `useMySkill`. */
+export function useSubscription() {
+  const { start, busy } = useOneChange(changeOnce);
   return { change: start, busy };
 }

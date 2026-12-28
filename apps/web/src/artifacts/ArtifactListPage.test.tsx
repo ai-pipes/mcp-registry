@@ -495,8 +495,11 @@ describe('what the agents of the person get', () => {
       listHandler('skill', [
         artifactSummary({ slug: 'mine', name: 'mine' }),
         artifactSummary({ slug: 'other', name: 'other' }),
+        artifactSummary({ slug: 'given', name: 'given' }),
       ]),
-      ...mineHandlers([skillSetEntry({ slug: 'mine' })], { skills: ['mine'] }),
+      ...mineHandlers([skillSetEntry({ slug: 'mine' }), skillSetEntry({ slug: 'given' })], {
+        skills: ['mine'],
+      }),
     );
     const { queryClient } = renderWithApp(routes, { route: '/skills' });
     await screen.findByRole('button', { name: 'Add other' });
@@ -507,6 +510,10 @@ describe('what the agents of the person get', () => {
     );
     expect(rowButtons('other')).toEqual([]);
     expect(rowButtons('mine')).toEqual(['Remove']);
+    // Nothing explains it, so it may come with a folder and Remove would not take it out.
+    expect(rowButtons('given')).toEqual([]);
+    expect(says('given', GET_IT)).toBe(true);
+    expect(within(row('given')).queryByText(/^From/)).toBeNull();
   });
 });
 
