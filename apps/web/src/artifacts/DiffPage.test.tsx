@@ -1,85 +1,476 @@
-import type { FileDiff } from '@mcp/contracts';
-import { screen } from '@testing-library/react';
-import { HttpResponse, http } from 'msw';
+import type {
+  ArtifactView,
+  ContentChecks,
+  FileDiff,
+  FolderView,
+  VersionView,
+} from '@mcp/contracts';
+import { screen, waitFor, within } from '@testing-library/react';
+import { delay, HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
+import { artifactKeys } from '@/api/artifacts.ts';
 import { routes } from '@/app/routes.tsx';
+import { artifactView, folderView, versionView } from '../../test/fixtures.ts';
 import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 
-const PATCH = '@@ -1,1 +1,1 @@\n-old line\n+new line\n';
+const API = '/api/artifacts/:kind/deploy-docker';
+const VIEW_KEY = artifactKeys.view('skill', 'deploy-docker');
+const CLEAN: ContentChecks = { high: 0, warnings: 0, findings: [] };
+const FOUND: ContentChecks = {
+  high: 1,
+  warnings: 0,
+  findings: [
+    {
+      path: 'scripts/run me.sh',
+      line: 4,
+      rule: 'pipe-to-shell',
+      severity: 'high',
+      description: 'Runs what it downloads',
+    },
+  ],
+};
 
-function setup(diffs: FileDiff[]) {
-  const urls: string[] = [];
-  server.use(
-    ...artifactPageHandlers(),
-    http.get('/api/artifacts/skill/deploy-docker/diff', ({ request }) => {
-      urls.push(new URL(request.url).search);
-      return HttpResponse.json(diffs);
-    }),
-  );
-  return urls;
+const file = (line: string): FileDiff[] => [
+  { path: 'SKILL.md', status: 'modified', patch: `@@ -1,1 +1,1 @@\n-old line\n+${line}\n` },
+];
+
+const published = (n: number, over: Partial<VersionView> = {}) =>
+  versionView({
+    id: `00000000-0000-4000-8000-00000000010${n}`,
+    number: n,
+    message: `Change number ${n}`,
+    publishedAt: `2026-12-0${n}T10:00:00Z`,
+    ...over,
+  });
+
+/** A version that waits; its author, message and line in the changes have its letter. */
+const waiting = (letter: string, over: Partial<VersionView> = {}) =>
+  versionView({
+    id: `00000000-0000-4000-8000-0000000000a${letter.charCodeAt(0) - 65}`,
+    number: null,
+    state: 'pending',
+    baseVersion: 3,
+    authorId: `author-${letter}`,
+    authorName: `Author ${letter}`,
+    message: `Message ${letter}`,
+    publishedAt: null,
+    createdAt: '2026-12-24T10:00:00Z',
+    ...over,
+  });
+
+interface World {
+  /** The current version; null when nothing is published. */
+  current?: number | null;
+  pending?: VersionView | null;
+  view?: Partial<ArtifactView>;
+  folder?: Partial<FolderView>;
+  checks?: ContentChecks;
 }
 
-const open = (search: string, kindPath = 'skills') =>
-  renderWithApp(routes, { route: `/${kindPath}/deploy-docker/diff${search}` });
+/** The page's answers. As on the server, a comparison is of what waits when it is asked for. */
+function setup({
+  current = 3,
+  pending = null,
+  view = {},
+  folder = {},
+  checks = CLEAN,
+}: World = {}) {
+  const world = { pending, checks, diffs: [] as string[], versions: [] as string[] };
+  server.use(
+    ...artifactPageHandlers([folderView(folder)]),
+    http.get(API, () =>
+      HttpResponse.json(
+        artifactView({
+          version: current,
+          current: current === null ? null : published(current),
+          pending: world.pending,
+          ...view,
+        }),
+      ),
+    ),
+    http.get(`${API}/versions/:n`, ({ params }) => {
+      world.versions.push(String(params['n']));
+      return HttpResponse.json(published(Number(params['n'])));
+    }),
+    http.get(`${API}/checks`, () => HttpResponse.json(world.checks)),
+    http.get(`${API}/diff`, ({ request }) => {
+      const { search, searchParams } = new URL(request.url);
+      world.diffs.push(search);
+      if (searchParams.get('to') !== 'pending') return HttpResponse.json(file('new line'));
+      return world.pending
+        ? HttpResponse.json(file(`line of ${world.pending.authorName}`))
+        : errorResponse(404, 'not_found', 'skill "deploy-docker" has no pending version');
+    }),
+  );
+  return world;
+}
 
-describe('DiffPage', () => {
-  it('shows the title, the files and the back links', async () => {
+const open = (search: string, section = 'skills') =>
+  renderWithApp(routes, { route: `/${section}/deploy-docker/diff${search}` });
+const title = (name: string) => screen.findByRole('heading', { level: 1, name });
+const href = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
+const rightsCame = (queryClient: ReturnType<typeof open>['queryClient']) =>
+  waitFor(() =>
+    expect(queryClient.getQueryData(artifactKeys.folderList('all'))).not.toBeUndefined(),
+  );
+
+/** Every state of the page in which the changes of one stand under the name of another. */
+function watchMismatch() {
+  const seen: string[] = [];
+  const look = () => {
+    const text = document.body.textContent;
+    const author = /Author (\w), Dec/.exec(text)?.[1];
+    const line = /line of Author (\w)/.exec(text)?.[1];
+    if (line !== undefined && author !== line) seen.push(`${line} under ${author}`);
+  };
+  const observer = new MutationObserver(look);
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  return { seen, stop: () => observer.disconnect() };
+}
+
+describe('the title of a comparison', () => {
+  const A = waiting('A');
+  it.each<[string, string, World]>([
+    ['?from=1&to=3', 'From version 1 to version 3', {}],
+    ['?from=0&to=1', 'What version 1 brought', {}],
+    ['?from=0&to=3', 'From nothing to version 3', {}],
+    ['?from=3&to=pending', 'What the waiting version changes', { pending: A }],
+    ['?from=0&to=pending', 'The first version, waiting for review', { pending: A, current: null }],
+    ['?from=2&to=pending', 'From version 2 to the waiting version', { pending: A }],
+    ['?from=0&to=pending', 'From nothing to the waiting version', { pending: A }],
+  ])('%s: %s', async (search, name, state) => {
     signIn();
-    const urls = setup([{ path: 'SKILL.md', status: 'modified', patch: PATCH }]);
-    open('?from=1&to=3');
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'Changes from version 1 to version 3' }),
-    ).toBeTruthy();
-    expect(await screen.findByText('new line')).toBeTruthy();
-    expect(urls).toEqual(['?from=1&to=3']);
-    expect(screen.getByRole('link', { name: 'Back to history' }).getAttribute('href')).toBe(
-      '/skills/deploy-docker/history',
-    );
-    expect(screen.getByRole('link', { name: 'Back to the artifact' }).getAttribute('href')).toBe(
-      '/skills/deploy-docker',
-    );
+    const world = setup(state);
+    open(search);
+    expect(await title(name)).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 2, name: 'SKILL.md' })).toBeTruthy();
+    expect(world.diffs).toEqual([search]);
   });
+});
 
-  it('to=pending shows the pending changes title and files', async () => {
+describe('two published versions', () => {
+  it('says who wrote the newer one, when and why, over the changes', async () => {
     signIn();
-    const urls = setup([{ path: 'a.md', status: 'added', patch: '@@ -0,0 +1,1 @@\n+fresh\n' }]);
-    open('?from=2&to=pending');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Pending changes' })).toBeTruthy();
-    expect(await screen.findByText('fresh')).toBeTruthy();
-    expect(urls).toEqual(['?from=2&to=pending']);
-  });
-
-  it('from=0 (nothing published yet) is a valid range', async () => {
-    signIn();
-    const urls = setup([{ path: 'a.md', status: 'added', patch: '@@ -0,0 +1,1 @@\n+fresh\n' }]);
-    open('?from=0&to=pending');
-    expect(await screen.findByText('fresh')).toBeTruthy();
-    expect(urls).toEqual(['?from=0&to=pending']);
-  });
-
-  it('a too large file shows the notice instead of a patch', async () => {
-    signIn();
-    setup([{ path: 'big.txt', status: 'modified', patch: null, tooLarge: true }]);
+    const world = setup();
     open('?from=1&to=2');
-    expect(await screen.findByText('The changes are too large to show here.')).toBeTruthy();
+    await title('From version 1 to version 2');
+    expect(await screen.findByText(/Change number 2/)).toBeTruthy();
+    expect(screen.getByText(/Change number 2/).textContent).toBe('Anna, Dec 2: “Change number 2”');
+    expect(await screen.findByText('new line')).toBeTruthy();
+    expect(screen.getByText('1 file changed')).toBeTruthy();
+    expect(world.versions).toEqual(['2']);
+    expect(href('History of deploy-docker')).toBe('/skills/deploy-docker/history');
+    expect(screen.queryByRole('link', { name: 'Review' })).toBeNull();
   });
 
-  it('works for subagents', async () => {
+  it('names the version a restored one came from, not the message of the server', async () => {
+    signIn();
+    setup();
+    server.use(
+      http.get(`${API}/versions/2`, () =>
+        HttpResponse.json(
+          published(2, { message: 'Rollback to version 1', restoredFrom: 1, authorName: null }),
+        ),
+      ),
+    );
+    open('?from=1&to=2');
+    expect((await screen.findByText(/Restored from version 1/)).textContent).toBe(
+      'Someone, Dec 2. Restored from version 1.',
+    );
+    expect(screen.queryByText(/Rollback/)).toBeNull();
+  });
+
+  it('shows hidden characters of the name, the author and the message', async () => {
+    signIn();
+    setup({ view: { name: 'dep\u202Eloy' } });
+    server.use(
+      http.get(`${API}/versions/2`, () =>
+        HttpResponse.json(published(2, { message: 'a\u202Eb', authorName: 'An\u200Bna' })),
+      ),
+    );
+    open('?from=1&to=2');
+    await screen.findByText(/Dec 2/);
+    const text = screen.getByRole('main').textContent;
+    expect(text).not.toMatch(/[\u202E\u200B]/);
+    expect(text.match(/202E/g)).toHaveLength(2);
+    expect(text).toContain('200B');
+  });
+
+  it('shows the changes also when it is not known who wrote them', async () => {
+    signIn();
+    setup();
+    server.use(http.get(`${API}/versions/2`, () => errorResponse(400, 'internal'), { once: true }));
+    const { user } = open('?from=1&to=2');
+    expect(await screen.findByText('Who wrote this version could not be loaded')).toBeTruthy();
+    expect(await screen.findByText('new line')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/Change number 2/)).toBeTruthy();
+    expect(screen.queryByText('Who wrote this version could not be loaded')).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('says that they are the same', async () => {
+    signIn();
+    setup();
+    server.use(
+      http.get(`${API}/diff`, () =>
+        HttpResponse.json([{ path: 'SKILL.md', status: 'unchanged', patch: null }]),
+      ),
+    );
+    open('?from=1&to=2');
+    expect(await screen.findByText('These versions have the same content.')).toBeTruthy();
+  });
+
+  it('says that the changes could not be loaded, and tries again', async () => {
+    signIn();
+    setup();
+    server.use(http.get(`${API}/diff`, () => errorResponse(400, 'internal'), { once: true }));
+    const { user } = open('?from=1&to=2');
+    expect(await screen.findByText('The changes could not be loaded')).toBeTruthy();
+    expect(await screen.findByText(/Change number 2/)).toBeTruthy();
+    expect(screen.queryByText('These versions have the same content.')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('new line')).toBeTruthy();
+    expect(screen.queryByText('The changes could not be loaded')).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('keeps the changes when a refresh fails', async () => {
+    signIn();
+    setup();
+    const { queryClient } = open('?from=1&to=2');
+    await screen.findByText('new line');
+    server.use(http.get(`${API}/diff`, () => errorResponse(400, 'internal')));
+    await queryClient.invalidateQueries({ queryKey: VIEW_KEY });
+    expect(await screen.findByText('The changes may be out of date')).toBeTruthy();
+    expect(screen.getByText('new line')).toBeTruthy();
+  });
+
+  it('a version that is not there leads to the history', async () => {
+    signIn();
+    setup();
+    server.use(
+      http.get(`${API}/versions/9`, () => errorResponse(404, 'not_found', 'no version 9')),
+      http.get(`${API}/diff`, () => errorResponse(404, 'not_found', 'no version 9')),
+    );
+    open('?from=1&to=9');
+    expect(await screen.findByText('No such version')).toBeTruthy();
+    expect(screen.getByText('deploy-docker has versions 1 to 3.')).toBeTruthy();
+    expect(href('Open the history')).toBe('/skills/deploy-docker/history');
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('a skill that is missing is not found', async () => {
     signIn();
     server.use(
       ...artifactPageHandlers(),
-      http.get('/api/artifacts/subagent/deploy-docker/diff', () =>
-        HttpResponse.json([{ path: 'SUBAGENT.md', status: 'modified', patch: PATCH }]),
-      ),
+      http.get(API, () => errorResponse(404, 'not_found', 'gone')),
     );
-    open('?from=1&to=2', 'subagents');
-    expect(await screen.findByText('new line')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Back to history' }).getAttribute('href')).toBe(
-      '/subagents/deploy-docker/history',
+    open('?from=1&to=2');
+    expect(await screen.findByText('Skill not found')).toBeTruthy();
+  });
+});
+
+describe('a finding of the checks', () => {
+  it.each([
+    ['an earlier version', 2, '?file=scripts%2Frun%20me.sh&version=2'],
+    ['the current version', 3, '?file=scripts%2Frun%20me.sh'],
+  ])('leads to the file of %s', async (_, to, search) => {
+    signIn();
+    setup({ checks: FOUND });
+    open(`?from=1&to=${to}`);
+    const link = await screen.findByRole('link', { name: /scripts\/run me\.sh/ });
+    expect(link.getAttribute('href')).toBe(`/skills/deploy-docker${search}`);
+  });
+
+  it('only names the file of the waiting version, which cannot be opened', async () => {
+    signIn();
+    setup({ checks: FOUND, pending: waiting('A') });
+    open('?from=3&to=pending');
+    expect(await screen.findByText(/scripts\/run me\.sh/)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /scripts/ })).toBeNull();
+  });
+});
+
+describe('the waiting version', () => {
+  it('says whose it is, and leads back to the skill', async () => {
+    signIn();
+    setup({ pending: waiting('A') });
+    open('?from=3&to=pending');
+    expect((await screen.findByText(/Message A/)).textContent).toBe(
+      'Author A, Dec 24: “Message A”',
+    );
+    expect(await screen.findByText('line of Author A')).toBeTruthy();
+    expect(href('deploy-docker')).toBe('/skills/deploy-docker');
+    expect(screen.queryByRole('link', { name: /History/ })).toBeNull();
+  });
+
+  it('offers Review to a reviewer', async () => {
+    signIn();
+    setup({ pending: waiting('A'), folder: { canReview: true } });
+    open('?from=3&to=pending');
+    expect((await screen.findByRole('link', { name: 'Review' })).getAttribute('href')).toBe(
+      '/reviews/skill/deploy-docker',
     );
   });
 
+  it.each<[string, World]>([
+    ['who may not review', { pending: waiting('A') }],
+    ['who wrote it', { pending: waiting('A', { authorId: 'u1' }), folder: { canReview: true } }],
+    [
+      'when the folder is archived',
+      { pending: waiting('A'), folder: { canReview: true, status: 'archived' } },
+    ],
+    [
+      'when the skill is archived',
+      { pending: waiting('A'), folder: { canReview: true }, view: { status: 'archived' } },
+    ],
+  ])('does not offer Review to somebody %s', async (_, state) => {
+    signIn();
+    setup(state);
+    const { queryClient } = open('?from=3&to=pending');
+    await screen.findByText('line of Author A');
+    await rightsCame(queryClient);
+    expect(screen.queryByRole('link', { name: 'Review' })).toBeNull();
+  });
+
+  it('says when it is not known who may review', async () => {
+    signIn();
+    setup({ pending: waiting('A') });
+    server.use(http.get('/api/folders', () => errorResponse(400, 'internal')));
+    open('?from=3&to=pending');
+    expect(await screen.findByText('What you may do here could not be loaded')).toBeTruthy();
+    expect(await screen.findByText('line of Author A')).toBeTruthy();
+  });
+
+  it('is not there: nothing is compared', async () => {
+    signIn();
+    const world = setup();
+    open('?from=3&to=pending');
+    expect(await screen.findByText('Nothing waits for review now')).toBeTruthy();
+    expect(href('Open the skill')).toBe('/skills/deploy-docker');
+    expect(world.diffs).toEqual([]);
+  });
+
+  it('has gone while the changes were read', async () => {
+    signIn();
+    const world = setup({ pending: waiting('A') });
+    server.use(
+      http.get(
+        `${API}/diff`,
+        () => {
+          world.pending = null;
+          return errorResponse(404, 'not_found', 'no pending version');
+        },
+        { once: true },
+      ),
+    );
+    open('?from=3&to=pending');
+    expect(await screen.findByText('Nothing waits for review now')).toBeTruthy();
+    expect(screen.queryByText('No such version')).toBeNull();
+  });
+
+  it('compared with a version that is not there', async () => {
+    signIn();
+    setup({ pending: waiting('A') });
+    server.use(http.get(`${API}/diff`, () => errorResponse(404, 'not_found', 'no version 9')));
+    open('?from=9&to=pending');
+    expect(await screen.findByText('No such version')).toBeTruthy();
+  });
+
+  it('is replaced before its changes are read: the page shows the new one whole', async () => {
+    signIn();
+    const world = setup({ pending: waiting('A') });
+    server.use(
+      http.get(
+        `${API}/diff`,
+        () => {
+          world.pending = waiting('B');
+          world.checks = FOUND;
+          return HttpResponse.json(file('line of Author B'));
+        },
+        { once: true },
+      ),
+      // It answers for the new one, and later than the changes.
+      http.get(
+        `${API}/checks`,
+        async () => {
+          await delay(50);
+          return HttpResponse.json(FOUND);
+        },
+        { once: true },
+      ),
+    );
+    const { seen, stop } = watchMismatch();
+    open('?from=3&to=pending');
+    expect(await screen.findByText('line of Author B')).toBeTruthy();
+    expect(screen.getByText(/Message B/)).toBeTruthy();
+    expect(await screen.findByText('Runs what it downloads')).toBeTruthy();
+    expect(screen.queryByText(/Message A/)).toBeNull();
+    stop();
+    expect(seen).toEqual([]);
+  });
+
+  it.each([['diff'], ['checks']] as const)(
+    'is replaced while the page is open, and only the %s are read again',
+    async (what) => {
+      signIn();
+      const world = setup({ pending: waiting('A') });
+      const { queryClient } = open('?from=3&to=pending');
+      await screen.findByText('line of Author A');
+      const { seen, stop } = watchMismatch();
+      world.pending = waiting('B');
+      world.checks = FOUND;
+      await queryClient.refetchQueries({ queryKey: [...VIEW_KEY, what], type: 'active' });
+      expect(await screen.findByText('line of Author B')).toBeTruthy();
+      expect(screen.getByText(/Message B/)).toBeTruthy();
+      expect(await screen.findByText('Runs what it downloads')).toBeTruthy();
+      stop();
+      expect(seen).toEqual([]);
+    },
+  );
+
+  it('takes nothing from what another page has read for it', async () => {
+    signIn();
+    const world = setup({ pending: waiting('A') });
+    const { queryClient } = renderWithApp(routes, { route: '/skills/deploy-docker' });
+    await screen.findByRole('link', { name: 'What changes' });
+    // Another page reads the changes without asking whose they are.
+    queryClient.setQueryData(
+      artifactKeys.diff('skill', 'deploy-docker', 3, 'pending', waiting('A').id),
+      file('line of Author B'),
+    );
+    const { seen, stop } = watchMismatch();
+    screen.getByRole('link', { name: 'What changes' }).click();
+    expect(await screen.findByText('line of Author A')).toBeTruthy();
+    stop();
+    expect(seen).toEqual([]);
+    expect(world.diffs).toHaveLength(1);
+  });
+
+  it('shows its changes also when the checks fail', async () => {
+    signIn();
+    setup({ pending: waiting('A') });
+    server.use(http.get(`${API}/checks`, () => errorResponse(400, 'internal')));
+    open('?from=3&to=pending');
+    expect(await screen.findByText('line of Author A')).toBeTruthy();
+    expect(await screen.findByText(/The content checks did not run/)).toBeTruthy();
+  });
+});
+
+it('compares versions of a subagent', async () => {
+  signIn();
+  setup({ checks: FOUND, view: { kind: 'subagent' } });
+  open('?from=1&to=2', 'subagents');
+  expect(await screen.findByText('new line')).toBeTruthy();
+  expect(href('History of deploy-docker')).toBe('/subagents/deploy-docker/history');
+  const link = await screen.findByRole('link', { name: /scripts\/run me\.sh/ });
+  // Its page has the one file it consists of.
+  expect(link.getAttribute('href')).toBe('/subagents/deploy-docker?version=2');
+});
+
+describe('a bad range', () => {
   it.each([
     [''],
     ['?from=1'],
@@ -92,23 +483,13 @@ describe('DiffPage', () => {
     ['?from=3&to=2'],
     ['?from=1&to=pending2'],
     ['?from=1&to=99999999999'],
-  ])('a bad range %s shows "Select two versions to compare" without a request', async (search) => {
+  ])('%s leads to the history without a request', async (search) => {
     signIn();
-    const urls = setup([]);
+    const world = setup();
     open(search);
-    expect(await screen.findByText('Select two versions to compare')).toBeTruthy();
-    expect(urls).toEqual([]);
-  });
-
-  it('a 404 shows not found, other errors the message', async () => {
-    signIn();
-    server.use(
-      ...artifactPageHandlers(),
-      http.get('/api/artifacts/skill/deploy-docker/diff', () =>
-        errorResponse(404, 'not_found', 'gone'),
-      ),
-    );
-    open('?from=1&to=2');
-    expect(await screen.findByText('Skill not found')).toBeTruthy();
+    const main = within(await screen.findByRole('main'));
+    expect(await main.findByText('Choose two versions to compare')).toBeTruthy();
+    expect(href('Open the history')).toBe('/skills/deploy-docker/history');
+    expect(world.diffs).toEqual([]);
   });
 });

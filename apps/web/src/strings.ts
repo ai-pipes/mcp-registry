@@ -605,11 +605,23 @@ export const strings = {
     restored: (newNumber: number, from: number) =>
       `Version ${newNumber} created from version ${from}`,
     conflict: 'Someone published a newer version meanwhile. Look at the history and try again.',
-    badRange: 'Select two versions to compare',
-    diffTitle: (from: number, to: number) => `Changes from version ${from} to version ${to}`,
-    pendingTitle: 'Pending changes',
-    backToHistory: 'Back to history',
-    backToArtifact: 'Back to the artifact',
+  },
+  /** The comparison of two versions. */
+  comparison: {
+    historyOf: (name: string) => `History of ${name}`,
+    openHistory: 'Open the history',
+    badRange: 'Choose two versions to compare',
+    published: (from: number, to: number) =>
+      `From ${from === 0 ? 'nothing' : `version ${from}`} to version ${to}`,
+    first: 'What version 1 brought',
+    waiting: 'What the waiting version changes',
+    firstWaiting: 'The first version, waiting for review',
+    toWaiting: (from: number) =>
+      `From ${from === 0 ? 'nothing' : `version ${from}`} to the waiting version`,
+    nothingWaits: 'Nothing waits for review now',
+    failed: 'The changes could not be loaded',
+    stale: 'The changes may be out of date',
+    authorFailed: 'Who wrote this version could not be loaded',
   },
   skillSet: {
     /** The page "My skills". */

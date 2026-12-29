@@ -72,6 +72,8 @@ interface ChecksPanelProps {
   version: number | 'pending';
   /** Which pending version is meant: its successor never shows these findings. */
   pendingId?: string | undefined;
+  /** Shows only what was surely found in that one, though it may be replaced meanwhile. */
+  confirm?: boolean;
   /** Says so when nothing was found (a reviewer wants to know the checks ran). */
   showClean?: boolean;
   /** The address of a file on the page; without it a finding only names its file. */
@@ -83,9 +85,10 @@ const useLoadedChecks = ({
   slug,
   version,
   pendingId,
-}: Pick<ChecksPanelProps, 'kind' | 'slug' | 'version' | 'pendingId'>) =>
+  confirm,
+}: Pick<ChecksPanelProps, 'kind' | 'slug' | 'version' | 'pendingId' | 'confirm'>) =>
   useLoaded(
-    useChecks(kind, slug, version, { pendingId }),
+    useChecks(kind, slug, version, { pendingId, confirm }),
     [kind, slug, version, pendingId].join('/'),
   );
 

@@ -16,9 +16,10 @@ import {
   type ArtifactKind,
   type ArtifactSummary,
 } from '@mcp/contracts';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { queryOptions, useInfiniteQuery, useQuery, type QueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from './client.ts';
+import { ApiError } from './errors.ts';
 
 export type ListStatus = 'active' | 'archived' | 'all';
 
@@ -198,29 +199,87 @@ export const useHistory = (kind: ArtifactKind, slug: string, { enabled = true }:
     queryFn: () => api.get(artifactPath(kind, slug, 'history'), z.array(VersionView)),
   });
 
+/**
+ * What `read` answers about the version that waits. The server answers for the one that waits at
+ * that moment and does not say which, so the artifact is read again after it. When another one
+ * waits by then, or none, the answer is dropped and the artifact in the cache becomes the new one.
+ */
+async function readWaiting<T>(
+  client: QueryClient,
+  kind: ArtifactKind,
+  slug: string,
+  pendingId: string,
+  read: () => Promise<T>,
+): Promise<T> {
+  const [answer] = await Promise.allSettled([read()]);
+  const view = await api.get(artifactPath(kind, slug), ArtifactView);
+  if (view.pending?.id !== pendingId) {
+    const queryKey = artifactKeys.view(kind, slug);
+    // A read that began earlier must not bring the previous one back.
+    await client.cancelQueries({ queryKey, exact: true });
+    client.setQueryData(queryKey, view);
+    // As a refusal it is not tried again: the page goes on with the new one.
+    throw new ApiError(409, 'replaced', 'Another version waits for review now');
+  }
+  if (answer.status === 'rejected') throw answer.reason;
+  return answer.value;
+}
+
+interface Pending {
+  /** Which pending version is meant. */
+  pendingId?: string | undefined;
+  /** Only an answer that is surely about that version (`readWaiting`), under a key of its own. */
+  confirm?: boolean | undefined;
+}
+
+/** The query of what is said about a version. */
+const ofVersion = <T>(
+  kind: ArtifactKind,
+  slug: string,
+  { pendingId, confirm = false }: Pending,
+  queryKey: readonly unknown[],
+  read: () => Promise<T>,
+) =>
+  confirm && pendingId !== undefined
+    ? queryOptions({
+        queryKey: [...queryKey, 'confirmed'],
+        queryFn: ({ client }) => readWaiting(client, kind, slug, pendingId, read),
+      })
+    : queryOptions({ queryKey: [...queryKey], queryFn: read });
+
 export const useDiff = (
   kind: ArtifactKind,
   slug: string,
   from: number,
   to: number | 'pending',
-  { enabled = true, pendingId }: Enabled & { pendingId?: string | undefined } = {},
+  { enabled = true, ...pending }: Enabled & Pending = {},
 ) =>
   useQuery({
-    queryKey: artifactKeys.diff(kind, slug, from, to, pendingId),
     enabled,
-    queryFn: () => api.get(diffPath(kind, slug, from, to), z.array(FileDiff)),
+    ...ofVersion(
+      kind,
+      slug,
+      pending,
+      artifactKeys.diff(kind, slug, from, to, pending.pendingId),
+      () => api.get(diffPath(kind, slug, from, to), z.array(FileDiff)),
+    ),
   });
 
 export const useChecks = (
   kind: ArtifactKind,
   slug: string,
   version: number | 'pending',
-  { pendingId }: { pendingId?: string | undefined } = {},
+  pending: Pending = {},
 ) =>
-  useQuery({
-    queryKey: artifactKeys.checks(kind, slug, version, pendingId),
-    queryFn: () => api.get(checksPath(kind, slug, version), ContentChecks),
-  });
+  useQuery(
+    ofVersion(
+      kind,
+      slug,
+      pending,
+      artifactKeys.checks(kind, slug, version, pending.pendingId),
+      () => api.get(checksPath(kind, slug, version), ContentChecks),
+    ),
+  );
 
 export const useFolders = (status: ListStatus = 'active', { enabled = true }: Enabled = {}) =>
   useQuery({

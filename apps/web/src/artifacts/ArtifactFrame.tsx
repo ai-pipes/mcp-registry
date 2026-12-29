@@ -60,7 +60,8 @@ function useMine(view: ArtifactView, heir: Heir): { inMySet: ReactNode; alert: R
   };
 }
 
-function RightsAlert({ view, heir }: { view: ArtifactView; heir: Heir }) {
+/** That it is not known what the person may do here. */
+export function RightsAlert({ view, heir }: { view: ArtifactView; heir: Heir }) {
   const { folder, failure, retry } = useFolderRights(view.folder.slug);
   if (!failure) return null;
   return (

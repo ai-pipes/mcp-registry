@@ -460,7 +460,12 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/skills/deploy-docker', 'Library', 'deploy-docker', 'A new version waits for review'],
   ['/skills/deploy-docker?file=scripts%2Frun.sh', 'Library', 'deploy-docker', 'echo deploy'],
   ['/skills/deploy-docker/history', 'Library', 'deploy-docker', 'Tick two versions'],
-  ['/skills/deploy-docker/diff?from=1&to=pending', 'Library', 'Pending changes', 'Rollback'],
+  [
+    '/skills/deploy-docker/diff?from=1&to=pending',
+    'Library',
+    'What the waiting version changes',
+    '1 file changed',
+  ],
   ['/skills/deploy-docker/edit', 'Library', 'Edit deploy-docker', 'scripts/run.sh'],
   ['/subagents', 'Library', 'Subagents', 'Reviews changes'],
   ['/subagents/reviewer', 'Library', 'reviewer', 'Review the diff.'],
