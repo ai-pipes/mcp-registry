@@ -225,7 +225,8 @@ export function ToolsTable({
               <TableCell className="font-mono text-xs">
                 <VisibleText text={tool.name} />
               </TableCell>
-              <TableCell className="whitespace-normal text-sm text-muted-foreground">
+              {/* A finding breaks anywhere, so on a phone the column would shrink to pieces of words. */}
+              <TableCell className="min-w-72 whitespace-normal text-sm text-muted-foreground">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <HintBadges annotations={tool.annotations} />
                 </div>
