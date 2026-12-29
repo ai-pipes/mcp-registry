@@ -21,16 +21,14 @@ import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { ArtifactFrame, ArtifactGate } from './ArtifactFrame.tsx';
 import { artifactErrorText } from './errors.ts';
-import { authorOf, filterVersions, hasNumber, type Numbered } from './historyList.ts';
-import { artifactUrl } from './kinds.ts';
+import { authorOf, filterVersions } from './historyList.ts';
+import { artifactUrl, kindText } from './kinds.ts';
+import { hasNumber, isPublished, type Numbered, type Published } from './published.ts';
 import { RestoreDialog } from './RestoreDialog.tsx';
 import { useFolderRights } from './rights.ts';
 import { versionMessage } from './versionMessage.ts';
 
 const t = strings.history;
-
-type Published = ArtifactView & { version: number };
-const isPublished = (view: ArtifactView): view is Published => view.version !== null;
 
 type Heir = RefObject<HTMLElement | null>;
 
@@ -254,20 +252,22 @@ function Versions({ view }: { view: Published }) {
               </ul>
             ) : (
               <EmptyState
-                title={nothing ?? strings.artifacts.list.nothingFound}
-                description={known ? t.nothingFoundHint : strings.users.earlierHint}
-                action={
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      list.clear();
-                      // This button disappears: the focus stays with the list.
-                      results.current?.focus();
-                    }}
-                  >
-                    {t.clearSearch}
-                  </Button>
-                }
+                title={nothing ?? (list.active ? strings.artifacts.list.nothingFound : t.none)}
+                {...(list.active && {
+                  description: known ? t.nothingFoundHint : strings.users.earlierHint,
+                  action: (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        list.clear();
+                        // This button disappears: the focus stays with the list.
+                        results.current?.focus();
+                      }}
+                    >
+                      {t.clearSearch}
+                    </Button>
+                  ),
+                })}
               />
             )}
             <ListPager {...paged} noun={t.noun} onPage={list.setPage} nothing={nothing} />
@@ -296,7 +296,21 @@ export function HistoryPage({ kind }: { kind: ArtifactKind }) {
     <ArtifactGate key={`${kind}/${slug}`} kind={kind} slug={slug}>
       {(view) => (
         <ArtifactFrame view={view} shown={view.current} old={false} tab="history">
-          {isPublished(view) ? <Versions view={view} /> : <EmptyState title={t.empty} />}
+          {isPublished(view) ? (
+            <Versions view={view} />
+          ) : (
+            <EmptyState
+              title={t.empty}
+              action={
+                <Link
+                  to={artifactUrl(kind, slug)}
+                  className={buttonVariants({ variant: 'outline' })}
+                >
+                  {kindText(kind).openOne}
+                </Link>
+              }
+            />
+          )}
         </ArtifactFrame>
       )}
     </ArtifactGate>

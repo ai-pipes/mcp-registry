@@ -1,4 +1,4 @@
-import type { ArtifactKind, ArtifactView, VersionView } from '@mcp/contracts';
+import type { ArtifactKind, ArtifactView } from '@mcp/contracts';
 import { useRef } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useVersion } from '@/api/artifacts.ts';
@@ -12,13 +12,11 @@ import { SubagentBody } from '@/subagents/SubagentBody.tsx';
 import { ArtifactFrame, ArtifactGate, isMissing, NotLoaded } from './ArtifactFrame.tsx';
 import { ChecksPanel } from './ChecksPanel.tsx';
 import { artifactUrl, kindText } from './kinds.ts';
+import { hasNumber, type Numbered } from './published.ts';
 import { useFolderRights } from './rights.ts';
 import { parseVersionParam } from './versionParam.ts';
 
 const t = strings.artifacts.page;
-
-type Numbered = VersionView & { number: number };
-const hasNumber = (v: VersionView): v is Numbered => v.number !== null;
 
 /** What is in a version, under what the checks found in it. */
 function Contents({ view, version, old }: { view: ArtifactView; version: Numbered; old: boolean }) {

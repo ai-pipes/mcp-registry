@@ -1,9 +1,7 @@
 import type { VersionView } from '@mcp/contracts';
 import { strings } from '@/strings.ts';
+import type { Numbered } from './published.ts';
 import { versionMessage } from './versionMessage.ts';
-
-export type Numbered = VersionView & { number: number };
-export const hasNumber = (v: VersionView): v is Numbered => v.number !== null;
 
 /** As the page shows it. */
 export const authorOf = ({ authorName }: VersionView): string =>

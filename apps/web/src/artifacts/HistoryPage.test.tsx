@@ -346,6 +346,20 @@ describe('a history that is not there', () => {
     await rightsCame();
     expect(world.asked).toBe(0);
     expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(href('Open the skill')).toBe('/skills/deploy-docker');
+  });
+
+  it('blames the search only when something is searched', async () => {
+    signIn();
+    setup();
+    server.use(http.get(`${API}/history`, () => HttpResponse.json([])));
+    const { user } = open();
+    expect(await screen.findByText('No versions to show')).toBeTruthy();
+    expect(screen.queryByText('No version matches the search.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear the search' })).toBeNull();
+    await user.type(await search(), 'tweak');
+    expect(await screen.findByText('No version matches the search.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Clear the search' })).toBeTruthy();
   });
 
   it('shows not found for a skill that is missing', async () => {

@@ -23,6 +23,7 @@ import { artifactErrorText } from './errors.ts';
 import { artifactUrl, kindText } from './kinds.ts';
 import { ArchiveBar, OldVersionBar } from './PageBars.tsx';
 import { PendingBanner } from './PendingBanner.tsx';
+import { hasNumber, isPublished } from './published.ts';
 import { useFolderRights } from './rights.ts';
 
 const t = strings.artifacts.page;
@@ -30,11 +31,6 @@ const t = strings.artifacts.page;
 const PAGE = 'flex w-full flex-col gap-7 outline-none';
 
 type Heir = RefObject<HTMLElement | null>;
-
-type Published = ArtifactView & { version: number };
-type Numbered = VersionView & { number: number };
-const isPublished = (view: ArtifactView): view is Published => view.version !== null;
-const hasNumber = (v: VersionView): v is Numbered => v.number !== null;
 
 /** Whether the person's agents get the skill, and why that is not told when it is not. */
 function useMine(view: ArtifactView, heir: Heir): { inMySet: ReactNode; alert: ReactNode } {

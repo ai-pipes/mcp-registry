@@ -1,4 +1,4 @@
-import type { ArtifactView, VersionView } from '@mcp/contracts';
+import type { ArtifactView } from '@mcp/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRestoreVersion } from '@/api/artifactMutations.ts';
 import { artifactKeys } from '@/api/artifacts.ts';
@@ -9,6 +9,7 @@ import { VisibleText } from '@/components/VisibleText.tsx';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { artifactErrorText } from './errors.ts';
+import type { Numbered, Published } from './published.ts';
 import { useFolderRights } from './rights.ts';
 
 const t = strings.history;
@@ -43,8 +44,8 @@ interface RestoreDialogProps extends Pick<
   ConfirmDialogProps,
   'open' | 'onOpenChange' | 'finalFocus'
 > {
-  artifact: ArtifactView & { version: number };
-  version: VersionView & { number: number };
+  artifact: Published;
+  version: Numbered;
   /** Published, or sent for review. */
   onRestored?: () => void;
 }

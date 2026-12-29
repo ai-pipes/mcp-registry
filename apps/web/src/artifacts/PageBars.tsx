@@ -1,4 +1,4 @@
-import type { ArtifactView, VersionView } from '@mcp/contracts';
+import type { ArtifactView } from '@mcp/contracts';
 import { FileIcon, TriangleAlertIcon } from 'lucide-react';
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -10,6 +10,7 @@ import { focusAfterDialog, useReturnFocus } from '@/lib/focus.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { artifactUrl } from './kinds.ts';
+import type { Numbered, Published } from './published.ts';
 import { RestoreDialog } from './RestoreDialog.tsx';
 import { useFolderRights } from './rights.ts';
 
@@ -69,9 +70,6 @@ function useCurrentText({ kind, status, folder: at }: ArtifactView, current: num
   if (folder?.status === 'archived') return t.oldFolderArchived[kind];
   return kind === 'skill' && folderActive ? t.agentsGet(current) : t.currentIs(current);
 }
-
-type Published = ArtifactView & { version: number };
-type Numbered = VersionView & { number: number };
 
 /** Over an old version: which one it is, and the ways from it to the current one. */
 export function OldVersionBar({
