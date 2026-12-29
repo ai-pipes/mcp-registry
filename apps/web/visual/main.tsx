@@ -19,6 +19,9 @@ import { UsersPage } from '@/admin/users/UsersPage.tsx';
 import { createQueryClient } from '@/api/queryClient.ts';
 import { routes } from '@/app/routes.tsx';
 import { ArtifactListPage } from '@/artifacts/ArtifactListPage.tsx';
+import { ArtifactPage } from '@/artifacts/ArtifactPage.tsx';
+import { DiffPage } from '@/artifacts/DiffPage.tsx';
+import { HistoryPage } from '@/artifacts/HistoryPage.tsx';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { RequireAuth } from '@/auth/RequireAuth.tsx';
 import { Toaster } from '@/components/Toaster.tsx';
@@ -26,6 +29,7 @@ import { FoldersPage } from '@/folders/FoldersPage.tsx';
 import { HomePage } from '@/home/HomePage.tsx';
 import { applyTheme } from '@/lib/theme.ts';
 import { OverviewPage } from '@/overview/OverviewPage.tsx';
+import { ReviewPage } from '@/reviews/ReviewPage.tsx';
 import { MySkillsPage } from '@/skillset/MySkillsPage.tsx';
 import { TokensPage } from '@/tokens/TokensPage.tsx';
 import { ToolsPage } from '@/tools/ToolsPage.tsx';
@@ -73,6 +77,11 @@ const pages: RouteObject[] = [
           { path: '/', element: <HomePage /> },
           { path: '/tokens', element: <TokensPage /> },
           { path: '/folders', element: <FoldersPage /> },
+          { path: '/skills/:slug', element: <ArtifactPage kind="skill" /> },
+          { path: '/skills/:slug/history', element: <HistoryPage kind="skill" /> },
+          { path: '/skills/:slug/diff', element: <DiffPage kind="skill" /> },
+          { path: '/subagents/:slug', element: <ArtifactPage kind="subagent" /> },
+          { path: '/reviews/:kind/:slug', element: <ReviewPage /> },
           { path: '/admin/users/:id', element: <PersonPage /> },
           { path: '/admin/service-accounts/:id', element: <ServiceAccountPage /> },
         ],

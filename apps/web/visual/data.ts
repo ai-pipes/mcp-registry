@@ -2,7 +2,9 @@
 // every date is fixed and nothing here depends on the day of the run.
 import {
   SYNC_NEEDS_CONNECTION,
+  type ArtifactAccess,
   type ArtifactSummary,
+  type ArtifactView,
   type AuditEntry,
   type Baseline,
   type CallEntry,
@@ -10,9 +12,12 @@ import {
   type CatalogServer,
   type CatalogTool,
   type ConnectionSummary,
+  type ContentChecks,
+  type ContentFinding,
   type CreateTokenResponse,
   type ExpiringServiceTokens,
   type FailingServers,
+  type FileDiff,
   type FolderPolicy,
   type FolderView,
   type LocalGroup,
@@ -25,9 +30,12 @@ import {
   type TokenSummary,
   type UsageResponse,
   type UserSummary,
+  type VersionView,
 } from '@mcp/contracts';
 import {
+  artifactAccess,
   artifactSummary,
+  artifactView,
   auditEntry,
   baseline,
   folderView,
@@ -35,6 +43,7 @@ import {
   serverView,
   skillSetEntry,
   userSummary,
+  versionView,
 } from '../test/fixtures.ts';
 
 const UPDATED = '2026-12-25T18:12:00Z';
@@ -1317,4 +1326,370 @@ export const GIVEN_OUT: Baseline[] = [
   baseline({ skill: 'manual-release', folder: ENGINEERING.slug, access: groups('developers') }),
   baseline({ skill: 'oncall-handover', folder: SUPPORT.slug, access: groups('local:oncall') }),
   baseline({ skill: 'secrets-handling', folder: SECURITY.slug, mode: 'required' }),
+];
+
+// The page of a skill or subagent, its history and the comparison.
+const sizeOf = (path: string, size: number, binary = false) => ({
+  path,
+  size,
+  binary,
+  sha256: 'a'.repeat(64),
+});
+const ONE_FILE = [sizeOf('SKILL.md', 640)];
+const SEVERAL_FILES = [
+  sizeOf('SKILL.md', 910),
+  sizeOf('assets/flow.png', 48_210, true),
+  sizeOf('references/checklist.md', 420),
+  sizeOf('references/naming.md', 130),
+  sizeOf('scripts/check.sh', 96),
+];
+export const FILE_TEXT = `#!/bin/sh
+set -eu
+
+# Prints every migration that the previous version would not survive.
+for file in migrations/*.sql; do
+  grep -Hn -i -E 'drop (table|column)|rename' "$file" || true
+done
+`;
+
+const markdown = (slug: string, description: string, body: string) =>
+  `---\nname: ${slug}\ndescription: ${description}\n---\n\n${body}`;
+const STEPS = `## When to use it
+
+Before you approve a merge request, and before you ask somebody else to.
+
+## Steps
+
+- Read the description first, then the tests, then the code.
+- Follow the checklist in [references/checklist.md](references/checklist.md) in order.
+- Run \`scripts/check.sh\` when the request has a migration.
+- Stop and ask a person when a step fails twice.
+
+## Result
+
+A short summary: what you have read, what you did not, and why.
+`;
+
+/** What a skill without other files says. */
+const SHORT_TEXT = `## When to use it
+
+When a task is about this and nobody has told you to do it another way.
+
+## Steps
+
+1. Say in one sentence what is asked for.
+2. Look at how it was done the last time, and do the same.
+3. Name what you left out.
+`;
+
+type InHistory = [day: string, author: string | null, message: string | null, from?: number];
+/** The latest first. After these there are only short ones. */
+const LATEST_CHANGES: InHistory[] = [
+  ['2026-12-21', 'Dmitry Sokolov', 'Fixed the examples'],
+  ['2026-12-16', 'Anna Petrova', 'Added a checklist'],
+  ['2026-12-11', 'Dmitry Sokolov', 'Clearer steps for the rollback'],
+  ['2026-12-06', 'Anna Petrova', 'Rollback to version 19', 19],
+  [
+    '2026-12-01',
+    LONG_NAME,
+    'Says what to do when a migration, a change of an address and a new version of a library come in one request, and whom to ask when nobody who knows them is there',
+  ],
+  ['2026-11-26', null, null],
+];
+const SHORT_CHANGES = ['Shorter', 'One more example', 'Names as we write them now', 'Typos'];
+
+function published(slug: string, description: string, number: number, change: InHistory) {
+  const [day, authorName, message, restoredFrom = null] = change;
+  const at = `${day}T09:30:00Z`;
+  return versionView({
+    id: `00000000-0000-4000-8000-0000000${String(number).padStart(5, '0')}`,
+    number,
+    baseVersion: number - 1,
+    name: slug,
+    description,
+    files: ONE_FILE,
+    authorId: `author-of-${number}`,
+    authorName,
+    message,
+    restoredFrom,
+    createdAt: at,
+    publishedAt: at,
+  });
+}
+
+/** A version that waits. */
+const waitingVersion = (
+  slug: string,
+  description: string,
+  baseVersion: number,
+  rest: Partial<VersionView>,
+) =>
+  versionView({
+    id: '00000000-0000-4000-8000-0000000000aa',
+    number: null,
+    state: 'pending',
+    baseVersion,
+    name: slug,
+    description,
+    files: ONE_FILE,
+    createdAt: '2026-12-24T15:20:00Z',
+    publishedAt: null,
+    ...rest,
+  });
+
+/** One of the lists above, opened: with a text, a current version and an author. */
+function opened(
+  slug: string,
+  change: InHistory | null,
+  rest: Partial<ArtifactView> = {},
+): ArtifactView {
+  const row = [...LIBRARY, ...ARCHIVED_SKILLS, ...SUBAGENTS].find((item) => item.slug === slug);
+  if (!row) throw new Error(`no ${slug} in the library`);
+  const { description, version: number } = row;
+  return artifactView({
+    ...row,
+    current: number === null || !change ? null : published(slug, description, number, change),
+    entry:
+      number === null
+        ? null
+        : { ...ONE_FILE[0]!, content: markdown(slug, description, SHORT_TEXT) },
+    ...rest,
+  });
+}
+
+const REVIEWED_SKILL = opened('code-review', LATEST_CHANGES[0]!);
+/** Every published version of `CODE_REVIEW`, on two pages. */
+export const VERSIONS: VersionView[] = Array.from({ length: 24 }, (_, i) => {
+  const number = 24 - i;
+  const day = `2026-${number > 9 ? '10' : '09'}-${String(number + 5).padStart(2, '0')}`;
+  const change = LATEST_CHANGES[i] ?? [
+    day,
+    i % 3 === 0 ? 'Anna Petrova' : 'Dmitry Sokolov',
+    SHORT_CHANGES[i % SHORT_CHANGES.length]!,
+  ];
+  return {
+    ...published('code-review', REVIEWED_SKILL.description, number, change),
+    files: SEVERAL_FILES,
+  };
+});
+export const CODE_REVIEW: ArtifactView = {
+  ...REVIEWED_SKILL,
+  current: VERSIONS[0]!,
+  entry: {
+    ...REVIEWED_SKILL.entry!,
+    content: markdown('code-review', REVIEWED_SKILL.description, STEPS),
+  },
+};
+/** What people get after somebody has published while the page was open. */
+export const CODE_REVIEW_LATER: ArtifactView = {
+  ...CODE_REVIEW,
+  version: 25,
+  current: {
+    ...VERSIONS[0]!,
+    id: '00000000-0000-4000-8000-000000000025',
+    number: 25,
+    message: 'A word on tests',
+    publishedAt: '2026-12-25T18:10:00Z',
+  },
+};
+export const API_DESIGN = opened('api-design', ['2026-11-28', 'Dmitry Sokolov', 'First version']);
+export const SECRETS = opened('secrets-handling', [
+  '2026-12-18',
+  'Anna Petrova',
+  'Two more places',
+]);
+export const RELEASE_NOTES = opened('release-notes', ['2026-12-20', 'Anna Petrova', null], {
+  source: {
+    host: 'github.com',
+    repo: 'example/agent-skills',
+    path: 'skills/writing/release-notes',
+    ref: 'main',
+    syncedVersion: 1,
+  },
+});
+RELEASE_NOTES.current!.sourceCommit = '4f1c2a9be07d35c86a1b9e2f70d4c3a8815be6d2';
+const WAITING_TEXT = 'Says when to sample, and never to select every column';
+/** A new version waits; `authorId` is who sent it. */
+export const clickhouse = (authorId: string, authorName: string): ArtifactView => {
+  const view = opened('clickhouse-guide', ['2026-12-02', 'Dmitry Sokolov', 'Names of the tables'], {
+    hasPending: true,
+  });
+  const pending = waitingVersion(view.slug, view.description, 3, {
+    authorId,
+    authorName,
+    message: WAITING_TEXT,
+  });
+  return { ...view, pending };
+};
+export const FIRST_WAITS = opened('oncall-handover', null, {
+  pending: waitingVersion('oncall-handover', 'What the next person on call has to know', 0, {
+    authorId: 'u2',
+    authorName: 'Daniel Okafor',
+    message: 'After the talk on Monday',
+  }),
+});
+/** The version that waits is not told to this reader, or there is none. */
+export const UNPUBLISHED = opened('contract-summary', null, { hasPending: false });
+export const MANUAL_RELEASE = opened('manual-release', [
+  '2026-10-08',
+  'Dmitry Sokolov',
+  'The order of the last two steps',
+]);
+export const FTP_UPLOAD = opened('ftp-upload', ['2026-08-14', 'Dmitry Sokolov', null]);
+/** It has a list of tools, which not every agent keeps to. */
+export const CODE_REVIEWER = opened(
+  'code-reviewer',
+  ['2026-12-21', 'Dmitry Sokolov', 'Looks at the migrations too'],
+  {
+    entry: {
+      path: 'SUBAGENT.md',
+      sha256: 'a'.repeat(64),
+      content: `---
+name: code-reviewer
+description: Reads a merge request and leaves comments
+tools: Read, Grep, Bash
+model: sonnet
+skills:
+  - code-review
+  - sql-style
+---
+
+You review one merge request and change nothing in it.
+
+1. Read the description and say in one sentence what the request is for.
+2. Go through the changes with the skill \`code-review\`.
+3. Leave a comment only where you can say what to do instead.
+`,
+    },
+  },
+);
+CODE_REVIEWER.current = {
+  ...CODE_REVIEWER.current!,
+  files: [sizeOf('SUBAGENT.md', 510)],
+  fields: {
+    tools: ['Read', 'Grep', 'Bash'],
+    model: 'sonnet',
+    skills: ['code-review', 'sql-style'],
+  },
+};
+
+/** The folder of a skill, with the rules that the page is drawn for. */
+export const withRules = (slug: string, rules: Partial<FolderView>): FolderView[] =>
+  [...LIBRARY_FOLDERS, ...ARCHIVED_FOLDERS].flatMap((folder) =>
+    folder.slug === slug ? [{ ...folder, ...rules }] : [folder],
+  );
+/** Who sees `CODE_REVIEW`. */
+export const ACCESS: ArtifactAccess = artifactAccess({
+  folder: {
+    ...ENGINEERING,
+    status: 'active',
+    policy: {
+      visibility: groups('developers', 'platform'),
+      publishers: groups('developers'),
+      review: 'required',
+      reviewers: { ...groups(), users: PEOPLE.slice(0, 1) },
+    },
+    ownPolicy: true,
+  },
+  people: [{ id: PEOPLE[0]!, name: 'Anna Petrova' }],
+});
+
+/** The content checks that found nothing. */
+export const CLEAN: ContentChecks = { high: 0, warnings: 0, findings: [] };
+const finding = (
+  severity: ContentFinding['severity'],
+  rule: string,
+  path: string,
+  line: number | null,
+  description: string,
+): ContentFinding => ({ severity, rule, path, line, description });
+const HIDDEN = finding(
+  'warning',
+  'zero-width',
+  'SKILL.md',
+  9,
+  'zero-width characters: U+200B (1 on the line)',
+);
+const SECRET = finding('high', 'secret', 'SKILL.md', 14, 'looks like a GitHub token');
+export const TWO_FOUND: ContentChecks = { high: 1, warnings: 1, findings: [SECRET, HIDDEN] };
+/** The first of each rule, as the server gives them. */
+const FINDINGS: ContentFinding[] = [
+  SECRET,
+  HIDDEN,
+  finding('warning', 'credential-path', 'scripts/check.sh', 4, 'names a private SSH key'),
+  finding(
+    'warning',
+    'persistence',
+    'references/a-name-of-a-file-that-does-not-fit-into-one-line-on-any-phone.md',
+    118,
+    'installs something that runs later on its own (launchd, a git hook)',
+  ),
+  finding(
+    'warning',
+    'safety-off',
+    'references/checklist.md',
+    3,
+    'tells the agent not to ask for approval',
+  ),
+  finding(
+    'warning',
+    'comment-instructions',
+    'SKILL.md',
+    31,
+    'an HTML comment, hidden when rendered, has instructions',
+  ),
+  finding(
+    'warning',
+    'remote-channel',
+    'scripts/check.sh',
+    7,
+    'names a service that collects requests',
+  ),
+];
+export const MANY_FOUND: ContentChecks = { high: 1, warnings: 9, findings: FINDINGS };
+
+const RULES_PATCH = `@@ -1,4 +1,6 @@
+ ## Rules
+ 
+-- Filter by a time range.
++- Always filter by a time range on \`ts\`.
++- Use \`SAMPLE 0.1\` while exploring.
+ - Add \`LIMIT\` to every query.
++- Never select \`*\` from \`events\`: it has two hundred columns, and most of what they hold is not needed for an answer to anybody.
+`;
+const UNCHANGED = ['references/checklist.md', 'scripts/check.sh'].map((path): FileDiff => ({
+  path,
+  status: 'unchanged',
+  patch: null,
+}));
+export const CHANGED_FILES: FileDiff[] = [
+  { path: 'SKILL.md', status: 'modified', patch: RULES_PATCH },
+  { path: 'assets/flow.png', status: 'modified', patch: null },
+  {
+    path: 'references/naming.md',
+    status: 'added',
+    patch: `@@ -0,0 +1,4 @@
++# Names
++
++- Branches: \`fix/\` or \`feat/\`, then two or three words.
++- No ticket numbers in names of functions.
+`,
+  },
+  {
+    path: 'scripts/lint.sh',
+    status: 'removed',
+    patch: '@@ -1,2 +0,0 @@\n-#!/bin/sh\n-npm run lint\n',
+  },
+  ...UNCHANGED,
+];
+export const WAITING_CHANGES: FileDiff[] = [
+  { path: 'SKILL.md', status: 'modified', patch: RULES_PATCH },
+];
+export const LARGE_CHANGES: FileDiff[] = [
+  { path: 'references/tables.md', status: 'modified', patch: null, tooLarge: true },
+  ...UNCHANGED,
+];
+export const SAME_CONTENT: FileDiff[] = [
+  { path: 'SKILL.md', status: 'unchanged', patch: null },
+  ...UNCHANGED,
 ];
