@@ -195,7 +195,7 @@ export const strings = {
       installsIntoCursor:
         'Goes into .cursor/agents of the project you are in; add -g for all your projects. For Cursor the installer takes only subagents that may use every tool.',
       noInstaller:
-        'The installer does not know other agents. If yours keeps subagents in a folder, open one here and copy its description and prompt into a file there.',
+        'The installer does not know other agents. If yours keeps subagents in a folder, open one here and write a file there from its description and prompt. Text copied from the page comes without the Markdown marks, the list of tools and the skills: if the subagent has any, add them yourself, as far as your agent can take them.',
       installsIntoCodex:
         'Goes into .codex/agents of the project you are in, and Codex reads it there only if you trust the project; add -g for all your projects. Codex takes only subagents that may use every tool.',
       mine: {
