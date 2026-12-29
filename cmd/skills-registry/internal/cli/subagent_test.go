@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -954,6 +955,9 @@ func TestSubagentListInstalledEmpty(t *testing.T) {
 
 // TestSubagentInstallForceOverAnUnreadableFile: its text is not needed to replace it.
 func TestSubagentInstallForceOverAnUnreadableFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no such modes there")
+	}
 	h := newSubagentHarness(t, map[string]*agentDef{"a": agent("a")})
 	write(t, h.file("a"), "mine")
 	if err := os.Chmod(h.file("a"), 0); err != nil {
@@ -1010,5 +1014,18 @@ func noTemporaries(t *testing.T, dir string) {
 	t.Helper()
 	if left, _ := filepath.Glob(filepath.Join(dir, ".*.tmp")); len(left) != 0 {
 		t.Errorf("left %v", left)
+	}
+}
+
+func TestSubagentWarnsOfATemporaryFileItCannotDelete(t *testing.T) {
+	h := newSubagentHarness(t, nil)
+	s := &subagentScope{env: h.env}
+	s.warnLeft("a", "")
+	if h.stderr.Len() != 0 {
+		t.Fatalf("%q", h.stderr)
+	}
+	s.warnLeft("a", "/x/.a.md.0.tmp")
+	if got := h.stderr.String(); got != "warning: a: could not delete /x/.a.md.0.tmp; it is not needed any more\n" {
+		t.Errorf("%q", got)
 	}
 }

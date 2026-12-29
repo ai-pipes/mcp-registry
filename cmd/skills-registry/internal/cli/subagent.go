@@ -244,7 +244,23 @@ func (s *subagentScope) write(slug string, view subagent.View, mcpServer string)
 	entry := subagent.Entry{
 		Server: s.server, Version: view.Version, SHA256: kit.SHA256Hex([]byte(text)), MCPServer: mcpServer, Tools: view.Tools,
 	}
-	return text, inDir(subagent.Install(s.dir, slug, s.target.Ext, text, s.manifest, entry))
+	left, err := subagent.Install(s.dir, slug, s.target.Ext, text, s.manifest, entry)
+	s.warnLeft(slug, left)
+	return text, inDir(err)
+}
+
+// uninstall removes the file of slug and its record.
+func (s *subagentScope) uninstall(slug string) error {
+	left, err := subagent.Uninstall(s.dir, slug, s.target.Ext, s.manifest)
+	s.warnLeft(slug, left)
+	return inDir(err)
+}
+
+// warnLeft names a temporary file that could not be deleted; "" is none.
+func (s *subagentScope) warnLeft(slug, left string) {
+	if left != "" {
+		_, _ = fmt.Fprintf(s.env.Stderr, "warning: %s: could not delete %s; it is not needed any more\n", safe(slug), safe(left))
+	}
 }
 
 // warnInvisibleSkills prints one warning per skill of view the registry answers 404 for (spec

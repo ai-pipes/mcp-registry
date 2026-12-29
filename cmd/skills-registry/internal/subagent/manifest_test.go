@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/kit"
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/usage"
 )
 
@@ -215,9 +217,15 @@ func TestReadManifestReportsAnUnreadableFile(t *testing.T) {
 	}
 }
 
-func TestWriteFile(t *testing.T) {
+// put is Install without a care for the record.
+func put(dir, slug, text string) error {
+	_, err := Install(dir, slug, ".md", text, Manifest{Subagents: map[string]Entry{}}, Entry{Tools: []string{}})
+	return err
+}
+
+func TestInstallWritesTheFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "a", "agents")
-	if err := WriteFile(dir, "devops", ".md", "hello"); err != nil {
+	if err := put(dir, "devops", "hello"); err != nil {
 		t.Fatal(err)
 	}
 	if b := readFile(t, filepath.Join(dir, "devops.md")); b != "hello" {
@@ -226,20 +234,20 @@ func TestWriteFile(t *testing.T) {
 	if st, _ := os.Stat(filepath.Join(dir, "devops.md")); st.Mode().Perm()&0o600 != 0o600 {
 		t.Fatalf("mode %v", st.Mode())
 	}
-	if err := WriteFile(dir, "devops", ".md", "again"); err != nil {
+	if err := put(dir, "devops", "again"); err != nil {
 		t.Fatal(err)
 	}
-	if n := names(t, dir); !slices.Equal(n, []string{"devops.md"}) {
+	if n := names(t, dir); !slices.Equal(n, []string{ManifestName, "devops.md"}) {
 		t.Fatalf("files %v", n)
 	}
-	err := WriteFile(dir, "../evil", ".md", "x")
+	err := put(dir, "../evil", "x")
 	var ue *usage.Error
 	if !errors.As(err, &ue) || ue.Msg != `invalid subagent slug "../evil"` {
 		t.Fatalf("err = %v", err)
 	}
 }
 
-func TestWriteFileFailsWithoutLeavingATemporaryFile(t *testing.T) {
+func TestInstallFailsWithoutLeavingATemporaryFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "devops.md"), 0o700); err != nil {
 		t.Fatal(err)
@@ -247,7 +255,7 @@ func TestWriteFileFailsWithoutLeavingATemporaryFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "devops.md", "x"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteFile(dir, "devops", ".md", "x"); err == nil {
+	if err := put(dir, "devops", "x"); err == nil {
 		t.Fatal("renaming over a non-empty directory must fail")
 	}
 	if n := names(t, dir); !slices.Equal(n, []string{"devops.md"}) {
@@ -257,7 +265,7 @@ func TestWriteFileFailsWithoutLeavingATemporaryFile(t *testing.T) {
 	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteFile(filepath.Join(blocked, "agents"), "devops", ".md", "x"); err == nil {
+	if err := put(filepath.Join(blocked, "agents"), "devops", "x"); err == nil {
 		t.Fatal("a directory under a file must fail")
 	}
 }
@@ -325,6 +333,8 @@ func TestInspectRefusesAnInvalidSlug(t *testing.T) {
 func TestInstallWritesBothOrNeither(t *testing.T) {
 	recorded := Entry{Server: "s", Version: 1, SHA256: "x", MCPServer: "m"}
 	newer := Entry{Server: "s", Version: 2, SHA256: "y", MCPServer: "m"}
+	link := hardLink
+	t.Cleanup(func() { hardLink = link })
 	for name, before := range map[string]func(t *testing.T, p string){
 		"no file": func(*testing.T, string) {},
 		"a file": func(t *testing.T, p string) {
@@ -333,6 +343,9 @@ func TestInstallWritesBothOrNeither(t *testing.T) {
 			}
 		},
 		"a file nobody can read": func(t *testing.T, p string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("no such modes there")
+			}
 			if err := os.WriteFile(p, []byte("old"), 0); err != nil {
 				t.Fatal(err)
 			}
@@ -343,7 +356,7 @@ func TestInstallWritesBothOrNeither(t *testing.T) {
 			}
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		test := func(t *testing.T) {
 			dir := t.TempDir()
 			p := filepath.Join(dir, "a.md")
 			before(t, p)
@@ -353,7 +366,7 @@ func TestInstallWritesBothOrNeither(t *testing.T) {
 			}
 			was := describe(t, p)
 			m := Manifest{Subagents: map[string]Entry{"a": recorded}}
-			if err := Install(dir, "a", ".md", "new", m, newer); err == nil {
+			if _, err := Install(dir, "a", ".md", "new", m, newer); err == nil {
 				t.Fatal("no error")
 			}
 			if got := describe(t, p); got != was {
@@ -364,14 +377,14 @@ func TestInstallWritesBothOrNeither(t *testing.T) {
 				t.Errorf("recorded %+v", m.Subagents["a"])
 			}
 			delete(m.Subagents, "a")
-			if err := Install(dir, "a", ".md", "new", m, newer); err == nil || len(m.Subagents) != 0 {
+			if _, err := Install(dir, "a", ".md", "new", m, newer); err == nil || len(m.Subagents) != 0 {
 				t.Errorf("%v, recorded %+v", err, m.Subagents)
 			}
 
 			if err := os.RemoveAll(filepath.Join(dir, ManifestName)); err != nil {
 				t.Fatal(err)
 			}
-			if err := Install(dir, "a", ".md", "new", m, newer); err != nil {
+			if _, err := Install(dir, "a", ".md", "new", m, newer); err != nil {
 				t.Fatal(err)
 			}
 			read, err := ReadManifest(dir)
@@ -379,7 +392,11 @@ func TestInstallWritesBothOrNeither(t *testing.T) {
 				t.Errorf("%v, %+v, %s", err, read, describe(t, p))
 			}
 			noneLeft(t, dir)
-		})
+		}
+		hardLink = link
+		t.Run(name, test)
+		hardLink = func(string, string) error { return errors.ErrUnsupported }
+		t.Run(name+", no links", test)
 	}
 }
 
@@ -412,13 +429,95 @@ func noneLeft(t *testing.T, dir string) {
 	}
 }
 
+// TestKeep: until the new file replaces it, the old one is at its path and under a name that no agent
+// loads, where a killed run may leave it.
+func TestKeep(t *testing.T) {
+	link := hardLink
+	t.Cleanup(func() { hardLink = link })
+	for name, ext := range map[string]string{"a file": ".md", "of Codex": ".toml", "a link": ".md", "no links": ".md"} {
+		t.Run(name, func(t *testing.T) {
+			hardLink = link
+			if name == "no links" {
+				hardLink = func(string, string) error { return errors.ErrUnsupported }
+			}
+			p := filepath.Join(t.TempDir(), "a"+ext)
+			if name == "a link" {
+				if err := os.Symlink("elsewhere", p); err != nil {
+					t.Skip("no symlinks here:", err)
+				}
+			} else if err := os.WriteFile(p, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			was := describe(t, p)
+			k, err := keep(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if there := describe(t, p) == was; there == (name == "no links") {
+				t.Errorf("at its path: %v", there)
+			}
+			if filepath.Dir(k.name) != filepath.Dir(p) || filepath.Ext(k.name) != ".tmp" || describe(t, k.name) != was {
+				t.Errorf("kept as %s: %s", k.name, describe(t, k.name))
+			}
+			// Nothing was put there: the old one is back, or still there.
+			if err := k.back(); err != nil || describe(t, p) != was {
+				t.Errorf("%v, now %s", err, describe(t, p))
+			}
+			noneLeft(t, filepath.Dir(p))
+		})
+	}
+}
+
+// TestBackLeavesWhatAnotherProcessWrote: only our own file is taken away again.
+func TestBackLeavesWhatAnotherProcessWrote(t *testing.T) {
+	for _, before := range []string{"", "old"} {
+		p := filepath.Join(t.TempDir(), "a.md")
+		if before != "" {
+			if err := os.WriteFile(p, []byte(before), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		k, err := keep(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range []string{"ours", "theirs"} {
+			tmp, st, err := kit.WriteTemp(p, []byte(text))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text == "ours" {
+				k.ours = st
+			}
+			if err := os.Rename(tmp, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := k.back(); err != nil || readFile(t, p) != "theirs" {
+			t.Errorf("before %q: %v, now %s", before, err, describe(t, p))
+		}
+		noneLeft(t, filepath.Dir(p))
+	}
+}
+
+func TestDropNamesWhatItCannotDelete(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "x.tmp")
+	if err := os.MkdirAll(filepath.Join(name, "y"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	k := kept{name: name}
+	if left := k.drop(); left != name {
+		t.Errorf("left %q", left)
+	}
+}
+
 func TestInstallLeavesADirectoryAlone(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "a.md", "x"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	m := Manifest{Subagents: map[string]Entry{}}
-	if err := Install(dir, "a", ".md", "new", m, Entry{}); err == nil || len(m.Subagents) != 0 {
+	if _, err := Install(dir, "a", ".md", "new", m, Entry{}); err == nil || len(m.Subagents) != 0 {
 		t.Fatalf("%v, recorded %+v", err, m.Subagents)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "a.md", "x")); err != nil {

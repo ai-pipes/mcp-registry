@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -24,8 +25,8 @@ func closedDir(t *testing.T, dir string) { t.Helper(); chmodDir(t, dir, 0) }
 
 func chmodDir(t *testing.T, dir string, mode os.FileMode) {
 	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("root writes everywhere")
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("modes do not stop this user")
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)

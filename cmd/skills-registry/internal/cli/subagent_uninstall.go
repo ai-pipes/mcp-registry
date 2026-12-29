@@ -81,10 +81,11 @@ func (s *subagentScope) uninstallOne(slug string) (bool, error) {
 		return false, nil
 	case subagent.Absent:
 		_, _ = fmt.Fprintf(s.env.Stdout, "%s is not installed\n", safe(slug))
-		return true, inDir(subagent.Uninstall(s.dir, slug, s.target.Ext, s.manifest))
+		err := s.uninstall(slug)
+		return err == nil, err
 	}
-	if err := subagent.Uninstall(s.dir, slug, s.target.Ext, s.manifest); err != nil {
-		return false, inDir(err)
+	if err := s.uninstall(slug); err != nil {
+		return false, err
 	}
 	_, _ = fmt.Fprintf(s.env.Stdout, "removed %s\n", safe(path))
 	return true, nil

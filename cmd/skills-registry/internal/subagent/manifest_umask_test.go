@@ -15,7 +15,7 @@ func TestWritesHonourTheUmask(t *testing.T) {
 	for _, mask := range []os.FileMode{0o022, 0o077, 0o002} {
 		old := syscall.Umask(int(mask))
 		dir := filepath.Join(t.TempDir(), "agents")
-		errFile := WriteFile(dir, "devops", ".md", "x")
+		_, errFile := Install(dir, "devops", ".md", "x", Manifest{Subagents: map[string]Entry{}}, Entry{})
 		errManifest := WriteManifest(dir, Manifest{})
 		syscall.Umask(old)
 		if errFile != nil || errManifest != nil {

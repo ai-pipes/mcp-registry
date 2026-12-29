@@ -40,31 +40,54 @@ func WritePrivateFile(path string, b []byte) error {
 	return writeFile(path, b, PrivateFileMode, true)
 }
 
-func writeFile(path string, b []byte, mode fs.FileMode, exact bool) (err error) {
-	dir, name := filepath.Split(path)
-	f, err := create(dir, name, mode)
+func writeFile(path string, b []byte, mode fs.FileMode, exact bool) error {
+	tmp, _, err := writeTemp(path, b, mode, exact)
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmp) // our own temporary file
-		}
-	}()
+	if err := os.Rename(tmp, path); err != nil {
+		return errors.Join(err, Remove(tmp))
+	}
+	return nil
+}
+
+// WriteTemp is the first half of WriteFile, for a caller that has something to do before it renames
+// the temporary file to path: its name, and the file as os.SameFile knows it again.
+func WriteTemp(path string, b []byte) (string, fs.FileInfo, error) {
+	return writeTemp(path, b, FileMode, false)
+}
+
+func writeTemp(path string, b []byte, mode fs.FileMode, exact bool) (string, fs.FileInfo, error) {
+	f, err := create(path, mode)
+	if err != nil {
+		return "", nil, err
+	}
 	if exact {
 		err = f.Chmod(mode)
 	}
 	if err == nil {
 		_, err = f.Write(b)
 	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	st, serr := f.Stat()
+	if err = errors.Join(err, serr, f.Close()); err != nil {
+		return "", nil, errors.Join(err, Remove(f.Name()))
 	}
-	if err != nil {
+	return f.Name(), st, nil
+}
+
+// Remove deletes the file at path; none there is no error.
+func Remove(path string) error {
+	if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return nil
+}
+
+// TempName is a name for a temporary file or directory next to path: .<name>.<random>.tmp. It ends
+// like nothing that an agent loads, so that what a killed run leaves is not taken for a subagent.
+func TempName(path string) string {
+	dir, name := filepath.Split(path)
+	return filepath.Join(dir, "."+name+"."+random()+".tmp")
 }
 
 // MkdirTemp creates a new directory .<name>.<random>.tmp in parent with DirMode less the umask
@@ -72,7 +95,7 @@ func writeFile(path string, b []byte, mode fs.FileMode, exact bool) (err error) 
 // not); the caller fills it and renames it into place.
 func MkdirTemp(parent, name string) (string, error) {
 	for range 100 {
-		p := filepath.Join(parent, "."+name+"."+random()+".tmp")
+		p := TempName(filepath.Join(parent, name))
 		err := os.Mkdir(p, DirMode) //nolint:gosec // G301: see MkdirAll
 		if !errors.Is(err, fs.ErrExist) {
 			return p, err
@@ -81,20 +104,15 @@ func MkdirTemp(parent, name string) (string, error) {
 	return "", fmt.Errorf("cannot create a temporary directory in %s", parent)
 }
 
-// create makes a new file .<name>.<random>.tmp in dir with mode less the umask (os.CreateTemp
-// makes 0600).
-func create(dir, name string, mode fs.FileMode) (*os.File, error) {
-	if dir == "" {
-		dir = "."
-	}
+// create makes a new file TempName(path) with mode less the umask (os.CreateTemp makes 0600).
+func create(path string, mode fs.FileMode) (*os.File, error) {
 	for range 100 {
-		p := filepath.Join(dir, "."+name+"."+random()+".tmp")
-		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode) //nolint:gosec // G302/G304: a skill, subagent or service file in a checked directory (the umask applies), or the 0600 config
+		f, err := os.OpenFile(TempName(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode) //nolint:gosec // G302/G304: a skill, subagent or service file in a checked directory (the umask applies), or the 0600 config
 		if !errors.Is(err, fs.ErrExist) {
 			return f, err
 		}
 	}
-	return nil, fmt.Errorf("cannot create a temporary file in %s", dir)
+	return nil, fmt.Errorf("cannot create a temporary file in %s", filepath.Dir(path))
 }
 
 func random() string {

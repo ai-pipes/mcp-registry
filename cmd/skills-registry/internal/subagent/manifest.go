@@ -166,17 +166,27 @@ func WriteManifest(dir string, m Manifest) error {
 }
 
 // Install writes the file of slug and its record e, in m and in dir's manifest: both or neither. A
-// file without a record would look like the user's own.
-func Install(dir, slug, ext, text string, m Manifest, e Entry) error {
+// file without a record would look like the user's own. What was at the path is replaced in one step.
+// left is a file of ours that is of no use any more and could not be deleted, "" as a rule.
+func Install(dir, slug, ext, text string, m Manifest, e Entry) (left string, err error) {
 	if err := checkSlug(slug); err != nil {
-		return err
+		return "", err
 	}
-	old, err := setAside(dir, slug+ext)
+	if err := kit.MkdirAll(dir); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, slug+ext)
+	tmp, ours, err := kit.WriteTemp(path, []byte(text))
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := WriteFile(dir, slug, ext, text); err != nil {
-		return errors.Join(err, old.back())
+	old, err := keep(path)
+	if err != nil {
+		return "", errors.Join(err, kit.Remove(tmp))
+	}
+	old.ours = ours
+	if err := os.Rename(tmp, path); err != nil {
+		return "", errors.Join(err, old.back(), kit.Remove(tmp))
 	}
 	was, had := m.Subagents[slug]
 	m.Subagents[slug] = e
@@ -185,91 +195,119 @@ func Install(dir, slug, ext, text string, m Manifest, e Entry) error {
 		if had {
 			m.Subagents[slug] = was
 		}
-		return errors.Join(err, old.back())
+		return "", errors.Join(err, old.back())
 	}
-	old.drop()
-	return nil
+	return old.drop(), nil
 }
 
 // Uninstall removes the file of slug, which may be gone already, and its record, from m and from
-// dir's manifest: both or neither.
-func Uninstall(dir, slug, ext string, m Manifest) error {
+// dir's manifest: both or neither. left is as for Install.
+func Uninstall(dir, slug, ext string, m Manifest) (left string, err error) {
 	if err := checkSlug(slug); err != nil {
-		return err
+		return "", err
 	}
 	was, had := m.Subagents[slug]
 	if !had {
-		return nil
+		return "", nil
 	}
-	old, err := setAside(dir, slug+ext)
-	if err != nil {
-		return err
+	old := kept{path: filepath.Join(dir, slug+ext)}
+	if err := old.move(); err != nil {
+		return "", err
 	}
 	delete(m.Subagents, slug)
 	if err := WriteManifest(dir, m); err != nil {
 		m.Subagents[slug] = was
-		return errors.Join(err, old.back())
+		return "", errors.Join(err, old.back())
 	}
-	old.drop()
-	return nil
+	return old.drop(), nil
 }
 
-// aside is what was at path, moved to kept in a temporary directory next to it; kept is "" when
-// nothing was moved. It is moved, not read: a file nobody can read can be replaced as well.
-type aside struct{ path, kept string }
+// kept is a file or a link that was at path and is kept as name until the change is recorded. It is
+// never read: a file nobody can read can be replaced as well.
+type kept struct {
+	path, name string      // name is "" when nothing was at path
+	ours       fs.FileInfo // what we put at path
+}
 
-// setAside moves dir/name away. A directory stays: nothing replaces it.
-func setAside(dir, name string) (aside, error) {
-	a := aside{path: filepath.Join(dir, name)}
-	st, err := os.Lstat(a.path)
+// hardLink is replaced in tests by one of a file system without links.
+var hardLink = os.Link
+
+// keep gives what is at path a second name, so that path is never without a file; only where that
+// cannot be done is it moved. A directory is refused: nothing replaces it.
+func keep(path string) (kept, error) {
+	k := kept{path: path}
+	st, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return a, nil
+		return k, nil
 	}
 	if err != nil {
-		return a, err
+		return k, err
 	}
 	if st.IsDir() {
-		return a, fmt.Errorf("%s is a directory", a.path)
+		return k, fmt.Errorf("%s is a directory", path)
 	}
-	tmp, err := kit.MkdirTemp(dir, name)
+	k.name = kit.TempName(path)
+	if st.Mode()&fs.ModeSymlink != 0 {
+		// Some systems link to the target instead.
+		var to string
+		if to, err = os.Readlink(path); err == nil {
+			err = os.Symlink(to, k.name)
+		}
+	} else {
+		err = hardLink(path, k.name)
+	}
 	if err != nil {
-		return a, err
+		err = k.move()
 	}
-	a.kept = filepath.Join(tmp, name)
-	if err := os.Rename(a.path, a.kept); err != nil {
-		return a, errors.Join(err, os.Remove(tmp))
-	}
-	return a, nil
+	return k, err
 }
 
-// back undoes setAside, and removes what was written in the meantime.
-func (a aside) back() error {
-	if a.kept == "" {
-		if err := os.Remove(a.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
+// move takes what is at path away from there.
+func (k *kept) move() error {
+	k.name = kit.TempName(k.path)
+	err := os.Rename(k.path, k.name)
+	if err != nil {
+		k.name = ""
+	}
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err := os.Rename(a.kept, a.path); err != nil {
-		return err // names where the file is
-	}
-	return os.Remove(filepath.Dir(a.kept))
+	return err
 }
 
-// drop deletes what was moved away. The change is made by then, so a failure here is not one of it.
-func (a aside) drop() {
-	if a.kept != "" {
-		_ = os.Remove(a.kept)
-		_ = os.Remove(filepath.Dir(a.kept))
-	}
-}
-
-// WriteFile writes <slug><ext> in dir through a temporary file, creating dir.
-func WriteFile(dir, slug, ext, text string) error {
-	if err := checkSlug(slug); err != nil {
+// back puts at path what was there. What another process has put there in the meantime stays.
+func (k *kept) back() error {
+	st, err := os.Lstat(k.path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if k.name == "" {
+			return nil
+		}
+		return os.Rename(k.name, k.path)
+	case err != nil:
 		return err
+	case k.ours == nil || !os.SameFile(st, k.ours):
+		// Not ours: another process's, or the old one, not replaced yet.
+		return k.forget()
+	case k.name == "":
+		return os.Remove(k.path)
 	}
-	return writeAtomic(dir, slug+ext, []byte(text))
+	return os.Rename(k.name, k.path)
+}
+
+func (k *kept) forget() error {
+	if k.name == "" {
+		return nil
+	}
+	return kit.Remove(k.name)
+}
+
+// drop deletes what was kept: its name when that fails, as the change itself is made by then.
+func (k *kept) drop() string {
+	if k.forget() != nil {
+		return k.name
+	}
+	return ""
 }
 
 // writeAtomic writes dir/name with kit's write policy (a temporary file in dir renamed into place,
