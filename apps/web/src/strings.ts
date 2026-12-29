@@ -969,6 +969,7 @@ export const strings = {
       outcome: 'Outcome',
     },
     ms: (n: number) => `${n} ms`,
+    onBehalf: (agent: string) => `on behalf, by ${agent}`,
     outcome: {
       ok: 'Success',
       upstream_error: 'Server error',

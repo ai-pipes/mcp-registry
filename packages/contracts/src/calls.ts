@@ -52,6 +52,19 @@ export const CallEntry = z.object({
   startedAt: z.string(),
   durationMs: z.number().int(),
   outcome: CallOutcome,
+  /**
+   * The agent's account when the call was made on behalf of `userId`, and the registry's
+   * delegation; both null otherwise. Optional in the schema only because 2.4.0, which the
+   * compatibility suite validates against the same schema, does not send these three.
+   */
+  actorId: z.uuid().nullable().optional(),
+  delegationId: z.uuid().nullable().optional(),
+  /** The call token's trace id; null without one. */
+  txn: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/)
+    .nullable()
+    .optional(),
 });
 export type CallEntry = z.infer<typeof CallEntry>;
 

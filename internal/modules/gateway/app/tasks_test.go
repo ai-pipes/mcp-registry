@@ -179,6 +179,20 @@ func TestTaskGetCompletedIsProjected(t *testing.T) {
 	}
 }
 
+func TestTaskFetchLogsTheActor(t *testing.T) {
+	h, _, id := startTask(t)
+	h.up.taskSteps = []upstreamStep{taskState("completed", `,"result":{"content":[]}`)}
+	_ = h.task(t, app.TaskGet, app.TaskCommand{TaskID: id, Principal: onBehalf(h.alice)})
+	if len(h.log.entries) != 2 {
+		t.Fatalf("rows %+v", h.log.entries)
+	}
+	e := h.log.entries[1]
+	if e.UserID != "u-alice" || e.ActorID != "acc-agent" || e.DelegationID != "dlg-1" ||
+		e.Txn != "0123456789abcdef0123456789abcdef" || !slices.Equal(e.ActorChain, []string{"agent-0"}) {
+		t.Fatalf("row %+v", e)
+	}
+}
+
 func TestTaskGetFailedAndCancelled(t *testing.T) {
 	h, _, id := startTask(t)
 	h.up.taskSteps = []upstreamStep{taskState("failed", `,"error":{"code":-32000,"message":"disk full","data":{"secret":1}}`)}

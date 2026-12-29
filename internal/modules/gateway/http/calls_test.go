@@ -96,8 +96,8 @@ func TestCallsPassTheFiltersAndAnswerTheContract(t *testing.T) {
 		{ID: "5", CallLogEntry: gateway.CallLogEntry{UserID: "u-2", Server: "yt", Tool: "x", StartedAt: time.Date(2026, 11, 23, 9, 0, 0, 0, time.FixedZone("", 3600)), Outcome: gateway.OutcomeDeniedQuota}},
 	}
 	r := e.calls(t, "admin-session", "")
-	want := `[{"id":"100000000000000006","userId":"u-1","tokenId":"11","server":"gitea","tool":"<a>&b","startedAt":"2026-11-23T10:00:00.123Z","durationMs":42,"outcome":"ok"},` +
-		`{"id":"5","userId":"u-2","tokenId":null,"server":"yt","tool":"x","startedAt":"2026-11-23T08:00:00.000Z","durationMs":0,"outcome":"denied:quota"}]`
+	want := `[{"id":"100000000000000006","userId":"u-1","tokenId":"11","server":"gitea","tool":"<a>&b","startedAt":"2026-11-23T10:00:00.123Z","durationMs":42,"outcome":"ok","actorId":null,"delegationId":null,"txn":null},` +
+		`{"id":"5","userId":"u-2","tokenId":null,"server":"yt","tool":"x","startedAt":"2026-11-23T08:00:00.000Z","durationMs":0,"outcome":"denied:quota","actorId":null,"delegationId":null,"txn":null}]`
 	if r.status != 200 || string(r.body) != want || r.header.Get("Content-Type") != "application/json" {
 		t.Fatalf("%d %s %s", r.status, r.header.Get("Content-Type"), r.body)
 	}
@@ -126,6 +126,21 @@ func TestCallsPassTheFiltersAndAnswerTheContract(t *testing.T) {
 	// A failure of the store is the generic 500.
 	e.gw.listErr = errors.New("db down")
 	if r := e.calls(t, "admin-session", ""); r.status != 500 || errorCode(t, r) != "internal|Internal error" {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+}
+
+func TestCallsListShowsTheActor(t *testing.T) {
+	e := newEnv(t)
+	at := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	e.gw.rows = []gateway.CallRecord{{ID: "7", CallLogEntry: gateway.CallLogEntry{
+		UserID: "u-1", Server: "gitea", Tool: "x", StartedAt: at, Outcome: gateway.OutcomeOK,
+		ActorID: "acc-agent", DelegationID: "dlg-1", Txn: "0123456789abcdef0123456789abcdef",
+	}}}
+	r := e.calls(t, "admin-session", "")
+	want := `[{"id":"7","userId":"u-1","tokenId":null,"server":"gitea","tool":"x","startedAt":"2026-12-29T10:00:00.000Z","durationMs":0,"outcome":"ok",` +
+		`"actorId":"acc-agent","delegationId":"dlg-1","txn":"0123456789abcdef0123456789abcdef"}]`
+	if r.status != 200 || string(r.body) != want {
 		t.Fatalf("%d %s", r.status, r.body)
 	}
 }

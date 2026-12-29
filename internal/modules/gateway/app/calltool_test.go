@@ -111,6 +111,37 @@ func TestOAuthCallLogsNoToken(t *testing.T) {
 	}
 }
 
+func onBehalf(p app.Principal) app.Principal {
+	p.Via, p.TokenID, p.Sections, p.Txn = identity.ViaCallToken, "jkt-1", []string{}, "0123456789abcdef0123456789abcdef"
+	p.OnBehalf = &identity.OnBehalf{AgentAccountID: "acc-agent", AgentID: "agent-1", Delegation: "dlg-1", Chain: []string{"agent-0"}}
+	return p
+}
+
+func TestCallToolLogsTheAgentForThePerson(t *testing.T) {
+	h := newHarness()
+	h.alice = onBehalf(h.alice)
+	if _, err := h.call(context.Background(), "gitea.create_issue", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	e := h.wantOneRow(t, domain.OutcomeOK)
+	if e.UserID != "u-alice" || e.ActorID != "acc-agent" || e.DelegationID != "dlg-1" ||
+		e.Txn != "0123456789abcdef0123456789abcdef" || !slices.Equal(e.ActorChain, []string{"agent-0"}) || e.TokenID != "" {
+		t.Fatalf("entry %+v", e)
+	}
+}
+
+func TestCallToolLogsTxnOfAnAutonomousAgent(t *testing.T) {
+	h := newHarness()
+	h.alice.Via, h.alice.TokenID, h.alice.Txn = identity.ViaCallToken, "jkt-1", "0123456789abcdef0123456789abcdef"
+	if _, err := h.call(context.Background(), "gitea.create_issue", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	e := h.wantOneRow(t, domain.OutcomeOK)
+	if e.Txn != "0123456789abcdef0123456789abcdef" || e.ActorID != "" || e.DelegationID != "" || len(e.ActorChain) != 0 {
+		t.Fatalf("entry %+v", e)
+	}
+}
+
 // The row names the HTTP request the call came in on (the request id of the audit context the
 // chain put on the request), also for a refused call; without one the field stays empty.
 func TestCallLogStoresTheRequestIDOfTheContext(t *testing.T) {
