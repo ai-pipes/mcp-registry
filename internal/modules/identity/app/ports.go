@@ -480,6 +480,7 @@ type FetchedMetadata struct {
 // client metadata document). *slog.Logger satisfies it.
 type Logger interface {
 	Warn(msg string, args ...any)
+	Debug(msg string, args ...any)
 }
 
 // FetchError is a failed fetch of a metadata document; Reason is a label (denied_address, timeout,
@@ -745,6 +746,11 @@ type Deps struct {
 	NewResourceKey func() (NewResourceKey, error)
 	// EnvTrust is whether the CALL_TOKEN_* variables are set: a link cannot be made beside them.
 	EnvTrust bool
+	// OnBehalf is CALL_TOKEN_ON_BEHALF: a call token with sub_profile user is accepted.
+	OnBehalf bool
+	// PersonIssuer is OIDC_ISSUER, the only idp.iss such a token may name; "" without OIDC, and
+	// then no token can act for a person.
+	PersonIssuer string
 	// OAuth stores the OAuth authorization server's state; nil while OAuth is not wired.
 	OAuth OAuthStore
 	// OAuthMaxSession is the longest life of an OAuth chain (OAUTH_MAX_SESSION_DAYS); chains older
@@ -769,7 +775,8 @@ type Deps struct {
 	ClientMetadata ClientMetadataFetcher
 	// CIMDURLLimiter allows one fetch per document URL per minute (in memory, per process).
 	CIMDURLLimiter RateLimiter
-	// Logger receives the one warn record of an unusable client metadata document; may be nil.
+	// Logger receives the one warn record of an unusable client metadata document and the debug
+	// records of refusals that the client is not told the reason of; may be nil.
 	Logger Logger
 	// TokenEndpointLimiter counts failed token requests per client IP.
 	TokenEndpointLimiter RateLimiter

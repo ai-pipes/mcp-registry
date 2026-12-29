@@ -16,6 +16,9 @@ import (
 // Principal is who is making a request.
 type Principal = domain.Principal
 
+// OnBehalf is the agent that acts for a person.
+type OnBehalf = domain.OnBehalf
+
 // Role is the type of Principal.Role, so another module can read a principal without importing
 // identity's domain.
 type Role = domain.Role

@@ -199,6 +199,8 @@ type ecoEnv struct {
 
 type ecoLogger struct{ b *strings.Builder }
 
+func (ecoLogger) Debug(string, ...any) {}
+
 func (l ecoLogger) Warn(msg string, args ...any) {
 	b, _ := json.Marshal(append([]any{msg}, args...))
 	l.b.Write(b)

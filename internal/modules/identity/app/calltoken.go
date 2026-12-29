@@ -8,19 +8,24 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 )
 
-// AuthenticateCallToken checks an agents registry call token presented by client ip. The caller
-// acts as the agent's service account, which the agent's first token creates (managedAgent), with
-// the groups and sections of the token (domain.CallTokenPrincipal); TokenID is domain.CallTokenID.
+// AuthenticateCallToken checks an agents registry call token presented by client ip. An agent's
+// own token acts as the agent's service account, which the agent's first token creates
+// (managedAgent), with the groups and sections of the token (domain.CallTokenPrincipal). A token on
+// behalf of a person (Deps.OnBehalf) acts as that person within the token's sections
+// (domain.OnBehalfPrincipal); the agent still needs its account, and its local disable wins.
+// TokenID is domain.CallTokenID.
 //
 // The token is judged against the trust snapshot (Deps.Trust) and what the registry's feed said
-// about the link and the agent (domain.JudgeEcosystemToken): a refused agent or link is the generic
-// invalid token, a token older than a threshold is answered as an expired one.
+// about the link and every agent it names (domain.JudgeEcosystemAgents): a refused agent or link
+// is the generic invalid token, a token older than a threshold is answered as an expired one.
 //
 // Only what a working registry never sends is counted per ip (rejectBearer): a value while call
 // tokens are off, a token that does not verify and claims the registry never issues. An
-// unreachable registry, an expired token, a refusal by the link or the feed and a refused account
-// are not the presenter's guesswork and are not counted. An account refusal is the generic invalid
-// token, whatever its reason, so it does not tell which accounts exist.
+// unreachable registry, an expired token, a refusal by the link or the feed, a kind of token that
+// is not served and a refused account or person are not the presenter's guesswork and are not
+// counted. An account refusal is the generic invalid token, whatever its reason, so it does not
+// tell which accounts exist; a person the gateway does not know, a suspended one and a sign-in
+// that is too old are told, as the agent has to send the person to sign in (onBehalfPerson).
 func AuthenticateCallToken(ctx context.Context, deps Deps, token, ip string) (domain.Principal, error) {
 	reject := func() (domain.Principal, error) {
 		return domain.Principal{}, rejectBearer(ctx, deps, ip, "")
@@ -64,16 +69,19 @@ func AuthenticateCallToken(ctx context.Context, deps Deps, token, ip string) (do
 	if fault == domain.FaultClaims {
 		return reject()
 	}
-	// A token on behalf of a person is not served: it must never act as the agent itself.
-	if fault != domain.FaultNone || reading.Mode != domain.CallAutonomous {
+	if fault != domain.FaultNone || (reading.Mode == domain.CallOnBehalf && !deps.OnBehalf) {
 		return invalid()
 	}
 	// Before the account: a refused agent gets none.
-	agent, err := deps.EcosystemAgents.Get(ctx, reading.AgentID)
-	if err != nil {
-		return domain.Principal{}, err
+	agents := make([]*domain.EcosystemAgent, 0, len(reading.Agents))
+	for _, id := range reading.Agents {
+		agent, err := deps.EcosystemAgents.Get(ctx, id)
+		if err != nil {
+			return domain.Principal{}, err
+		}
+		agents = append(agents, agent)
 	}
-	switch domain.JudgeEcosystemToken(claims.IssuedAt, snap.Link, agent) {
+	switch domain.JudgeEcosystemAgents(claims.IssuedAt, snap.Link, agents) {
 	case domain.VerdictAccept:
 	case domain.VerdictRenew:
 		return renew()
@@ -91,7 +99,56 @@ func AuthenticateCallToken(ctx context.Context, deps Deps, token, ip string) (do
 		return invalid()
 	}
 	sections := domain.CallTokenSections(claims.Scope, snap.ResourceName)
-	return domain.CallTokenPrincipal(*user, groups, sections, domain.CallTokenID(claims)), nil
+	if reading.Mode != domain.CallOnBehalf {
+		p := domain.CallTokenPrincipal(*user, groups, sections, domain.CallTokenID(claims))
+		p.Txn = reading.Txn
+		return p, nil
+	}
+	person, err := onBehalfPerson(ctx, deps, reading)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	tokenID := domain.CallTokenID(claims)
+	return domain.OnBehalfPrincipal(deps.principalOf(*person, domain.ViaCallToken, tokenID), sections, tokenID,
+		domain.OnBehalf{
+			AgentAccountID: user.ID, AgentID: reading.AgentID,
+			Delegation: reading.Delegation, Chain: reading.Chain,
+		}, reading.Txn), nil
+}
+
+// onBehalfPerson is the person a token on behalf of someone acts for, or the refusal: they must be
+// of this gateway's identity provider (idp.iss byte for byte), have signed in here before, and be
+// usable as the owner of an OAuth token is (domain.OAuthHolderRefusal). Nobody is created.
+func onBehalfPerson(ctx context.Context, deps Deps, r domain.CallTokenReading) (*domain.User, error) {
+	refuse := func(reason domain.RejectReason) error {
+		if reason == "" {
+			return domain.Err(domain.CodeInvalidToken, "invalid token")
+		}
+		return domain.ErrTokenRefused(domain.RejectText(reason, deps.TokensURL))
+	}
+	if deps.PersonIssuer == "" || r.PersonIssuer != deps.PersonIssuer {
+		if deps.Logger != nil {
+			deps.Logger.Debug("call token on behalf of a person refused", "reason", "person_issuer_mismatch")
+		}
+		return nil, refuse("")
+	}
+	person, err := deps.Users.FindBySub(ctx, r.PersonSub)
+	if err != nil {
+		return nil, err
+	}
+	if person == nil {
+		return nil, refuse(domain.RejectUnknownPerson)
+	}
+	switch domain.OAuthHolderRefusal(person, deps.Clock.Now(), deps.MaxLoginAge) {
+	case "":
+		return person, nil
+	case domain.HolderSuspended:
+		return nil, refuse(domain.RejectSuspended)
+	case domain.HolderLoginTooOld:
+		return nil, refuse(domain.RejectLoginTooOld)
+	default:
+		return nil, refuse("")
+	}
 }
 
 // managedAgent is the account of the agent agentID as its token leaves it (domain.PlanManagedAgent):
