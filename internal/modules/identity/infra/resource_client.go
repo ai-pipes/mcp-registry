@@ -31,6 +31,8 @@ import (
 const (
 	// maxSections is the most sections the registry takes for one resource.
 	maxSections = 256
+	// contractOnBehalf is the call token contract of calls on behalf of a person.
+	contractOnBehalf = 2
 	// sectionsBodyMax is the largest body the registry takes.
 	sectionsBodyMax = 64 << 10
 	// assertionLifetime is exp - iat of a client assertion; the registry takes at most 300 s.
@@ -59,6 +61,8 @@ type ResourceClientConfig struct {
 	Endpoints domain.RegistryEndpoints
 	// Tokens is the cache shared with the RegistryClient; nil: a new token for every publication.
 	Tokens *ResourceTokens
+	// OnBehalf declares contract 2 with the sections: the gateway takes calls on behalf of a person.
+	OnBehalf bool
 }
 
 // ResourceKey holds the resource's private key so that it cannot be printed: an Ed25519 key is a
@@ -137,13 +141,16 @@ type ResourcePublisherConfig struct {
 	Clock      kernel.Clock // nil: the system clock
 	// Tokens is the cache shared with the RegistryClient; nil: a new token for every publication.
 	Tokens *ResourceTokens
+	// OnBehalf is ResourceClientConfig.OnBehalf, for the resource of every call.
+	OnBehalf bool
 }
 
 // ResourcePublisher is app.SectionPublisher: a ResourceClient for the resource of each call, over
 // one HTTP client.
 type ResourcePublisher struct {
-	log  *slog.Logger
-	conn resourceConn
+	log      *slog.Logger
+	conn     resourceConn
+	onBehalf bool
 }
 
 var _ app.SectionPublisher = (*ResourcePublisher)(nil)
@@ -151,7 +158,7 @@ var _ app.SectionPublisher = (*ResourcePublisher)(nil)
 // NewResourcePublisher builds the adapter; it makes no request.
 func NewResourcePublisher(cfg ResourcePublisherConfig) *ResourcePublisher {
 	c := NewResourceClient(ResourceClientConfig{Logger: cfg.Logger, HTTPClient: cfg.HTTPClient, Clock: cfg.Clock, Tokens: cfg.Tokens})
-	return &ResourcePublisher{log: c.log, conn: c.conn}
+	return &ResourcePublisher{log: c.log, conn: c.conn, onBehalf: cfg.OnBehalf}
 }
 
 // PublishSections implements app.SectionPublisher, as ResourceClient.PublishSections does.
@@ -161,13 +168,15 @@ func (p *ResourcePublisher) PublishSections(ctx context.Context, r app.ResourceC
 		return errors.New("ecosystem sections not published: " + reasonSigning)
 	}
 	c := &ResourceClient{log: p.log, conn: p.conn, cfg: ResourceClientConfig{
-		Issuer: r.Issuer, ResourceID: r.ID, ResourceName: r.Name, Endpoints: r.Endpoints, Key: key,
+		Issuer: r.Issuer, ResourceID: r.ID, ResourceName: r.Name, Endpoints: r.Endpoints, Key: key, OnBehalf: p.onBehalf,
 	}}
 	return c.PublishSections(ctx, sections)
 }
 
 // The wire form of PUT /api/v1/resource/sections.
 type sectionsDocument struct {
+	// Contract is absent for version 1: the registry then issues no token on behalf of a person.
+	Contract *int              `json:"contract,omitempty"`
 	Sections []sectionDocument `json:"sections"`
 }
 
@@ -187,6 +196,11 @@ func (c *ResourceClient) PublishSections(ctx context.Context, sections []app.Sec
 	}
 	doc := sectionsDocument{Sections: make([]sectionDocument, 0, len(sorted))}
 	size := len(`{"sections":[]}`)
+	if c.cfg.OnBehalf {
+		contract := contractOnBehalf
+		doc.Contract = &contract
+		size += len(`"contract":2,`)
+	}
 	for _, s := range sorted {
 		b, err := json.Marshal(sectionDocument(s))
 		if err != nil {

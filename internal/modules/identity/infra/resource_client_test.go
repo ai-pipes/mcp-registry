@@ -27,6 +27,7 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel/secrettest"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/infra"
 )
 
@@ -402,5 +403,30 @@ func TestResourceClientPublicJWK(t *testing.T) {
 	}
 	if _, _, err := infra.PublicJWK(p384); err == nil {
 		t.Fatal("a P-384 key was accepted")
+	}
+}
+
+func TestPublishSectionsDeclaresContract2WhenOnBehalf(t *testing.T) {
+	reg, log := newRCRegistry(t), &rcLog{}
+	p := infra.NewResourcePublisher(infra.ResourcePublisherConfig{OnBehalf: true, Logger: slog.New(slog.NewTextHandler(log, nil))})
+	err := p.PublishSections(context.Background(), app.ResourceCredentials{
+		ID: rcResource, Name: "mcp", Issuer: rcIssuer, Key: infra.NewResourceKey(rcEdKey(t)),
+		Endpoints: domain.RegistryEndpoints{Issuer: rcIssuer, Token: reg.URL + "/oauth/token", Sections: reg.URL + "/api/v1/resource/sections"},
+	}, gitSection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"contract":2,"sections":[{"name":"git","title":"Git"}]}`; len(reg.documents) != 1 || reg.documents[0] != want {
+		t.Fatalf("PUT: %v, want %s", reg.documents, want)
+	}
+}
+
+func TestPublishSectionsOmitsContractByDefault(t *testing.T) {
+	reg, log := newRCRegistry(t), &rcLog{}
+	if err := rcClient(t, reg, rcEdKey(t), log).PublishSections(context.Background(), gitSection); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"sections":[{"name":"git","title":"Git"}]}`; len(reg.documents) != 1 || reg.documents[0] != want {
+		t.Fatalf("PUT: %v, want %s", reg.documents, want)
 	}
 }

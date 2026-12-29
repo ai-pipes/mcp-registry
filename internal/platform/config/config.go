@@ -104,6 +104,7 @@ type Config struct {
 	OIDCGroupsClaim           string
 	OIDCSubjectClaim          string          // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
 	CallTokens                *CallTokenTrust // nil unless CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE are both set
+	CallTokenOnBehalf         bool            // CALL_TOKEN_ON_BEHALF: "on" | "off" (default); calls on behalf of a person
 	LoginLinks                string          // "auto" | "off"
 	MCPOAuth                  string          // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
 	MCPOAuthCIMD              string          // MCP_OAUTH_CIMD: "on" (a client_id may be a metadata document URL) | "off"; only with MCP_OAUTH=auto
@@ -176,6 +177,7 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	loadKeys(set, readFile, &cfg, &c)
 	loadOIDC(set, readFile, &cfg, &c)
 	loadCallTokens(set, readFile, &cfg, &c)
+	cfg.CallTokenOnBehalf = enumOnOff(set, "CALL_TOKEN_ON_BEHALF", &c)
 	cfg.LoginLinks = loginLinksVar(set, cfg.OIDC != nil, &c)
 	cfg.MCPOAuth = mcpOAuthVar(set, &c)
 	cfg.MCPOAuthCIMD = mcpOAuthCIMDVar(set, &c)
@@ -409,6 +411,19 @@ func loadCallTokens(set map[string]string, readFile func(string) (string, error)
 	cfg.CallTokens = &CallTokenTrust{
 		Issuer: issuer, Audience: audience, JWKSURL: jwks, ResourceName: resource, RegistryURL: registry, ResourceKey: key,
 	}
+}
+
+// enumOnOff is a switch "on" | "off", off by default. CALL_TOKEN_ON_BEHALF needs no
+// CALL_TOKEN_ISSUER: a link made later uses it.
+func enumOnOff(set map[string]string, name string, c *issues) bool {
+	switch set[name] {
+	case "", "off":
+		return false
+	case "on":
+		return true
+	}
+	c.add(name, "must be on or off")
+	return false
 }
 
 // resourceKeyVar reads CALL_TOKEN_RESOURCE_KEY_FILE. There is no variant without _FILE: a PEM

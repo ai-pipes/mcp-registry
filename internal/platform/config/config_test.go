@@ -1231,3 +1231,17 @@ func TestCallTokenRegistryURL(t *testing.T) {
 		})
 	}
 }
+
+func TestCallTokenOnBehalf(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "on": true, "off": false} {
+		c, err := config.Load(baseEnv(t).with("CALL_TOKEN_ON_BEHALF", value), noFiles)
+		if err != nil || c.CallTokenOnBehalf != want {
+			t.Fatalf("%q: on behalf = %v, err %v, want %v", value, c.CallTokenOnBehalf, err, want)
+		}
+	}
+	_, err := config.Load(baseEnv(t).with("CALL_TOKEN_ON_BEHALF", "yes"), noFiles)
+	want := []config.Issue{{Name: "CALL_TOKEN_ON_BEHALF", Message: "must be on or off"}}
+	if got := issueOf(err); !slices.Equal(got, want) {
+		t.Fatalf("issues = %+v, want %+v", got, want)
+	}
+}

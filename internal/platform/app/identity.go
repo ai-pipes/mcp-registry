@@ -143,6 +143,13 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 	if rt.Logger != nil {
 		deps.Logger, deps.FeedLogger = rt.Logger, rt.Logger
 	}
+	// CALL_TOKEN_ON_BEHALF: the person of such a token is one of OIDC_ISSUER's.
+	deps.OnBehalf = cfg.CallTokenOnBehalf
+	if cfg.OIDC != nil {
+		deps.PersonIssuer = cfg.OIDC.Issuer
+	} else if cfg.CallTokenOnBehalf && rt.Logger != nil {
+		rt.Logger.Warn("call tokens: on behalf of a person needs OIDC; such tokens are refused")
+	}
 	deps.FeedMetrics = feedMetrics{kernel.MetricsOr(rt.Metrics)}
 	// Trust is the CALL_TOKEN_* variables or a link; both at once stop the start (checkEcosystem).
 	// Without the variables nothing is logged: the start log stays as it was.
@@ -165,7 +172,7 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		Logger: rt.Logger, Clock: rt.Clock, Tokens: tokens,
 	})
 	deps.Sections = idinfra.NewResourcePublisher(idinfra.ResourcePublisherConfig{
-		Logger: rt.Logger, Clock: rt.Clock, Tokens: tokens,
+		Logger: rt.Logger, Clock: rt.Clock, Tokens: tokens, OnBehalf: cfg.CallTokenOnBehalf,
 	})
 	return identityWiring{
 		rt: rt, deps: deps, env: env, links: pg.EcosystemLinks, resourceTokens: tokens,

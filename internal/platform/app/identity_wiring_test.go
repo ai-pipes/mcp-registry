@@ -401,3 +401,32 @@ func TestCallTokensWiredOnlyWhenConfigured(t *testing.T) {
 		t.Fatalf("records = %v, want one info %q", found, want)
 	}
 }
+
+func TestCallTokenOnBehalfWiring(t *testing.T) {
+	const warning = "call tokens: on behalf of a person needs OIDC; such tokens are refused"
+	for _, tc := range []struct {
+		name           string
+		onBehalf, oidc bool
+		issuer         string
+		warned         bool
+	}{
+		{name: "off by default"},
+		{name: "on with OIDC", onBehalf: true, oidc: true, issuer: "https://id.example.com"},
+		{name: "on without OIDC", onBehalf: true, warned: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newWiringEnvWith(t, func(c *config.Config) {
+				c.CallTokenOnBehalf = tc.onBehalf
+				if tc.oidc {
+					c.OIDC = &config.OIDCClient{Issuer: tc.issuer, ClientID: "gateway"}
+				}
+			}, t.TempDir())
+			if e.w.deps.OnBehalf != tc.onBehalf || e.w.deps.PersonIssuer != tc.issuer {
+				t.Fatalf("OnBehalf = %v, PersonIssuer = %q", e.w.deps.OnBehalf, e.w.deps.PersonIssuer)
+			}
+			if got := strings.Contains(e.logs.String(), warning); got != tc.warned {
+				t.Fatalf("warned = %v, log %q", got, e.logs.String())
+			}
+		})
+	}
+}
