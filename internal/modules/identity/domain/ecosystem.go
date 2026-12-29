@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
@@ -100,4 +101,31 @@ func CallTokenPrincipal(u User, groups, sections []string, tokenID string) Princ
 	p.Groups = append(p.Groups, groups...)
 	p.Sections = sections
 	return p
+}
+
+// OnBehalfPrincipal is the principal of person under a call token an agent presents for them: the
+// person's own groups and grants (never the token's), limited to the sections the token names. A
+// person is a member here even if an administrator, so an agent never gets their admin reach.
+func OnBehalfPrincipal(person Principal, sections []string, tokenID string, ob OnBehalf, txn string) Principal {
+	person.Role = RoleMember
+	person.Via = ViaCallToken
+	person.TokenID = tokenID
+	person.Sections = sections
+	person.OnBehalf = &ob
+	person.Txn = txn
+	return person
+}
+
+// JudgeEcosystemAgents judges a call token against every agent it names (JudgeEcosystemToken) and
+// returns the strongest verdict: refuse over renew over accept. No agent at all is refused.
+func JudgeEcosystemAgents(issuedAt time.Time, link LinkView, agents []*EcosystemAgent) TokenVerdict {
+	if len(agents) == 0 {
+		return VerdictRefuse
+	}
+	verdict := VerdictAccept
+	for _, a := range agents {
+		// The verdicts are declared from the weakest to the strongest.
+		verdict = max(verdict, JudgeEcosystemToken(issuedAt, link, a))
+	}
+	return verdict
 }

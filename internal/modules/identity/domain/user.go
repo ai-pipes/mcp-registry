@@ -45,6 +45,18 @@ type Principal struct {
 	// the provider's groups alone, so neither a local group (left out of Groups) nor a server's
 	// grant by name (Access.Users) applies to them (owner decision of 2026-12-12).
 	ProviderOwned bool
+	// OnBehalf is set only under a call token with sub_profile user: the principal is the person,
+	// and this is the agent that acts for them.
+	OnBehalf *OnBehalf
+	// Txn is the call token's txn, "" otherwise.
+	Txn string
+}
+
+// OnBehalf is the agent that acts for a person.
+type OnBehalf struct {
+	AgentAccountID, AgentID, Delegation string
+	// Chain is the agents before this one, most recent first.
+	Chain []string
 }
 
 // OIDCClaims is what the identity provider tells us about a person.

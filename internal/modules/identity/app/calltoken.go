@@ -60,12 +60,16 @@ func AuthenticateCallToken(ctx context.Context, deps Deps, token, ip string) (do
 	if domain.CallTokenExpired(claims, now) {
 		return renew()
 	}
-	sub, ok := domain.CallTokenSub(claims, now)
-	if !ok {
+	reading, fault := domain.JudgeCallTokenClaims(claims, now)
+	if fault == domain.FaultClaims {
 		return reject()
 	}
+	// A token on behalf of a person is not served: it must never act as the agent itself.
+	if fault != domain.FaultNone || reading.Mode != domain.CallAutonomous {
+		return invalid()
+	}
 	// Before the account: a refused agent gets none.
-	agent, err := deps.EcosystemAgents.Get(ctx, claims.Subject)
+	agent, err := deps.EcosystemAgents.Get(ctx, reading.AgentID)
 	if err != nil {
 		return domain.Principal{}, err
 	}
@@ -79,7 +83,7 @@ func AuthenticateCallToken(ctx context.Context, deps Deps, token, ip string) (do
 		return invalid()
 	}
 	groups := domain.CallTokenEcosystemGroups(claims.Groups)
-	user, err := managedAgent(ctx, deps, sub, claims.Subject, groups)
+	user, err := managedAgent(ctx, deps, reading.AccountSub, reading.AgentID, groups)
 	if err != nil {
 		return domain.Principal{}, err
 	}

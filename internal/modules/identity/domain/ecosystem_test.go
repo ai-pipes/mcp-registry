@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 )
@@ -143,5 +144,46 @@ func TestCallTokenPrincipalIsNeverAdmin(t *testing.T) {
 	p := domain.CallTokenPrincipal(u, nil, []string{}, "jti-1")
 	if p.Role != domain.RoleMember || domain.IsAdmin(p) {
 		t.Fatalf("Role = %q, want %q", p.Role, domain.RoleMember)
+	}
+}
+
+func TestOnBehalfPrincipal(t *testing.T) {
+	person := domain.PrincipalOf(domain.User{ID: "u1", Name: "Jane", Role: domain.RoleAdmin, Groups: []string{"eng"}},
+		domain.ViaCallToken, "jkt")
+	ob := domain.OnBehalf{AgentAccountID: "a1", AgentID: "agent", Delegation: "d1", Chain: []string{"inner"}}
+
+	got := domain.OnBehalfPrincipal(person, []string{"dev"}, "jkt-2", ob, "txn-1")
+
+	want := person
+	want.Role, want.TokenID, want.Sections, want.OnBehalf, want.Txn = domain.RoleMember, "jkt-2", []string{"dev"}, &ob, "txn-1"
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestJudgeEcosystemAgentsWorstWins(t *testing.T) {
+	iat := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	linked := domain.LinkView{State: domain.LinkLinked}
+	accept := &domain.EcosystemAgent{State: domain.AgentActive}
+	renew := &domain.EcosystemAgent{State: domain.AgentActive, NotBefore: iat.Add(time.Second)}
+	refuse := &domain.EcosystemAgent{State: domain.AgentState("suspended")}
+	cases := []struct {
+		name   string
+		link   domain.LinkView
+		agents []*domain.EcosystemAgent
+		want   domain.TokenVerdict
+	}{
+		{"unnamed by the feed", linked, []*domain.EcosystemAgent{nil, nil}, domain.VerdictAccept},
+		{"accept and renew", linked, []*domain.EcosystemAgent{accept, renew}, domain.VerdictRenew},
+		{"renew then accept", linked, []*domain.EcosystemAgent{renew, accept}, domain.VerdictRenew},
+		{"accept and refuse", linked, []*domain.EcosystemAgent{accept, refuse}, domain.VerdictRefuse},
+		{"refuse then renew", linked, []*domain.EcosystemAgent{refuse, renew}, domain.VerdictRefuse},
+		{"no agents", linked, nil, domain.VerdictRefuse},
+		{"link not linked", domain.LinkView{}, []*domain.EcosystemAgent{accept}, domain.VerdictRefuse},
+	}
+	for _, tc := range cases {
+		if got := domain.JudgeEcosystemAgents(iat, tc.link, tc.agents); got != tc.want {
+			t.Errorf("%s: verdict = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

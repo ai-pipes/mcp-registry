@@ -110,6 +110,19 @@ func TestCallTokenTokenIDIsTheJTIWithoutCnf(t *testing.T) {
 	}
 }
 
+func TestCallTokenOnBehalfNeverActsAsTheAgent(t *testing.T) {
+	f, v := callFixture()
+	f.Store.users = append(f.Store.users, agentAccount(agentID))
+	v.Claims.Subject, v.Claims.SubjectProfile = otherAgentID, domain.SubjectProfileUser
+	v.Claims.Act = []domain.CallTokenActor{{Subject: agentID, SubjectProfile: domain.SubjectProfileAgent}}
+	v.Claims.IDP = &domain.CallTokenIdentity{Issuer: "https://idp.example", Subject: "jane"}
+	v.Claims.Delegation = otherAgentID
+
+	_, err := authenticateCall(f)
+	wantGenericInvalid(t, err)
+	wantAddressHits(t, f, 0)
+}
+
 func TestCallTokenOffIsTheGenericRefusal(t *testing.T) {
 	f := newFixture()
 	_, err := authenticateCall(f)

@@ -66,6 +66,8 @@ const (
 	RejectExpired RejectReason = "expired"
 	// RejectSuspended is a usable token whose owner's access is suspended by a refused sign-in.
 	RejectSuspended RejectReason = "suspended"
+	// RejectUnknownPerson is a call token for a person who has never signed in here.
+	RejectUnknownPerson RejectReason = "unknown_person"
 	// RejectLoginTooOld is a usable token whose owner has not signed in within OIDC_MAX_LOGIN_AGE_DAYS.
 	RejectLoginTooOld RejectReason = "login_too_old"
 )
@@ -101,6 +103,8 @@ func RejectText(r RejectReason, tokensURL string) string {
 		return "token revoked by the upgrade to 2.2: create a new one at " + tokensURL
 	case RejectSuspended:
 		return "access suspended: sign in to the web UI to restore it"
+	case RejectUnknownPerson:
+		return "the person this token acts for has not signed in to this gateway yet: they sign in to the web UI once"
 	case RejectLoginTooOld:
 		return "sign in to the web UI to keep your tokens working"
 	}
