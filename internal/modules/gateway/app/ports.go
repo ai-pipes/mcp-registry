@@ -76,6 +76,14 @@ type CallLogEntry struct {
 	// context, kernel.AuditContextOf), so the row can be matched with the access log and the
 	// audit; empty (NULL) without one. Not part of GET /api/calls.
 	RequestID string
+	// ActorID is the acting agent's account (identity id) when the call is on behalf of the person
+	// UserID; DelegationID is the registry's delegation. Both empty otherwise.
+	ActorID      string
+	DelegationID string
+	// Txn is the trace id of the call chain, of any call token that carries one.
+	Txn string
+	// ActorChain is the registry ids of earlier agents, most recent first. Not comparable with ==.
+	ActorChain []string
 }
 
 // CallRecord is a stored entry with its id (a decimal string; the log orders by its number).

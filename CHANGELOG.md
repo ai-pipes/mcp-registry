@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file. The format foll
 2. **The group prefix `ar:` is now reserved.** A group of that name stored on a service account or coming from the identity provider (claim or SCIM) no longer grants anything: rename such a group, and the server access lists, tool rules and folder policies that name it, before upgrading.
 3. **With several replicas, open servers to agents after every replica runs this version.** A 3.1.0 replica does not accept call tokens.
 4. **The migration `0033_identity_ecosystem_link.sql` ends the cheap rollback too.** It adds the link to an agents registry and the agents' state (two tables and the sequence `identity.ecosystem_link_generation`); once this version has started on a database, 3.1.0 refuses it. The way back is the dump taken before upgrading (#152).
+5. **The migration `0034_gateway_call_actor.sql` ends the cheap rollback as well.** It adds four columns to the call log (`actor_id`, `delegation_id`, `txn`, `actor_chain`); once this version has started on a database, 3.1.0 refuses it. Take a dump before upgrading and restore it to go back.
 
 ### Added
 

@@ -63,7 +63,7 @@ func TestSuccessPassesTheUpstreamResultAndLogsOK(t *testing.T) {
 	}
 	e := h.wantOneRow(t, domain.OutcomeOK)
 	want := app.CallLogEntry{UserID: "u-alice", TokenID: "t-1", Server: "gitea", Tool: "create_issue", StartedAt: epoch, DurationMs: 1500, Outcome: domain.OutcomeOK}
-	if e != want {
+	if !reflect.DeepEqual(e, want) {
 		t.Fatalf("entry %+v, want %+v", e, want)
 	}
 	c := h.up.calls[0]
