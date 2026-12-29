@@ -96,6 +96,15 @@ describe('<FileDiffList>', () => {
     expect(screen.queryByText(strings.diff.noChanges)).toBeNull();
   });
 
+  it.each(['added', 'removed'] as const)('says that a text file that was %s is empty', (status) => {
+    // What the server sends for it: the names of the files and no lines.
+    const empty = 'Index: a.txt\n===\n--- a.txt\n+++ a.txt\n';
+    renderWithApp(<FileDiffList diffs={[{ path: 'a.txt', status, patch: empty }]} />);
+    const card = screen.getByRole('region', { name: 'a.txt' });
+    expect(within(card).getByText('This file is empty.')).toBeTruthy();
+    expect(card.textContent).not.toMatch(/[+−]\d/);
+  });
+
   it('shows hidden characters of lines and paths as code points', () => {
     const hidden = '@@ -0,0 +1,1 @@\n+run \u202Ethis\u200B\n';
     const { container } = renderWithApp(

@@ -1,8 +1,9 @@
 import type { ArtifactKind, ContentFinding } from '@mcp/contracts';
 import { TriangleAlertIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useChecks } from '@/api/artifacts.ts';
+import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { CARD, PANEL_TITLE } from '@/components/Panel.tsx';
 import { StatusLabel } from '@/components/StatusLabel.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
@@ -13,6 +14,8 @@ import { strings } from '@/strings.ts';
 import { artifactErrorText } from './errors.ts';
 
 const t = strings.checks;
+/** How many findings are shown at first: the files are under them. */
+const FIRST = 5;
 
 type FileHref = (path: string) => string;
 
@@ -89,6 +92,8 @@ const useLoadedChecks = ({
 /** What the content checks found in a version, with the file and the line; nothing when clean. */
 export function ChecksPanel({ showClean = false, fileHref, ...of }: ChecksPanelProps) {
   const { data, known, failure } = useLoadedChecks(of);
+  const panel = useRef<HTMLElement>(null);
+  const [all, setAll] = useState(false);
   if (data === undefined || data.findings.length === 0) {
     if (failure) {
       return (
@@ -104,8 +109,16 @@ export function ChecksPanel({ showClean = false, fileHref, ...of }: ChecksPanelP
   }
   const { high, warnings, findings } = data;
   const total = high + warnings;
+  // The high ones come first.
+  const shown = all ? findings : findings.slice(0, FIRST);
+  const more = shown.length < findings.length;
   return (
-    <section aria-label={t.title} className={cn(CARD, 'flex flex-col gap-3 px-4 py-5 md:px-6')}>
+    <section
+      ref={panel}
+      tabIndex={-1}
+      aria-label={t.title}
+      className={cn(CARD, 'outline-none flex flex-col gap-3 px-4 py-5 md:px-6')}
+    >
       <h2 className={cn(PANEL_TITLE, 'flex items-center gap-2.5')}>
         <TriangleAlertIcon aria-hidden className="size-4.5 shrink-0 text-warning" />
         <span>
@@ -113,12 +126,23 @@ export function ChecksPanel({ showClean = false, fileHref, ...of }: ChecksPanelP
         </span>
       </h2>
       <ul className="flex flex-col gap-3">
-        {findings.map((f, i) => (
+        {shown.map((f, i) => (
           <Finding key={i} finding={f} {...(fileHref && { fileHref })} />
         ))}
       </ul>
+      {more && (
+        <HandOverButton
+          type="button"
+          variant="outline"
+          className="self-start"
+          heir={panel}
+          onClick={() => setAll(true)}
+        >
+          {t.showAll(findings.length)}
+        </HandOverButton>
+      )}
       <div className="text-[0.8125rem] text-muted-foreground">
-        {findings.length < total && <p>{t.truncated(findings.length, total)}</p>}
+        {!more && findings.length < total && <p>{t.truncated(findings.length, total)}</p>}
         <p>{t.hint}</p>
       </div>
     </section>

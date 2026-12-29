@@ -2127,7 +2127,9 @@ export const strings = {
     /** After the name of the file. */
     line: (n: number) => `, line ${n}`,
     failed: (reason: string) =>
-      `The content checks did not run: ${reason} Read the content before you trust it.`,
+      // A server's reason may come without a full stop.
+      `The content checks did not run: ${reason}${/[.!?]$/.test(reason) ? '' : '.'} Read the content before you trust it.`,
+    showAll: (n: number) => `Show all ${n} findings`,
     hiddenCharacter: 'A character that is not visible in the text',
     found: (summary: string) => `Content checks: ${summary}.`,
   },

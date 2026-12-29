@@ -56,13 +56,19 @@ function Patch({ patch }: { patch: string }) {
   );
 }
 
-function FileBody({ diff }: { diff: FileDiff }) {
+/** In the place of the lines. */
+function Note({ children }: { children: string }) {
+  return <p className="px-4 py-5 text-muted-foreground md:px-6">{children}</p>;
+}
+
+/** A file that came or went without a line in it: its patch has nothing but the names. */
+const isEmpty = ({ status, patch }: ChangedFile) =>
+  status !== 'modified' && patch !== null && parsePatch(patch).hunks.length === 0;
+
+function FileBody({ diff }: { diff: ChangedFile }) {
+  if (isEmpty(diff)) return <Note>{strings.skillFiles.empty}</Note>;
   if (diff.patch !== null) return <Patch patch={diff.patch} />;
-  return (
-    <p className="px-4 py-5 text-muted-foreground md:px-6">
-      {diff.tooLarge ? t.tooLarge : t.notText}
-    </p>
-  );
+  return <Note>{diff.tooLarge ? t.tooLarge : t.notText}</Note>;
 }
 
 function Lines({ patch }: { patch: string }) {
@@ -83,7 +89,7 @@ function ChangedFileCard({ diff }: { diff: ChangedFile }) {
         <h2 id={id} className="min-w-0 flex-1 font-mono text-[0.8125rem] font-semibold break-all">
           <VisibleText text={diff.path} />
         </h2>
-        {diff.patch !== null && <Lines patch={diff.patch} />}
+        {diff.patch !== null && !isEmpty(diff) && <Lines patch={diff.patch} />}
         <Badge variant={STATUS[diff.status]}>{t.status[diff.status]}</Badge>
       </header>
       <FileBody diff={diff} />

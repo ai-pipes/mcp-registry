@@ -544,7 +544,10 @@ test('hidden characters are marked in the file, the diff and the editor under th
   await stubApi(page);
   await page.goto('/skills/deploy-docker?file=scripts%2Frun.sh');
   await expect(page.locator('pre mark')).toHaveText('U+202E');
-  await expect(page.getByText('scripts/run.sh:2')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'scripts/run.sh, line 2' })).toHaveAttribute(
+    'href',
+    '/skills/deploy-docker?file=scripts%2Frun.sh',
+  );
   await page.goto('/reviews/skill/deploy-docker');
   await expect(page.locator('[data-diff-line="add"] mark').first()).toHaveText('U+200B');
   await expect(page.getByText('scripts/run.sh:2')).toBeVisible();

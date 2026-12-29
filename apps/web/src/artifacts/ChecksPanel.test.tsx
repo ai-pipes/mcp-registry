@@ -47,7 +47,44 @@ const fail = () =>
 
 const clean: ContentChecks = { high: 0, warnings: 0, findings: [] };
 
+/** `n` findings, one more counted than listed. */
+const many = (n: number): ContentChecks => ({
+  high: 0,
+  warnings: n + 1,
+  findings: Array.from({ length: n }, (_, i) => ({
+    rule: `rule-${i}`,
+    severity: 'warning',
+    path: 'SKILL.md',
+    line: i + 1,
+    description: `finding ${i}`,
+  })),
+});
+
 describe('<ChecksPanel>', () => {
+  it('shows five findings, and the rest when asked', async () => {
+    answer(many(7));
+    const { user } = renderWithApp(<ChecksPanel kind="skill" slug="deploy-docker" version={3} />);
+    const panel = await screen.findByRole('region', { name: strings.checks.title });
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(5);
+    expect(within(panel).getByText('Content checks: 8 warnings')).toBeTruthy();
+    expect(within(panel).queryByText(/^Showing/)).toBeNull();
+
+    await user.click(within(panel).getByRole('button', { name: 'Show all 7 findings' }));
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(7);
+    expect(within(panel).getByText('Showing 7 of 8 findings.')).toBeTruthy();
+    expect(within(panel).queryByRole('button')).toBeNull();
+    // The button is gone, and the focus went to the panel.
+    expect(document.activeElement).toBe(panel);
+  });
+
+  it('has no button for five findings', async () => {
+    answer(many(5));
+    renderWithApp(<ChecksPanel kind="skill" slug="deploy-docker" version={3} />);
+    expect(await screen.findAllByRole('listitem')).toHaveLength(5);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByText('Showing 5 of 6 findings.')).toBeTruthy();
+  });
+
   it('lists the findings with file and line, hidden characters as code points', async () => {
     const urls = answer(checks);
     renderWithApp(<ChecksPanel kind="skill" slug="deploy-docker" version={3} />);
@@ -113,6 +150,26 @@ describe('<ChecksPanel>', () => {
 });
 
 const show = () => renderWithApp(<ChecksClean kind="skill" slug="deploy-docker" version={3} />);
+
+describe('why the checks did not run', () => {
+  const ADVICE = 'Read the content before you trust it.';
+
+  it.each([
+    ['skill not found', `skill not found. ${ADVICE}`],
+    ['Try again later.', `Try again later. ${ADVICE}`],
+  ])('is a sentence of its own: %s', async (message, end) => {
+    signIn();
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker/checks', () =>
+        errorResponse(404, 'not_found', message),
+      ),
+    );
+    renderWithApp(<ChecksPanel kind="skill" slug="deploy-docker" version={1} />);
+    expect((await screen.findByRole('status')).textContent).toBe(
+      `The content checks did not run: ${end}`,
+    );
+  });
+});
 
 describe('<ChecksClean>', () => {
   const FOUND_NOTHING = 'Content checks found nothing';
