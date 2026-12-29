@@ -567,6 +567,24 @@ export async function agentSkills(
   return [...new Set(Array.from(uris, ([, slug]) => slug!))].toSorted();
 }
 
+/** What `get_skill` gives the agent of one skill, as it came over the wire. */
+export async function agentReads(
+  request: APIRequestContext,
+  gateway: string,
+  bearer: string,
+  slug: string,
+): Promise<string> {
+  const answer = await mcp(request, gateway, bearer, {
+    method: 'tools/call',
+    params: { name: 'get_skill', arguments: { slug } },
+  });
+  expect(answer.status()).toBe(200);
+  const text = await answer.text();
+  // The skill, not an error.
+  expect(text).toContain(`name: ${slug}`);
+  return text;
+}
+
 /** One JSON request of the page's own session; the answer's `id`, where it has one. */
 export const send = (page: Page, method: string, path: string, body: object): Promise<string> =>
   page.evaluate(
