@@ -10,6 +10,7 @@ import { createBrowserRouter, Outlet, RouterProvider, type RouteObject } from 'r
 import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
 import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
+import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
 import { TeamSkillsPage } from '@/admin/teamSkills/TeamSkillsPage.tsx';
 import { PersonPage } from '@/admin/users/PersonPage.tsx';
@@ -56,6 +57,7 @@ const pages: RouteObject[] = [
       { path: '/gallery', element: <Gallery /> },
       { path: '/admin', element: <OverviewPage /> },
       { path: '/admin/servers', element: <ServersPage /> },
+      { path: '/admin/servers/:slug', element: <ServerPage /> },
       { path: '/admin/calls', element: <CallsPage /> },
       { path: '/admin/audit', element: <AuditPage /> },
       { path: '/admin/users', element: <UsersPage /> },

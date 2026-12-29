@@ -1,6 +1,6 @@
 import type { Route } from '@playwright/test';
-import { SERVERS } from '../../apps/web/visual/data.ts';
-import { expect, LOOKS, test, type Api } from './page.ts';
+import { CHECKED_TOOLS, SERVERS } from '../../apps/web/visual/data.ts';
+import { expect, LOOKS, send, test, type Api } from './page.ts';
 
 const PATH = '/admin/servers';
 const answer = (json: unknown, status = 200): Api => ({
@@ -32,6 +32,29 @@ for (const { name, search = '', api, shows } of STATES) {
     await visual.open(PATH + search, { theme: 'light', width: 1280, api });
     await expect(page.getByText(shows, { exact: true })).toBeVisible();
     await visual.expectPicture(`servers-${name}-light-1280`, { fullPage: true });
+  });
+}
+
+for (const { theme, width, look } of LOOKS) {
+  test(`a server: what the content checks found in its tools, ${theme}, ${width}px`, async ({
+    page,
+    visual,
+  }) => {
+    const [server] = SERVERS;
+    const path = `/api/servers/${server!.slug}`;
+    await visual.open(`${PATH}/${server!.slug}`, {
+      theme,
+      width,
+      api: {
+        [`GET ${path}`]: send(server),
+        [`GET ${path}/tools`]: send(CHECKED_TOOLS),
+        'GET /api/groups/known': send([]),
+        'GET /api/users': send([]),
+      },
+    });
+    // On a phone the table scrolls sideways by itself, and the findings are not on the screen at first.
+    await page.getByText('tells the agent not to ask for approval').scrollIntoViewIfNeeded();
+    await visual.expectPicture(`servers-findings-${look}`);
   });
 }
 
