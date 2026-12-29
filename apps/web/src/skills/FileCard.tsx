@@ -27,7 +27,7 @@ function SourceField({
   const hint = useId();
   useEffect(() => select(ref.current), [ref]);
   return (
-    <div className="flex basis-full flex-col gap-1.5 pr-1.5 md:pr-3.5">
+    <div className="flex min-w-0 basis-full flex-col gap-1.5 pr-1.5 md:pr-3.5">
       <Textarea
         ref={ref}
         readOnly
