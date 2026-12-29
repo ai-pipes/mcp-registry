@@ -951,3 +951,64 @@ func TestSubagentListInstalledEmpty(t *testing.T) {
 		t.Fatalf("stdout %q", h.out())
 	}
 }
+
+// TestSubagentInstallForceOverAnUnreadableFile: its text is not needed to replace it.
+func TestSubagentInstallForceOverAnUnreadableFile(t *testing.T) {
+	h := newSubagentHarness(t, map[string]*agentDef{"a": agent("a")})
+	write(t, h.file("a"), "mine")
+	if err := os.Chmod(h.file("a"), 0); err != nil {
+		t.Fatal(err)
+	}
+	h.mustRun("install", "a", "-a", "claude-code", "--force")
+	if !strings.Contains(readFile(t, h.file("a")), "name: a") || h.manifest()["a"].Version != 1 {
+		t.Fatal("not installed")
+	}
+	noTemporaries(t, filepath.Dir(h.file("a")))
+}
+
+// TestSubagentUninstallWithoutItsRecordChangesNothing: the file and its record go together.
+func TestSubagentUninstallWithoutItsRecordChangesNothing(t *testing.T) {
+	h := newSubagentHarness(t, map[string]*agentDef{"a": agent("a")})
+	h.mustRun("install", "a", "-a", "claude-code")
+	text, dir := readFile(t, h.file("a")), filepath.Dir(h.file("a"))
+	list := filepath.Join(dir, subagent.ManifestName)
+	// The manifest is read, and then cannot be replaced: a directory with something in it is there.
+	s := &subagentScope{env: h.env, server: h.manifest()["a"].Server, target: subagent.Targets[0], dir: dir}
+	var err error
+	if s.manifest, err = subagent.ReadManifest(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(list, list+".kept"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(list, "x"), "x")
+	h.stdout.Reset()
+	if ok, err := s.uninstallOne("a"); ok || err == nil {
+		t.Fatalf("%v, %v", ok, err)
+	}
+	if !present(h.file("a")) || readFile(t, h.file("a")) != text || s.manifest.Subagents["a"].Version != 1 {
+		t.Error("the file or its record is gone")
+	}
+	if h.stdout.Len() != 0 {
+		t.Errorf("printed %q", h.stdout)
+	}
+	noTemporaries(t, dir)
+
+	if err := os.RemoveAll(list); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.uninstallOne("a"); !ok || err != nil {
+		t.Fatalf("%v, %v", ok, err)
+	}
+	if present(h.file("a")) || len(h.manifest()) != 0 || !strings.HasPrefix(h.stdout.String(), "removed ") {
+		t.Errorf("not removed: %q", h.stdout)
+	}
+	noTemporaries(t, dir)
+}
+
+func noTemporaries(t *testing.T, dir string) {
+	t.Helper()
+	if left, _ := filepath.Glob(filepath.Join(dir, ".*.tmp")); len(left) != 0 {
+		t.Errorf("left %v", left)
+	}
+}

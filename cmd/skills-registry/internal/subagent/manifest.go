@@ -171,40 +171,97 @@ func Install(dir, slug, ext, text string, m Manifest, e Entry) error {
 	if err := checkSlug(slug); err != nil {
 		return err
 	}
-	undo, err := keep(filepath.Join(dir, slug+ext))
+	old, err := setAside(dir, slug+ext)
 	if err != nil {
 		return err
 	}
 	if err := WriteFile(dir, slug, ext, text); err != nil {
-		return err
+		return errors.Join(err, old.back())
 	}
-	old, had := m.Subagents[slug]
+	was, had := m.Subagents[slug]
 	m.Subagents[slug] = e
 	if err := WriteManifest(dir, m); err != nil {
 		delete(m.Subagents, slug)
 		if had {
-			m.Subagents[slug] = old
+			m.Subagents[slug] = was
 		}
-		return errors.Join(err, undo())
+		return errors.Join(err, old.back())
 	}
+	old.drop()
 	return nil
 }
 
-// keep remembers what is at p, a file, a link or nothing, and returns what puts it back.
-func keep(p string) (func() error, error) {
-	st, err := os.Lstat(p)
+// Uninstall removes the file of slug, which may be gone already, and its record, from m and from
+// dir's manifest: both or neither.
+func Uninstall(dir, slug, ext string, m Manifest) error {
+	if err := checkSlug(slug); err != nil {
+		return err
+	}
+	was, had := m.Subagents[slug]
+	if !had {
+		return nil
+	}
+	old, err := setAside(dir, slug+ext)
+	if err != nil {
+		return err
+	}
+	delete(m.Subagents, slug)
+	if err := WriteManifest(dir, m); err != nil {
+		m.Subagents[slug] = was
+		return errors.Join(err, old.back())
+	}
+	old.drop()
+	return nil
+}
+
+// aside is what was at path, moved to kept in a temporary directory next to it; kept is "" when
+// nothing was moved. It is moved, not read: a file nobody can read can be replaced as well.
+type aside struct{ path, kept string }
+
+// setAside moves dir/name away. A directory stays: nothing replaces it.
+func setAside(dir, name string) (aside, error) {
+	a := aside{path: filepath.Join(dir, name)}
+	st, err := os.Lstat(a.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return func() error { return os.Remove(p) }, nil
+		return a, nil
 	}
 	if err != nil {
-		return nil, err
+		return a, err
 	}
-	if st.Mode()&fs.ModeSymlink != 0 {
-		to, err := os.Readlink(p)
-		return func() error { return errors.Join(os.Remove(p), os.Symlink(to, p)) }, err
+	if st.IsDir() {
+		return a, fmt.Errorf("%s is a directory", a.path)
 	}
-	b, err := os.ReadFile(p) //nolint:gosec // G304: <checked slug><ext> in the agents directory
-	return func() error { return errors.Join(kit.WriteFile(p, b), os.Chmod(p, st.Mode().Perm())) }, err
+	tmp, err := kit.MkdirTemp(dir, name)
+	if err != nil {
+		return a, err
+	}
+	a.kept = filepath.Join(tmp, name)
+	if err := os.Rename(a.path, a.kept); err != nil {
+		return a, errors.Join(err, os.Remove(tmp))
+	}
+	return a, nil
+}
+
+// back undoes setAside, and removes what was written in the meantime.
+func (a aside) back() error {
+	if a.kept == "" {
+		if err := os.Remove(a.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := os.Rename(a.kept, a.path); err != nil {
+		return err // names where the file is
+	}
+	return os.Remove(filepath.Dir(a.kept))
+}
+
+// drop deletes what was moved away. The change is made by then, so a failure here is not one of it.
+func (a aside) drop() {
+	if a.kept != "" {
+		_ = os.Remove(a.kept)
+		_ = os.Remove(filepath.Dir(a.kept))
+	}
 }
 
 // WriteFile writes <slug><ext> in dir through a temporary file, creating dir.

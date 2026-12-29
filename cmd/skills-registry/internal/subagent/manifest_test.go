@@ -332,6 +332,11 @@ func TestInstallWritesBothOrNeither(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"a file nobody can read": func(t *testing.T, p string) {
+			if err := os.WriteFile(p, []byte("old"), 0); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"a link": func(t *testing.T, p string) {
 			if err := os.Symlink("elsewhere", p); err != nil {
 				t.Skip("no symlinks here:", err)
@@ -354,6 +359,7 @@ func TestInstallWritesBothOrNeither(t *testing.T) {
 			if got := describe(t, p); got != was {
 				t.Errorf("the file is %s, was %s", got, was)
 			}
+			noneLeft(t, dir)
 			if m.Subagents["a"].Version != 1 {
 				t.Errorf("recorded %+v", m.Subagents["a"])
 			}
@@ -372,9 +378,7 @@ func TestInstallWritesBothOrNeither(t *testing.T) {
 			if err != nil || read.Subagents["a"].Version != 2 || !strings.HasSuffix(describe(t, p), " new") {
 				t.Errorf("%v, %+v, %s", err, read, describe(t, p))
 			}
-			if left, _ := filepath.Glob(filepath.Join(dir, ".*.tmp")); len(left) != 0 {
-				t.Errorf("left %v", left)
-			}
+			noneLeft(t, dir)
 		})
 	}
 }
@@ -395,7 +399,30 @@ func describe(t *testing.T, p string) string {
 	}
 	b, err := os.ReadFile(p) //nolint:gosec // G304: a test file under t.TempDir
 	if err != nil {
-		t.Fatal(err)
+		return st.Mode().String() + " unreadable"
 	}
 	return st.Mode().String() + " " + string(b)
+}
+
+// noneLeft checks that dir has no temporary files or directories of ours.
+func noneLeft(t *testing.T, dir string) {
+	t.Helper()
+	if left, _ := filepath.Glob(filepath.Join(dir, ".*.tmp")); len(left) != 0 {
+		t.Errorf("left %v", left)
+	}
+}
+
+func TestInstallLeavesADirectoryAlone(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "a.md", "x"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	m := Manifest{Subagents: map[string]Entry{}}
+	if err := Install(dir, "a", ".md", "new", m, Entry{}); err == nil || len(m.Subagents) != 0 {
+		t.Fatalf("%v, recorded %+v", err, m.Subagents)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a.md", "x")); err != nil {
+		t.Error(err)
+	}
+	noneLeft(t, dir)
 }

@@ -2,10 +2,7 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"slices"
 
 	"github.com/ai-pipes/mcp-registry/cmd/skills-registry/internal/registry"
@@ -84,17 +81,11 @@ func (s *subagentScope) uninstallOne(slug string) (bool, error) {
 		return false, nil
 	case subagent.Absent:
 		_, _ = fmt.Fprintf(s.env.Stdout, "%s is not installed\n", safe(slug))
-	default:
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return false, inDir(err)
-		}
-		_, _ = fmt.Fprintf(s.env.Stdout, "removed %s\n", safe(path))
+		return true, inDir(subagent.Uninstall(s.dir, slug, s.target.Ext, s.manifest))
 	}
-	if _, ok := s.manifest.Subagents[slug]; ok {
-		delete(s.manifest.Subagents, slug)
-		if err := subagent.WriteManifest(s.dir, s.manifest); err != nil {
-			return false, inDir(err)
-		}
+	if err := subagent.Uninstall(s.dir, slug, s.target.Ext, s.manifest); err != nil {
+		return false, inDir(err)
 	}
+	_, _ = fmt.Fprintf(s.env.Stdout, "removed %s\n", safe(path))
 	return true, nil
 }
