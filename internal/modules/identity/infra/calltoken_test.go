@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -840,5 +842,95 @@ func TestCallTokenVerifierKeepsTheSetOnADocumentThatIsNoKeySet(t *testing.T) {
 				t.Errorf("logs = %s", buf.String())
 			}
 		})
+	}
+}
+
+// The issuer's ids of an on-behalf token: the person, a delegating agent, the delegation and txn.
+const (
+	ctPerson     = "0b7e6a52-1111-4c2d-9f3a-2d4e6f8a0b1c"
+	ctOtherAgent = "0b7e6a52-2222-4c2d-9f3a-2d4e6f8a0b1c"
+	ctThirdAgent = "0b7e6a52-3333-4c2d-9f3a-2d4e6f8a0b1c"
+	ctDelegation = "0b7e6a52-4444-4c2d-9f3a-2d4e6f8a0b1c"
+	ctTxn        = "0123456789abcdef0123456789abcdef"
+)
+
+// ctAct is an act entry as the issuer signs it, over the next one when given.
+func ctAct(sub string, next map[string]any) map[string]any {
+	a := map[string]any{"iss": ctIssuer, "sub": sub, "sub_profile": "ai_agent"}
+	if next != nil {
+		a["act"] = next
+	}
+	return a
+}
+
+func ctActor(sub string) domain.CallTokenActor {
+	return domain.CallTokenActor{Issuer: ctIssuer, Subject: sub, SubjectProfile: "ai_agent"}
+}
+
+func verifyWith(t *testing.T, set map[string]any) (domain.CallTokenClaims, error) {
+	t.Helper()
+	k := newCTKey(t, "a")
+	s := newJWKSServer(t, k)
+	claims := ctClaims(ctStart)
+	maps.Copy(claims, set)
+	return newVerifier(s.URL, &ctClock{t: ctStart}).Verify(context.Background(), signParts(k, ctHeader(k), claims))
+}
+
+func TestVerifyDecodesOnBehalfClaims(t *testing.T) {
+	got, err := verifyWith(t, map[string]any{
+		"sub": ctPerson, "sub_profile": "user", "act": ctAct(ctAgent, nil),
+		"idp":        map[string]any{"iss": "https://idp.example", "sub": "person-1"},
+		"delegation": ctDelegation, "txn": ctTxn, "parent_jti": "jti-0",
+	})
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	gotV2 := domain.CallTokenClaims{
+		SubjectProfile: got.SubjectProfile, Act: got.Act, IDP: got.IDP,
+		Delegation: got.Delegation, Txn: got.Txn, ParentJTI: got.ParentJTI,
+	}
+	want := domain.CallTokenClaims{
+		SubjectProfile: "user", Act: []domain.CallTokenActor{ctActor(ctAgent)},
+		IDP:        &domain.CallTokenIdentity{Issuer: "https://idp.example", Subject: "person-1"},
+		Delegation: ctDelegation, Txn: ctTxn, ParentJTI: "jti-0",
+	}
+	if !reflect.DeepEqual(gotV2, want) {
+		t.Errorf("v2 claims = %+v, want %+v", gotV2, want)
+	}
+}
+
+func TestVerifyFlattensNestedAct(t *testing.T) {
+	got, err := verifyWith(t, map[string]any{
+		"act": ctAct(ctAgent, ctAct(ctOtherAgent, ctAct(ctThirdAgent, nil))),
+	})
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	want := []domain.CallTokenActor{ctActor(ctAgent), ctActor(ctOtherAgent), ctActor(ctThirdAgent)}
+	if !slices.Equal(got.Act, want) {
+		t.Errorf("act = %+v, want %+v", got.Act, want)
+	}
+}
+
+func TestVerifyActOfWrongTypeIsMalformed(t *testing.T) {
+	for name, act := range map[string]any{
+		"string": "x",
+		"nested": map[string]any{"sub": ctAgent, "act": "x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := verifyWith(t, map[string]any{"act": act})
+			wantRefusal(t, err, app.ErrCallTokenInvalid)
+		})
+	}
+}
+
+func TestVerifyV1TokenHasNoV2Claims(t *testing.T) {
+	got, err := verifyWith(t, nil)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if got.SubjectProfile != "" || got.Act != nil || got.IDP != nil ||
+		got.Delegation != "" || got.Txn != "" || got.ParentJTI != "" {
+		t.Errorf("claims = %+v, want no v2 claims", got)
 	}
 }

@@ -30,6 +30,9 @@ func FuzzCallTokenVerify(f *testing.F) {
 	badTyp["typ"] = "JWT"
 	f.Add(ctToken(k))
 	f.Add(signParts(k, badTyp, ctClaims(ctStart)))
+	nested := ctClaims(ctStart)
+	nested["sub_profile"], nested["act"] = "user", ctAct(ctAgent, ctAct(ctOtherAgent, nil))
+	f.Add(signParts(k, ctHeader(k), nested))
 	f.Add("a.b.c")
 	f.Fuzz(func(t *testing.T, raw string) {
 		_, err := v.Verify(context.Background(), raw)

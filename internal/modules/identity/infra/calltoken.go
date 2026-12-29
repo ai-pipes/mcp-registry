@@ -148,16 +148,49 @@ func (v *CallTokenVerifier) Verify(ctx context.Context, raw string) (domain.Call
 		Cnf      struct {
 			JKT string `json:"jkt"`
 		} `json:"cnf"`
+		SubProfile string   `json:"sub_profile"`
+		Act        *actJSON `json:"act"`
+		IDP        *struct {
+			Iss string `json:"iss"`
+			Sub string `json:"sub"`
+		} `json:"idp"`
+		Delegation string `json:"delegation"`
+		Txn        string `json:"txn"`
+		ParentJTI  string `json:"parent_jti"`
 	}
 	if err := token.Claims(&extra); err != nil {
 		return v.refuse(ctx, "malformed", app.ErrCallTokenInvalid)
 	}
-	return domain.CallTokenClaims{
+	claims := domain.CallTokenClaims{
 		Issuer: token.Issuer, Subject: token.Subject, Audience: token.Audience,
 		IssuedAt: token.IssuedAt, ExpiresAt: token.Expiry,
 		ClientID: extra.ClientID, JTI: extra.JTI, KeyThumbprint: extra.Cnf.JKT,
 		Scope: extra.Scope, Groups: extra.Groups,
-	}, nil
+		SubjectProfile: extra.SubProfile, Act: flattenAct(extra.Act),
+		Delegation: extra.Delegation, Txn: extra.Txn, ParentJTI: extra.ParentJTI,
+	}
+	if extra.IDP != nil {
+		claims.IDP = &domain.CallTokenIdentity{Issuer: extra.IDP.Iss, Subject: extra.IDP.Sub}
+	}
+	return claims, nil
+}
+
+// actJSON is the act claim: an actor, over the one that delegated to it (RFC 8693, 4.1).
+type actJSON struct {
+	Iss        string   `json:"iss"`
+	Sub        string   `json:"sub"`
+	SubProfile string   `json:"sub_profile"`
+	Act        *actJSON `json:"act"`
+}
+
+// flattenAct lists the chain outermost first, nil without act. The length of the token bounds
+// it; how deep it may be is the domain's rule.
+func flattenAct(a *actJSON) []domain.CallTokenActor {
+	var out []domain.CallTokenActor
+	for ; a != nil; a = a.Act {
+		out = append(out, domain.CallTokenActor{Issuer: a.Iss, Subject: a.Sub, SubjectProfile: a.SubProfile})
+	}
+	return out
 }
 
 func (v *CallTokenVerifier) refuse(ctx context.Context, reason string, err error) (domain.CallTokenClaims, error) {
