@@ -676,6 +676,8 @@ func TestWatcherSyncsAfterAReopenedStreamComesBack(t *testing.T) {
 	s.establish() // back
 	h.timers.fire(t, domain.WatchDebounce, 2)
 	eventually(t, "the sync after the reopen", func() bool { return h.upstream.targetCount() == 1 })
+	// The record comes last, some time after the call of the upstream.
+	eventually(t, "the record of the sync", func() bool { return len(h.infos("catalog sync")) == 1 })
 	rec := h.infos("catalog sync")[0]
 	if !contains(rec, app.ViaListChanged) {
 		t.Fatalf("record %v", rec)

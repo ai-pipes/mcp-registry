@@ -111,7 +111,6 @@ func (r *fakeServers) FindBySlug(_ context.Context, slug string) (*domain.Server
 
 func (r *fakeServers) List(context.Context) ([]app.ServerListing, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	slugs := make([]string, 0, len(r.rows))
 	for slug := range r.rows {
 		slugs = append(slugs, slug)
@@ -119,7 +118,11 @@ func (r *fakeServers) List(context.Context) ([]app.ServerListing, error) {
 	sort.Strings(slugs)
 	out := make([]app.ServerListing, 0, len(slugs))
 	for _, slug := range slugs {
-		out = append(out, app.ServerListing{Server: domain.RehydrateServer(r.rows[slug]), ToolCount: r.tools.visibleCount(slug)})
+		out = append(out, app.ServerListing{Server: domain.RehydrateServer(r.rows[slug])})
+	}
+	r.mu.Unlock() // the tools' lock is never taken under this one: ApplySnapshot takes them the other way round
+	for i := range out {
+		out[i].ToolCount = r.tools.visibleCount(slugs[i])
 	}
 	return out, nil
 }
@@ -271,6 +274,8 @@ func toolState(t *domain.Tool) domain.ToolState {
 }
 
 func (r *fakeTools) visibleCount(server string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	n := 0
 	for _, st := range r.rows {
 		if st.Server == server && domain.RehydrateTool(st).Visible() {
