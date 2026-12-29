@@ -345,12 +345,15 @@ func (s *Server) SecretChanged() bool { return s.secretDirty }
 // with it tools_list_changed (a URL change): the repository writes both (null) only then.
 func (s *Server) ProtocolCleared() bool { return s.protocolCleared }
 
-// CanBeUsedBy reports whether the actor may use this server. There are two rules: an agent of the
-// agents registry (a.Ecosystem) is judged by EcosystemAllows alone, so the server's access, "open to
-// all" and the admin rule do not apply to it; everybody else by CanUse.
+// CanBeUsedBy reports whether the actor may use this server. A person or service account is judged
+// by CanUse. An agent of the agents registry (a.Ecosystem) acting on its own is judged by
+// EcosystemAllows alone, so the server's access, "open to all" and the admin rule do not apply to
+// it. An agent acting for a person (Ecosystem.OnBehalf) needs both EcosystemAllows and the server's
+// access for that person, taken as a member: the person's admin right never passes to the agent.
 func (s *Server) CanBeUsedBy(a Actor) bool {
 	if a.Ecosystem != nil {
-		return EcosystemAllows(s.s.Slug, s.s.OpenToEcosystem, s.s.Status, s.s.Auth.Kind, *a.Ecosystem)
+		return EcosystemAllows(s.s.Slug, s.s.OpenToEcosystem, s.s.Status, s.s.Auth.Kind, *a.Ecosystem) &&
+			(!a.Ecosystem.OnBehalf || allows(s.s.Access, a))
 	}
 	return CanUse(s.s.Access, s.s.Status, a)
 }

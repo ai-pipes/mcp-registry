@@ -2,10 +2,13 @@ package domain
 
 import "slices"
 
-// EcosystemScope is what the call token of an agent of the agents registry names.
+// EcosystemScope is what the call token of an agent of the agents registry says about its reach.
 type EcosystemScope struct {
 	// Sections are the slugs of the servers in the token's scope; none means no server.
 	Sections []string
+	// OnBehalf marks an agent that acts for a person: the actor's groups and id are the person's,
+	// and the server's access applies to them too.
+	OnBehalf bool
 }
 
 // EcosystemAllows reports whether an agent may use a server: an active one, open to the ecosystem,

@@ -60,8 +60,8 @@ func IsAdmin(a Actor) bool { return a.Role == RoleAdmin && a.Ecosystem == nil }
 
 // CanUse is the rule of a server's access, for people and service accounts: an admin can use any
 // active server; a member only an active one open to all, to one of their groups or to them by id;
-// a disabled server nobody. An agent of the agents registry (Actor.Ecosystem) is judged by the other
-// rule, EcosystemAllows, which needs more than a server's access: CanUse refuses it.
+// a disabled server nobody. An agent of the agents registry (Actor.Ecosystem) is judged by
+// Server.CanBeUsedBy, which needs more than a server's access: CanUse refuses it.
 func CanUse(access Access, status ServerStatus, actor Actor) bool {
 	return actor.Ecosystem == nil && status == StatusActive && allows(access, actor)
 }
@@ -72,7 +72,7 @@ func allows(access Access, actor Actor) bool {
 
 // ToolRuleAllows reports whether a tool's own rule lets the actor through: no rule (nil) means the
 // server is enough. It judges the rule alone: a tool is usable only when its server is too
-// (Server.CanBeUsedBy: CanUse for a person or service account, EcosystemAllows for an agent), so a
+// (Server.CanBeUsedBy), so a
 // rule narrows that and never widens it.
 func ToolRuleAllows(rule *Access, actor Actor) bool { return rule == nil || allows(*rule, actor) }
 

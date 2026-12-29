@@ -94,3 +94,73 @@ func TestAgentNeverUsesAServerWithPersonalCredentials(t *testing.T) {
 		}
 	}
 }
+
+// onBehalfOf is an agent acting for a person with those groups and that id.
+func onBehalfOf(sections []string, userID string, groups ...string) domain.Actor {
+	a := agentOf(sections, groups...)
+	a.UserID, a.Ecosystem.OnBehalf = userID, true
+	return a
+}
+
+func TestOnBehalfNeedsBothRules(t *testing.T) {
+	for _, open := range []bool{true, false} {
+		for _, inScope := range []bool{true, false} {
+			for _, access := range []bool{true, false} {
+				sections, group := []string{"jira"}, "ops"
+				if inScope {
+					sections = []string{"git"}
+				}
+				if access {
+					group = "eng"
+				}
+				s := serverWith(t, "git", domain.Access{Kind: domain.AccessGroups, Groups: []string{"eng"}}, open)
+				if got, want := s.CanBeUsedBy(onBehalfOf(sections, alice, group)), open && inScope && access; got != want {
+					t.Errorf("open %v, in scope %v, access %v: got %v", open, inScope, access, got)
+				}
+			}
+		}
+	}
+	named := serverWith(t, "git", usersAccess([]string{"nobody"}, alice), true)
+	if !named.CanBeUsedBy(onBehalfOf([]string{"git"}, alice)) || named.CanBeUsedBy(onBehalfOf([]string{"git"}, bob)) {
+		t.Fatal("a grant by name must follow the person")
+	}
+}
+
+func TestOnBehalfAccessAllIsEnoughForThePerson(t *testing.T) {
+	s := serverWith(t, "git", domain.Access{Kind: domain.AccessAll}, true)
+	if !s.CanBeUsedBy(onBehalfOf([]string{"git"}, alice)) {
+		t.Fatal("a server open to all, open to the ecosystem and in scope was refused")
+	}
+}
+
+// The person's admin right never passes to the agent, even if the actor carried the role.
+func TestOnBehalfAdminIsJudgedAsMember(t *testing.T) {
+	a := onBehalfOf([]string{"git"}, alice, "eng")
+	a.Role = domain.RoleAdmin
+	s := serverWith(t, "git", domain.Access{Kind: domain.AccessGroups, Groups: []string{"ops"}}, true)
+	if s.CanBeUsedBy(a) || domain.IsAdmin(a) {
+		t.Fatal("the admin rule applied to an agent acting for an admin")
+	}
+}
+
+func TestOnBehalfPersonalServerStaysClosed(t *testing.T) {
+	s := domain.RehydrateServer(domain.ServerState{
+		Slug: "git", Auth: domain.AuthMode{Kind: domain.AuthOAuthUser}, Access: domain.Access{Kind: domain.AccessAll},
+		Status: domain.StatusActive, OpenToEcosystem: true,
+	})
+	if s.CanBeUsedBy(onBehalfOf([]string{"git"}, alice)) {
+		t.Fatal("an agent got a server with personal credentials")
+	}
+}
+
+func TestOnBehalfToolRuleUsesThePerson(t *testing.T) {
+	rule := &domain.Access{Kind: domain.AccessGroups, Groups: []string{"eng"}}
+	if !domain.ToolRuleAllows(rule, onBehalfOf([]string{"git"}, alice, "eng")) {
+		t.Fatal("the person's group was refused")
+	}
+	admin := onBehalfOf([]string{"git"}, alice, "ops")
+	admin.Role = domain.RoleAdmin
+	if domain.ToolRuleAllows(rule, admin) {
+		t.Fatal("a person outside the rule passed it")
+	}
+}

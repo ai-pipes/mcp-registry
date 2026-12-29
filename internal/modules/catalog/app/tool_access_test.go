@@ -257,3 +257,37 @@ func TestAnAgentIsJudgedByScopeAndFlag(t *testing.T) {
 	wantCode(t, get(agent, "git.alpha"), "not_found")
 	check(agent, map[string]int{})
 }
+
+// onBehalf is an agent acting for a person; the role is admin to show that it is not applied.
+func onBehalf(sections []string, userID string, groups ...string) identity.Principal {
+	p := callToken(sections, groups...)
+	p.UserID, p.OnBehalf = userID, &identity.OnBehalf{AgentAccountID: "u-agent", AgentID: "agent", Delegation: "d"}
+	return p
+}
+
+func TestListServersOnBehalfSeesOnlyThePersonsServers(t *testing.T) {
+	h := newHarness()
+	for slug, access := range map[string]domain.Access{"mine": groups("eng"), "named": people(nil, alice), "theirs": groups("ops")} {
+		h.people.known[alice] = true
+		h.mustCreate(t, slug, nil, func(f *app.ServerFields) { f.Access, f.OpenToEcosystem = access, ptr(true) })
+	}
+	scope := []string{"mine", "named", "theirs"}
+	slugs := func(p identity.Principal) []string {
+		t.Helper()
+		list, err := app.ListServersFor(ctx, h.deps, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for _, s := range list {
+			out = append(out, s.Slug)
+		}
+		return out
+	}
+	equalStrings(t, slugs(onBehalf(scope, alice, "eng")), []string{"mine", "named"})
+	// A person the directory owns is matched by groups only.
+	owned := onBehalf(scope, alice, "eng")
+	owned.ProviderOwned = true
+	equalStrings(t, slugs(owned), []string{"mine"})
+	equalStrings(t, slugs(callToken(scope)), []string{"mine", "named", "theirs"})
+}
