@@ -10,6 +10,7 @@ import { useReturnFocus } from '@/lib/focus.ts';
 import { formatDateTime, formatShortDate } from '@/lib/format.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
+import { authorFirst } from './author.ts';
 import { artifactErrorText } from './errors.ts';
 import { artifactUrl, reviewUrl } from './kinds.ts';
 import { Bar } from './PageBars.tsx';
@@ -27,7 +28,7 @@ function Text({ artifact, pending }: { artifact: ArtifactView; pending: VersionV
   const served = artifact.status === 'active' && folderActive;
   return (
     <>
-      <VisibleText text={pending.authorName ?? t.unknownAuthor} /> {t.sentOn}{' '}
+      <VisibleText text={authorFirst(pending)} /> {t.sentOn}{' '}
       <time dateTime={pending.createdAt} title={formatDateTime(pending.createdAt)}>
         {formatShortDate(pending.createdAt)}
       </time>

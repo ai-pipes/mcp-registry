@@ -71,6 +71,13 @@ function useCurrentText({ kind, status, folder: at }: ArtifactView, current: num
   return kind === 'skill' && folderActive ? t.agentsGet(current) : t.currentIs(current);
 }
 
+/** One press of "Restore it", until the next one. */
+interface Asking {
+  id: number;
+  version: Numbered;
+  open: boolean;
+}
+
 /** Over an old version: which one it is, and the ways from it to the current one. */
 export function OldVersionBar({
   view,
@@ -87,12 +94,15 @@ export function OldVersionBar({
   const { canPublish, folderActive } = useFolderRights(view.folder.slug);
   const navigate = useNavigate();
   const text = useCurrentText(view, view.version);
-  const [asked, setAsked] = useState<Numbered | null>(null);
-  const [open, setOpen] = useState(false);
+  const [asked, setAsked] = useState<Asking | null>(null);
+  const open = asked?.open === true;
+  // Only its own: an earlier one may still wait for its answer.
+  const close = ({ id }: Asking) =>
+    setAsked((last) => (last?.id === id ? { ...last, open: false } : last));
   const restored = useRef(false);
   const back = useReturnFocus(open, heir);
   // The browser's Back leads away under an open question, which is about the version it was asked on.
-  if (open && asked?.number !== version?.number) setOpen(false);
+  if (asked?.open && asked.version.number !== version?.number) close(asked);
   return (
     <>
       {version && (
@@ -113,8 +123,7 @@ export function OldVersionBar({
                   variant="outline"
                   onClick={() => {
                     restored.current = false;
-                    setAsked(version);
-                    setOpen(true);
+                    setAsked({ id: (asked?.id ?? 0) + 1, version, open: true });
                   }}
                 >
                   {t.restoreIt}
@@ -136,10 +145,13 @@ export function OldVersionBar({
       {/* Outside the bar, which goes with the way to the current version, before the question has closed. */}
       {asked && (
         <RestoreDialog
+          key={asked.id}
           artifact={view}
-          version={asked}
+          version={asked.version}
           open={open}
-          onOpenChange={setOpen}
+          onOpenChange={(next) => {
+            if (!next) close(asked);
+          }}
           // The button may still be there for a moment, but it goes.
           finalFocus={() => (restored.current ? focusAfterDialog(null, heir) : back())}
           onRestored={() => {

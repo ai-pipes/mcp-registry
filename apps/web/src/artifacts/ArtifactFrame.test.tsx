@@ -65,6 +65,13 @@ const button = (name: string) => screen.queryByRole('button', { name });
 /** The rights in the folder have come: "About" tells its rules. */
 const rightsCame = () => screen.findByText(/^(Go live at once|Are reviewed first)$/);
 const archived = artifactView({ status: 'archived' });
+const noop = () => {};
+const third = () =>
+  HttpResponse.json({ kind: 'skill', slug: SLUG, version: versionView({ number: 3 }) });
+const ask = async (user: ReturnType<typeof open>['user']) => {
+  await user.click(await screen.findByRole('button', { name: 'Restore it' }));
+  return within(await screen.findByRole('alertdialog'));
+};
 
 describe('what the agents get, on the page of a skill', () => {
   it('Add makes the agents get it, and Remove takes it away', async () => {
@@ -383,6 +390,81 @@ describe('an old version', () => {
     await act(() => router.navigate(1));
     await screen.findByRole('button', { name: 'Restore it' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  /** Version 1, asked for and confirmed; the answer comes with `answer`. */
+  async function sent(result: () => Response) {
+    signIn();
+    setup({ view });
+    let answer = noop;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    server.use(
+      http.post(`${API}/restore`, async () => {
+        await held;
+        return result();
+      }),
+    );
+    const page = open();
+    await screen.findByRole('link', { name: 'History' });
+    await act(() => page.router.navigate(OLD));
+    await page.user.click((await ask(page.user)).getByRole('button', { name: 'Restore' }));
+    return { ...page, answer: () => answer() };
+  }
+
+  describe('a question that was left with Back', () => {
+    it('fails, Back, Forward, asked again: the failure is not there', async () => {
+      const { user, router, answer } = await sent(() => errorResponse(500, 'internal'));
+      answer();
+      expect(
+        await within(screen.getByRole('alertdialog')).findByText('Server error (500). Try again.'),
+      ).toBeTruthy();
+      await act(() => router.navigate(-1));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await act(() => router.navigate(1));
+      const again = await ask(user);
+      expect(again.queryByText(/Server error/)).toBeNull();
+      expect(again.getByRole('button', { name: 'Restore' }).hasAttribute('disabled')).toBe(false);
+    });
+
+    it.each([
+      ['a success', third, 'Version 3 created from version 1'],
+      [
+        'a failure',
+        () => errorResponse(500, 'internal'),
+        'Version 1 of deploy-docker was not restored. Server error (500). Try again.',
+      ],
+    ])('while it was sent: %s is told, and the person stays', async (_, result, says) => {
+      const { router, answer } = await sent(result);
+      server.use(http.get(`${API}/history`, () => HttpResponse.json([versionView()])));
+      await act(() => router.navigate(`${PAGE}/history`));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      answer();
+      // An error is there twice: once only for screen readers.
+      expect((await screen.findAllByText(says)).length).toBeGreaterThan(0);
+      expect(router.state.location.pathname).toBe(`${PAGE}/history`);
+    });
+
+    it.each([
+      ['a success', third, /created from version 1/],
+      ['a failure', () => errorResponse(500, 'internal'), /was not restored/],
+    ])('while it was sent: %s leaves the next question alone', async (_, result, says) => {
+      const { user, router, answer } = await sent(result);
+      await act(() => router.navigate(-1));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await act(() => router.navigate(1));
+      const next = await ask(user);
+      expect(next.getByRole('button', { name: 'Restore' }).hasAttribute('disabled')).toBe(false);
+      answer();
+      // Under the question the rest of the page is hidden from its role, not from its text.
+      // An error is there twice: once only for screen readers.
+      expect((await screen.findAllByText(says)).length).toBeGreaterThan(0);
+      expect(router.state.location.search).toBe('?version=1');
+      expect(next.getByText(/^Its content becomes/)).toBeTruthy();
+      expect(next.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('alertdialog')).toBeTruthy();
+    });
   });
 
   it('"Restore it" leads to the current version', async () => {

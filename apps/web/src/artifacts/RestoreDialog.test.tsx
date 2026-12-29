@@ -73,6 +73,18 @@ describe('RestoreDialog', () => {
     expect(await question(view, reviewed)).toBe(`${NEW} ${WAITS} ${says} ${STAY}`);
   });
 
+  it('names no author when that one is not known', async () => {
+    signIn('admin');
+    const view = artifactView({
+      ...current,
+      pending: { ...pending, authorName: null },
+      hasPending: true,
+    });
+    expect(await question(view, reviewed)).toBe(
+      `${NEW} ${WAITS} The version that unknown user sent for review is replaced by it and is lost. ${STAY}`,
+    );
+  });
+
   it('tells who cannot see a waiting version that there may be one', async () => {
     signIn();
     expect(await question(artifactView(current), reviewed)).toBe(

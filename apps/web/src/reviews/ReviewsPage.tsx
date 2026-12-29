@@ -17,6 +17,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { formatDateTime } from '@/lib/format.ts';
+import { authorOf } from '@/artifacts/author.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.reviews;
@@ -35,7 +36,7 @@ function ReviewRow({ item: { artifact, pending } }: { item: ReviewItem }) {
         <div className="font-mono text-xs text-muted-foreground">{artifact.slug}</div>
       </TableCell>
       <TableCell>{artifact.folder.name}</TableCell>
-      <TableCell>{pending.authorName ?? t.unknownAuthor}</TableCell>
+      <TableCell>{authorOf(pending)}</TableCell>
       <TableCell>
         <time dateTime={pending.createdAt}>{formatDateTime(pending.createdAt)}</time>
       </TableCell>

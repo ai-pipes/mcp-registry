@@ -1,8 +1,8 @@
 import type { ArtifactKind, ArtifactView, VersionView } from '@mcp/contracts';
-import type { ReactNode, RefObject } from 'react';
+import type { RefObject } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useDiff, useVersion } from '@/api/artifacts.ts';
-import { BackLink } from '@/components/BackLink.tsx';
+import { BackLink, BesideBackLink } from '@/components/BackLink.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ListAlert } from '@/components/ListAlert.tsx';
 import { PageHeader } from '@/components/PageHeader.tsx';
@@ -13,6 +13,7 @@ import { formatDateTime, formatShortDate } from '@/lib/format.ts';
 import { together, useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { ArtifactGate, isMissing, RightsAlert } from './ArtifactFrame.tsx';
+import { authorFirst } from './author.ts';
 import { ChecksPanel } from './ChecksPanel.tsx';
 import { artifactErrorText } from './errors.ts';
 import { FileDiffList } from './FileDiffList.tsx';
@@ -48,12 +49,12 @@ function titleOf({ version }: ArtifactView, { from, to }: Range): string {
 
 /** Whose version it is, since when, and what the author says of it. */
 function Written({ version }: { version: VersionView }) {
-  const { authorName, publishedAt, createdAt, restoredFrom } = version;
+  const { publishedAt, createdAt, restoredFrom } = version;
   const at = publishedAt ?? createdAt;
   const message = versionMessage(version);
   return (
     <span className="wrap-anywhere">
-      <VisibleText text={authorName ?? strings.artifacts.pending.unknownAuthor} />,{' '}
+      <VisibleText text={authorFirst(version)} />,{' '}
       <time dateTime={at} title={formatDateTime(at)}>
         {formatShortDate(at)}
       </time>
@@ -67,13 +68,35 @@ function Written({ version }: { version: VersionView }) {
   );
 }
 
-function HistoryLink({ kind, slug }: { kind: ArtifactKind; slug: string }) {
+/**
+ * To the history and to the page of the artifact, the one that the comparison is opened from first.
+ * Until something is published there is no history.
+ */
+function Ways({ view, waiting = false }: { view: ArtifactView; waiting?: boolean }) {
+  const { kind, slug, version } = view;
+  const name = view.name || slug;
+  const page = { to: artifactUrl(kind, slug), children: <VisibleText text={name} /> };
+  const history = {
+    to: artifactUrl(kind, slug, 'history'),
+    children: <VisibleText text={t.historyOf(name)} />,
+  };
+  if (version === null) return <BackLink {...page} />;
+  return (
+    <div className="flex flex-wrap gap-x-5 gap-y-3">
+      <BackLink {...(waiting ? page : history)} />
+      <BesideBackLink {...(waiting ? history : page)} />
+    </div>
+  );
+}
+
+/** Where there is nothing to compare: to the versions there are, if any. */
+function OtherVersions({ view: { kind, slug, version } }: { view: ArtifactView }) {
   return (
     <Link
-      to={artifactUrl(kind, slug, 'history')}
+      to={artifactUrl(kind, slug, version === null ? undefined : 'history')}
       className={buttonVariants({ variant: 'outline' })}
     >
-      {t.openHistory}
+      {version === null ? kindText(kind).openOne : t.openHistory}
     </Link>
   );
 }
@@ -83,13 +106,11 @@ function Comparison({
   view,
   range,
   pending,
-  back,
   heir,
 }: {
   view: ArtifactView;
   range: Range;
   pending: VersionView | null;
-  back: ReactNode;
   heir: Heir;
 }) {
   const { kind, slug } = view;
@@ -104,6 +125,7 @@ function Comparison({
     subject,
   );
   const { mayReview } = usePendingRights(view);
+  const back = <Ways view={view} waiting={to === 'pending'} />;
 
   if (isMissing(diff.failure)) {
     return (
@@ -114,7 +136,7 @@ function Comparison({
           {...(view.version !== null && {
             description: strings.artifacts.page.versions(slug, view.version),
           })}
-          action={<HistoryLink kind={kind} slug={slug} />}
+          action={<OtherVersions view={view} />}
         />
       </>
     );
@@ -184,34 +206,24 @@ function Compared({
   view: ArtifactView;
   /** It is not out of date. */
   known: boolean;
-  range: Range;
+  /** null when the address names none. */
+  range: Range | null;
   heir: Heir;
 }) {
   const { kind, slug, pending } = view;
-  const name = view.name || slug;
-  if (range.to !== 'pending') {
+  if (range === null) {
     return (
-      <Comparison
-        view={view}
-        range={range}
-        pending={null}
-        heir={heir}
-        back={
-          <BackLink to={artifactUrl(kind, slug, 'history')}>
-            <VisibleText text={t.historyOf(name)} />
-          </BackLink>
-        }
-      />
+      <>
+        <Ways view={view} />
+        <EmptyState title={t.badRange} action={<OtherVersions view={view} />} />
+      </>
     );
   }
-  // Its history may be empty.
-  const back = (
-    <BackLink to={artifactUrl(kind, slug)}>
-      <VisibleText text={name} />
-    </BackLink>
-  );
-  if (pending)
-    return <Comparison view={view} range={range} pending={pending} back={back} heir={heir} />;
+  if (range.to !== 'pending') {
+    return <Comparison view={view} range={range} pending={null} heir={heir} />;
+  }
+  if (pending) return <Comparison view={view} range={range} pending={pending} heir={heir} />;
+  const back = <Ways view={view} waiting />;
   if (!known) return back;
   return (
     <>
@@ -235,10 +247,6 @@ export function DiffPage({ kind }: { kind: ArtifactKind }) {
   const { slug = '' } = useParams();
   const [params] = useSearchParams();
   const range = parseRange(params);
-  // Refused before anything is requested.
-  if (range === null) {
-    return <EmptyState title={t.badRange} action={<HistoryLink kind={kind} slug={slug} />} />;
-  }
   return (
     <ArtifactGate key={`${kind}/${slug}`} kind={kind} slug={slug}>
       {(view, gate) => <Compared view={view} range={range} {...gate} />}

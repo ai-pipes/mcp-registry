@@ -1,11 +1,6 @@
-import type { VersionView } from '@mcp/contracts';
-import { strings } from '@/strings.ts';
+import { authorOf } from './author.ts';
 import type { Numbered } from './published.ts';
 import { versionMessage } from './versionMessage.ts';
-
-/** As the page shows it. */
-export const authorOf = ({ authorName }: VersionView): string =>
-  authorName ?? strings.history.unknownAuthor;
 
 /**
  * The versions that match a search. "21" and "version 21" take that number, not 121, and also an

@@ -8,6 +8,7 @@ import { folderUrl } from '@/folders/folderList.ts';
 import { formatDateTime, formatShortDate } from '@/lib/format.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
+import { authorOf } from './author.ts';
 import { ChecksClean } from './ChecksPanel.tsx';
 import { useFolderRights } from './rights.ts';
 
@@ -74,7 +75,7 @@ export function AboutPanel({
           {shown.number}, <Day iso={shown.publishedAt ?? shown.createdAt} />
         </span>,
       ],
-      [t.author, <VisibleText key="author" text={shown.authorName ?? t.unknownAuthor} />],
+      [t.author, <VisibleText key="author" text={authorOf(shown)} />],
     );
   } else {
     facts.push([t.updated, <Day key="updated" iso={view.updatedAt} />]);

@@ -64,7 +64,7 @@ describe('PendingBanner', () => {
       {},
       `Anna sent it on ${day}. Restored from version 1. ${UNTIL}`,
     ],
-    ['no name', { authorName: null }, {}, `Someone sent it on ${day}. ${UNTIL}`],
+    ['no name', { authorName: null }, {}, `Unknown user sent it on ${day}. ${UNTIL}`],
     ['an archived skill', {}, { status: 'archived' as const }, `Anna sent it on ${day}.`],
   ])('tells of the version with %s', async (_, version, view, says) => {
     signIn('member', 'u2');

@@ -21,6 +21,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { formatDateTime } from '@/lib/format.ts';
 import { notify } from '@/lib/notify.ts';
 import { codePoints } from '@/lib/text.ts';
+import { authorOf } from '@/artifacts/author.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.reviews;
@@ -93,7 +94,7 @@ function Review({ artifact, pending, onError }: BodyProps) {
   return (
     <>
       <p className="text-sm text-muted-foreground">
-        {t.submittedBy(pending.authorName ?? t.unknownAuthor, formatDateTime(pending.createdAt))}
+        {t.submittedBy(authorOf(pending), formatDateTime(pending.createdAt))}
       </p>
       <p className="text-sm">
         {pending.message === null ? t.noMessage : <VisibleText text={pending.message} />}

@@ -110,6 +110,10 @@ const open = (search: string, section = 'skills') =>
   renderWithApp(routes, { route: `/${section}/deploy-docker/diff${search}` });
 const title = (name: string) => screen.findByRole('heading', { level: 1, name });
 const href = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
+const expectBothWays = () => {
+  expect(href('deploy-docker')).toBe('/skills/deploy-docker');
+  expect(href('History of deploy-docker')).toBe('/skills/deploy-docker/history');
+};
 const rightsCame = (queryClient: ReturnType<typeof open>['queryClient']) =>
   waitFor(() =>
     expect(queryClient.getQueryData(artifactKeys.folderList('all'))).not.toBeUndefined(),
@@ -187,7 +191,7 @@ describe('two published versions', () => {
     );
     open('?from=1&to=2');
     expect((await screen.findByText(/Restored from version 1/)).textContent).toBe(
-      'Someone, Dec 2. Restored from version 1.',
+      'Unknown user, Dec 2. Restored from version 1.',
     );
     expect(screen.queryByText(/Rollback/)).toBeNull();
   });
@@ -204,7 +208,7 @@ describe('two published versions', () => {
     await screen.findByText(/Dec 2/);
     const text = screen.getByRole('main').textContent;
     expect(text).not.toMatch(/[\u202E\u200B]/);
-    expect(text.match(/202E/g)).toHaveLength(2);
+    expect(text.match(/202E/g)).toHaveLength(3);
     expect(text).toContain('200B');
   });
 
@@ -269,7 +273,18 @@ describe('two published versions', () => {
     expect(await screen.findByText('No such version')).toBeTruthy();
     expect(screen.getByText('deploy-docker has versions 1 to 3.')).toBeTruthy();
     expect(href('Open the history')).toBe('/skills/deploy-docker/history');
+    expectBothWays();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('of what was never published lead to its page, not to a history', async () => {
+    signIn();
+    setup({ current: null });
+    server.use(http.get(`${API}/diff`, () => errorResponse(404, 'not_found', 'no version 1')));
+    open('?from=0&to=1');
+    expect(await screen.findByText('No such version')).toBeTruthy();
+    expect(href('Open the skill')).toBe('/skills/deploy-docker');
+    expect(screen.queryByRole('link', { name: /history/i })).toBeNull();
   });
 
   it('keeps the focus when trying again finds no such version', async () => {
@@ -366,8 +381,16 @@ describe('the waiting version', () => {
       'Author A, Dec 24: “Message A”',
     );
     expect(await screen.findByText('line of Author A')).toBeTruthy();
+    expectBothWays();
+  });
+
+  it('that is the first one has no history to lead to', async () => {
+    signIn();
+    setup({ current: null, pending: waiting('A') });
+    open('?from=0&to=pending');
+    expect(await screen.findByText('line of Author A')).toBeTruthy();
     expect(href('deploy-docker')).toBe('/skills/deploy-docker');
-    expect(screen.queryByRole('link', { name: /History/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /history/i })).toBeNull();
   });
 
   it('offers Review to a reviewer', async () => {
@@ -636,13 +659,23 @@ describe('a bad range', () => {
     ['?from=3&to=2'],
     ['?from=1&to=pending2'],
     ['?from=1&to=99999999999'],
-  ])('%s leads to the history without a request', async (search) => {
+  ])('%s leads to the history, and nothing is compared', async (search) => {
     signIn();
     const world = setup();
     open(search);
     const main = within(await screen.findByRole('main'));
     expect(await main.findByText('Choose two versions to compare')).toBeTruthy();
     expect(href('Open the history')).toBe('/skills/deploy-docker/history');
+    expectBothWays();
     expect(world.diffs).toEqual([]);
+  });
+
+  it('of what was never published leads to its page', async () => {
+    signIn();
+    setup({ current: null });
+    open('');
+    expect(await screen.findByText('Choose two versions to compare')).toBeTruthy();
+    expect(href('Open the skill')).toBe('/skills/deploy-docker');
+    expect(screen.queryByRole('link', { name: /history/i })).toBeNull();
   });
 });

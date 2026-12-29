@@ -133,6 +133,8 @@ export const strings = {
   artifacts: {
     submittedForReview: 'Submitted for review',
     archivedBadge: 'Archived',
+    /** Of a version whose author is not known. */
+    unknownAuthor: 'unknown user',
     kinds: {
       skill: {
         one: 'skill',
@@ -230,7 +232,6 @@ export const strings = {
         removeAria: (name: string) => `Remove ${name}`,
       },
     },
-    version: (n: number) => `v${n}`,
     /** The page of one, and what is around its history. */
     page: {
       stale: 'This page may be out of date',
@@ -289,7 +290,6 @@ export const strings = {
       folder: 'Folder',
       version: 'Version',
       author: 'Written by',
-      unknownAuthor: 'unknown user',
       updated: 'Updated',
       changes: 'Changes',
       reviewed: 'Are reviewed first',
@@ -327,7 +327,6 @@ export const strings = {
     pending: {
       firstWaits: 'The first version waits for review',
       newWaits: 'A new version waits for review',
-      unknownAuthor: 'Someone',
       /** Between the author and the day. */
       sentOn: 'sent it on',
       restoredFrom: (n: number) => `Restored from version ${n}.`,
@@ -359,7 +358,6 @@ export const strings = {
       message: 'Message',
       change: 'Change',
     },
-    unknownAuthor: 'unknown user',
     new: 'New',
     update: (baseVersion: number) => `Update of version ${baseVersion}`,
     nothingPending: 'Nothing is waiting for review',
@@ -564,7 +562,6 @@ export const strings = {
   history: {
     empty: 'Nothing has been published yet.',
     current: 'Current',
-    unknownAuthor: 'unknown user',
     restoredFrom: (n: number) => `Restored from version ${n}`,
     /** Before its hash. */
     fromCommit: 'From commit',
@@ -604,6 +601,9 @@ export const strings = {
     olderStay: 'Older versions stay as they are.',
     restored: (newNumber: number, from: number) =>
       `Version ${newNumber} created from version ${from}`,
+    /** Told after the question has closed, so it names what it is about. */
+    notRestored: (n: number, slug: string, why: string) =>
+      `Version ${n} of ${slug} was not restored. ${why}`,
     conflict: 'Someone published a newer version meanwhile. Look at the history and try again.',
   },
   /** The comparison of two versions. */

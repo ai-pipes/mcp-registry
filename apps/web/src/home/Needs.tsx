@@ -11,6 +11,7 @@ import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatDay, formatShortDateTime } from '@/lib/format.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
+import { authorOf } from '@/artifacts/author.ts';
 import { strings } from '@/strings.ts';
 import { daysLeft } from '@/tokens/lifetime.ts';
 import type { Service } from '@/tools/services.ts';
@@ -105,10 +106,7 @@ function Review({
   heir: RefObject<HTMLElement | null>;
 }) {
   const title = t.reviewOf(artifact.name || artifact.slug);
-  const made = t.reviewHint(
-    pending.authorName ?? strings.reviews.unknownAuthor,
-    formatShortDateTime(pending.createdAt),
-  );
+  const made = t.reviewHint(authorOf(pending), formatShortDateTime(pending.createdAt));
   return (
     <PanelTask
       icon={<ClipboardCheckIcon aria-hidden className="size-4.5 shrink-0 text-muted-foreground" />}
