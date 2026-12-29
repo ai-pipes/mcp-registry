@@ -46,7 +46,7 @@ func subagentUpdateCmd(ctx context.Context, args []string, env *Env) (int, error
 			}
 			continue
 		}
-		ok = eachSubagent(ctx, env, slugs, func(slug string) (bool, error) { return s.updateOne(ctx, slug, yes) }) && ok
+		ok = eachSubagent(ctx, env, slugs, s.passing(func(slug string) (bool, error) { return s.updateOne(ctx, slug, yes) })) && ok
 		if ctx.Err() != nil {
 			break
 		}
@@ -80,7 +80,7 @@ func (s *subagentScope) updateOne(ctx context.Context, slug string, yes bool) (b
 		return false, nil
 	}
 	path := s.path(slug)
-	state, entry, err := subagent.Inspect(s.dir, slug, s.target.Ext, s.server, s.manifest)
+	state, entry, err := s.inspect(slug)
 	if err != nil {
 		return false, err
 	}

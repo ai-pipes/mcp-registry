@@ -79,7 +79,7 @@ func subagentInstallCmd(ctx context.Context, args []string, env *Env) (int, erro
 	ok := folderOK
 	for _, s := range scopes {
 		in := &subagentInstaller{subagentScope: s, force: p.bools["force"], yes: p.bools["yes"], mcpServer: mcpServer}
-		ok = eachSubagent(ctx, env, unique(slugs), func(slug string) (bool, error) { return in.installOne(ctx, slug) }) && ok
+		ok = eachSubagent(ctx, env, unique(slugs), s.passing(func(slug string) (bool, error) { return in.installOne(ctx, slug) })) && ok
 		if ctx.Err() != nil {
 			break
 		}
@@ -137,7 +137,7 @@ func (in *subagentInstaller) installOne(ctx context.Context, slug string) (bool,
 		}
 	}
 	path := in.path(slug)
-	state, entry, err := subagent.Inspect(in.dir, slug, in.target.Ext, in.server, in.manifest)
+	state, entry, err := in.inspect(slug)
 	if err != nil {
 		return false, err
 	}

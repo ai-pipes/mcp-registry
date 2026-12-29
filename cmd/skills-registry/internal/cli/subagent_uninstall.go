@@ -60,7 +60,7 @@ func subagentUninstallCmd(ctx context.Context, args []string, env *Env) (int, er
 				slugs = append(slugs, a.Slug)
 			}
 		}
-		ok = eachSubagent(ctx, env, unique(slugs), s.uninstallOne) && ok
+		ok = eachSubagent(ctx, env, unique(slugs), s.passing(s.uninstallOne)) && ok
 		if ctx.Err() != nil {
 			break
 		}
@@ -71,7 +71,7 @@ func subagentUninstallCmd(ctx context.Context, args []string, env *Env) (int, er
 // uninstallOne removes our install of slug and its record; false when the file there is not ours.
 func (s *subagentScope) uninstallOne(slug string) (bool, error) {
 	path := s.path(slug)
-	state, _, err := subagent.Inspect(s.dir, slug, s.target.Ext, s.server, s.manifest)
+	state, _, err := s.inspect(slug)
 	if err != nil {
 		return false, err
 	}
@@ -86,14 +86,14 @@ func (s *subagentScope) uninstallOne(slug string) (bool, error) {
 		_, _ = fmt.Fprintf(s.env.Stdout, "%s is not installed\n", safe(slug))
 	default:
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return false, err
+			return false, inDir(err)
 		}
 		_, _ = fmt.Fprintf(s.env.Stdout, "removed %s\n", safe(path))
 	}
 	if _, ok := s.manifest.Subagents[slug]; ok {
 		delete(s.manifest.Subagents, slug)
 		if err := subagent.WriteManifest(s.dir, s.manifest); err != nil {
-			return false, err
+			return false, inDir(err)
 		}
 	}
 	return true, nil

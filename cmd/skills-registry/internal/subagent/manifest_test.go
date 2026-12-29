@@ -320,3 +320,82 @@ func TestInspectRefusesAnInvalidSlug(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// TestInstallWritesBothOrNeither: a file without its record would look like the user's own.
+func TestInstallWritesBothOrNeither(t *testing.T) {
+	recorded := Entry{Server: "s", Version: 1, SHA256: "x", MCPServer: "m"}
+	newer := Entry{Server: "s", Version: 2, SHA256: "y", MCPServer: "m"}
+	for name, before := range map[string]func(t *testing.T, p string){
+		"no file": func(*testing.T, string) {},
+		"a file": func(t *testing.T, p string) {
+			if err := os.WriteFile(p, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a link": func(t *testing.T, p string) {
+			if err := os.Symlink("elsewhere", p); err != nil {
+				t.Skip("no symlinks here:", err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			p := filepath.Join(dir, "a.md")
+			before(t, p)
+			// A directory with something in it cannot be replaced by the manifest.
+			if err := os.MkdirAll(filepath.Join(dir, ManifestName, "x"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			was := describe(t, p)
+			m := Manifest{Subagents: map[string]Entry{"a": recorded}}
+			if err := Install(dir, "a", ".md", "new", m, newer); err == nil {
+				t.Fatal("no error")
+			}
+			if got := describe(t, p); got != was {
+				t.Errorf("the file is %s, was %s", got, was)
+			}
+			if m.Subagents["a"].Version != 1 {
+				t.Errorf("recorded %+v", m.Subagents["a"])
+			}
+			delete(m.Subagents, "a")
+			if err := Install(dir, "a", ".md", "new", m, newer); err == nil || len(m.Subagents) != 0 {
+				t.Errorf("%v, recorded %+v", err, m.Subagents)
+			}
+
+			if err := os.RemoveAll(filepath.Join(dir, ManifestName)); err != nil {
+				t.Fatal(err)
+			}
+			if err := Install(dir, "a", ".md", "new", m, newer); err != nil {
+				t.Fatal(err)
+			}
+			read, err := ReadManifest(dir)
+			if err != nil || read.Subagents["a"].Version != 2 || !strings.HasSuffix(describe(t, p), " new") {
+				t.Errorf("%v, %+v, %s", err, read, describe(t, p))
+			}
+			if left, _ := filepath.Glob(filepath.Join(dir, ".*.tmp")); len(left) != 0 {
+				t.Errorf("left %v", left)
+			}
+		})
+	}
+}
+
+// describe is what is at p: its mode, and its text or target.
+func describe(t *testing.T, p string) string {
+	t.Helper()
+	st, err := os.Lstat(p)
+	if err != nil {
+		return "nothing"
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		to, err := os.Readlink(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "a link to " + to
+	}
+	b, err := os.ReadFile(p) //nolint:gosec // G304: a test file under t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Mode().String() + " " + string(b)
+}

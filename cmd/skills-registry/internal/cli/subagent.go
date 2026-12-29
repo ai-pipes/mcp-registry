@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -103,13 +104,15 @@ type subagentScope struct {
 	target   subagent.Target
 	dir      string
 	manifest subagent.Manifest
-	// passOver: the agent came with '*', which is older than it (Target.Late). What it cannot take and
-	// files there that are not ours are left alone with a warning: nobody's script begins to fail.
+	// passOver: the agent came with '*', which is older than it (Target.Late). What it cannot take,
+	// files there that are not ours and a directory that cannot be used are left alone with a warning:
+	// nobody's script begins to fail.
 	passOver bool
 }
 
 // openSubagentScopes connects and reads the manifest of each target's agents directory in the
-// project (or, global, home); an invalid manifest fails before any request. ids are those of -a.
+// project (or, global, home); an invalid manifest fails before any request, or leaves out an agent
+// that is passed over. ids are those of -a.
 func openSubagentScopes(env *Env, global bool, ids []string, targets []subagent.Target) ([]*subagentScope, error) {
 	home, err := env.homeDir()
 	if err != nil {
@@ -128,14 +131,48 @@ func openSubagentScopes(env *Env, global bool, ids []string, targets []subagent.
 	client, server := env.client(c), strings.TrimRight(c.URL, "/")
 	scopes := make([]*subagentScope, 0, len(targets))
 	for _, t := range targets {
-		dir := t.Dir(cwd, home, global)
+		dir, passOver := t.Dir(cwd, home, global), t.Late && slices.Contains(ids, "*")
 		m, err := subagent.ReadManifest(dir)
+		if err != nil && passOver {
+			_, _ = fmt.Fprintf(env.Stderr, "warning: skipped for %s: %s\n", t.Name, safe(err.Error()))
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		scopes = append(scopes, &subagentScope{env: env, client: client, server: server, target: t, dir: dir, manifest: m, passOver: t.Late && slices.Contains(ids, "*")})
+		scopes = append(scopes, &subagentScope{env: env, client: client, server: server, target: t, dir: dir, manifest: m, passOver: passOver})
 	}
 	return scopes, nil
+}
+
+// dirError is a failure of the agent's directory, not of the registry or of the subagent.
+type dirError struct{ error }
+
+func (e dirError) Unwrap() error { return e.error }
+
+func inDir(err error) error {
+	if err == nil {
+		return nil
+	}
+	return dirError{err}
+}
+
+// passing is one, for which a directory that cannot be used is a warning when the agent is passed over.
+func (s *subagentScope) passing(one func(slug string) (bool, error)) func(slug string) (bool, error) {
+	return func(slug string) (bool, error) {
+		ok, err := one(slug)
+		if s.passOver && errors.As(err, new(dirError)) {
+			s.skip(slug, "", err.Error())
+			return true, nil
+		}
+		return ok, err
+	}
+}
+
+// inspect tells whose the file of slug is.
+func (s *subagentScope) inspect(slug string) (subagent.State, subagent.Entry, error) {
+	state, entry, err := subagent.Inspect(s.dir, slug, s.target.Ext, s.server, s.manifest)
+	return state, entry, inDir(err)
 }
 
 // skip says that slug is passed over for this agent, and that what it has stays.
@@ -164,7 +201,7 @@ func (s *subagentScope) refused(slug string, view subagent.View) (bool, error) {
 	if reason == nil {
 		return false, nil
 	}
-	state, entry, err := subagent.Inspect(s.dir, slug, s.target.Ext, s.server, s.manifest)
+	state, entry, err := s.inspect(slug)
 	if err != nil {
 		return true, err
 	}
@@ -204,16 +241,10 @@ func (s *subagentScope) write(slug string, view subagent.View, mcpServer string)
 	if err != nil {
 		return "", err
 	}
-	if err := subagent.WriteFile(s.dir, slug, s.target.Ext, text); err != nil {
-		return "", err
-	}
-	s.manifest.Subagents[slug] = subagent.Entry{
+	entry := subagent.Entry{
 		Server: s.server, Version: view.Version, SHA256: kit.SHA256Hex([]byte(text)), MCPServer: mcpServer, Tools: view.Tools,
 	}
-	if err := subagent.WriteManifest(s.dir, s.manifest); err != nil {
-		return "", err
-	}
-	return text, nil
+	return text, inDir(subagent.Install(s.dir, slug, s.target.Ext, text, s.manifest, entry))
 }
 
 // warnInvisibleSkills prints one warning per skill of view the registry answers 404 for (spec
@@ -248,7 +279,7 @@ func (s *subagentScope) applyUpdate(ctx context.Context, slug string, entry suba
 	}
 	oldText, err := os.ReadFile(s.path(slug)) //nolint:gosec // G304: the file of a checked slug in the agents directory, inspected as ours
 	if err != nil {
-		return false, err
+		return false, inDir(err)
 	}
 	text, err := s.write(slug, view, mcpServer)
 	if err != nil {

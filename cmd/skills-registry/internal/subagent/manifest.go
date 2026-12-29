@@ -162,6 +162,48 @@ func WriteManifest(dir string, m Manifest) error {
 	return writeAtomic(dir, ManifestName, b)
 }
 
+// Install writes the file of slug and its record e, in m and in dir's manifest: both or neither. A
+// file without a record would look like the user's own.
+func Install(dir, slug, ext, text string, m Manifest, e Entry) error {
+	if err := checkSlug(slug); err != nil {
+		return err
+	}
+	undo, err := keep(filepath.Join(dir, slug+ext))
+	if err != nil {
+		return err
+	}
+	if err := WriteFile(dir, slug, ext, text); err != nil {
+		return err
+	}
+	old, had := m.Subagents[slug]
+	m.Subagents[slug] = e
+	if err := WriteManifest(dir, m); err != nil {
+		delete(m.Subagents, slug)
+		if had {
+			m.Subagents[slug] = old
+		}
+		return errors.Join(err, undo())
+	}
+	return nil
+}
+
+// keep remembers what is at p, a file, a link or nothing, and returns what puts it back.
+func keep(p string) (func() error, error) {
+	st, err := os.Lstat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return func() error { return os.Remove(p) }, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if st.Mode()&fs.ModeSymlink != 0 {
+		to, err := os.Readlink(p)
+		return func() error { return errors.Join(os.Remove(p), os.Symlink(to, p)) }, err
+	}
+	b, err := os.ReadFile(p) //nolint:gosec // G304: <checked slug><ext> in the agents directory
+	return func() error { return errors.Join(kit.WriteFile(p, b), os.Chmod(p, st.Mode().Perm())) }, err
+}
+
 // WriteFile writes <slug><ext> in dir through a temporary file, creating dir.
 func WriteFile(dir, slug, ext, text string) error {
 	if err := checkSlug(slug); err != nil {
