@@ -91,6 +91,8 @@ export function OldVersionBar({
   const [open, setOpen] = useState(false);
   const restored = useRef(false);
   const back = useReturnFocus(open, heir);
+  // The browser's Back leads away under an open question, which is about the version it was asked on.
+  if (open && asked?.number !== version?.number) setOpen(false);
   return (
     <>
       {version && (

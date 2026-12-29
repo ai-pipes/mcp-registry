@@ -469,6 +469,32 @@ describe('the waiting version', () => {
     expect(screen.getByText('line of Author A')).toBeTruthy();
   });
 
+  it('a late answer about it does not bring the earlier current version back', async () => {
+    signIn();
+    const world = setup({ pending: waiting('A') });
+    const { queryClient } = open('?from=3&to=pending');
+    await screen.findByText('line of Author A');
+    // The checks read the artifact again too, and would put this right.
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    const earlier = queryClient.getQueryData<ArtifactView>(VIEW_KEY)!;
+    server.use(
+      http.get(
+        API,
+        () => {
+          // Read before version 4 was published, and answered after another read has told of it.
+          world.current = 4;
+          queryClient.setQueryData(VIEW_KEY, { ...earlier, version: 4, current: published(4) });
+          return HttpResponse.json(earlier);
+        },
+        { once: true },
+      ),
+    );
+    await queryClient.refetchQueries({ queryKey: [...VIEW_KEY, 'diff'], type: 'active' });
+    expect(await title('From version 3 to the waiting version')).toBeTruthy();
+    expect(queryClient.getQueryData<ArtifactView>(VIEW_KEY)?.version).toBe(4);
+    expect(screen.getByText('line of Author A')).toBeTruthy();
+  });
+
   it('is of a skill that has gone meanwhile: the skill is not found', async () => {
     signIn();
     setup({ pending: waiting('A') });

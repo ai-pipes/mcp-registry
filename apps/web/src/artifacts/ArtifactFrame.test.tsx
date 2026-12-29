@@ -363,6 +363,28 @@ describe('an old version', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('the question goes with the version when the person goes back', async () => {
+    signIn();
+    setup({ view });
+    const { user, router } = open();
+    await screen.findByRole('link', { name: 'History' });
+    await act(() => router.navigate(OLD));
+    await user.click(await screen.findByRole('button', { name: 'Restore it' }));
+    expect(await screen.findByRole('alertdialog')).toBeTruthy();
+    await act(() => router.navigate(-1));
+    // Not by its role: under an open question the page is hidden from it.
+    await waitFor(() => expect(screen.queryByText('This is version 1')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(document.activeElement?.contains(screen.getByRole('link', { name: 'History' }))).toBe(
+      true,
+    );
+    // Nor does it wait there for the next visit.
+    await act(() => router.navigate(1));
+    await screen.findByRole('button', { name: 'Restore it' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
   it('"Restore it" leads to the current version', async () => {
     signIn();
     setup({ view });

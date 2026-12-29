@@ -226,7 +226,10 @@ async function readWaiting<T>(
     throw replaced();
   }
   const same = view.pending?.id === pendingId;
-  if (!same || view.version !== client.getQueryData<ArtifactView>(queryKey)?.version) {
+  const cached = client.getQueryData<ArtifactView>(queryKey);
+  // Versions only grow: an answer with a lower one was read before what is in the cache.
+  const late = (cached?.version ?? 0) > (view.version ?? 0);
+  if (!late && (!same || view.version !== cached?.version)) {
     // A read that began earlier must not bring the previous one back.
     await client.cancelQueries({ queryKey, exact: true });
     client.setQueryData(queryKey, view);
