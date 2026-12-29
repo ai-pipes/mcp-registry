@@ -78,6 +78,23 @@ describe('ArtifactActions', () => {
     expect(posts).toEqual([{ path: 'archive', body: null }]);
   });
 
+  it.each([
+    ['skill', 'active', 'Archive', 'It leaves the list. You can restore it later.'],
+    ['skill', 'archived', 'Restore', 'It is back in the list.'],
+    ['subagent', 'active', 'Archive', 'It leaves the list. You can restore it later.'],
+    ['subagent', 'archived', 'Restore', 'It is back in the list.'],
+  ] as const)('an unpublished %s that is %s: %s promises nothing else', async (...row) => {
+    const [kind, status, action, says] = row;
+    signIn();
+    const view = artifactView({ kind, status, version: null, current: null, entry: null });
+    setup(view);
+    server.use(http.get(`/api/artifacts/${kind}/deploy-docker`, () => HttpResponse.json(view)));
+    const { user } = renderWithApp(routes, { route: `/${kind}s/deploy-docker` });
+    await user.click(await screen.findByRole('button', { name: action }));
+    const dialog = await screen.findByRole('alertdialog', { name: `${action} deploy-docker?` });
+    expect(within(dialog).getByText(says)).toBeTruthy();
+  });
+
   it('an archived skill offers Restore and no Edit or Move', async () => {
     signIn();
     const posts = setup(artifactView({ status: 'archived' }), [folderView(), folderView(docs)]);

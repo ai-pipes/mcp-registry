@@ -133,11 +133,16 @@ describe('what the agents get, on the page of a skill', () => {
     ['not published', { view: artifactView({ version: null, current: null, entry: null }) }],
   ])('a skill that is %s is not offered', async (_, world) => {
     signIn();
-    const seen = setup(world);
-    open();
+    setup(world);
+    const { queryClient } = open();
     await rightsCame();
-    await waitFor(() => expect(seen).toContain('set'));
-    await waitFor(() => expect(button(`Add ${SLUG}`)).toBeNull());
+    // All that Add rests on has come.
+    await waitFor(() => {
+      expect(queryClient.getQueryData(artifactKeys.skillSet)).toEqual([]);
+      expect(queryClient.getQueryData(artifactKeys.choices)).toBeTruthy();
+    });
+    await act(async () => {});
+    expect(button(`Add ${SLUG}`)).toBeNull();
   });
 
   it('a set that is out of date offers nothing to add, and can be asked for again', async () => {
@@ -384,5 +389,9 @@ describe('an old version', () => {
     expect(await screen.findByRole('link', { name: 'History' })).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    // The whole page has it, for the button that asked is gone.
+    expect(document.activeElement?.contains(screen.getByRole('link', { name: 'History' }))).toBe(
+      true,
+    );
   });
 });

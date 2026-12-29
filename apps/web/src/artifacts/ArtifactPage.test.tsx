@@ -420,6 +420,17 @@ describe('ArtifactPage (subagent)', () => {
     expect(screen.queryByText(/skills-registry subagent install/)).toBeNull();
   });
 
+  it('one in an archived folder has no command either, and the page says why', async () => {
+    signIn();
+    artifactHandlers('subagent', 'reviewer', subagent({}, 'Prompt\n'));
+    server.use(...artifactPageHandlers([folderView({ status: 'archived', canPublish: false })]));
+    renderWithApp(routes, { route: '/subagents/reviewer' });
+    expect(
+      await screen.findByText('The folder General is archived: this subagent cannot be installed.'),
+    ).toBeTruthy();
+    expect(screen.queryByText(/skills-registry subagent install/)).toBeNull();
+  });
+
   it('null tools read "All tools"', async () => {
     signIn();
     artifactHandlers(

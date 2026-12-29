@@ -122,8 +122,12 @@ export function ArtifactFrame({
       {!old && mine.alert}
       <RightsAlert view={view} heir={page} />
       {!old && <PendingBanner artifact={view} heir={page} />}
-      {old && shown && hasNumber(shown) && isPublished(view) && (
-        <OldVersionBar view={view} version={shown} heir={page} />
+      {isPublished(view) && (
+        <OldVersionBar
+          view={view}
+          version={old && shown && hasNumber(shown) ? shown : null}
+          heir={page}
+        />
       )}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_19.5rem]">
         <div className="flex min-w-0 flex-col gap-4">

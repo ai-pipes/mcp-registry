@@ -145,7 +145,7 @@ From 3.0.0 the gateway keeps skills and subagents for agents (see [MCP.md](MCP.m
   | `default`, `required`                   | "May remove it", "Cannot remove it"; to the person, "Required" |
   | a subscription to a skill, a hidden one | "Add" and "Remove" in **Skills** and **My skills**             |
   | a subscription to a folder              | "Follow" and "Unfollow" in **Folders**; "Folders you follow"   |
-  | unarchiving a folder                    | "Restore"                                                      |
+  | unarchiving a folder, skill or subagent | "Restore"                                                      |
 
   Team skills marks a skill that is given out but reaches nobody, because it is archived ("Nobody now") or not published yet ("Nobody yet"). My skills says for each skill why the person's agents get it. An archived skill stays given out: once it is restored, people get it again.
 

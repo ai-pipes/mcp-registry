@@ -1,15 +1,16 @@
 import type { ArtifactView, VersionView } from '@mcp/contracts';
 import { FileIcon, TriangleAlertIcon } from 'lucide-react';
-import type { ReactNode, RefObject } from 'react';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { buttonVariants } from '@/components/ui/button';
+import { focusAfterDialog, useReturnFocus } from '@/lib/focus.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { artifactUrl } from './kinds.ts';
-import { RestoreDialog } from './RestoreDialog.tsx';
+import { RestoreQuestion } from './RestoreDialog.tsx';
 import { useFolderRights } from './rights.ts';
 
 const t = strings.artifacts.page;
@@ -69,14 +70,18 @@ function useCurrentText({ kind, status, folder: at }: ArtifactView, current: num
   return kind === 'skill' && folderActive ? t.agentsGet(current) : t.currentIs(current);
 }
 
+type Published = ArtifactView & { version: number };
+type Numbered = VersionView & { number: number };
+
 /** Over an old version: which one it is, and the ways from it to the current one. */
 export function OldVersionBar({
   view,
   version,
   heir,
 }: {
-  view: ArtifactView & { version: number };
-  version: VersionView & { number: number };
+  view: Published;
+  /** null when the current one is shown: then there is no bar, only the question that may be closing. */
+  version: Numbered | null;
   /** Takes the focus of the buttons, which go with the bar. */
   heir: RefObject<HTMLElement | null>;
 }) {
@@ -84,41 +89,65 @@ export function OldVersionBar({
   const { canPublish, folderActive } = useFolderRights(view.folder.slug);
   const navigate = useNavigate();
   const text = useCurrentText(view, view.version);
+  const [asked, setAsked] = useState<Numbered | null>(null);
+  const [open, setOpen] = useState(false);
+  const restored = useRef(false);
+  const back = useReturnFocus(open, heir);
   return (
-    <Bar
-      tone="info"
-      title={t.oldVersion(version.number)}
-      actions={
-        <>
-          <Link
-            to={`${artifactUrl(kind, slug, 'diff')}?from=${version.number}&to=${view.version}`}
-            className={buttonVariants({ variant: 'ghost', size: 'sm' })}
-          >
-            {t.changedSince}
-          </Link>
-          {canPublish && folderActive && status === 'active' && (
-            <RestoreDialog
-              artifact={view}
-              version={version}
-              trigger={
-                <HandOverButton heir={heir} variant="outline">
+    <>
+      {version && (
+        <Bar
+          tone="info"
+          title={t.oldVersion(version.number)}
+          actions={
+            <>
+              <Link
+                to={`${artifactUrl(kind, slug, 'diff')}?from=${version.number}&to=${view.version}`}
+                className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+              >
+                {t.changedSince}
+              </Link>
+              {canPublish && folderActive && status === 'active' && (
+                <HandOverButton
+                  heir={heir}
+                  variant="outline"
+                  onClick={() => {
+                    restored.current = false;
+                    setAsked(version);
+                    setOpen(true);
+                  }}
+                >
                   {t.restoreIt}
                 </HandOverButton>
-              }
-              onRestored={() => void navigate(artifactUrl(kind, slug))}
-            />
-          )}
-          <HandOverLink
-            heir={heir}
-            to={artifactUrl(kind, slug)}
-            className={buttonVariants({ variant: 'outline', size: 'sm' })}
-          >
-            {t.toCurrent}
-          </HandOverLink>
-        </>
-      }
-    >
-      {text}
-    </Bar>
+              )}
+              <HandOverLink
+                heir={heir}
+                to={artifactUrl(kind, slug)}
+                className={buttonVariants({ variant: 'outline', size: 'sm' })}
+              >
+                {t.toCurrent}
+              </HandOverLink>
+            </>
+          }
+        >
+          {text}
+        </Bar>
+      )}
+      {/* Outside the bar, which goes with the way to the current version, before the question has closed. */}
+      {asked && (
+        <RestoreQuestion
+          artifact={view}
+          version={asked}
+          open={open}
+          onOpenChange={setOpen}
+          // The button may still be there for a moment, but it goes.
+          finalFocus={() => (restored.current ? focusAfterDialog(null, heir) : back())}
+          onRestored={() => {
+            restored.current = true;
+            void navigate(artifactUrl(kind, slug));
+          }}
+        />
+      )}
+    </>
   );
 }

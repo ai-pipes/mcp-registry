@@ -251,7 +251,8 @@ export const strings = {
       folderArchived: {
         skill: (folder: string) =>
           `The folder ${folder} is archived: agents do not get what is in it.`,
-        subagent: (folder: string) => `The folder ${folder} is archived.`,
+        subagent: (folder: string) =>
+          `The folder ${folder} is archived: this subagent cannot be installed.`,
       },
       folderFrozen: 'Nothing here can be changed until an administrator restores the folder.',
       archived: {
@@ -267,7 +268,7 @@ export const strings = {
       },
       oldFolderArchived: {
         skill: 'Its folder is archived: agents do not get it.',
-        subagent: 'Its folder is archived.',
+        subagent: 'Its folder is archived: it cannot be installed.',
       },
       changedSince: 'What changed since',
       restoreIt: 'Restore it',
@@ -303,6 +304,7 @@ export const strings = {
           'Agents stop getting it, and it leaves the list and the search. You can restore it later, with its history.',
         subagent:
           'It leaves the list and can no longer be installed. Copies already on computers stay. You can restore it later, with its history.',
+        unpublished: 'It leaves the list. You can restore it later.',
       },
       archived: (name: string) => `${name} archived`,
       restore: 'Restore',
@@ -310,6 +312,7 @@ export const strings = {
       restoreHint: {
         skill: 'It is back in the list, and agents can get it again.',
         subagent: 'It is back in the list and can be installed again.',
+        unpublished: 'It is back in the list.',
       },
       restored: (name: string) => `${name} restored`,
       move: 'Move',

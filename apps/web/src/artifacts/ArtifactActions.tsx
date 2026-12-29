@@ -25,6 +25,8 @@ function ArchiveButton({ artifact, heir }: { artifact: ArtifactView; heir: Heir 
   // What was asked: the answer changes the button before the question has closed.
   const [restores, setRestores] = useState(archived);
   const name = visibleText(artifact.name || slug);
+  // Nobody has got what was never published, and it has no history.
+  const hintFor = artifact.version === null ? 'unpublished' : kind;
   return (
     <ConfirmDialog
       trigger={
@@ -43,7 +45,7 @@ function ArchiveButton({ artifact, heir }: { artifact: ArtifactView; heir: Heir 
         if (open) setRestores(archived);
       }}
       title={restores ? t.restoreTitle(name) : t.archiveTitle(name)}
-      description={(restores ? t.restoreHint : t.archiveHint)[kind]}
+      description={(restores ? t.restoreHint : t.archiveHint)[hintFor]}
       confirmLabel={restores ? t.restore : t.archive}
       destructive={!restores}
       errorText={artifactErrorText}

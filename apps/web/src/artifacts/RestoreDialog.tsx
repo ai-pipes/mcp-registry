@@ -5,7 +5,7 @@ import { useRestoreVersion } from '@/api/artifactMutations.ts';
 import { artifactKeys } from '@/api/artifacts.ts';
 import { isApiError } from '@/api/errors.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
-import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
+import { ConfirmDialog, type ConfirmDialogProps } from '@/components/ConfirmDialog.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -40,26 +40,33 @@ function What({ artifact: { kind, folder: at, pending } }: { artifact: ArtifactV
   return <VisibleText text={[...says, t.olderStay].join(' ')} />;
 }
 
-/** Makes a new version of the content of an old one, after a question that says what follows. */
-export function RestoreDialog({
-  artifact,
-  version,
-  trigger,
-  onRestored,
-}: {
+interface RestoreProps {
   artifact: ArtifactView & { version: number };
   version: VersionView & { number: number };
-  /** The button that opens the question. */
-  trigger: ReactElement;
   /** Published, or sent for review. */
   onRestored?: () => void;
-}) {
+}
+
+/** Makes a new version of the content of an old one, after a question that says what follows. */
+export function RestoreDialog(
+  props: RestoreProps & { /** Opens the question. */ trigger: ReactElement },
+) {
+  return <RestoreQuestion {...props} />;
+}
+
+/** The question alone, for a page whose button goes with the answer: code opens it. */
+export function RestoreQuestion({
+  artifact,
+  version,
+  onRestored,
+  ...dialog
+}: RestoreProps & Pick<ConfirmDialogProps, 'trigger' | 'open' | 'onOpenChange' | 'finalFocus'>) {
   const { kind, slug } = artifact;
   const client = useQueryClient();
   const restore = useRestoreVersion(kind, slug);
   return (
     <ConfirmDialog
-      trigger={trigger}
+      {...dialog}
       title={t.restoreTitle(version.number)}
       description={<What artifact={artifact} />}
       confirmLabel={t.restore}
