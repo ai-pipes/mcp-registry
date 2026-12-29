@@ -28,7 +28,7 @@ function setup(view: ArtifactView, folders: FolderView[] = [folderView()]) {
 const open = () => renderWithApp(routes, { route: '/skills/deploy-docker' });
 
 describe('ArtifactActions', () => {
-  it('a member without canPublish sees History only and no folder mutation is requested', async () => {
+  it('a member without canPublish has no actions and no folder mutation is requested', async () => {
     signIn();
     const posts = setup(artifactView(), [folderView({ canPublish: false })]);
     open();
@@ -36,7 +36,9 @@ describe('ArtifactActions', () => {
     expect(screen.getByRole('link', { name: 'History' }).getAttribute('href')).toBe(
       '/skills/deploy-docker/history',
     );
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull());
+    // The rights have come.
+    await screen.findByText('Go live at once');
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Move' })).toBeNull();
     expect(posts).toEqual([]);
@@ -46,7 +48,7 @@ describe('ArtifactActions', () => {
     signIn();
     setup(artifactView({ version: null, current: null, entry: null, hasPending: true }));
     open();
-    expect(await screen.findByRole('link', { name: 'Edit' })).toBeTruthy();
+    expect(await screen.findAllByRole('link', { name: 'Edit' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'History' })).toBeNull();
   });
 
@@ -67,34 +69,36 @@ describe('ArtifactActions', () => {
     const user = userEvent.setup();
     open();
     await user.click(await screen.findByRole('button', { name: 'Archive' }));
-    await user.click(
-      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Archive' }),
+    const dialog = within(
+      await screen.findByRole('alertdialog', { name: 'Archive deploy-docker?' }),
     );
-    expect(await screen.findByText('Skill archived')).toBeTruthy();
+    expect(dialog.getByText(/^Agents stop getting it, and it leaves the list/)).toBeTruthy();
+    await user.click(dialog.getByRole('button', { name: 'Archive' }));
+    expect(await screen.findByText('deploy-docker archived')).toBeTruthy();
     expect(posts).toEqual([{ path: 'archive', body: null }]);
   });
 
-  it('an archived skill offers Unarchive and no Edit or Move', async () => {
+  it('an archived skill offers Restore and no Edit or Move', async () => {
     signIn();
     const posts = setup(artifactView({ status: 'archived' }), [folderView(), folderView(docs)]);
     const user = userEvent.setup();
     open();
-    await user.click(await screen.findByRole('button', { name: 'Unarchive' }));
+    await user.click(await screen.findByRole('button', { name: 'Restore' }));
     expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Move' })).toBeNull();
     await user.click(
-      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Unarchive' }),
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Restore' }),
     );
-    expect(await screen.findByText('Skill unarchived')).toBeTruthy();
+    expect(await screen.findByText('deploy-docker restored')).toBeTruthy();
     expect(posts).toEqual([{ path: 'unarchive', body: null }]);
   });
 
-  it('an archived artifact in an archived folder offers no Unarchive and says the folder is archived', async () => {
+  it('an archived artifact in an archived folder offers no Restore and says the folder is archived', async () => {
     signIn();
     const posts = setup(artifactView({ status: 'archived' }), [folderView({ status: 'archived' })]);
     open();
-    expect(await screen.findByText('The folder is archived')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Unarchive' })).toBeNull();
+    expect(await screen.findByText(/^The folder General is archived/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
     expect(screen.getByRole('link', { name: 'History' })).toBeTruthy();
     expect(posts).toEqual([]);
   });
@@ -104,7 +108,7 @@ describe('ArtifactActions', () => {
     setup(artifactView(), [folderView({ status: 'archived' })]);
     open();
     // The hint is rendered once the folder rights have loaded.
-    expect(await screen.findByText('The folder is archived')).toBeTruthy();
+    expect(await screen.findByText(/^The folder General is archived/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Move' })).toBeNull();
@@ -115,7 +119,7 @@ describe('ArtifactActions', () => {
     setup(artifactView());
     open();
     expect(await screen.findByRole('link', { name: 'Edit' })).toBeTruthy();
-    expect(screen.queryByText('The folder is archived')).toBeNull();
+    expect(screen.queryByText(/^The folder General is archived/)).toBeNull();
   });
 });
 
@@ -140,6 +144,35 @@ const access = (name: string, groups: string[]) =>
       },
     },
   });
+
+it('the question keeps its words when the answer comes before it has closed', async () => {
+  signIn();
+  let status: ArtifactView['status'] = 'active';
+  setup(artifactView());
+  server.use(
+    http.get('/api/artifacts/skill/deploy-docker', () =>
+      HttpResponse.json(artifactView({ status })),
+    ),
+    http.post('/api/artifacts/skill/deploy-docker/archive', () => {
+      status = 'archived';
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  const { user } = open();
+  await user.click(await screen.findByRole('button', { name: 'Archive' }));
+  const dialog = await screen.findByRole('alertdialog');
+  const titles = new Set<string>();
+  const watch = new MutationObserver(() =>
+    titles.add(dialog.querySelector('h2')?.textContent ?? ''),
+  );
+  watch.observe(dialog, { subtree: true, childList: true, characterData: true });
+  await user.click(within(dialog).getByRole('button', { name: 'Archive' }));
+  // One button for both: it has the focus back.
+  const restore = await screen.findByRole('button', { name: 'Restore' });
+  await waitFor(() => expect(document.activeElement).toBe(restore));
+  watch.disconnect();
+  expect([...titles].filter((title) => title.startsWith('Restore'))).toEqual([]);
+});
 
 describe('MoveDialog', () => {
   const restricted = folderView({ audience: 'restricted' });

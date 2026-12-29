@@ -142,6 +142,8 @@ export const strings = {
           'How your team does things, written down for agents. They find these by themselves when a task needs one; the ones you add they get at once.',
         create: 'New skill',
         notFound: 'Skill not found',
+        browse: 'Browse skills',
+        failed: 'The skill could not be loaded',
         empty: 'No skills yet',
         emptyHint: 'Skills that are open to you appear here.',
       },
@@ -153,6 +155,8 @@ export const strings = {
           'Ready-made helpers that an agent can call for one kind of work. They run on your computer, so you install them there.',
         create: 'New subagent',
         notFound: 'Subagent not found',
+        browse: 'Browse subagents',
+        failed: 'The subagent could not be loaded',
         empty: 'No subagents yet',
         emptyHint: 'Subagents that are open to you appear here.',
       },
@@ -201,7 +205,7 @@ export const strings = {
       opencodeTools:
         'This subagent has a list of tools: if OpenCode does not know one of them, the installer refuses the subagent and names that tool.',
       noInstaller:
-        'The installer does not know other agents. If yours keeps subagents in a folder, open one here and write a file there from its description and prompt. Text copied from the page comes without the Markdown marks, the list of tools and the skills: if the subagent has any, add them yourself, as far as your agent can take them.',
+        'The installer does not know other agents. If yours keeps subagents in a folder, open one here, press “Copy the text” or “Download” and put the file there. If a model, tools or skills are named at its top, write them the way your agent expects, as far as it can take them.',
       /** On the page of the subagent, whose text is under it. */
       noInstallerForThis:
         'The installer does not know other agents. Copy the text below into a file where yours keeps its subagents. If a model, tools or skills are named at its top, write them the way your agent expects, as far as it can take them.',
@@ -225,44 +229,115 @@ export const strings = {
       },
     },
     version: (n: number) => `v${n}`,
+    /** The page of one, and what is around its history. */
     page: {
-      notPublished: 'Not published yet',
+      stale: 'This page may be out of date',
+      notFoundHint: 'It does not exist or is not open to you.',
+      tabs: { label: 'Contents and history', contents: 'Contents', history: 'History' },
+      /** Of a skill that agents can get. */
+      set: {
+        failed: 'Whether your agents get it could not be loaded, so it cannot be added here now',
+        stale: 'Whether your agents get it may be out of date, so it cannot be added here now',
+      },
+      /** Of one that they do not get now. */
+      added: {
+        failed: 'Whether you added it could not be loaded',
+        stale: 'Whether you added it may be out of date',
+      },
+      rights: {
+        failed: 'What you may do here could not be loaded',
+        stale: 'What you may do here may be out of date',
+      },
+      folderArchived: {
+        skill: (folder: string) =>
+          `The folder ${folder} is archived: agents do not get what is in it.`,
+        subagent: (folder: string) => `The folder ${folder} is archived.`,
+      },
+      folderFrozen: 'Nothing here can be changed until an administrator restores the folder.',
+      archived: {
+        skill: 'This skill is archived: agents do not get it.',
+        subagent: 'This subagent is archived: it cannot be installed.',
+      },
+      oldVersion: (n: number) => `This is version ${n}`,
+      agentsGet: (n: number) => `Agents get version ${n}.`,
+      currentIs: (n: number) => `The current one is version ${n}.`,
+      oldArchived: {
+        skill: 'It is archived: agents do not get it.',
+        subagent: 'It is archived: it cannot be installed.',
+      },
+      oldFolderArchived: {
+        skill: 'Its folder is archived: agents do not get it.',
+        subagent: 'Its folder is archived.',
+      },
+      changedSince: 'What changed since',
+      restoreIt: 'Restore it',
+      toCurrent: 'To the current one',
       versionNotFound: 'No such version',
-      version: (n: number) => `Version ${n}`,
-      oldVersion: (n: number) => `You are viewing version ${n}`,
-      viewCurrent: 'View the current version',
-      updated: (date: string) => `Updated ${date}`,
-      importedFrom: (source: string) => `Imported from ${source}`,
+      versions: (slug: string, last: number) =>
+        last === 1 ? `${slug} has only version 1.` : `${slug} has versions 1 to ${last}.`,
+      versionFailed: 'The version could not be loaded',
+      notPublished: 'Nothing is published yet',
+      firstWaits: 'The text appears here after a reviewer approves the first version.',
+      /** Another one may wait: only its author and the reviewers are told. */
+      nothingWaits: 'No version that you can see waits for review.',
+    },
+    about: {
+      title: 'About',
+      folder: 'Folder',
+      version: 'Version',
+      author: 'Written by',
+      unknownAuthor: 'unknown user',
+      updated: 'Updated',
+      changes: 'Changes',
+      reviewed: 'Are reviewed first',
+      atOnce: 'Go live at once',
+      source: 'Imported from',
+      commit: 'commit',
     },
     actions: {
-      history: 'History',
       edit: 'Edit',
       archive: 'Archive',
-      unarchive: 'Unarchive',
-      archiveTitle: (kind: 'skill' | 'subagent') => `Archive this ${kind}?`,
-      archiveHint: 'An archived artifact leaves lists and search; you can unarchive it later.',
-      unarchiveTitle: (kind: 'skill' | 'subagent') => `Unarchive this ${kind}?`,
-      archived: (kind: 'skill' | 'subagent') =>
-        `${kind === 'skill' ? 'Skill' : 'Subagent'} archived`,
-      unarchived: (kind: 'skill' | 'subagent') =>
-        `${kind === 'skill' ? 'Skill' : 'Subagent'} unarchived`,
+      archiveTitle: (name: string) => `Archive ${name}?`,
+      archiveHint: {
+        skill:
+          'Agents stop getting it, and it leaves the list and the search. You can restore it later, with its history.',
+        subagent:
+          'It leaves the list and can no longer be installed. Copies already on computers stay. You can restore it later, with its history.',
+      },
+      archived: (name: string) => `${name} archived`,
+      restore: 'Restore',
+      restoreTitle: (name: string) => `Restore ${name}?`,
+      restoreHint: {
+        skill: 'It is back in the list, and agents can get it again.',
+        subagent: 'It is back in the list and can be installed again.',
+      },
+      restored: (name: string) => `${name} restored`,
       move: 'Move',
       moveTitle: (kind: 'skill' | 'subagent') => `Move this ${kind} to another folder`,
       moveFolder: 'Folder',
       noOtherFolders: 'There is no other folder you can move this into.',
       moveNeedsReview: 'This folder requires review; you can move here because you review it.',
       moved: (folder: string) => `Moved to ${folder}`,
-      folderArchived: 'The folder is archived',
     },
     pending: {
-      waiting: (author: string, date: string) =>
-        `${author} submitted a version on ${date}; it is waiting for review.`,
+      firstWaits: 'The first version waits for review',
+      newWaits: 'A new version waits for review',
       unknownAuthor: 'Someone',
-      viewChanges: 'View changes',
+      /** Between the author and the day. */
+      sentOn: 'sent it on',
+      restoredFrom: (n: number) => `Restored from version ${n}.`,
+      nobodyYet: 'Until then nobody gets it.',
+      currentStays: {
+        skill: 'Agents get the current one until then.',
+        subagent: 'The current one stays until then.',
+      },
+      read: 'Read it',
+      changes: 'What changes',
       review: 'Review',
       withdraw: 'Withdraw',
       withdrawTitle: 'Withdraw this version?',
-      withdrawHint: 'The pending version is rejected and the artifact keeps its current version.',
+      withdrawHint: 'It is rejected, and what is published now stays.',
+      withdrawFirstHint: 'It is rejected, and nothing is published.',
       withdrawn: 'Version withdrawn',
     },
   },
@@ -283,7 +358,7 @@ export const strings = {
     new: 'New',
     update: (baseVersion: number) => `Update of version ${baseVersion}`,
     nothingPending: 'Nothing is waiting for review',
-    archived: 'This artifact or its folder is archived: unarchive it to review',
+    archived: 'This artifact or its folder is archived: restore it to review',
     pageTitle: (name: string) => `Review: ${name}`,
     submittedBy: (author: string, date: string) => `Submitted by ${author} on ${date}`,
     noMessage: 'No message',
@@ -344,7 +419,7 @@ export const strings = {
     restoreAria: (name: string) => `Restore ${name}`,
     restoreTitle: (name: string) => `Restore ${name}?`,
     restoreDescription:
-      'What was in it stays archived: unarchive each skill and subagent on its own page.',
+      'What was in it stays archived: restore each skill and subagent on its own page.',
     restored: 'Folder restored',
     back: '← Folders',
     createTitle: 'New folder',
@@ -492,13 +567,23 @@ export const strings = {
     compare: 'Compare',
     compareHint: 'Select two versions to compare.',
     open: 'Open',
-    restore: 'Restore this version',
+    restore: 'Restore',
     restoreTitle: (n: number) => `Restore version ${n}?`,
-    restoreHint:
-      'Its content is published again as a new version; older versions stay as they are.',
+    /** What follows, a sentence each. */
+    becomesNew: 'Its content becomes a new version.',
+    servedAtOnce: 'Agents get it at once.',
+    publishedAtOnce: 'It is published at once.',
+    isReviewed: (folder: string) =>
+      `Changes in ${folder} are reviewed, so it waits for a reviewer first.`,
+    replaces: (author: string) =>
+      `The version that ${author} sent for review is replaced by it and is lost.`,
+    replacesYours: 'The version that you sent for review is replaced by it and is lost.',
+    /** To who would not be told of a waiting version. */
+    mayReplace: 'If another version waits for review, this one replaces it.',
+    olderStay: 'Older versions stay as they are.',
     restored: (newNumber: number, from: number) =>
       `Version ${newNumber} created from version ${from}`,
-    conflict: 'Someone published a newer version meanwhile. The history was refreshed; try again.',
+    conflict: 'Someone published a newer version meanwhile. Look at the history and try again.',
     badRange: 'Select two versions to compare',
     diffTitle: (from: number, to: number) => `Changes from version ${from} to version ${to}`,
     pendingTitle: 'Pending changes',
@@ -506,10 +591,6 @@ export const strings = {
     backToArtifact: 'Back to the artifact',
   },
   skillSet: {
-    subscribe: 'Add to my skills',
-    unsubscribe: 'Remove from my skills',
-    subscribed: 'Added to your skills',
-    unsubscribed: 'Removed from your skills',
     /** The page "My skills". */
     page: {
       title: 'My skills',
@@ -675,12 +756,14 @@ export const strings = {
     noFile: 'This version has no such file.',
   },
   subagent: {
+    settings: 'What it runs with',
     model: 'Model',
+    models: { inherit: 'Same as the main agent', sonnet: 'Sonnet', opus: 'Opus', haiku: 'Haiku' },
     tools: 'Tools',
     allTools: 'All tools',
-    skills: 'Skills',
+    noTools: 'No tools',
+    skills: 'Skills it loads',
     noSkills: 'No skills',
-    prompt: 'Prompt',
   },
   access: {
     notFound: 'Page not found',
@@ -1991,7 +2074,7 @@ export const strings = {
       'artifact.move': (kind: string) => `Moved a ${kind} to another folder`,
       'artifact.restore': (kind: string) => `Restored an earlier version of a ${kind}`,
       'artifact.archive': (kind: string) => `Archived a ${kind}`,
-      'artifact.unarchive': (kind: string) => `Unarchived a ${kind}`,
+      'artifact.unarchive': (kind: string) => `Restored a ${kind}`,
       'artifact.import': (kind: string) => `Imported a ${kind}`,
       /** The record does not say to whom. */
       'skillset.baseline_set': 'Changed who is given a skill',
@@ -2154,7 +2237,7 @@ export const strings = {
     noFolders: 'There is no folder you can publish into',
     noFoldersHint: 'Ask an administrator for the right to publish into a folder.',
     cannotPublish: 'You cannot publish into this folder',
-    archived: 'This skill or its folder is archived: unarchive it to edit',
+    archived: 'This skill or its folder is archived: restore it to edit',
     replacesPending:
       'A version is waiting for review: saving replaces it with a new one to review.',
     files: 'Files',
@@ -2248,7 +2331,7 @@ export const strings = {
     slugHint:
       'Lowercase Latin letters, digits and hyphens, for example code-reviewer. It is also the name of the subagent.',
     slugTaken: 'A subagent with this slug already exists',
-    archived: 'This subagent or its folder is archived: unarchive it to edit',
+    archived: 'This subagent or its folder is archived: restore it to edit',
     description: 'Description',
     descriptionHint: 'When to call it, not who it is.',
     descriptionTooLong: (max: number) => `A description can be at most ${max} characters long.`,

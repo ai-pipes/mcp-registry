@@ -73,7 +73,17 @@ function Row({ artifact, version, canRestore, picked, pickDisabled, onPick }: Ro
         >
           {t.open}
         </Button>
-        {canRestore && !isCurrent && <RestoreDialog artifact={artifact} version={version} />}
+        {canRestore && !isCurrent && (
+          <RestoreDialog
+            artifact={artifact}
+            version={version}
+            trigger={
+              <Button variant="outline" size="sm">
+                {t.restore}
+              </Button>
+            }
+          />
+        )}
       </div>
     </li>
   );

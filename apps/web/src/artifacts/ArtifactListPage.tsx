@@ -4,9 +4,7 @@ import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import {
   useArtifactPages,
-  useChoices,
   useFolders,
-  useSkillSet,
   type ArtifactListQuery,
   type ListStatus,
 } from '@/api/artifacts.ts';
@@ -20,9 +18,10 @@ import { CARD } from '@/components/Panel.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useListState } from '@/lib/listState.ts';
-import { together, useLoaded } from '@/lib/useLoaded.ts';
+import { useLoaded } from '@/lib/useLoaded.ts';
+import { useMySet } from '@/skillset/useMySet.ts';
 import { strings } from '@/strings.ts';
-import { ArtifactRow, type MySet } from './ArtifactRow.tsx';
+import { ArtifactRow } from './ArtifactRow.tsx';
 import { artifactErrorText } from './errors.ts';
 import { InstallCommand } from './InstallCommand.tsx';
 import { artifactUrl, kindText } from './kinds.ts';
@@ -43,22 +42,6 @@ function useFolderOptions(chosen: string) {
   return chosen === '' || options.some(({ value }) => value === chosen)
     ? options
     : [...options, { value: chosen, label: chosen }];
-}
-
-/** The skills that the person's agents get. Nothing is asked for in the list of subagents. */
-function useMySet(kind: ArtifactKind) {
-  const enabled = kind === 'skill';
-  const set = useLoaded(useSkillSet({ enabled }));
-  const choices = useLoaded(useChoices({ enabled }));
-  const mine: MySet | undefined =
-    enabled && set.data && choices.data
-      ? {
-          set: set.data,
-          choices: choices.data,
-          known: set.known !== undefined && choices.known !== undefined,
-        }
-      : undefined;
-  return { mine, ...together(enabled ? [set, choices] : []) };
 }
 
 function List({ kind }: { kind: ArtifactKind }) {

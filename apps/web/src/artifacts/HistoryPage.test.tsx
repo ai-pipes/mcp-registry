@@ -122,11 +122,11 @@ describe('HistoryPage', () => {
     const user = userEvent.setup();
     open();
     const rows = await screen.findAllByRole('listitem');
-    expect(within(rows[0]!).queryByRole('button', { name: 'Restore this version' })).toBeNull();
-    await user.click(within(rows[2]!).getByRole('button', { name: 'Restore this version' }));
+    expect(within(rows[0]!).queryByRole('button', { name: 'Restore' })).toBeNull();
+    await user.click(within(rows[2]!).getByRole('button', { name: 'Restore' }));
     await user.click(
       within(await screen.findByRole('alertdialog')).getByRole('button', {
-        name: 'Restore this version',
+        name: 'Restore',
       }),
     );
     expect(await screen.findByText('Version 4 created from version 1')).toBeTruthy();
@@ -149,10 +149,10 @@ describe('HistoryPage', () => {
     const user = userEvent.setup();
     open();
     const rows = await screen.findAllByRole('listitem');
-    await user.click(within(rows[2]!).getByRole('button', { name: 'Restore this version' }));
+    await user.click(within(rows[2]!).getByRole('button', { name: 'Restore' }));
     await user.click(
       within(await screen.findByRole('alertdialog')).getByRole('button', {
-        name: 'Restore this version',
+        name: 'Restore',
       }),
     );
     expect(await screen.findByText('Submitted for review')).toBeTruthy();
@@ -171,9 +171,9 @@ describe('HistoryPage', () => {
     open();
     const rows = await screen.findAllByRole('listitem');
     const before = state.history;
-    await user.click(within(rows[2]!).getByRole('button', { name: 'Restore this version' }));
+    await user.click(within(rows[2]!).getByRole('button', { name: 'Restore' }));
     const dialog = await screen.findByRole('alertdialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Restore this version' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Restore' }));
     expect(
       await within(dialog).findByText(/Someone published a newer version meanwhile/),
     ).toBeTruthy();
@@ -186,7 +186,7 @@ describe('HistoryPage', () => {
     open();
     await screen.findAllByRole('listitem');
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByRole('button', { name: 'Restore this version' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
   });
 
   it('an archived folder or artifact has no restore button', async () => {
@@ -195,7 +195,7 @@ describe('HistoryPage', () => {
     open();
     await screen.findAllByRole('listitem');
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByRole('button', { name: 'Restore this version' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
   });
 
   it('nothing published says so and requests no history', async () => {

@@ -457,7 +457,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/admin/calls', 'Activity', 'Call log', 'create_issue'],
   ['/admin/audit', 'Activity', 'Audit', 'Added a server'],
   ['/skills', 'Library', 'Skills', 'Deploy with Docker'],
-  ['/skills/deploy-docker', 'Library', 'deploy-docker', 'it is waiting for review'],
+  ['/skills/deploy-docker', 'Library', 'deploy-docker', 'A new version waits for review'],
   ['/skills/deploy-docker?file=scripts%2Frun.sh', 'Library', 'deploy-docker', 'echo deploy'],
   ['/skills/deploy-docker/history', 'Library', 'History: deploy-docker', 'First version'],
   ['/skills/deploy-docker/diff?from=1&to=pending', 'Library', 'Pending changes', 'Rollback'],

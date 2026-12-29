@@ -1,4 +1,4 @@
-import type { FolderView } from '@mcp/contracts';
+import type { ArtifactKind, FolderView } from '@mcp/contracts';
 import { serverAudience } from '@/admin/servers/serverList.ts';
 import { artifactUrl } from '@/artifacts/kinds.ts';
 import { strings } from '@/strings.ts';
@@ -34,17 +34,19 @@ export function filterFolders(
   );
 }
 
-/** The skills of a folder. In an archived one everything is archived; without `status` it may be. */
+/** The skills of a folder, or its subagents. In an archived one everything is archived; without `status` it may be. */
 export function folderUrl({
   slug,
   status = 'all',
+  kind = 'skill',
 }: {
   slug: string;
   status?: FolderView['status'] | 'all';
+  kind?: ArtifactKind;
 }): string {
   const params = new URLSearchParams({
     folder: slug,
     ...(status !== 'active' && { status }),
   });
-  return `${artifactUrl('skill')}?${params}`;
+  return `${artifactUrl(kind)}?${params}`;
 }

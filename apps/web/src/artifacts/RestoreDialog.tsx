@@ -1,42 +1,67 @@
 import type { ArtifactView, VersionView } from '@mcp/contracts';
 import { useQueryClient } from '@tanstack/react-query';
+import type { ReactElement } from 'react';
 import { useRestoreVersion } from '@/api/artifactMutations.ts';
 import { artifactKeys } from '@/api/artifacts.ts';
 import { isApiError } from '@/api/errors.ts';
+import { useAuth } from '@/auth/AuthProvider.tsx';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
-import { Button } from '@/components/ui/button';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { artifactErrorText } from './errors.ts';
+import { useFolderRights } from './rights.ts';
 
 const t = strings.history;
 
 const errorText = (error: unknown): string =>
   isApiError(error) && error.code === 'version_conflict' ? t.conflict : artifactErrorText(error);
 
-/**
- * Publishes an old version's content again. The caller guarantees `artifact.version` is set (the
- * history is empty otherwise). A folder that requires review answers a pending version.
- */
+/** What becomes of the restored content, and of a version that waits. */
+function What({ artifact: { kind, folder: at, pending } }: { artifact: ArtifactView }) {
+  const { me } = useAuth();
+  const { folder, canReview, isAdmin } = useFolderRights(at.slug);
+  const says: string[] = [t.becomesNew];
+  if (folder?.review === 'required') {
+    says.push(t.isReviewed(folder.name));
+    // The server keeps one waiting version, and tells only those who may review, and its author, of it.
+    if (pending) {
+      says.push(
+        pending.authorId === me?.userId
+          ? t.replacesYours
+          : t.replaces(pending.authorName ?? strings.artifacts.pending.unknownAuthor),
+      );
+    } else if (!canReview && !isAdmin) {
+      says.push(t.mayReplace);
+    }
+  } else if (folder) {
+    says.push(kind === 'skill' ? t.servedAtOnce : t.publishedAtOnce);
+  }
+  return <VisibleText text={[...says, t.olderStay].join(' ')} />;
+}
+
+/** Makes a new version of the content of an old one, after a question that says what follows. */
 export function RestoreDialog({
   artifact,
   version,
+  trigger,
+  onRestored,
 }: {
   artifact: ArtifactView & { version: number };
   version: VersionView & { number: number };
+  /** The button that opens the question. */
+  trigger: ReactElement;
+  /** Published, or sent for review. */
+  onRestored?: () => void;
 }) {
   const { kind, slug } = artifact;
   const client = useQueryClient();
   const restore = useRestoreVersion(kind, slug);
   return (
     <ConfirmDialog
-      trigger={
-        <Button variant="outline" size="sm">
-          {t.restore}
-        </Button>
-      }
+      trigger={trigger}
       title={t.restoreTitle(version.number)}
-      description={t.restoreHint}
+      description={<What artifact={artifact} />}
       confirmLabel={t.restore}
       errorText={errorText}
       onConfirm={async () => {
@@ -51,6 +76,7 @@ export function RestoreDialog({
               ? strings.artifacts.submittedForReview
               : t.restored(created.number, version.number),
           );
+          onRestored?.();
         } catch (e) {
           // Someone published meanwhile: the shown history and base version are stale.
           if (isApiError(e) && e.code === 'version_conflict') {

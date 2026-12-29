@@ -137,7 +137,7 @@ function AdminPanel({ artifact }: { artifact: ArtifactView }) {
   return (
     <section
       aria-label={t.title}
-      className="flex flex-col gap-3 rounded-md border bg-card p-3 text-sm"
+      className="flex flex-col gap-3 rounded-xl border bg-card px-4 py-5 text-sm md:px-6"
     >
       <h2 className="font-medium">{t.title}</h2>
       {access.isError && <ErrorAlert message={artifactErrorText(access.error)} />}

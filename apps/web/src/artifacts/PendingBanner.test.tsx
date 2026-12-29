@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
+import { formatShortDate } from '@/lib/format.ts';
 import { artifactView, folderView, versionView } from '../../test/fixtures.ts';
 import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
@@ -44,15 +45,41 @@ describe('PendingBanner', () => {
     setup(artifactView());
     open();
     await screen.findByRole('heading', { level: 1, name: 'deploy-docker' });
-    expect(screen.queryByText(/waiting for review/)).toBeNull();
+    expect(screen.queryByText(/waits for review/)).toBeNull();
+  });
+
+  const day = formatShortDate(pending.createdAt);
+  const UNTIL = 'Agents get the current one until then.';
+  it.each([
+    [
+      'a message',
+      { message: 'Safer rules' },
+      {},
+      `Anna sent it on ${day}: “Safer rules”. ${UNTIL}`,
+    ],
+    ['no message', {}, {}, `Anna sent it on ${day}. ${UNTIL}`],
+    [
+      'the words of the server about a restored one',
+      { message: 'Rollback to version 1', restoredFrom: 1 },
+      {},
+      `Anna sent it on ${day}. Restored from version 1. ${UNTIL}`,
+    ],
+    ['no name', { authorName: null }, {}, `Someone sent it on ${day}. ${UNTIL}`],
+    ['an archived skill', {}, { status: 'archived' as const }, `Anna sent it on ${day}.`],
+  ])('tells of the version with %s', async (_, version, view, says) => {
+    signIn('member', 'u2');
+    setup(artifactView({ hasPending: true, pending: { ...pending, ...version }, ...view }));
+    open();
+    const title = await screen.findByText('A new version waits for review');
+    await waitFor(() => expect(title.nextSibling?.textContent).toBe(says));
   });
 
   it('names the author and links to the diff from the current version', async () => {
     signIn('member', 'u2');
     setup(artifactView({ hasPending: true, pending }));
     open();
-    expect(await screen.findByText(/Anna submitted a version/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'View changes' }).getAttribute('href')).toBe(
+    expect(await screen.findByText(/^Anna sent it on/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'What changes' }).getAttribute('href')).toBe(
       '/skills/deploy-docker/diff?from=1&to=pending',
     );
   });
@@ -61,9 +88,11 @@ describe('PendingBanner', () => {
     signIn('member', 'u2');
     setup(artifactView({ version: null, current: null, entry: null, hasPending: true, pending }));
     open();
-    expect((await screen.findByRole('link', { name: 'View changes' })).getAttribute('href')).toBe(
+    expect((await screen.findByRole('link', { name: 'Read it' })).getAttribute('href')).toBe(
       '/skills/deploy-docker/diff?from=0&to=pending',
     );
+    expect(screen.getByText('The first version waits for review')).toBeTruthy();
+    expect(screen.getByText(/Until then nobody gets it\.$/)).toBeTruthy();
   });
 
   it('a reviewer who is not the author gets a Review link and no Withdraw', async () => {
@@ -96,7 +125,7 @@ describe('PendingBanner', () => {
     signIn('member', 'u2');
     setup(artifactView({ hasPending: true, pending }));
     open();
-    await screen.findByText(/Anna submitted a version/);
+    await screen.findByText(/^Anna sent it on/);
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Review' })).toBeNull());
     expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull();
   });
@@ -108,11 +137,11 @@ describe('PendingBanner', () => {
     signIn('admin', 'u1');
     setup(artifactView({ hasPending: true, pending, ...extra }), [folder]);
     open();
-    await screen.findByText(/Anna submitted a version/);
+    await screen.findByText(/^Anna sent it on/);
     expect(await screen.findByRole('link', { name: 'History' })).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Review' })).toBeNull());
     expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'View changes' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'What changes' })).toBeTruthy();
   });
 
   it('the author withdraws the pending version with its versionId', async () => {
@@ -126,6 +155,34 @@ describe('PendingBanner', () => {
     );
     expect(await screen.findByText('Version withdrawn')).toBeTruthy();
     expect(bodies).toEqual([{ path: 'reject', body: { versionId: PENDING_ID } }]);
+  });
+
+  it('the withdrawn version leaves the page, and the focus stays on it', async () => {
+    signIn('member', 'u1');
+    let view = artifactView({ hasPending: true, pending });
+    setup(view);
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker', () => HttpResponse.json(view)),
+      http.post('/api/artifacts/skill/deploy-docker/reject', () => {
+        view = artifactView();
+        return HttpResponse.json({ kind: 'skill', slug: 'deploy-docker', version: pending });
+      }),
+    );
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Withdraw' }),
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.queryByText(/waits for review/)).toBeNull();
+    await waitFor(() =>
+      expect(
+        document.activeElement?.contains(
+          screen.getByRole('heading', { level: 1, name: 'deploy-docker' }),
+        ),
+      ).toBe(true),
+    );
+    expect(document.activeElement).not.toBe(document.body);
   });
 
   it.each([

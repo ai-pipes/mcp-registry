@@ -6,6 +6,7 @@ import type {
   MeResponse,
   ServerView,
   SkillSetChoices,
+  SkillSetEntry,
 } from '@mcp/contracts';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
@@ -75,15 +76,17 @@ export function problemHandlers({
 }
 
 /**
- * What every artifact page reads besides the artifact itself: the caller's folder rights and
- * skill-set choices. Spread into `server.use(...)`; a later `server.use` overrides either.
+ * What every artifact page reads besides the artifact itself: the caller's folder rights, the
+ * skills their agents get and their choices. Spread into `server.use(...)`; a later one overrides.
  */
 export function artifactPageHandlers(
   folders: FolderView[] = [folderView()],
   choices: SkillSetChoices = { skills: [], folders: [], hidden: [] },
+  set: SkillSetEntry[] = [],
 ) {
   return [
     foldersHandler(folders),
+    http.get('/api/skill-set', () => HttpResponse.json(set)),
     http.get('/api/skill-set/choices', () => HttpResponse.json(choices)),
   ];
 }

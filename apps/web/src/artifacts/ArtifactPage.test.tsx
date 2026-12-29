@@ -2,10 +2,19 @@ import type { ArtifactView } from '@mcp/contracts';
 import { screen } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
+import { artifactKeys } from '@/api/artifacts.ts';
 import { routes } from '@/app/routes.tsx';
-import { artifactView, versionView } from '../../test/fixtures.ts';
-import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
+import { artifactView, folderView, versionView } from '../../test/fixtures.ts';
+import {
+  artifactPageHandlers,
+  errorResponse,
+  foldersHandler,
+  server,
+  signIn,
+} from '../../test/msw/handlers.ts';
+import { formatShortDate } from '@/lib/format.ts';
 import { renderWithApp } from '../../test/setup.ts';
+import { wholeText } from '../../test/wholeText.ts';
 
 const SHA = 'a'.repeat(64);
 const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
@@ -30,6 +39,10 @@ function artifactHandlers(kind: string, slug: string, view: ArtifactView, seen: 
   return seen;
 }
 
+const DAY = formatShortDate('2026-12-01T10:00:00Z');
+/** What "About" (or the table of a subagent) says under a name. */
+const fact = (name: string) => screen.getByText(name, { selector: 'dt' }).nextSibling?.textContent;
+
 const skillEntry = (content: string) => ({ path: 'SKILL.md', content, sha256: SHA });
 
 describe('ArtifactPage (skill)', () => {
@@ -43,9 +56,11 @@ describe('ArtifactPage (skill)', () => {
     renderWithApp(routes, { route: '/skills/deploy-docker' });
     expect(await screen.findByRole('heading', { level: 1, name: 'deploy-docker' })).toBeTruthy();
     expect(screen.getByText('Deploy with Docker')).toBeTruthy();
-    expect(screen.getByText('General')).toBeTruthy();
-    expect(screen.getByText('Version 1')).toBeTruthy();
-    expect(screen.getByText(/^Updated /)).toBeTruthy();
+    expect(fact('Folder')).toBe('General');
+    expect(fact('Version')).toBe(`1, ${DAY}`);
+    expect(fact('Written by')).toBe('Anna');
+    // Only of what has no version: the date of one is above.
+    expect(screen.queryByText('Updated')).toBeNull();
     expect(await screen.findByText('Body text here')).toBeTruthy();
     expect(screen.queryByText(/name: deploy-docker/)).toBeNull();
     expect(seen).toEqual(['/api/artifacts/skill/deploy-docker']);
@@ -88,11 +103,11 @@ describe('ArtifactPage (skill)', () => {
     renderWithApp(routes, { route: '/skills/deploy-docker?version=1' });
     expect(await screen.findByRole('heading', { level: 1, name: 'old-name' })).toBeTruthy();
     expect(screen.getByText('Old description')).toBeTruthy();
-    expect(screen.getByText('You are viewing version 1')).toBeTruthy();
-    expect(screen.getByText('Version 1')).toBeTruthy();
-    expect(
-      screen.getByRole('link', { name: 'View the current version' }).getAttribute('href'),
-    ).toBe('/skills/deploy-docker');
+    expect(screen.getByText('This is version 1')).toBeTruthy();
+    expect(fact('Version')).toBe(`1, ${DAY}`);
+    expect(screen.getByRole('link', { name: 'To the current one' }).getAttribute('href')).toBe(
+      '/skills/deploy-docker',
+    );
     expect(await screen.findByRole('heading', { name: 'Old body' })).toBeTruthy();
     // A relative link stays on the old version.
     expect(screen.getByRole('link', { name: 'ref' }).getAttribute('href')).toBe(
@@ -145,13 +160,20 @@ describe('ArtifactPage (skill)', () => {
     const seen = artifactHandlers('skill', 'deploy-docker', artifactView());
     renderWithApp(routes, { route: '/skills/deploy-docker?version=1' });
     expect(await screen.findByRole('heading', { name: 'Deploy' })).toBeTruthy();
-    expect(screen.queryByText(/You are viewing version/)).toBeNull();
+    expect(screen.queryByText(/This is version/)).toBeNull();
     expect(seen).toEqual(['/api/artifacts/skill/deploy-docker']);
   });
 
-  it('a version the server does not have shows "No such version"', async () => {
+  it.each([
+    [3, 'deploy-docker has versions 1 to 3.'],
+    [1, 'deploy-docker has only version 1.'],
+  ])('a version the server does not have names those it has (%i)', async (version, says) => {
     signIn();
-    artifactHandlers('skill', 'deploy-docker', artifactView());
+    artifactHandlers(
+      'skill',
+      'deploy-docker',
+      artifactView({ version, current: versionView({ number: version }) }),
+    );
     server.use(
       http.get('/api/artifacts/skill/deploy-docker/versions/9', () =>
         errorResponse(404, 'not_found', 'version not found'),
@@ -159,6 +181,10 @@ describe('ArtifactPage (skill)', () => {
     );
     renderWithApp(routes, { route: '/skills/deploy-docker?version=9' });
     expect(await screen.findByText('No such version')).toBeTruthy();
+    expect(screen.getByText(says)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'To the current one' }).getAttribute('href')).toBe(
+      '/skills/deploy-docker',
+    );
   });
 
   it('an invalid ?version= shows "No such version" without any request', async () => {
@@ -166,7 +192,27 @@ describe('ArtifactPage (skill)', () => {
     const seen = artifactHandlers('skill', 'deploy-docker', artifactView());
     renderWithApp(routes, { route: '/skills/deploy-docker?version=abc' });
     expect(await screen.findByText('No such version')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'To the current one' })).toBeTruthy();
     expect(seen).toEqual([]);
+  });
+
+  it('a version that did not load can be asked for again', async () => {
+    signIn();
+    artifactHandlers(
+      'skill',
+      'deploy-docker',
+      artifactView({ version: 2, current: versionView({ number: 2 }) }),
+    );
+    const path = '/api/artifacts/skill/deploy-docker/versions/1';
+    server.use(
+      http.get(path, () => errorResponse(500, 'internal'), { once: true }),
+      http.get(path, () => HttpResponse.json(versionView())),
+      http.get('/api/artifacts/skill/deploy-docker/file', () => new HttpResponse('# Old body\n')),
+    );
+    const { user } = renderWithApp(routes, { route: '/skills/deploy-docker?version=1' });
+    expect(await screen.findByText('The version could not be loaded')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'Old body' })).toBeTruthy();
   });
 
   it('a hidden or missing skill shows "Skill not found"', async () => {
@@ -176,18 +222,44 @@ describe('ArtifactPage (skill)', () => {
     );
     renderWithApp(routes, { route: '/skills/ghost' });
     expect(await screen.findByText('Skill not found')).toBeTruthy();
-  });
-
-  it('another failure is an error alert', async () => {
-    signIn();
-    server.use(
-      http.get('/api/artifacts/skill/deploy-docker', () => new HttpResponse(null, { status: 500 })),
+    expect(screen.getByRole('link', { name: 'Browse skills' }).getAttribute('href')).toBe(
+      '/skills',
     );
-    renderWithApp(routes, { route: '/skills/deploy-docker' });
-    expect(await screen.findByText('Server error (500). Try again.')).toBeTruthy();
   });
 
-  it('with nothing published shows "Not published yet" and requests no file, version or history', async () => {
+  it('another failure says so and can be tried again', async () => {
+    signIn();
+    artifactHandlers('skill', 'deploy-docker', artifactView());
+    server.use(
+      http.get(
+        '/api/artifacts/skill/deploy-docker',
+        () => new HttpResponse(null, { status: 500 }),
+        {
+          once: true,
+        },
+      ),
+    );
+    const { user } = renderWithApp(routes, { route: '/skills/deploy-docker' });
+    expect(await screen.findByText('The skill could not be loaded')).toBeTruthy();
+    expect(screen.getByText('Server error (500). Try again.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'deploy-docker' })).toBeTruthy();
+  });
+
+  it('a refresh that failed keeps what is shown', async () => {
+    signIn();
+    artifactHandlers('skill', 'deploy-docker', artifactView());
+    const { queryClient } = renderWithApp(routes, { route: '/skills/deploy-docker' });
+    await screen.findByRole('heading', { name: 'Deploy' });
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker', () => errorResponse(500, 'internal')),
+    );
+    void queryClient.invalidateQueries({ queryKey: artifactKeys.view('skill', 'deploy-docker') });
+    expect(await screen.findByText('This page may be out of date')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Deploy' })).toBeTruthy();
+  });
+
+  it('while the first version waits says when the text comes, and asks for no file or version', async () => {
     signIn();
     const seen = artifactHandlers(
       'skill',
@@ -201,10 +273,35 @@ describe('ArtifactPage (skill)', () => {
       }),
     );
     renderWithApp(routes, { route: '/skills/deploy-docker?version=1' });
-    expect(await screen.findByText('Not published yet')).toBeTruthy();
-    expect(screen.queryByText(/^Version \d/)).toBeNull();
+    expect(await screen.findByText('Nothing is published yet')).toBeTruthy();
+    expect(
+      screen.getByText('The text appears here after a reviewer approves the first version.'),
+    ).toBeTruthy();
+    expect(screen.queryByText('Version', { selector: 'dt' })).toBeNull();
+    expect(fact('Updated')).toBe(DAY);
+    expect(screen.queryByRole('link', { name: 'History' })).toBeNull();
     expect(seen).toEqual(['/api/artifacts/skill/deploy-docker']);
   });
+
+  it.each([true, false])(
+    'nothing published and nothing to see waits: canPublish %s',
+    async (may) => {
+      signIn();
+      artifactHandlers(
+        'skill',
+        'deploy-docker',
+        artifactView({ version: null, current: null, entry: null }),
+      );
+      server.use(foldersHandler([folderView({ canPublish: may })]));
+      renderWithApp(routes, { route: '/skills/deploy-docker' });
+      const says = 'No version that you can see waits for review.';
+      expect(await screen.findByText(says)).toBeTruthy();
+      // The rights have come.
+      await screen.findByText('Go live at once');
+      // Among the actions, and where the text would be.
+      expect(screen.queryAllByRole('link', { name: 'Edit' })).toHaveLength(may ? 2 : 0);
+    },
+  );
 
   it('an imported skill shows its source and the short commit', async () => {
     signIn();
@@ -223,9 +320,8 @@ describe('ArtifactPage (skill)', () => {
       }),
     );
     renderWithApp(routes, { route: '/skills/deploy-docker' });
-    expect(
-      await screen.findByText('Imported from acme/skills/docker/deploy @ abcdef0'),
-    ).toBeTruthy();
+    await screen.findByText('Imported from');
+    expect(fact('Imported from')).toBe('acme/skills/docker/deploycommit abcdef0');
   });
 
   it('an old version shows its own commit, not the current one', async () => {
@@ -255,7 +351,8 @@ describe('ArtifactPage (skill)', () => {
       ),
     );
     renderWithApp(routes, { route: '/skills/deploy-docker?version=1' });
-    expect(await screen.findByText('Imported from acme/skills @ 1234567')).toBeTruthy();
+    await screen.findByText('Imported from');
+    expect(fact('Imported from')).toBe('acme/skillscommit 1234567');
   });
 
   it('an import without a commit or a path shows only the repository', async () => {
@@ -268,7 +365,8 @@ describe('ArtifactPage (skill)', () => {
       }),
     );
     renderWithApp(routes, { route: '/skills/deploy-docker' });
-    expect(await screen.findByText('Imported from acme/skills')).toBeTruthy();
+    await screen.findByText('Imported from');
+    expect(fact('Imported from')).toBe('acme/skills');
   });
 });
 
@@ -300,15 +398,26 @@ describe('ArtifactPage (subagent)', () => {
     );
     renderWithApp(routes, { route: '/subagents/reviewer' });
     expect(await screen.findByRole('heading', { level: 1, name: 'reviewer' })).toBeTruthy();
-    expect(screen.getByText('sonnet')).toBeTruthy();
-    expect(screen.getByText('Read')).toBeTruthy();
-    expect(screen.getByText('Grep')).toBeTruthy();
+    expect(screen.getByText('Sonnet')).toBeTruthy();
+    expect(fact('Tools')).toBe('Read, Grep');
     expect(screen.getByRole('link', { name: 'deploy-docker' }).getAttribute('href')).toBe(
       '/skills/deploy-docker',
     );
     expect(await screen.findByText('You review code carefully.')).toBeTruthy();
     expect(screen.queryByText(/name: reviewer/)).toBeNull();
+    expect(screen.getByText(wholeText('skills-registry subagent install reviewer'))).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Copy the text' })).toBeTruthy();
     expect(seen).toEqual(['/api/artifacts/subagent/reviewer']);
+  });
+
+  it('an archived one has no command, for it cannot be installed', async () => {
+    signIn();
+    artifactHandlers('subagent', 'reviewer', { ...subagent({}, 'Prompt\n'), status: 'archived' });
+    renderWithApp(routes, { route: '/subagents/reviewer' });
+    expect(
+      await screen.findByText('This subagent is archived: it cannot be installed.'),
+    ).toBeTruthy();
+    expect(screen.queryByText(/skills-registry subagent install/)).toBeNull();
   });
 
   it('null tools read "All tools"', async () => {
@@ -320,6 +429,8 @@ describe('ArtifactPage (subagent)', () => {
     );
     renderWithApp(routes, { route: '/subagents/reviewer' });
     expect(await screen.findByText('All tools')).toBeTruthy();
+    expect(fact('Model')).toBe('Same as the main agent');
+    expect(fact('Skills it loads')).toBe('No skills');
   });
 
   it('keeps relative links in the prompt inert', async () => {
@@ -359,7 +470,9 @@ describe('ArtifactPage (subagent)', () => {
     );
     renderWithApp(routes, { route: '/subagents/reviewer?version=1' });
     expect(await screen.findByText('Old prompt')).toBeTruthy();
-    expect(screen.getByText('opus')).toBeTruthy();
+    expect(screen.queryByText(/skills-registry subagent install/)).toBeNull();
+    expect(screen.getByText('The current one is version 2.')).toBeTruthy();
+    expect(screen.getByText('Opus')).toBeTruthy();
     expect(seen).toContain('file SUBAGENT.md v1');
   });
 

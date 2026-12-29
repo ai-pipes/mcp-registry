@@ -633,7 +633,7 @@ describe('the list of subagents', () => {
     expect(command()).toBeUndefined();
     expect(screen.queryByRole('button', { name: 'Copy the command' })).toBeNull();
     expect(document.body.textContent).toContain(
-      'The installer does not know other agents. If yours keeps subagents in a folder, open one here and write a file there from its description and prompt. Text copied from the page comes without the Markdown marks, the list of tools and the skills: if the subagent has any, add them yourself, as far as your agent can take them.',
+      'The installer does not know other agents. If yours keeps subagents in a folder, open one here, press “Copy the text” or “Download” and put the file there. If a model, tools or skills are named at its top, write them the way your agent expects, as far as it can take them.',
     );
     expect(document.body.textContent).not.toContain('Install one from your terminal');
   });

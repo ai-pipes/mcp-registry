@@ -234,7 +234,7 @@ describe('ReviewPage', () => {
       open();
       await screen.findByText('Rollback');
       expect(
-        await screen.findByText('This artifact or its folder is archived: unarchive it to review'),
+        await screen.findByText('This artifact or its folder is archived: restore it to review'),
       ).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();

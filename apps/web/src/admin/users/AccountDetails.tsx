@@ -1,11 +1,13 @@
 import type { UserSummary } from '@mcp/contracts';
-import { ArrowLeftIcon, TriangleAlertIcon } from 'lucide-react';
+import { TriangleAlertIcon } from 'lucide-react';
 import { Fragment, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Link, Navigate, useParams } from 'react-router';
+import { Navigate, useParams } from 'react-router';
 import { useUsers } from '@/api/queries.ts';
+import { BackLink } from '@/components/BackLink.tsx';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { Facts, type Fact } from '@/components/Facts.tsx';
 import { Panel } from '@/components/Panel.tsx';
 import { PartAlert } from '@/components/PartAlert.tsx';
 import { Button } from '@/components/ui/button';
@@ -75,13 +77,7 @@ export function AccountPage({
       tabIndex={-1}
       className="mx-auto flex w-full max-w-[1132px] flex-col gap-7 outline-none"
     >
-      <Link
-        to={list}
-        className="-mb-2 inline-flex items-center gap-1.5 self-start text-muted-foreground underline-offset-4 hover:underline"
-      >
-        <ArrowLeftIcon aria-hidden className="size-4" />
-        {back}
-      </Link>
+      <BackLink to={list}>{back}</BackLink>
       <PartAlert part={users} failed={texts.failed} stale={t.pageStale} heir={page} />
       {body}
     </div>
@@ -112,25 +108,12 @@ export function AccountNote({ title, children }: { title: string; children: Reac
 }
 
 /** The panel "Account": facts by name, and a remark under them. */
-export function FactsPanel({
-  facts,
-  children,
-}: {
-  facts: [name: string, value: ReactNode][];
-  children?: ReactNode;
-}) {
+export function FactsPanel({ facts, children }: { facts: Fact[]; children?: ReactNode }) {
   const panel = useRef<HTMLElement>(null);
   return (
     <Panel ref={panel} heir={panel} title={t.account.title}>
       <div className="flex flex-col gap-3 px-4 pb-5 text-[0.8125rem] md:px-6">
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
-          {facts.map(([name, value]) => (
-            <Fragment key={name}>
-              <dt className="text-muted-foreground">{name}</dt>
-              <dd className="wrap-anywhere">{value}</dd>
-            </Fragment>
-          ))}
-        </dl>
+        <Facts facts={facts} />
         {children}
       </div>
     </Panel>

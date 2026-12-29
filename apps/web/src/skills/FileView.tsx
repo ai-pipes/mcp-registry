@@ -38,7 +38,8 @@ function Text({
     return (
       <Markdown
         source={withoutFrontMatter(source)}
-        files={{ kind, slug, version, dir, pinVersion: old }}
+        // A subagent is one file: a relative link in it leads nowhere.
+        files={kind === 'skill' ? { kind, slug, version, dir, pinVersion: old } : undefined}
       />
     );
   }

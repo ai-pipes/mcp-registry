@@ -21,7 +21,8 @@ export function PageHeader({ title, description, actions }: PageHeaderProps) {
           </p>
         )}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
+      {/* What is given may turn out to show nothing: then it takes no room. */}
+      {actions && <div className="flex flex-wrap items-center gap-2.5 empty:hidden">{actions}</div>}
     </div>
   );
 }
