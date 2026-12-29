@@ -1,5 +1,5 @@
 import type { ArtifactKind, ArtifactView, VersionView } from '@mcp/contracts';
-import { useRef, type ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useDiff, useVersion } from '@/api/artifacts.ts';
 import { BackLink } from '@/components/BackLink.tsx';
@@ -22,6 +22,8 @@ import { versionMessage } from './versionMessage.ts';
 import { parseDecimal } from './versionParam.ts';
 
 const t = strings.comparison;
+
+type Heir = RefObject<HTMLElement | null>;
 
 interface Range {
   from: number;
@@ -82,11 +84,13 @@ function Comparison({
   range,
   pending,
   back,
+  heir,
 }: {
   view: ArtifactView;
   range: Range;
   pending: VersionView | null;
   back: ReactNode;
+  heir: Heir;
 }) {
   const { kind, slug } = view;
   const { from, to } = range;
@@ -100,7 +104,6 @@ function Comparison({
     subject,
   );
   const { mayReview } = usePendingRights(view);
-  const page = useRef<HTMLDivElement>(null);
 
   if (isMissing(diff.failure)) {
     return (
@@ -117,13 +120,15 @@ function Comparison({
     );
   }
   const newer = pending ?? asked.data;
-  // A published version stays as it is: only one that never came is missed.
-  const { failure, retry } = together(newer ? [diff] : [diff, asked]);
+  // A published version stays as it is: only one that never came is missed, and not before it is
+  // clear that there is such a version.
+  const missed = !newer && !diff.loading && !isMissing(asked.failure);
+  const { failure, retry } = together(missed ? [diff, asked] : [diff]);
   let alert: string = t.authorFailed;
   if (diff.failure) alert = diff.data ? t.stale : t.failed;
   const pin = number === view.version ? [] : [`version=${number}`];
   return (
-    <div ref={page} tabIndex={-1} className="flex flex-col gap-7 outline-none">
+    <>
       {back}
       <PageHeader
         title={titleOf(view, range)}
@@ -137,9 +142,9 @@ function Comparison({
           )
         }
       />
-      {pending && <RightsAlert view={view} heir={page} />}
+      {pending && <RightsAlert view={view} heir={heir} />}
       {failure && (
-        <ListAlert title={alert} message={artifactErrorText(failure)} {...retry} results={page} />
+        <ListAlert title={alert} message={artifactErrorText(failure)} {...retry} results={heir} />
       )}
       {diff.loading && (
         <div role="status">
@@ -166,11 +171,22 @@ function Comparison({
           <FileDiffList diffs={diff.data} />
         </>
       )}
-    </div>
+    </>
   );
 }
 
-function Compared({ view, range }: { view: ArtifactView; range: Range }) {
+function Compared({
+  view,
+  known,
+  range,
+  heir,
+}: {
+  view: ArtifactView;
+  /** It is not out of date. */
+  known: boolean;
+  range: Range;
+  heir: Heir;
+}) {
   const { kind, slug, pending } = view;
   const name = view.name || slug;
   if (range.to !== 'pending') {
@@ -179,6 +195,7 @@ function Compared({ view, range }: { view: ArtifactView; range: Range }) {
         view={view}
         range={range}
         pending={null}
+        heir={heir}
         back={
           <BackLink to={artifactUrl(kind, slug, 'history')}>
             <VisibleText text={t.historyOf(name)} />
@@ -193,7 +210,9 @@ function Compared({ view, range }: { view: ArtifactView; range: Range }) {
       <VisibleText text={name} />
     </BackLink>
   );
-  if (pending) return <Comparison view={view} range={range} pending={pending} back={back} />;
+  if (pending)
+    return <Comparison view={view} range={range} pending={pending} back={back} heir={heir} />;
+  if (!known) return back;
   return (
     <>
       {back}
@@ -222,7 +241,7 @@ export function DiffPage({ kind }: { kind: ArtifactKind }) {
   }
   return (
     <ArtifactGate key={`${kind}/${slug}`} kind={kind} slug={slug}>
-      {(view) => <Compared view={view} range={range} />}
+      {(view, gate) => <Compared view={view} range={range} {...gate} />}
     </ArtifactGate>
   );
 }

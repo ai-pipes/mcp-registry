@@ -283,6 +283,21 @@ describe('ArtifactPage (skill)', () => {
     expect(seen).toEqual(['/api/artifacts/skill/deploy-docker']);
   });
 
+  it('does not say that nothing is published when a refresh has failed', async () => {
+    signIn();
+    const view = artifactView({ version: null, current: null, entry: null });
+    artifactHandlers('skill', 'deploy-docker', view);
+    const { queryClient } = renderWithApp(routes, { route: '/skills/deploy-docker' });
+    expect(await screen.findByText('Nothing is published yet')).toBeTruthy();
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker', () => errorResponse(400, 'internal')),
+    );
+    await queryClient.invalidateQueries({ queryKey: artifactKeys.view('skill', 'deploy-docker') });
+    expect(await screen.findByText('This page may be out of date')).toBeTruthy();
+    expect(screen.queryByText('Nothing is published yet')).toBeNull();
+    expect(screen.queryByText(/No version that you can see/)).toBeNull();
+  });
+
   it.each([true, false])(
     'nothing published and nothing to see waits: canPublish %s',
     async (may) => {

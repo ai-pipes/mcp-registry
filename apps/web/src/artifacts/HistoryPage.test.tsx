@@ -349,6 +349,18 @@ describe('a history that is not there', () => {
     expect(href('Open the skill')).toBe('/skills/deploy-docker');
   });
 
+  it('does not say that nothing is published when a refresh has failed', async () => {
+    signIn();
+    setup({ view: { version: null, current: null, entry: null } });
+    const { queryClient } = open();
+    expect(await screen.findByText('Nothing has been published yet.')).toBeTruthy();
+    server.use(http.get(API, () => errorResponse(400, 'internal')));
+    await queryClient.invalidateQueries({ queryKey: artifactKeys.view('skill', 'deploy-docker') });
+    expect(await screen.findByText('This page may be out of date')).toBeTruthy();
+    expect(screen.queryByText('Nothing has been published yet.')).toBeNull();
+    expect(href('Open the skill')).toBe('/skills/deploy-docker');
+  });
+
   it('blames the search only when something is searched', async () => {
     signIn();
     setup();

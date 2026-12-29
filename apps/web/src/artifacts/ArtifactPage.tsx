@@ -93,7 +93,16 @@ function NoVersion({ kind, slug, last }: { kind: ArtifactKind; slug: string; las
   );
 }
 
-function Artifact({ view, requested }: { view: ArtifactView; requested: number | undefined }) {
+function Artifact({
+  view,
+  known,
+  requested,
+}: {
+  view: ArtifactView;
+  /** It is not out of date. */
+  known: boolean;
+  requested: number | undefined;
+}) {
   const { kind, slug } = view;
   const current = view.current && hasNumber(view.current) ? view.current : null;
   const old = current !== null && requested !== undefined && requested !== current.number;
@@ -122,7 +131,7 @@ function Artifact({ view, requested }: { view: ArtifactView; requested: number |
       {shown ? (
         <Contents key={shown.number} view={view} version={shown} old={old} />
       ) : (
-        <NothingPublished view={view} />
+        known && <NothingPublished view={view} />
       )}
     </ArtifactFrame>
   );
@@ -144,7 +153,7 @@ export function ArtifactPage({ kind }: { kind: ArtifactKind }) {
   return (
     // Another artifact is another page: an open question must not stay.
     <ArtifactGate key={`${kind}/${slug}`} kind={kind} slug={slug}>
-      {(view) => <Artifact view={view} requested={requested} />}
+      {(view, { known }) => <Artifact view={view} known={known} requested={requested} />}
     </ArtifactGate>
   );
 }

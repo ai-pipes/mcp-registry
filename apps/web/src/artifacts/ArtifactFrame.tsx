@@ -185,6 +185,13 @@ export function NotLoaded({
 
 export const isMissing = (failure: Error | null) => isApiError(failure) && failure.status === 404;
 
+interface Gate {
+  /** The last request succeeded: only then may a page say that something is not there. */
+  known: boolean;
+  /** Takes the focus of what goes: it stays whatever is shown in it. */
+  heir: Heir;
+}
+
 /** The artifact of the address, or why there is none to show; what is hidden looks like what is missing. */
 export function ArtifactGate({
   kind,
@@ -193,11 +200,11 @@ export function ArtifactGate({
 }: {
   kind: ArtifactKind;
   slug: string;
-  children: (view: ArtifactView) => ReactNode;
+  children: (view: ArtifactView, gate: Gate) => ReactNode;
 }): ReactNode {
   const artifact = useLoaded(useArtifact(kind, slug), `${kind}/${slug}`);
   const page = useRef<HTMLDivElement>(null);
-  const { data, failure, retry } = artifact;
+  const { data, known, failure, retry } = artifact;
   const text = kindText(kind);
   let body: ReactNode;
   if (data) {
@@ -211,7 +218,7 @@ export function ArtifactGate({
             results={page}
           />
         )}
-        {children(data)}
+        {children(data, { known: known !== undefined, heir: page })}
       </>
     );
   } else if (isMissing(failure)) {

@@ -76,14 +76,14 @@ function setup({
   folder = {},
   checks = CLEAN,
 }: World = {}) {
-  const world = { pending, checks, diffs: [] as string[], versions: [] as string[] };
+  const world = { current, pending, checks, diffs: [] as string[], versions: [] as string[] };
   server.use(
     ...artifactPageHandlers([folderView(folder)]),
     http.get(API, () =>
       HttpResponse.json(
         artifactView({
-          version: current,
-          current: current === null ? null : published(current),
+          version: world.current,
+          current: world.current === null ? null : published(world.current),
           pending: world.pending,
           ...view,
         }),
@@ -114,6 +114,17 @@ const rightsCame = (queryClient: ReturnType<typeof open>['queryClient']) =>
   waitFor(() =>
     expect(queryClient.getQueryData(artifactKeys.folderList('all'))).not.toBeUndefined(),
   );
+
+const noop = () => {};
+
+/** For an answer that waits for `held` until `release`. */
+function hold() {
+  const hand = { release: noop };
+  const held = new Promise<void>((resolve) => {
+    hand.release = resolve;
+  });
+  return { held, release: () => hand.release() };
+}
 
 /** Every state of the page in which the changes of one stand under the name of another. */
 function watchMismatch() {
@@ -261,6 +272,59 @@ describe('two published versions', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
+  it('keeps the focus when trying again finds no such version', async () => {
+    signIn();
+    setup();
+    server.use(
+      http.get(`${API}/diff`, () => errorResponse(400, 'internal'), { once: true }),
+      http.get(`${API}/diff`, () => errorResponse(404, 'not_found', 'no version 1')),
+    );
+    const { user } = open('?from=1&to=2');
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No such version')).toBeTruthy();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('does not miss the author of a version that is not there', async () => {
+    signIn();
+    setup();
+    const answer = hold();
+    server.use(
+      http.get(`${API}/versions/9`, () => errorResponse(404, 'not_found', 'no version 9')),
+      http.get(`${API}/diff`, async () => {
+        await answer.held;
+        return errorResponse(400, 'internal');
+      }),
+    );
+    const { queryClient } = open('?from=1&to=9');
+    const key = artifactKeys.version('skill', 'deploy-docker', 9);
+    await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe('error'));
+    await title('From version 1 to version 9');
+    expect(screen.queryByRole('alert')).toBeNull();
+    answer.release();
+    expect(await screen.findByText('The changes could not be loaded')).toBeTruthy();
+    expect(screen.queryByText('Who wrote this version could not be loaded')).toBeNull();
+  });
+
+  it('does not miss the author while the changes are loading', async () => {
+    signIn();
+    setup();
+    const answer = hold();
+    server.use(
+      http.get(`${API}/versions/2`, () => errorResponse(400, 'internal')),
+      http.get(`${API}/diff`, async () => {
+        await answer.held;
+        return HttpResponse.json(file('new line'));
+      }),
+    );
+    const { queryClient } = open('?from=1&to=2');
+    const key = artifactKeys.version('skill', 'deploy-docker', 2);
+    await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe('error'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    answer.release();
+    expect(await screen.findByText('Who wrote this version could not be loaded')).toBeTruthy();
+  });
+
   it('a skill that is missing is not found', async () => {
     signIn();
     server.use(
@@ -351,6 +415,69 @@ describe('the waiting version', () => {
     expect(await screen.findByText('Nothing waits for review now')).toBeTruthy();
     expect(href('Open the skill')).toBe('/skills/deploy-docker');
     expect(world.diffs).toEqual([]);
+  });
+
+  it('is not denied when a refresh has failed', async () => {
+    signIn();
+    setup();
+    const { queryClient } = open('?from=3&to=pending');
+    await screen.findByText('Nothing waits for review now');
+    server.use(http.get(API, () => errorResponse(400, 'internal')));
+    await queryClient.invalidateQueries({ queryKey: VIEW_KEY });
+    expect(await screen.findByText('This page may be out of date')).toBeTruthy();
+    expect(screen.queryByText('Nothing waits for review now')).toBeNull();
+    expect(screen.queryByText(/No version that you can see/)).toBeNull();
+    expect(href('deploy-docker')).toBe('/skills/deploy-docker');
+  });
+
+  it.each([
+    ['approved', 4],
+    ['withdrawn', 3],
+  ])('is %s while its changes are on the screen', async (_, version) => {
+    signIn();
+    const world = setup({ pending: waiting('A') });
+    const { queryClient } = open('?from=3&to=pending');
+    await screen.findByText('line of Author A');
+    world.pending = null;
+    world.current = version;
+    await queryClient.refetchQueries({ queryKey: [...VIEW_KEY, 'diff'], type: 'active' });
+    expect(await screen.findByText('Nothing waits for review now')).toBeTruthy();
+    expect(screen.queryByText(/Author A/)).toBeNull();
+  });
+
+  it('has gone when the changes are tried again: the focus stays on the page', async () => {
+    signIn();
+    const world = setup({ pending: waiting('A') });
+    server.use(http.get(`${API}/diff`, () => errorResponse(400, 'internal'), { once: true }));
+    const { user } = open('?from=3&to=pending');
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    world.pending = null;
+    await user.click(again);
+    expect(await screen.findByText('Nothing waits for review now')).toBeTruthy();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('waits on while another version is published: the title follows', async () => {
+    signIn();
+    const world = setup({ pending: waiting('A') });
+    const { queryClient } = open('?from=3&to=pending');
+    await screen.findByText('line of Author A');
+    await title('What the waiting version changes');
+    world.current = 4;
+    await queryClient.refetchQueries({ queryKey: [...VIEW_KEY, 'diff'], type: 'active' });
+    expect(await title('From version 3 to the waiting version')).toBeTruthy();
+    expect(screen.getByText('line of Author A')).toBeTruthy();
+  });
+
+  it('is of a skill that has gone meanwhile: the skill is not found', async () => {
+    signIn();
+    setup({ pending: waiting('A') });
+    const { queryClient } = open('?from=3&to=pending');
+    await screen.findByText('line of Author A');
+    server.use(http.get(API, () => errorResponse(404, 'not_found', 'gone')));
+    await queryClient.refetchQueries({ queryKey: [...VIEW_KEY, 'diff'], type: 'active' });
+    expect(await screen.findByText('Skill not found')).toBeTruthy();
+    expect(screen.queryByText('No such version')).toBeNull();
   });
 
   it('has gone while the changes were read', async () => {

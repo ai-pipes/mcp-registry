@@ -19,7 +19,7 @@ import {
 import { queryOptions, useInfiniteQuery, useQuery, type QueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from './client.ts';
-import { ApiError } from './errors.ts';
+import { ApiError, isApiError } from './errors.ts';
 
 export type ListStatus = 'active' | 'archived' | 'all';
 
@@ -199,10 +199,13 @@ export const useHistory = (kind: ArtifactKind, slug: string, { enabled = true }:
     queryFn: () => api.get(artifactPath(kind, slug, 'history'), z.array(VersionView)),
   });
 
+/** As a refusal it is not tried again: the page goes on with what the artifact is now. */
+const replaced = () => new ApiError(409, 'replaced', 'Another version waits for review now');
+
 /**
  * What `read` answers about the version that waits. The server answers for the one that waits at
  * that moment and does not say which, so the artifact is read again after it. When another one
- * waits by then, or none, the answer is dropped and the artifact in the cache becomes the new one.
+ * waits by then, or none, the answer is dropped. The artifact in the cache follows what was read.
  */
 async function readWaiting<T>(
   client: QueryClient,
@@ -212,15 +215,23 @@ async function readWaiting<T>(
   read: () => Promise<T>,
 ): Promise<T> {
   const [answer] = await Promise.allSettled([read()]);
-  const view = await api.get(artifactPath(kind, slug), ArtifactView);
-  if (view.pending?.id !== pendingId) {
-    const queryKey = artifactKeys.view(kind, slug);
+  const queryKey = artifactKeys.view(kind, slug);
+  let view: ArtifactView;
+  try {
+    view = await api.get(artifactPath(kind, slug), ArtifactView);
+  } catch (error) {
+    if (!isApiError(error) || error.status !== 404) throw error;
+    // The artifact is not there, which its own query has to say: here it would mean a version.
+    await client.invalidateQueries({ queryKey, exact: true });
+    throw replaced();
+  }
+  const same = view.pending?.id === pendingId;
+  if (!same || view.version !== client.getQueryData<ArtifactView>(queryKey)?.version) {
     // A read that began earlier must not bring the previous one back.
     await client.cancelQueries({ queryKey, exact: true });
     client.setQueryData(queryKey, view);
-    // As a refusal it is not tried again: the page goes on with the new one.
-    throw new ApiError(409, 'replaced', 'Another version waits for review now');
   }
+  if (!same) throw replaced();
   if (answer.status === 'rejected') throw answer.reason;
   return answer.value;
 }

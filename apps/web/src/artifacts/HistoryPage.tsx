@@ -288,29 +288,28 @@ function Versions({ view }: { view: Published }) {
   );
 }
 
+/** Of what was never published; when that is not `known`, only the way to its page. */
+function NoHistory({ view: { kind, slug }, known }: { view: ArtifactView; known: boolean }) {
+  const open = (
+    <Link
+      to={artifactUrl(kind, slug)}
+      className={cn(buttonVariants({ variant: 'outline' }), 'self-start')}
+    >
+      {kindText(kind).openOne}
+    </Link>
+  );
+  return known ? <EmptyState title={t.empty} action={open} /> : open;
+}
+
 /** `/skills/:slug/history` and `/subagents/:slug/history`: published versions, newest first. */
 export function HistoryPage({ kind }: { kind: ArtifactKind }) {
   const { slug = '' } = useParams();
   return (
     // Another artifact is another page: its versions are not the ones that are ticked.
     <ArtifactGate key={`${kind}/${slug}`} kind={kind} slug={slug}>
-      {(view) => (
+      {(view, { known }) => (
         <ArtifactFrame view={view} shown={view.current} old={false} tab="history">
-          {isPublished(view) ? (
-            <Versions view={view} />
-          ) : (
-            <EmptyState
-              title={t.empty}
-              action={
-                <Link
-                  to={artifactUrl(kind, slug)}
-                  className={buttonVariants({ variant: 'outline' })}
-                >
-                  {kindText(kind).openOne}
-                </Link>
-              }
-            />
-          )}
+          {isPublished(view) ? <Versions view={view} /> : <NoHistory view={view} known={known} />}
         </ArtifactFrame>
       )}
     </ArtifactGate>
