@@ -402,9 +402,9 @@ describe('phone menu', () => {
     signIn('admin');
     const { user, router } = renderWithApp(shell(), { route: '/admin/servers' });
     await bar();
-    await router.navigate('/admin/audit');
+    await act(() => router.navigate('/admin/audit'));
     await openMenu(user);
-    await router.navigate(-1);
+    await act(() => router.navigate(-1));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
