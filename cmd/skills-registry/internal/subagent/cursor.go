@@ -26,8 +26,8 @@ func cursorName(slug string) string {
 }
 
 // CursorRefusal is why Cursor cannot take v, nil when it can. A subagent with
-// "tools: Read, Grep" in its file still ran a shell command (tried in 3.33.34). A view that is invalid for every agent is not refused
-// here: rendering fails on it.
+// "tools: Read, Grep" in its file still ran a shell command (tried in 3.33.34). A view that is
+// invalid for every agent is not refused here: rendering fails on it.
 func CursorRefusal(v View) error {
 	switch {
 	case v.Tools != nil:

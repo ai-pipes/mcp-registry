@@ -259,7 +259,7 @@ func TestSelectSubagentTargets(t *testing.T) {
 		}
 	}
 	if _, err := selectSubagentTargets([]string{"cline"}, home, true); !errors.As(err, &ue) || ue.Msg != "cline does not support subagents (supported: claude-code, opencode, codex, cursor)" {
-		t.Fatalf("cursor: %v", err)
+		t.Fatalf("cline: %v", err)
 	}
 	_, err := selectSubagentTargets([]string{"nope"}, home, true)
 	if !errors.As(err, &ue) || !strings.HasPrefix(ue.Msg, `unknown agent "nope"; known: claude-code, codex, cursor,`) {
@@ -627,7 +627,7 @@ func TestSubagentInstallUsageErrorsBeforeAnyRequest(t *testing.T) {
 		t.Fatalf("missing: exit %d, %q", code, h.stderr)
 	}
 	if code := h.run("install", "devops", "-a", "cline"); code != 2 || !strings.Contains(h.stderr.String(), "cline does not support subagents (supported: claude-code, opencode, codex, cursor)") {
-		t.Fatalf("cursor: exit %d, %q", code, h.stderr)
+		t.Fatalf("cline: exit %d, %q", code, h.stderr)
 	}
 	if len(h.reg.Requests()) != 0 {
 		t.Fatalf("requests %+v", h.reg.Requests())
