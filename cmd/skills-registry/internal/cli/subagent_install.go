@@ -171,8 +171,8 @@ func (in *subagentInstaller) installOne(ctx context.Context, slug string) (bool,
 	}
 	in.installed = true
 	_, _ = fmt.Fprintf(stdout, "installed %s v%d (%s) → %s\n", safe(slug), view.Version, safe(summary(view)), safe(path))
-	if in.target.OwnModel && view.Model != "inherit" {
-		_, _ = fmt.Fprintf(stderr, "note: %s: model %s is not set for %s, which uses its configured model\n", safe(slug), view.Model, in.target.Name)
+	if in.target.OwnModel != "" && view.Model != "inherit" {
+		_, _ = fmt.Fprintf(stderr, "note: %s: model %s is not set for %s, which %s\n", safe(slug), view.Model, in.target.Name, in.target.OwnModel)
 	}
 	in.warnInvisibleSkills(ctx, slug, view)
 	warnChecks(ctx, in.env, in.client, registry.KindSubagent, slug, view.Version)

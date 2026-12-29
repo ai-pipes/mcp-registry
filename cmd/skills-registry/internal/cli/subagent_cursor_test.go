@@ -44,7 +44,7 @@ func TestSubagentInstallForCursor(t *testing.T) {
 	if want := []string{"installed devops v1 (model sonnet; tools all tools; skills none) → " + h.cursorFile("devops")}; !slices.Equal(h.out(), want) {
 		t.Fatalf("stdout %q", h.out())
 	}
-	if want := []string{"note: devops: model sonnet is not set for Cursor, which uses its configured model"}; !slices.Equal(h.err(), want) {
+	if want := []string{"note: devops: model sonnet is not set for Cursor, which runs it on the model of the agent that starts it"}; !slices.Equal(h.err(), want) {
 		t.Fatalf("stderr %q", h.err())
 	}
 	if want, text := "---\nname: devops\ndescription: About devops\n---\nYou are devops.\n", readFile(t, h.cursorFile("devops")); text != want {

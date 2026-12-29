@@ -37,8 +37,9 @@ type Manifest struct {
 type Target struct {
 	ID, Name, Project, Global, Ext string
 	Render                         func(v View, mcpServer string) (string, error)
-	// OwnModel means that the file names no model: the agent uses the one it is configured with.
-	OwnModel bool
+	// OwnModel is what the agent does when a subagent names a model, which its file leaves out; ""
+	// when the file has it.
+	OwnModel string
 	// Refusal is why the agent cannot take a subagent, nil when it can.
 	Refusal func(v View) error
 	// Late: added when scripts already used '*'.
@@ -47,16 +48,18 @@ type Target struct {
 	ProjectNote string
 }
 
+const configuredModel = "uses its configured model"
+
 // Targets are the coding agents subagents are installed for; the first is the default.
 var Targets = []Target{
 	{ID: "claude-code", Name: "Claude Code", Project: ".claude/agents", Global: ".claude/agents", Ext: ".md", Render: Render},
-	{ID: "opencode", Name: "OpenCode", Project: ".opencode/agents", Global: ".config/opencode/agents", Ext: ".md", Render: RenderOpenCode, OwnModel: true},
+	{ID: "opencode", Name: "OpenCode", Project: ".opencode/agents", Global: ".config/opencode/agents", Ext: ".md", Render: RenderOpenCode, OwnModel: configuredModel},
 	{
-		ID: "codex", Name: "Codex", Project: ".codex/agents", Global: ".codex/agents", Ext: ".toml", Render: RenderCodex, OwnModel: true,
+		ID: "codex", Name: "Codex", Project: ".codex/agents", Global: ".codex/agents", Ext: ".toml", Render: RenderCodex, OwnModel: configuredModel,
 		Refusal: CodexRefusal, Late: true, ProjectNote: "Codex reads .codex/agents only in a project you trust",
 	},
 	{
-		ID: "cursor", Name: "Cursor", Project: ".cursor/agents", Global: ".cursor/agents", Ext: ".md", Render: RenderCursor, OwnModel: true,
+		ID: "cursor", Name: "Cursor", Project: ".cursor/agents", Global: ".cursor/agents", Ext: ".md", Render: RenderCursor, OwnModel: "runs it on the model of the agent that starts it",
 		Refusal: CursorRefusal, Late: true,
 	},
 }
