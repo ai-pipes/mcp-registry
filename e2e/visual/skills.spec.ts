@@ -210,6 +210,10 @@ for (const [agent, name, { theme, width }] of [
     const choice = page.getByRole('radio', { name, exact: true });
     await choice.click();
     await expect(choice).toBeChecked();
+    // There is no command for another agent.
+    const command = page.locator('code');
+    if (agent === 'other') await expect(command).toHaveCount(0);
+    else await expect(command).toContainText(`-a ${agent}`);
     await page.mouse.move(0, 0);
     await visual.expectPicture(`subagents-${agent}-${theme}-${width}`, { fullPage: true });
     // Last, as it changes the width.
