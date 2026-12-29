@@ -35,7 +35,11 @@ function ArchiveButton({ artifact, heir }: { artifact: ArtifactView; heir: Heir 
           heir={heir}
           size="default"
           variant={archived ? 'outline' : 'ghost'}
-          className={archived ? undefined : 'text-destructive hover:text-destructive'}
+          className={
+            archived
+              ? undefined
+              : 'text-destructive hover:text-destructive aria-expanded:text-destructive'
+          }
         >
           {archived && <RefreshCwIcon aria-hidden />}
           {archived ? t.restore : t.archive}

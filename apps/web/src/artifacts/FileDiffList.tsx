@@ -44,7 +44,7 @@ function Patch({ patch }: { patch: string }) {
               <span className="w-10 shrink-0 px-1 text-right text-muted-foreground select-none">
                 {l.newNo}
               </span>
-              <span className="w-4 shrink-0 text-center select-none">{MARK[l.kind]}</span>
+              <span className="w-6 shrink-0 text-center select-none">{MARK[l.kind]}</span>
               <span className="min-w-0 flex-1 pr-3 wrap-anywhere">
                 <VisibleText text={l.text} />
               </span>
