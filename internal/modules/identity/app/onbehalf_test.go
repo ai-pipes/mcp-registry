@@ -109,6 +109,20 @@ func TestOnBehalfIsThePerson(t *testing.T) {
 	wantAddressHits(t, f, 0)
 }
 
+// Two agents in the act chain: the presenter is the actor, the earlier one is the chain.
+func TestOnBehalfKeepsTheEarlierAgentAsTheChain(t *testing.T) {
+	f, v, _ := onBehalfFixture()
+	v.Claims.Act = append(v.Claims.Act, domain.CallTokenActor{Issuer: stsIssuer, Subject: otherAgentID, SubjectProfile: domain.SubjectProfileAgent})
+
+	p, err := authenticateCall(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.OnBehalf == nil || p.OnBehalf.AgentID != agentID || !reflect.DeepEqual(p.OnBehalf.Chain, []string{otherAgentID}) {
+		t.Fatalf("on behalf = %+v", p.OnBehalf)
+	}
+}
+
 func TestOnBehalfCreatesOnlyTheAgentAccount(t *testing.T) {
 	f, _, _ := onBehalfFixture()
 

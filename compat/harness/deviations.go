@@ -100,6 +100,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevEcosystemLink,
 		Description: "the link to an agents registry: the reference has no /api/ecosystem (404) and no `ecosystem` command -> the image under test links to an agents registry with a link string (/api/ecosystem, `mcp-registry ecosystem`), polls its events feed and refuses call tokens of suspended agents and tokens issued before a feed event's not_before; while the registry refuses the resource and after an unlink it refuses every call token, and CALL_TOKEN_* beside a link made with a link string stop the start",
 	},
+	{
+		ID:          DevCallTokensOnBehalf,
+		Description: "a call token of an agents registry on behalf of a person (sub_profile=user) at /mcp: the reference answers 401 invalid token -> with CALL_TOKEN_ON_BEHALF=on the call runs as the person who signed in to the gateway, limited to their servers within the token's scope, the call log names the agent, the delegation and txn, and published sections declare contract 2; off (default) refuses it",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -162,6 +166,11 @@ const (
 	// an agents registry with one string and applies the registry's events feed to call tokens.
 	// Judged by TestEcosystemLink.
 	DevEcosystemLink Deviation = "ecosystem-link"
+	// DevCallTokensOnBehalf: owner task of agent modes, M1+M2 (spec §11.3): with
+	// CALL_TOKEN_ON_BEHALF=on, /mcp runs a call token on behalf of a person as that person within
+	// the token's scope, and the gateway declares contract 2 when it publishes its sections. Judged
+	// by TestIdentityOnBehalf.
+	DevCallTokensOnBehalf Deviation = "call-tokens-on-behalf" //nolint:gosec // a deviation id, not a credential
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.

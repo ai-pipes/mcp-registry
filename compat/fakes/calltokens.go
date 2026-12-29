@@ -60,6 +60,7 @@ type CallTokenIssuer struct {
 	tokens     map[string]string // access token -> client id
 	published  [][]map[string]string
 	publishers []string // client id of each accepted publication
+	contracts  []int
 	failing    bool
 	failures   int
 }
@@ -74,6 +75,14 @@ type CallTokenClaimsInput struct {
 	NoCnf    bool          // an agent without a key pair: no cnf claim
 	JTI      string        // "" = a random one
 	IssuedAt time.Time     // zero = now; TTL counts from it
+
+	// Contract v2; a zero value leaves the claim out.
+	SubProfile string     // sub_profile
+	ClientID   string     // client_id, the presenter; "" = Sub
+	Act        []string   // agent ids of the act chain, outermost first
+	IDP        *[2]string // idp.iss, idp.sub
+	Delegation string
+	Txn        string
 }
 
 // resourceName is the name of the gateway's resource in the fake registry (the default of
@@ -151,6 +160,14 @@ func (i *CallTokenIssuer) Publishers() []string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return slices.Clone(i.publishers)
+}
+
+// PublishedContracts are the contract members of the accepted publications, in order; 0 where a
+// publication has none.
+func (i *CallTokenIssuer) PublishedContracts() []int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return slices.Clone(i.contracts)
 }
 
 // FailPublications makes PUT /api/v1/resource/sections answer 500 (or stop doing so).
@@ -238,6 +255,7 @@ func (i *CallTokenIssuer) putSections(w http.ResponseWriter, r *http.Request) {
 	bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	var body struct {
 		Sections []map[string]string `json:"sections"`
+		Contract int                 `json:"contract"`
 	}
 	decoded := json.Unmarshal([]byte(readBody(r)), &body) == nil && body.Sections != nil
 	i.mu.Lock()
@@ -254,6 +272,7 @@ func (i *CallTokenIssuer) putSections(w http.ResponseWriter, r *http.Request) {
 	default:
 		i.published = append(i.published, body.Sections)
 		i.publishers = append(i.publishers, clientID)
+		i.contracts = append(i.contracts, body.Contract)
 		writeJSON(w, http.StatusOK, map[string]any{"id": clientID, "name": i.resourceName, "sections": body.Sections})
 	}
 }
@@ -278,8 +297,12 @@ func (i *CallTokenIssuer) Token(t *testing.T, c CallTokenClaimsInput) string {
 	if jti == "" {
 		jti = randomToken("jti-")
 	}
+	client := c.ClientID
+	if client == "" {
+		client = c.Sub
+	}
 	claims := map[string]any{
-		"iss": i.url, "sub": c.Sub, "client_id": c.Sub, "aud": c.Aud,
+		"iss": i.url, "sub": c.Sub, "client_id": client, "aud": c.Aud,
 		"iat": iat.Unix(), "exp": exp.Unix(), "jti": jti,
 	}
 	if c.Scope != "" {
@@ -289,8 +312,31 @@ func (i *CallTokenIssuer) Token(t *testing.T, c CallTokenClaimsInput) string {
 		claims["groups"] = c.Groups
 	}
 	if !c.NoCnf {
-		jkt := sha256.Sum256([]byte("key of " + c.Sub))
+		jkt := sha256.Sum256([]byte("key of " + client))
 		claims["cnf"] = map[string]string{"jkt": b64(jkt[:])}
+	}
+	if c.SubProfile != "" {
+		claims["sub_profile"] = c.SubProfile
+	}
+	var act map[string]any
+	for _, agent := range slices.Backward(c.Act) {
+		outer := map[string]any{"iss": i.url, "sub": agent, "sub_profile": "ai_agent"}
+		if act != nil {
+			outer["act"] = act
+		}
+		act = outer
+	}
+	if act != nil {
+		claims["act"] = act
+	}
+	if c.IDP != nil {
+		claims["idp"] = map[string]string{"iss": c.IDP[0], "sub": c.IDP[1]}
+	}
+	if c.Delegation != "" {
+		claims["delegation"] = c.Delegation
+	}
+	if c.Txn != "" {
+		claims["txn"] = c.Txn
 	}
 	signed := b64JSON(t, map[string]any{"alg": "EdDSA", "typ": typ, "kid": i.kid}) + "." + b64JSON(t, claims)
 	return signed + "." + b64(ed25519.Sign(i.key, []byte(signed)))

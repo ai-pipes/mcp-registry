@@ -291,3 +291,21 @@ func TestListServersOnBehalfSeesOnlyThePersonsServers(t *testing.T) {
 	equalStrings(t, slugs(owned), []string{"mine"})
 	equalStrings(t, slugs(callToken(scope)), []string{"mine", "named", "theirs"})
 }
+
+// A call on behalf of a person resolves a tool only of a server that is in the person's access and in
+// the token's scope; anything else is the missing tool. The administrator's role is not applied.
+func TestGetToolForOnBehalf(t *testing.T) {
+	h := newHarness()
+	for slug, access := range map[string]domain.Access{"mine": groups("eng"), "unscoped": groups("eng"), "theirs": groups("ops")} {
+		h.mustCreate(t, slug, nil, func(f *app.ServerFields) { f.Access, f.OpenToEcosystem = access, ptr(true) })
+		h.mustApply(t, slug, snap("alpha"))
+	}
+	// onBehalf carries the admin role: "theirs" staying closed shows it is judged as a member.
+	p := onBehalf([]string{"mine", "theirs"}, alice, "eng")
+	_, err := app.GetToolFor(ctx, h.deps, p, "mine.alpha")
+	wantCode(t, err, "ok")
+	for _, slug := range []string{"theirs", "unscoped"} {
+		_, err := app.GetToolFor(ctx, h.deps, p, slug+".alpha")
+		wantError(t, err, "not_found", `tool "`+slug+`.alpha" not found`)
+	}
+}
