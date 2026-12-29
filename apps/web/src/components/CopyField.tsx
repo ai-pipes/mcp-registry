@@ -1,6 +1,7 @@
 import { CopyIcon } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useId, useRef } from 'react';
 import { notify } from '@/lib/notify.ts';
+import { useCopy } from '@/lib/useCopy.ts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,27 +15,22 @@ export interface CopyFieldProps {
 }
 
 /**
- * Read-only value with a copy button. `navigator.clipboard` needs a secure context (HTTPS or
- * localhost); where it is missing or refuses, the text is selected and a hint says to copy it.
+ * Read-only value with a copy button. Where the clipboard cannot be used, the text is selected and
+ * a hint says to copy it.
  */
 export function CopyField({ label, value, onCopied }: CopyFieldProps) {
   const id = useId();
   const hintId = `${id}-hint`;
   const input = useRef<HTMLInputElement>(null);
-  const [failed, setFailed] = useState(false);
+  const { copy, failed } = useCopy(value, () => {
+    input.current?.focus();
+    input.current?.select();
+  });
 
-  async function copy() {
-    try {
-      // `clipboard` is undefined outside secure contexts, which the try turns into a failure.
-      await navigator.clipboard.writeText(value);
-      setFailed(false);
-      notify.success(strings.copy.copied);
-      onCopied?.();
-    } catch {
-      input.current?.focus();
-      input.current?.select();
-      setFailed(true);
-    }
+  async function onCopy() {
+    if (!(await copy())) return;
+    notify.success(strings.copy.copied);
+    onCopied?.();
   }
 
   return (
@@ -56,7 +52,7 @@ export function CopyField({ label, value, onCopied }: CopyFieldProps) {
           size="icon"
           aria-label={`${strings.copy.copy}: ${label}`}
           title={strings.copy.copy}
-          onClick={() => void copy()}
+          onClick={() => void onCopy()}
         >
           <CopyIcon aria-hidden />
         </Button>

@@ -90,6 +90,15 @@ function Body({ kind, slug, version, entry, old }: BodyProps) {
   return <SubagentBody slug={slug} version={version} entry={entry} />;
 }
 
+/** Where a finding leads: to the file on this page; a subagent has only one. */
+const fileHref = (kind: ArtifactKind, version?: number) =>
+  kind === 'skill'
+    ? {
+        fileHref: (path: string) =>
+          `?file=${encodeURIComponent(path)}${version === undefined ? '' : `&version=${version}`}`,
+      }
+    : {};
+
 const hasNumber = (v: VersionView): v is VersionView & { number: number } => v.number !== null;
 
 interface LoadedProps {
@@ -123,7 +132,7 @@ function Loaded({ kind, slug, view, requested }: LoadedProps) {
       <div className="flex flex-col gap-6">
         <Header view={view} version={current} />
         <AccessPanel artifact={view} />
-        <ChecksPanel kind={kind} slug={slug} version={current.number} />
+        <ChecksPanel kind={kind} slug={slug} version={current.number} {...fileHref(kind)} />
         <Body kind={kind} slug={slug} version={current} entry={view.entry} old={false} />
       </div>
     );
@@ -146,7 +155,12 @@ function Loaded({ kind, slug, view, requested }: LoadedProps) {
           {t.viewCurrent}
         </Link>
       </p>
-      <ChecksPanel kind={kind} slug={slug} version={old.data.number} />
+      <ChecksPanel
+        kind={kind}
+        slug={slug}
+        version={old.data.number}
+        {...fileHref(kind, old.data.number)}
+      />
       <Body kind={kind} slug={slug} version={old.data} entry={null} old />
     </div>
   );

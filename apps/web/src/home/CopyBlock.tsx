@@ -4,6 +4,7 @@ import type { CopyFieldProps } from '@/components/CopyField.tsx';
 import { Button } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { WholeWords } from '@/components/WholeWords.tsx';
+import { useCopy } from '@/lib/useCopy.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 
@@ -24,18 +25,12 @@ export function CopyBlock({ label, value, note, onCopied }: CopyFieldProps & { n
   const text = useRef<HTMLElement>(null);
   const last = use(Last);
   const copied = last?.copied === id;
-  const [failed, setFailed] = useState(false);
+  const { copy, failed } = useCopy(value, () => {
+    if (text.current) window.getSelection()?.selectAllChildren(text.current);
+  });
 
-  async function copy() {
-    try {
-      // `clipboard` is undefined outside secure contexts, which the try turns into a failure.
-      await navigator.clipboard.writeText(value);
-    } catch {
-      if (text.current) window.getSelection()?.selectAllChildren(text.current);
-      setFailed(true);
-      return;
-    }
-    setFailed(false);
+  async function onCopy() {
+    if (!(await copy())) return;
     last?.setCopied(id);
     onCopied?.();
   }
@@ -74,7 +69,7 @@ export function CopyBlock({ label, value, note, onCopied }: CopyFieldProps & { n
           // As wide with either word, or the text beside it would be broken anew.
           className="min-w-25"
           aria-label={`${word}: ${label}`}
-          onClick={() => void copy()}
+          onClick={() => void onCopy()}
         >
           <CopyIcon aria-hidden />
           {word}

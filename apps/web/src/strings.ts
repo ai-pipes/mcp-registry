@@ -189,15 +189,29 @@ export const strings = {
       version: (n: number) => `Version ${n}`,
       updated: 'Updated',
       install: 'Install one from your terminal:',
+      installThis: 'Install it from your terminal:',
       copyCommand: 'Copy the command',
       installsInto: (dir: string) =>
         `Goes into ${dir} of the project you are in; add -g for all your projects.`,
-      installsIntoCursor:
-        'Goes into .cursor/agents of the project you are in; add -g for all your projects. For Cursor the installer takes only subagents that may use every tool.',
+      cursorTakes: 'For Cursor the installer takes only subagents that may use every tool.',
+      cursorTools:
+        "Cursor does not keep to a subagent's list of tools: this one would get more than its author allowed, so the installer refuses it for Cursor.",
+      cursorName: (slug: string) =>
+        `Cursor would take ${slug} for an agent of its own, so the installer refuses it for Cursor.`,
+      opencodeTools:
+        'This subagent has a list of tools: if OpenCode does not know one of them, the installer refuses the subagent and names that tool.',
       noInstaller:
         'The installer does not know other agents. If yours keeps subagents in a folder, open one here and write a file there from its description and prompt. Text copied from the page comes without the Markdown marks, the list of tools and the skills: if the subagent has any, add them yourself, as far as your agent can take them.',
+      /** On the page of the subagent, whose text is under it. */
+      noInstallerForThis:
+        'The installer does not know other agents. Copy the text below into a file where yours keeps its subagents. If a model, tools or skills are named at its top, write them the way your agent expects, as far as it can take them.',
       installsIntoCodex:
-        'Goes into .codex/agents of the project you are in, and Codex reads it there only if you trust the project; add -g for all your projects. Codex takes only subagents that may use every tool.',
+        'Goes into .codex/agents of the project you are in, and Codex reads it there only if you trust the project; add -g for all your projects.',
+      codexTakes: 'Codex takes only subagents that may use every tool.',
+      codexTools:
+        'Codex cannot limit the tools of one agent: this one would get more than its author allowed, so the installer refuses it for Codex.',
+      codexName: (slug: string) =>
+        `Codex has an agent of its own called ${slug}, which this one would replace, so the installer refuses it for Codex.`,
       mine: {
         failed: 'What your agents get could not be loaded, so nothing can be added here now',
         stale: 'What your agents get may be out of date, so nothing can be added here now',
@@ -651,6 +665,10 @@ export const strings = {
   },
   skillFiles: {
     files: 'Files',
+    count: (n: number) => `${n} ${plural(n, { one: 'file', other: 'files' })}`,
+    copy: 'Copy the text',
+    source: 'The text of the file',
+    failed: 'The file could not be loaded',
     binary: 'This file is binary and cannot be shown.',
     download: 'Download',
     empty: 'This file is empty.',
@@ -2068,14 +2086,28 @@ export const strings = {
   },
   diff: {
     status: {
-      added: 'added',
-      removed: 'removed',
-      modified: 'modified',
+      added: 'Added',
+      removed: 'Removed',
+      modified: 'Changed',
     },
-    tooLarge: 'Changes are too large to display',
-    binaryChanged: 'Binary file changed',
-    unchangedFiles: (n: number) => `${n} unchanged ${plural(n, { one: 'file', other: 'files' })}`,
-    noChanges: 'No changes',
+    tooLarge: 'The changes are too large to show here.',
+    /** Of a file that was added, removed or changed, and also when only the new or the old one is text. */
+    notText: 'There are no lines to show: this file, or an earlier version of it, is not text.',
+    summary: (n: Record<'added' | 'modified' | 'removed' | 'unchanged', number>) =>
+      (
+        [
+          [n.added, 'added'],
+          [n.modified, 'changed'],
+          [n.removed, 'removed'],
+          [n.unchanged, 'did not change'],
+        ] as const
+      )
+        .filter(([count]) => count > 0)
+        .map(
+          ([count, what]) => `${count} ${plural(count, { one: 'file', other: 'files' })} ${what}`,
+        )
+        .join(', '),
+    noChanges: 'These versions have the same content.',
   },
   checks: {
     title: 'Content checks',
@@ -2090,7 +2122,12 @@ export const strings = {
     hint: 'Automatic checks find some known tricks, not all. Read the content before you trust it.',
     clean: 'The content checks found nothing. They know some tricks, not all: read the changes.',
     truncated: (shown: number, total: number) => `Showing ${shown} of ${total} findings.`,
-    failed: (reason: string) => `The content checks did not run: ${reason}`,
+    foundNothing: 'Content checks found nothing',
+    foundNothingHint: 'They know some tricks, not all.',
+    /** After the name of the file. */
+    line: (n: number) => `, line ${n}`,
+    failed: (reason: string) =>
+      `The content checks did not run: ${reason} Read the content before you trust it.`,
     hiddenCharacter: 'A character that is not visible in the text',
     found: (summary: string) => `Content checks: ${summary}.`,
   },

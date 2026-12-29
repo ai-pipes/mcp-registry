@@ -102,6 +102,31 @@ describe('ArtifactPage (skill)', () => {
     expect(seen).toContain('/api/artifacts/skill/deploy-docker/versions/1');
   });
 
+  it.each([
+    ['the current version', '', '/skills/deploy-docker?file=refs%2Fa.md'],
+    ['an old version', '?version=1', '/skills/deploy-docker?file=refs%2Fa.md&version=1'],
+  ])('a finding leads to its file in %s', async (_, search, href) => {
+    signIn();
+    artifactHandlers(
+      'skill',
+      'deploy-docker',
+      artifactView({ version: 2, current: versionView({ number: 2 }) }),
+    );
+    const finding = { rule: 'r', severity: 'high', path: 'refs/a.md', line: 3, description: 'd' };
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker/versions/1', () =>
+        HttpResponse.json(versionView({ number: 1 })),
+      ),
+      http.get('/api/artifacts/skill/deploy-docker/file', () => new HttpResponse('text')),
+      http.get('/api/artifacts/skill/deploy-docker/checks', () =>
+        HttpResponse.json({ high: 1, warnings: 0, findings: [finding] }),
+      ),
+    );
+    renderWithApp(routes, { route: `/skills/deploy-docker${search}` });
+    const link = await screen.findByRole('link', { name: 'refs/a.md, line 3' });
+    expect(link.getAttribute('href')).toBe(href);
+  });
+
   it('a relative link on the current version does not pin it', async () => {
     signIn();
     artifactHandlers(

@@ -1,28 +1,63 @@
 import type { ArtifactKind, ContentFinding } from '@mcp/contracts';
 import { TriangleAlertIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 import { useChecks } from '@/api/artifacts.ts';
+import { CARD, PANEL_TITLE } from '@/components/Panel.tsx';
+import { StatusLabel } from '@/components/StatusLabel.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { Badge } from '@/components/ui/badge';
+import { useLoaded } from '@/lib/useLoaded.ts';
+import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { artifactErrorText } from './errors.ts';
 
 const t = strings.checks;
 
-/** One finding: its severity, where it is, what it is and the rule. */
-export function Finding({ finding }: { finding: ContentFinding }) {
+type FileHref = (path: string) => string;
+
+function Place({
+  finding: { path, line },
+  fileHref,
+}: {
+  finding: ContentFinding;
+  fileHref: FileHref | undefined;
+}) {
+  if (!fileHref) {
+    return (
+      <code className="text-xs break-all">
+        <VisibleText text={path} />
+        {line !== null && `:${line}`}
+      </code>
+    );
+  }
   return (
-    <li className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-      <Badge variant={finding.severity === 'high' ? 'destructive' : 'secondary'}>
+    <Link
+      to={fileHref(path)}
+      className="break-all text-brand-text underline-offset-4 hover:underline"
+    >
+      <VisibleText text={path} />
+      {line !== null && t.line(line)}
+    </Link>
+  );
+}
+
+/** One finding: its severity, what it is, where and by which rule. */
+export function Finding({ finding, fileHref }: { finding: ContentFinding; fileHref?: FileHref }) {
+  return (
+    <li className="flex items-start gap-2.5">
+      <Badge variant={finding.severity === 'high' ? 'destructive' : 'warning'}>
         {t.severity[finding.severity]}
       </Badge>
-      <code className="text-xs break-all">
-        <VisibleText text={finding.path} />
-        {finding.line !== null && `:${finding.line}`}
-      </code>
-      <span>
-        <VisibleText text={finding.description} />
-      </span>
-      <span className="text-xs text-muted-foreground">{finding.rule}</span>
+      <div className="min-w-0 flex-1 wrap-anywhere">
+        <p>
+          <VisibleText text={finding.description} />
+        </p>
+        <p className="flex flex-wrap items-baseline gap-x-2.5 text-[0.8125rem] text-muted-foreground">
+          <Place finding={finding} fileHref={fileHref} />
+          <span>{finding.rule}</span>
+        </p>
+      </div>
     </li>
   );
 }
@@ -36,48 +71,68 @@ interface ChecksPanelProps {
   pendingId?: string | undefined;
   /** Says so when nothing was found (a reviewer wants to know the checks ran). */
   showClean?: boolean;
+  /** The address of a file on the page; without it a finding only names its file. */
+  fileHref?: FileHref;
 }
 
-/** What the content checks found in a version, with the file and the line; nothing when clean. */
-export function ChecksPanel({
+const useLoadedChecks = ({
   kind,
   slug,
   version,
   pendingId,
-  showClean = false,
-}: ChecksPanelProps) {
-  const checks = useChecks(kind, slug, version, { pendingId });
-  if (checks.isError) {
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        {t.failed(artifactErrorText(checks.error))}
-      </p>
-    );
+}: Pick<ChecksPanelProps, 'kind' | 'slug' | 'version' | 'pendingId'>) =>
+  useLoaded(
+    useChecks(kind, slug, version, { pendingId }),
+    [kind, slug, version, pendingId].join('/'),
+  );
+
+/** What the content checks found in a version, with the file and the line; nothing when clean. */
+export function ChecksPanel({ showClean = false, fileHref, ...of }: ChecksPanelProps) {
+  const { data, known, failure } = useLoadedChecks(of);
+  if (data === undefined || data.findings.length === 0) {
+    if (failure) {
+      return (
+        <div className="flex gap-2.5 rounded-xl bg-warning-muted px-4.5 py-3.5">
+          <TriangleAlertIcon aria-hidden className="mt-0.5 size-4.5 shrink-0 text-warning" />
+          <p role="status" className="min-w-0">
+            {t.failed(artifactErrorText(failure))}
+          </p>
+        </div>
+      );
+    }
+    return known && showClean ? <p className="text-muted-foreground">{t.clean}</p> : null;
   }
-  if (checks.data === undefined) return null;
-  const { high, warnings, findings } = checks.data;
-  if (findings.length === 0) {
-    return showClean ? <p className="text-sm text-muted-foreground">{t.clean}</p> : null;
-  }
+  const { high, warnings, findings } = data;
   const total = high + warnings;
   return (
-    <section
-      aria-label={t.title}
-      className="flex flex-col gap-2 rounded-md border bg-muted/50 p-3 text-sm"
-    >
-      <h2 className="flex items-center gap-2 font-medium">
-        <TriangleAlertIcon aria-hidden className="size-4" />
-        {t.title}: {t.summary(high, warnings)}
+    <section aria-label={t.title} className={cn(CARD, 'flex flex-col gap-3 px-4 py-5 md:px-6')}>
+      <h2 className={cn(PANEL_TITLE, 'flex items-center gap-2.5')}>
+        <TriangleAlertIcon aria-hidden className="size-4.5 shrink-0 text-warning" />
+        <span>
+          {t.title}: {t.summary(high, warnings)}
+        </span>
       </h2>
-      <p className="text-muted-foreground">{t.hint}</p>
-      <ul className="flex max-h-80 flex-col gap-1.5 overflow-y-auto">
+      <ul className="flex flex-col gap-3">
         {findings.map((f, i) => (
-          <Finding key={i} finding={f} />
+          <Finding key={i} finding={f} {...(fileHref && { fileHref })} />
         ))}
       </ul>
-      {findings.length < total && (
-        <p className="text-muted-foreground">{t.truncated(findings.length, total)}</p>
-      )}
+      <div className="text-[0.8125rem] text-muted-foreground">
+        {findings.length < total && <p>{t.truncated(findings.length, total)}</p>}
+        <p>{t.hint}</p>
+      </div>
     </section>
+  );
+}
+
+/** That the checks found nothing in a version; nothing as long as that is not known. */
+export function ChecksClean(of: { kind: ArtifactKind; slug: string; version: number }): ReactNode {
+  const { known } = useLoadedChecks(of);
+  if (known?.findings.length !== 0) return null;
+  return (
+    <div>
+      <StatusLabel tone="success">{t.foundNothing}</StatusLabel>
+      <p className="text-[0.8125rem] text-muted-foreground">{t.foundNothingHint}</p>
+    </div>
   );
 }

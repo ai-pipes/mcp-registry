@@ -24,6 +24,9 @@ interface FileTreeProps {
 export function FileTree({ files, selected, searchFor }: FileTreeProps) {
   return (
     <nav aria-label={strings.skillFiles.files}>
+      <p className="px-2.5 pb-2 text-[0.8125rem] font-medium text-muted-foreground">
+        {strings.skillFiles.count(files.length)}
+      </p>
       <ul className="flex flex-col gap-0.5 text-sm">
         {files.map((f) => (
           <li key={f.path}>
@@ -31,8 +34,8 @@ export function FileTree({ files, selected, searchFor }: FileTreeProps) {
               to={{ search: searchFor(f.path) }}
               aria-current={f.path === selected ? 'true' : undefined}
               className={cn(
-                'block rounded-md px-2 py-1 break-all hover:bg-muted',
-                f.path === selected && 'bg-muted font-medium',
+                'block rounded-sm px-2.5 py-1.75 break-all hover:bg-muted',
+                f.path === selected && 'bg-muted font-semibold',
               )}
             >
               <VisibleText text={f.path} />

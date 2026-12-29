@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { parsePatch } from './parsePatch.ts';
+import { countLines, parsePatch } from './parsePatch.ts';
 
 const TWO_HUNKS = [
   'Index: SKILL.md',
@@ -50,5 +50,14 @@ describe('parsePatch', () => {
 
   it('returns no hunks for an empty patch', () => {
     expect(parsePatch('').hunks).toEqual([]);
+  });
+});
+
+describe('countLines', () => {
+  it('counts the lines of every hunk, not the names of the files', () => {
+    expect(countLines(TWO_HUNKS)).toEqual({ added: 2, removed: 2 });
+    // A removed line of dashes looks like the name of a file.
+    expect(countLines('--- a\n+++ a\n@@ -1,1 +0,0 @@\n--- x\n')).toEqual({ added: 0, removed: 1 });
+    expect(countLines('')).toEqual({ added: 0, removed: 0 });
   });
 });

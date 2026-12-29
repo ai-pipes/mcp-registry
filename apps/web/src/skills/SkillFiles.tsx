@@ -1,6 +1,7 @@
 import type { ArtifactKind, ArtifactView, ManifestFile } from '@mcp/contracts';
 import { useSearchParams } from 'react-router';
 import { ENTRY_FILE } from '@/artifacts/kinds.ts';
+import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { FileTree, sortFiles } from './FileTree.tsx';
 import { FileView } from './FileView.tsx';
@@ -17,7 +18,7 @@ interface SkillFilesProps {
   old: boolean;
 }
 
-/** The file tree of a version and the selected file (`?file=`, default `SKILL.md`). */
+/** The files of a version, when there are several, and the selected file (`?file=`, default `SKILL.md`). */
 export function SkillFiles({ kind, slug, version, files, entry, old }: SkillFilesProps) {
   const [params] = useSearchParams();
   const entryPath = ENTRY_FILE[kind];
@@ -31,12 +32,17 @@ export function SkillFiles({ kind, slug, version, files, entry, old }: SkillFile
     return `?${next.toString()}`;
   };
 
+  // For one file there is nothing to choose, but an address with another one needs a way out.
+  const choose = sorted.length > 1 || file === undefined;
+
   return (
-    <div className="grid gap-6 md:grid-cols-[16rem_1fr]">
-      <FileTree files={sorted} selected={file?.path} searchFor={searchFor} />
+    <div
+      className={cn('grid items-start gap-4', choose && 'md:grid-cols-[12.25rem_minmax(0,1fr)]')}
+    >
+      {choose && <FileTree files={sorted} selected={file?.path} searchFor={searchFor} />}
       <div className="min-w-0">
         {file === undefined ? (
-          <p className="text-sm text-muted-foreground">{strings.skillFiles.noFile}</p>
+          <p className="text-muted-foreground">{strings.skillFiles.noFile}</p>
         ) : (
           <FileView
             kind={kind}

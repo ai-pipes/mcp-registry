@@ -49,3 +49,10 @@ export function parsePatch(patch: string): { hunks: PatchHunk[] } {
   }
   return { hunks };
 }
+
+/** How many lines a patch adds and removes. */
+export function countLines(patch: string): { added: number; removed: number } {
+  const lines = parsePatch(patch).hunks.flatMap((hunk) => hunk.lines);
+  const count = (kind: PatchLine['kind']) => lines.filter((line) => line.kind === kind).length;
+  return { added: count('add'), removed: count('del') };
+}

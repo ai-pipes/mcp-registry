@@ -1,9 +1,13 @@
 import type { FileDiff } from '@mcp/contracts';
+import { useId } from 'react';
+import { CARD } from '@/components/Panel.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
-import { parsePatch, type PatchLine } from './parsePatch.ts';
+import { countLines, parsePatch, type PatchLine } from './parsePatch.ts';
+
+const t = strings.diff;
 
 type ChangedFile = FileDiff & { status: Exclude<FileDiff['status'], 'unchanged'> };
 
@@ -16,16 +20,24 @@ const ROW: Record<PatchLine['kind'], string> = {
   ctx: '',
 };
 
+const STATUS = { added: 'success', modified: 'outline', removed: 'destructive' } as const;
+
 /** Lines are plain text nodes: artifact content is untrusted. */
 function Patch({ patch }: { patch: string }) {
   const { hunks } = parsePatch(patch);
   return (
-    <div className="overflow-x-auto font-mono text-xs">
+    <div className="py-px font-mono text-[0.8125rem]">
       {hunks.map((hunk, i) => (
         <div key={i}>
-          <div className="bg-muted px-2 py-1 text-muted-foreground">{hunk.header}</div>
+          <div className="bg-muted px-3 py-1 wrap-anywhere text-muted-foreground">
+            {hunk.header}
+          </div>
           {hunk.lines.map((l, j) => (
-            <div key={j} data-diff-line={l.kind} className={cn('flex whitespace-pre', ROW[l.kind])}>
+            <div
+              key={j}
+              data-diff-line={l.kind}
+              className={cn('flex py-px whitespace-pre-wrap', ROW[l.kind])}
+            >
               <span className="w-10 shrink-0 px-1 text-right text-muted-foreground select-none">
                 {l.oldNo}
               </span>
@@ -33,7 +45,7 @@ function Patch({ patch }: { patch: string }) {
                 {l.newNo}
               </span>
               <span className="w-4 shrink-0 text-center select-none">{MARK[l.kind]}</span>
-              <span>
+              <span className="min-w-0 flex-1 pr-3 wrap-anywhere">
                 <VisibleText text={l.text} />
               </span>
             </div>
@@ -45,40 +57,58 @@ function Patch({ patch }: { patch: string }) {
 }
 
 function FileBody({ diff }: { diff: FileDiff }) {
-  if (diff.tooLarge) {
-    return <p className="p-3 text-sm text-muted-foreground">{strings.diff.tooLarge}</p>;
-  }
-  if (diff.patch === null) {
-    return <p className="p-3 text-sm text-muted-foreground">{strings.diff.binaryChanged}</p>;
-  }
-  return <Patch patch={diff.patch} />;
+  if (diff.patch !== null) return <Patch patch={diff.patch} />;
+  return (
+    <p className="px-4 py-5 text-muted-foreground md:px-6">
+      {diff.tooLarge ? t.tooLarge : t.notText}
+    </p>
+  );
 }
 
-/** One card per changed file (path, status, patch); unchanged files collapse into one line. */
+function Lines({ patch }: { patch: string }) {
+  const { added, removed } = countLines(patch);
+  return (
+    <span className="shrink-0 text-[0.8125rem] whitespace-nowrap">
+      <span className="text-success">+{added}</span>{' '}
+      <span className="text-destructive">−{removed}</span>
+    </span>
+  );
+}
+
+function ChangedFileCard({ diff }: { diff: ChangedFile }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className={CARD}>
+      <header className="flex items-center gap-2.5 border-b py-2.5 pr-3 pl-4 md:pl-6">
+        <h2 id={id} className="min-w-0 flex-1 font-mono text-[0.8125rem] font-semibold break-all">
+          <VisibleText text={diff.path} />
+        </h2>
+        {diff.patch !== null && <Lines patch={diff.patch} />}
+        <Badge variant={STATUS[diff.status]}>{t.status[diff.status]}</Badge>
+      </header>
+      <FileBody diff={diff} />
+    </section>
+  );
+}
+
+/** What happened to how many files, then a card for each one that changed. */
 export function FileDiffList({ diffs }: { diffs: FileDiff[] }) {
   const changed = diffs.filter(isChanged);
-  const unchanged = diffs.length - changed.length;
-  if (changed.length === 0) {
-    return <p className="text-sm text-muted-foreground">{strings.diff.noChanges}</p>;
-  }
+  if (changed.length === 0) return <p className="text-muted-foreground">{t.noChanges}</p>;
+  const count = (status: FileDiff['status']) => diffs.filter((d) => d.status === status).length;
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
+      <p className="text-muted-foreground">
+        {t.summary({
+          added: count('added'),
+          modified: count('modified'),
+          removed: count('removed'),
+          unchanged: count('unchanged'),
+        })}
+      </p>
       {changed.map((d) => (
-        <section key={d.path} aria-label={d.path} className="overflow-hidden rounded-lg border">
-          <header className="flex items-center justify-between gap-2 border-b px-3 py-2">
-            <h2 className="truncate font-mono text-sm font-medium">
-              <VisibleText text={d.path} />
-            </h2>
-            <Badge variant={d.status === 'removed' ? 'destructive' : 'secondary'}>
-              {strings.diff.status[d.status]}
-            </Badge>
-          </header>
-          <FileBody diff={d} />
-        </section>
+        <ChangedFileCard key={d.path} diff={d} />
       ))}
-      {unchanged > 0 && (
-        <p className="text-sm text-muted-foreground">{strings.diff.unchangedFiles(unchanged)}</p>
-      )}
     </div>
   );
 }

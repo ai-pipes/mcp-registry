@@ -1,8 +1,10 @@
 import type { ManifestFile } from '@mcp/contracts';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { fileUrl } from '@/api/artifacts.ts';
+import { strings } from '@/strings.ts';
+import { withoutClipboard } from '../../test/clipboard.ts';
 import { server } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { SkillFiles } from './SkillFiles.tsx';
@@ -51,13 +53,82 @@ function renderFiles(
   );
 }
 
+const COPY = { name: 'Copy the text' };
+
 describe('SkillFiles', () => {
+  // The clipboard outlives a test, and what is put in the place of its methods with it.
+  afterEach(() => vi.restoreAllMocks());
+
   it('lists SKILL.md first, then the files by path, and marks the selected one', () => {
     renderFiles([file('z.txt'), file('SKILL.md'), file('docs/b.md'), file('a.txt')]);
     const links = within(screen.getByRole('navigation', { name: 'Files' })).getAllByRole('link');
     expect(links.map((l) => l.textContent)).toEqual(['SKILL.md', 'a.txt', 'docs/b.md', 'z.txt']);
     expect(links[0]?.getAttribute('aria-current')).toBe('true');
     expect(links[1]?.getAttribute('aria-current')).toBeNull();
+    expect(screen.getByText('4 files')).toBeTruthy();
+  });
+
+  it('has no list of files for one file, unless another one was asked for', async () => {
+    const { unmount } = renderFiles([file('SKILL.md')]);
+    await screen.findByRole('heading', { name: 'Deploy' });
+    expect(screen.queryByRole('navigation', { name: 'Files' })).toBeNull();
+    unmount();
+    // The way out of an address that leads nowhere.
+    renderFiles([file('SKILL.md')], '/skills/deploy-docker?file=nope.txt');
+    expect(screen.getByRole('link', { name: 'SKILL.md' })).toBeTruthy();
+  });
+
+  it('copies the source, with the front matter and the marks that the page does not show', async () => {
+    const { user } = renderFiles([file('SKILL.md')]);
+    await user.click(await screen.findByRole('button', COPY));
+    expect(await navigator.clipboard.readText()).toBe(entry.content);
+    expect(await screen.findByText('Copied')).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('without a clipboard opens the source, selected, until another file is open', async () => {
+    server.use(filesHandler('echo hi'));
+    const { user } = renderFiles([file('SKILL.md'), file('run.sh')]);
+    const copy = await screen.findByRole('button', COPY);
+    withoutClipboard();
+    await user.click(copy);
+    const field = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+      description: strings.copy.failed,
+    });
+    const selected = () => field.value.slice(field.selectionStart, field.selectionEnd);
+    expect(field.value).toBe(entry.content);
+    expect(field.readOnly).toBe(true);
+    expect(document.activeElement).toBe(field);
+    expect(selected()).toBe(entry.content);
+
+    // Again, after the selection was lost.
+    field.setSelectionRange(0, 0);
+    await user.click(copy);
+    await waitFor(() => expect(selected()).toBe(entry.content));
+
+    await user.click(screen.getByRole('link', { name: 'run.sh' }));
+    await screen.findByText('echo hi');
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it.each([
+    [file('SKILL.md'), 'SKILL.md'],
+    [file('scripts/run.sh'), 'run.sh'],
+    [file('img/logo.png', { binary: true }), 'logo.png'],
+    [file('empty.txt', { size: 0 }), 'empty.txt'],
+  ])('$path can be downloaded in the version that is shown', async (shown, name) => {
+    server.use(filesHandler('echo hi'));
+    const { queryClient } = renderFiles(
+      [file('other.md'), shown],
+      `/skills/deploy-docker?file=${encodeURIComponent(shown.path)}`,
+      { version: 4 },
+    );
+    const link = screen.getByRole('link', { name: 'Download' });
+    expect(link.getAttribute('href')).toBe(fileUrl('skill', 'deploy-docker', shown.path, 4));
+    expect(link.getAttribute('href')).toContain('version=4');
+    expect(link.getAttribute('download')).toBe(name);
+    // Or the next test would get the request.
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
   });
 
   it('shows the entry SKILL.md without its front matter and without a request', async () => {
@@ -128,7 +199,8 @@ describe('SkillFiles', () => {
     expect(screen.getByText('This file is binary and cannot be shown.')).toBeTruthy();
     const link = screen.getByRole('link', { name: 'Download' });
     expect(link.getAttribute('href')).toBe(fileUrl('skill', 'deploy-docker', 'img/logo 1.png', 1));
-    expect(link.hasAttribute('download')).toBe(true);
+    expect(link.getAttribute('download')).toBe('logo 1.png');
+    expect(screen.queryByRole('button', COPY)).toBeNull();
     expect(seen).toEqual([]);
   });
 
@@ -140,6 +212,7 @@ describe('SkillFiles', () => {
       '/skills/deploy-docker?file=empty.txt',
     );
     expect(screen.getByText('This file is empty.')).toBeTruthy();
+    expect(screen.queryByRole('button', COPY)).toBeNull();
     expect(seen).toEqual([]);
   });
 
@@ -177,14 +250,25 @@ describe('SkillFiles', () => {
     );
   });
 
-  it('shows a failed read as an error', async () => {
+  it('shows a failed read as an error, and reads again', async () => {
     server.use(
       http.get(
         '/api/artifacts/skill/deploy-docker/file',
         () => new HttpResponse(null, { status: 500 }),
       ),
     );
-    renderFiles([file('SKILL.md'), file('a.txt')], '/skills/deploy-docker?file=a.txt');
+    const { user } = renderFiles(
+      [file('SKILL.md'), file('a.txt')],
+      '/skills/deploy-docker?file=a.txt',
+    );
     expect(await screen.findByText('Server error (500). Try again.')).toBeTruthy();
+    expect(screen.getByText('The file could not be loaded')).toBeTruthy();
+    expect(screen.queryByRole('button', COPY)).toBeNull();
+    server.use(filesHandler('at last'));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('at last')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    // The button is gone, and the focus went to the file.
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'a.txt' }));
   });
 });

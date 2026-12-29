@@ -19,7 +19,7 @@ describe('plural', () => {
   });
 
   it('agrees the count strings', () => {
-    expect(strings.diff.unchangedFiles(1)).toBe('1 unchanged file');
-    expect(strings.diff.unchangedFiles(3)).toBe('3 unchanged files');
+    expect(strings.skillFiles.count(1)).toBe('1 file');
+    expect(strings.skillFiles.count(3)).toBe('3 files');
   });
 });

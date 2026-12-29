@@ -62,7 +62,7 @@ describe('DiffPage', () => {
     signIn();
     setup([{ path: 'big.txt', status: 'modified', patch: null, tooLarge: true }]);
     open('?from=1&to=2');
-    expect(await screen.findByText('Changes are too large to display')).toBeTruthy();
+    expect(await screen.findByText('The changes are too large to show here.')).toBeTruthy();
   });
 
   it('works for subagents', async () => {

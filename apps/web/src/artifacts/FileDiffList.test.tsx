@@ -24,8 +24,38 @@ function rows(card: HTMLElement): string[][] {
   );
 }
 
+const NOT_TEXT = 'There are no lines to show: this file, or an earlier version of it, is not text.';
+
+const of = (status: FileDiff['status'], n: number): FileDiff[] =>
+  Array.from({ length: n }, (_, i) => ({ path: `${status}${i}`, status, patch: null }));
+
 describe('<FileDiffList>', () => {
-  it('shows added and removed lines with numbers, a binary change, a too-large file and the unchanged count', () => {
+  it('sums up the files, and says nothing of what there is none of', () => {
+    const { unmount } = renderWithApp(
+      <FileDiffList
+        diffs={[
+          ...of('added', 1),
+          ...of('modified', 2),
+          ...of('removed', 1),
+          ...of('unchanged', 2),
+        ]}
+      />,
+    );
+    expect(
+      screen.getByText('1 file added, 2 files changed, 1 file removed, 2 files did not change'),
+    ).toBeTruthy();
+    unmount();
+    renderWithApp(<FileDiffList diffs={of('added', 2)} />);
+    expect(screen.getByText('2 files added')).toBeTruthy();
+  });
+
+  it('counts the lines of a text file', () => {
+    const lines = '@@ -1,2 +1,4 @@\n a\n-b\n+c\n+d\n+e\n';
+    renderWithApp(<FileDiffList diffs={[{ path: 'a.md', status: 'modified', patch: lines }]} />);
+    expect(screen.getByRole('region', { name: 'a.md' }).textContent).toContain('+3 −1');
+  });
+
+  it('shows added and removed lines with numbers, a binary change, a too-large file and what happened to how many', () => {
     const diffs: FileDiff[] = [
       { path: 'SKILL.md', status: 'modified', patch },
       { path: 'img/logo.png', status: 'added', patch: null },
@@ -34,9 +64,13 @@ describe('<FileDiffList>', () => {
       { path: 'b.md', status: 'unchanged', patch: null },
     ];
     const { container } = renderWithApp(<FileDiffList diffs={diffs} />);
+    expect(
+      screen.getByText('1 file added, 1 file changed, 1 file removed, 2 files did not change'),
+    ).toBeTruthy();
 
     const skill = screen.getByRole('region', { name: 'SKILL.md' });
-    expect(within(skill).getByText(strings.diff.status.modified)).toBeTruthy();
+    expect(within(skill).getByText('Changed')).toBeTruthy();
+    expect(within(skill).getByText('+1').parentElement?.textContent).toBe('+1 −1');
     expect(within(skill).getByText('@@ -1,2 +1,2 @@')).toBeTruthy();
     expect(rows(skill)).toEqual([
       ['1', '1', ' ', '# Title'],
@@ -48,16 +82,17 @@ describe('<FileDiffList>', () => {
     expect(container.querySelector('script')).toBeNull();
 
     const binary = screen.getByRole('region', { name: 'img/logo.png' });
-    expect(within(binary).getByText(strings.diff.status.added)).toBeTruthy();
-    expect(within(binary).getByText(strings.diff.binaryChanged)).toBeTruthy();
+    expect(within(binary).getByText('Added')).toBeTruthy();
+    expect(within(binary).getByText(NOT_TEXT)).toBeTruthy();
+    expect(binary.textContent).not.toMatch(/[+−]\d|it changed/);
 
     const big = screen.getByRole('region', { name: 'big.txt' });
-    expect(within(big).getByText(strings.diff.status.removed)).toBeTruthy();
+    expect(within(big).getByText('Removed')).toBeTruthy();
     expect(within(big).getByText(strings.diff.tooLarge)).toBeTruthy();
-    expect(within(big).queryByText(strings.diff.binaryChanged)).toBeNull();
+    expect(within(big).queryByText(NOT_TEXT)).toBeNull();
+    expect(big.textContent).not.toMatch(/[+−]\d/);
 
     expect(screen.queryByRole('region', { name: 'a.md' })).toBeNull();
-    expect(screen.getByText(strings.diff.unchangedFiles(2))).toBeTruthy();
     expect(screen.queryByText(strings.diff.noChanges)).toBeNull();
   });
 
