@@ -20,7 +20,8 @@ export function AgentChoice({
 }) {
   const id = useId();
   return (
-    <fieldset ref={ref} className="@container min-w-0">
+    // The width comes from outside: a container has none of its own, and a parent may not stretch it.
+    <fieldset ref={ref} className="@container w-full min-w-0">
       <legend id={id} className="sr-only">
         {t.label}
       </legend>
