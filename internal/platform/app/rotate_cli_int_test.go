@@ -98,11 +98,14 @@ func TestCLIRotateToken(t *testing.T) {
 		t.Errorf("unknown sub: %+v", r)
 	}
 	// The default window is 24 hours; the usage names the command.
+	before = time.Now().UTC()
 	r = e.run("rotate-token", "rot-owner", "--name", "ci")
+	after = time.Now().UTC()
 	if r.code != 0 {
 		t.Fatalf("default window: %+v", r)
 	}
-	if n := e.count(`select count(*) from identity.tokens where user_id = $1::uuid and name = 'ci' and revoked_at is null and expires_at > now() + interval '23 hours' and expires_at <= now() + interval '24 hours'`, uid); n != 1 {
+	// The command's clock sets the stop time, so not now() of the database: Docker's clock may lag behind.
+	if n := e.count(`select count(*) from identity.tokens where user_id = $1::uuid and name = 'ci' and revoked_at is null and expires_at between $2 and $3`, uid, before.Add(24*time.Hour).Truncate(time.Millisecond), after.Add(24*time.Hour)); n != 1 {
 		t.Errorf("the token the second rotation replaced: %d", n)
 	}
 	if r := e.run("rotate-token", "--bogus"); !strings.Contains(r.stderr, "rotate-token <sub> --name <name> [--days <days>] [--grace-hours <hours>]") {
