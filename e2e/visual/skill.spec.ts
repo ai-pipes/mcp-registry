@@ -8,6 +8,7 @@ import {
   clickhouse,
   CODE_REVIEW,
   CODE_REVIEW_LATER,
+  CODE_REVIEW_WITH_FINDINGS,
   CODE_REVIEWER,
   FILE_TEXT,
   FIRST_WAITS,
@@ -209,6 +210,7 @@ const STATES: State[] = [
   {
     ...member,
     name: 'findings-many',
+    view: CODE_REVIEW_WITH_FINDINGS,
     path: SKILL,
     text: 'Show all 7 findings',
     more: { [`GET ${API}/checks`]: send(MANY_FOUND) },

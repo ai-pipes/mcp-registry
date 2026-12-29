@@ -1612,15 +1612,15 @@ const HIDDEN = finding(
 );
 const SECRET = finding('high', 'secret', 'SKILL.md', 14, 'looks like a GitHub token');
 export const TWO_FOUND: ContentChecks = { high: 1, warnings: 1, findings: [SECRET, HIDDEN] };
-/** The first of each rule, as the server gives them. */
+const LONG_PATH = 'references/a-name-of-a-file-that-does-not-fit-into-one-line-on-any-phone.md';
+/** The high ones first, then by path and line, as the server gives them. */
 const FINDINGS: ContentFinding[] = [
   SECRET,
   HIDDEN,
-  finding('warning', 'credential-path', 'scripts/check.sh', 4, 'names a private SSH key'),
   finding(
     'warning',
     'persistence',
-    'references/a-name-of-a-file-that-does-not-fit-into-one-line-on-any-phone.md',
+    LONG_PATH,
     118,
     'installs something that runs later on its own (launchd, a git hook)',
   ),
@@ -1634,10 +1634,11 @@ const FINDINGS: ContentFinding[] = [
   finding(
     'warning',
     'comment-instructions',
-    'SKILL.md',
+    'references/naming.md',
     31,
     'an HTML comment, hidden when rendered, has instructions',
   ),
+  finding('warning', 'credential-path', 'scripts/check.sh', 4, 'names a private SSH key'),
   finding(
     'warning',
     'remote-channel',
@@ -1646,7 +1647,17 @@ const FINDINGS: ContentFinding[] = [
     'names a service that collects requests',
   ),
 ];
-export const MANY_FOUND: ContentChecks = { high: 1, warnings: 9, findings: FINDINGS };
+export const MANY_FOUND: ContentChecks = { high: 1, warnings: 6, findings: FINDINGS };
+/** `CODE_REVIEW` with every file that `MANY_FOUND` names. */
+export const CODE_REVIEW_WITH_FINDINGS: ArtifactView = {
+  ...CODE_REVIEW,
+  current: {
+    ...CODE_REVIEW.current!,
+    files: [...SEVERAL_FILES, sizeOf(LONG_PATH, 9_300)].toSorted((a, b) =>
+      a.path < b.path ? -1 : 1,
+    ),
+  },
+};
 
 const RULES_PATCH = `@@ -1,4 +1,6 @@
  ## Rules

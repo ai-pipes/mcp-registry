@@ -115,6 +115,8 @@ test('a version is compared and restored, at once or after a review, and agents 
   await openHistory(readerPage);
   await expect(readerPage.getByText(`Says it better in ${open.slug}`)).toBeVisible();
   await expect(link(readerPage, t.openVersion(1))).toBeVisible();
+  // The rules of the folder and the rights in it come in one answer.
+  await expect(readerPage.getByText(artifacts.about.atOnce, { exact: true })).toBeVisible();
   await expect(button(readerPage, t.restoreVersion(1))).toHaveCount(0);
   await link(readerPage, t.whatChangedIn(2)).click();
   await expect(
