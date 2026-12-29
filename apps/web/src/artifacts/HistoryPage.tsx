@@ -1,166 +1,288 @@
-import type { ArtifactKind, ArtifactView, VersionView } from '@mcp/contracts';
-import { useState } from 'react';
+import type { ArtifactKind, ArtifactView } from '@mcp/contracts';
+import { useRef, useState, type RefObject } from 'react';
 import { Link, useParams } from 'react-router';
-import { useArtifact, useHistory } from '@/api/artifacts.ts';
-import { isApiError } from '@/api/errors.ts';
+import { useHistory } from '@/api/artifacts.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { HandOverButton } from '@/components/HandOverButton.tsx';
+import { ListAlert } from '@/components/ListAlert.tsx';
+import { ListFilters } from '@/components/ListFilters.tsx';
+import { ListPager } from '@/components/ListPager.tsx';
+import { CARD, PANEL_ROW } from '@/components/Panel.tsx';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Skeleton } from '@/components/ui/skeleton';
-import { formatDateTime } from '@/lib/format.ts';
+import { VisibleText } from '@/components/VisibleText.tsx';
+import { useReturnFocus } from '@/lib/focus.ts';
+import { formatDateTime, formatShortDate } from '@/lib/format.ts';
+import { paginate, useListState } from '@/lib/listState.ts';
+import { useLoaded } from '@/lib/useLoaded.ts';
+import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
+import { ArtifactFrame, ArtifactGate } from './ArtifactFrame.tsx';
 import { artifactErrorText } from './errors.ts';
-import { artifactUrl, kindText } from './kinds.ts';
+import { authorOf, filterVersions, hasNumber, type Numbered } from './historyList.ts';
+import { artifactUrl } from './kinds.ts';
 import { RestoreDialog } from './RestoreDialog.tsx';
 import { useFolderRights } from './rights.ts';
+import { versionMessage } from './versionMessage.ts';
 
 const t = strings.history;
 
-type Numbered = VersionView & { number: number };
-const hasNumber = (v: VersionView): v is Numbered => v.number !== null;
+type Published = ArtifactView & { version: number };
+const isPublished = (view: ArtifactView): view is Published => view.version !== null;
 
-interface RowProps {
-  artifact: ArtifactView & { version: number };
+type Heir = RefObject<HTMLElement | null>;
+
+const diffUrl = ({ kind, slug }: ArtifactView, from: number, to: number) =>
+  `${artifactUrl(kind, slug, 'diff')}?from=${from}&to=${to}`;
+
+/** What is ticked, also when its rows are not on the screen, and the way to compare it. */
+function CompareBar({
+  view,
+  picked,
+  onClear,
+}: {
+  view: ArtifactView;
+  picked: number[];
+  onClear: () => void;
+}) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [low, high] = picked.toSorted((a, b) => a - b);
+  let says: string = t.tickTwo;
+  if (high !== undefined && low !== undefined) says = t.tickedTwo(low, high);
+  else if (low !== undefined) says = t.tickedOne(low);
+  return (
+    <div
+      ref={bar}
+      role="group"
+      aria-label={t.compareVersions}
+      // Not a control: it only holds the place of "Clear".
+      tabIndex={-1}
+      className="flex flex-wrap items-center gap-2.5 rounded-xl bg-muted py-2.5 pr-3 pl-5 outline-none"
+    >
+      <span
+        role="status"
+        className={cn('min-w-0 flex-1', high === undefined && 'text-muted-foreground')}
+      >
+        {says}
+      </span>
+      {low !== undefined && (
+        <HandOverButton heir={bar} variant="ghost" aria-label={t.clearTicks} onClick={onClear}>
+          {strings.list.clear}
+        </HandOverButton>
+      )}
+      {low !== undefined && high !== undefined ? (
+        <Link to={diffUrl(view, low, high)} className={buttonVariants({ size: 'sm' })}>
+          {t.compare}
+        </Link>
+      ) : (
+        <Button variant="outline" size="sm" disabled>
+          {t.compare}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function VersionRow({
+  view,
+  version,
+  picked,
+  pickDisabled,
+  onPick,
+  onRestore,
+  heir,
+}: {
+  view: Published;
   version: Numbered;
-  canRestore: boolean;
   picked: boolean;
   pickDisabled: boolean;
   onPick: (checked: boolean) => void;
-}
-
-function Row({ artifact, version, canRestore, picked, pickDisabled, onPick }: RowProps) {
-  const isCurrent = version.number === artifact.version;
+  /** Absent when it cannot be restored. */
+  onRestore: (() => void) | undefined;
+  heir: Heir;
+}) {
+  const { number, publishedAt, restoredFrom, sourceCommit } = version;
+  const message = versionMessage(version);
+  const link = buttonVariants({ variant: 'ghost', size: 'sm' });
   return (
-    <li className="flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2">
+    <li className={cn(PANEL_ROW, 'not-first:border-t max-md:flex-wrap')}>
       <Checkbox
-        aria-label={t.pickLabel(version.number)}
+        aria-label={t.pickLabel(number)}
         checked={picked}
         disabled={pickDisabled}
         onCheckedChange={onPick}
       />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono font-medium">{strings.artifacts.version(version.number)}</span>
-          {isCurrent && <Badge>{t.current}</Badge>}
-          {version.publishedAt !== null && (
-            <time dateTime={version.publishedAt} className="text-xs text-muted-foreground">
-              {formatDateTime(version.publishedAt)}
-            </time>
-          )}
-          <span className="text-sm">{version.authorName ?? t.unknownAuthor}</span>
+      <div className="min-w-0 flex-1 wrap-anywhere">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-semibold">{strings.artifacts.list.version(number)}</span>
+          {number === view.version && <Badge variant="success">{t.current}</Badge>}
         </div>
-        {version.message !== null && version.message !== '' && (
-          <p className="text-sm">{version.message}</p>
-        )}
-        {(version.restoredFrom !== null || version.sourceCommit !== null) && (
-          <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-            {version.restoredFrom !== null && <span>{t.restoredFrom(version.restoredFrom)}</span>}
-            {version.sourceCommit !== null && (
-              <span>{t.fromSource(version.sourceCommit.slice(0, 7))}</span>
-            )}
+        {message !== undefined && (
+          <p>
+            <VisibleText text={message} />
           </p>
         )}
+        <div className="flex flex-wrap gap-x-2.5 text-[0.8125rem] text-muted-foreground">
+          <span>
+            <VisibleText text={authorOf(version)} />
+          </span>
+          {publishedAt !== null && (
+            <time dateTime={publishedAt} title={formatDateTime(publishedAt)}>
+              {formatShortDate(publishedAt)}
+            </time>
+          )}
+          {restoredFrom !== null && <span>{t.restoredFrom(restoredFrom)}</span>}
+          {sourceCommit !== null && (
+            <span>
+              {t.fromCommit} <code>{sourceCommit.slice(0, 7)}</code>
+            </span>
+          )}
+        </div>
       </div>
-      <div className="flex items-center gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          render={
-            <Link to={`${artifactUrl(artifact.kind, artifact.slug)}?version=${version.number}`} />
-          }
+      {/* On a phone under the text. */}
+      <div className="flex flex-wrap items-center gap-2.5 max-md:basis-full">
+        <Link
+          to={diffUrl(view, number - 1, number)}
+          aria-label={t.whatChangedIn(number)}
+          className={link}
+        >
+          {t.whatChanged}
+        </Link>
+        <Link
+          to={`${artifactUrl(view.kind, view.slug)}?version=${number}`}
+          aria-label={t.openVersion(number)}
+          className={link}
         >
           {t.open}
-        </Button>
-        {canRestore && !isCurrent && (
-          <RestoreDialog
-            artifact={artifact}
-            version={version}
-            trigger={
-              <Button variant="outline" size="sm">
-                {t.restore}
-              </Button>
-            }
-          />
+        </Link>
+        {onRestore && (
+          <HandOverButton
+            heir={heir}
+            variant="outline"
+            aria-label={t.restoreVersion(number)}
+            onClick={onRestore}
+          >
+            {t.restore}
+          </HandOverButton>
         )}
       </div>
     </li>
   );
 }
 
-function List({ artifact }: { artifact: ArtifactView & { version: number } }) {
-  const { kind, slug } = artifact;
-  const history = useHistory(kind, slug);
-  const { canPublish, folderActive } = useFolderRights(artifact.folder.slug);
+function Versions({ view }: { view: Published }) {
+  const { kind, slug } = view;
+  const history = useLoaded(useHistory(kind, slug));
+  const { canPublish, folderActive } = useFolderRights(view.folder.slug);
+  const canRestore = canPublish && folderActive && view.status === 'active';
+  const list = useListState({});
   const [picked, setPicked] = useState<number[]>([]);
+  const [asked, setAsked] = useState<Numbered | null>(null);
+  const [open, setOpen] = useState(false);
+  const part = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const finalFocus = useReturnFocus(open, results);
 
-  if (history.isError) return <ErrorAlert message={artifactErrorText(history.error)} />;
-  if (history.data === undefined) return <Skeleton className="h-40 w-full" />;
-
-  const versions = history.data.filter(hasNumber).toSorted((a, b) => b.number - a.number);
-  const canRestore = canPublish && folderActive && artifact.status === 'active';
-  const [low, high] = picked.toSorted((a, b) => a - b);
-  const ready = low !== undefined && high !== undefined;
-  const toggle = (n: number, checked: boolean) =>
-    setPicked((p) => (checked ? [...p.filter((x) => x !== n), n] : p.filter((x) => x !== n)));
+  const versions = (history.data ?? []).filter(hasNumber).toSorted((a, b) => b.number - a.number);
+  const { rows, ...paged } = paginate(filterVersions(versions, list.q), list.page);
+  const known = history.known !== undefined;
+  /** What the status under the list says in place of "0 versions". */
+  const nothing = known ? undefined : strings.users.earlierNothingFound;
+  const pick = (n: number, checked: boolean) =>
+    setPicked((before) => (checked ? [...before, n] : before.filter((x) => x !== n)));
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3">
-        {ready ? (
-          <Button
-            render={<Link to={`${artifactUrl(kind, slug, 'diff')}?from=${low}&to=${high}`} />}
-          >
-            {t.compare}
-          </Button>
-        ) : (
-          <>
-            <Button disabled>{t.compare}</Button>
-            <span className="text-sm text-muted-foreground">{t.compareHint}</span>
-          </>
-        )}
-      </div>
-      <ul className="flex flex-col gap-2">
-        {versions.map((v) => (
-          <Row
-            key={v.id}
-            artifact={artifact}
-            version={v}
-            canRestore={canRestore}
-            picked={picked.includes(v.number)}
-            pickDisabled={picked.length >= 2 && !picked.includes(v.number)}
-            onPick={(checked) => toggle(v.number, checked)}
+    <div ref={part} tabIndex={-1} className="flex flex-col gap-4 outline-none">
+      {history.failure && (
+        <ListAlert
+          title={history.data ? t.stale : t.failed}
+          message={artifactErrorText(history.failure)}
+          {...history.retry}
+          results={part}
+        />
+      )}
+      {history.loading && (
+        <div role="status">
+          <span className="sr-only">{strings.common.loading}</span>
+          <Skeleton className="h-64 w-full rounded-xl" />
+        </div>
+      )}
+      {history.data && (
+        <>
+          <ListFilters
+            search={{ label: t.search, value: list.q, onChange: list.setQ }}
+            filters={[]}
+            active={list.active}
+            onClear={list.clear}
           />
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function Loaded({ kind, slug }: { kind: ArtifactKind; slug: string }) {
-  const artifact = useArtifact(kind, slug);
-  if (artifact.isError) {
-    return isApiError(artifact.error) && artifact.error.status === 404 ? (
-      <EmptyState title={kindText(kind).notFound} />
-    ) : (
-      <ErrorAlert message={artifactErrorText(artifact.error)} />
-    );
-  }
-  const view = artifact.data;
-  if (view === undefined) return <Skeleton className="h-40 w-full" />;
-  return (
-    <div className="flex flex-col gap-4">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">{t.title(view.name || view.slug)}</h1>
-        <Link to={artifactUrl(kind, slug)} className="text-primary underline underline-offset-4">
-          {t.backToArtifact}
-        </Link>
-      </header>
-      {view.version === null ? (
-        <p className="text-sm text-muted-foreground">{t.empty}</p>
-      ) : (
-        <List artifact={{ ...view, version: view.version }} />
+          <CompareBar view={view} picked={picked} onClear={() => setPicked([])} />
+          <div
+            ref={results}
+            role="region"
+            aria-label={strings.list.results}
+            tabIndex={-1}
+            // Not a control: it only holds the place, and the next Tab goes to the list.
+            className="flex flex-col gap-4 outline-none"
+          >
+            {rows.length > 0 ? (
+              <ul role="list" className={CARD}>
+                {rows.map((version) => {
+                  const { id, number } = version;
+                  const on = picked.includes(number);
+                  return (
+                    <VersionRow
+                      key={id}
+                      view={view}
+                      version={version}
+                      picked={on}
+                      pickDisabled={picked.length >= 2 && !on}
+                      onPick={(checked) => pick(number, checked)}
+                      onRestore={
+                        canRestore && number !== view.version
+                          ? () => {
+                              setAsked(version);
+                              setOpen(true);
+                            }
+                          : undefined
+                      }
+                      heir={results}
+                    />
+                  );
+                })}
+              </ul>
+            ) : (
+              <EmptyState
+                title={nothing ?? strings.artifacts.list.nothingFound}
+                description={known ? t.nothingFoundHint : strings.users.earlierHint}
+                action={
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      list.clear();
+                      // This button disappears: the focus stays with the list.
+                      results.current?.focus();
+                    }}
+                  >
+                    {t.clearSearch}
+                  </Button>
+                }
+              />
+            )}
+            <ListPager {...paged} noun={t.noun} onPage={list.setPage} nothing={nothing} />
+          </div>
+        </>
+      )}
+      {/* Outside the rows: a refresh may take the one it was asked from to the next page. */}
+      {asked && (
+        <RestoreDialog
+          artifact={view}
+          version={asked}
+          open={open}
+          onOpenChange={setOpen}
+          finalFocus={finalFocus}
+        />
       )}
     </div>
   );
@@ -169,5 +291,14 @@ function Loaded({ kind, slug }: { kind: ArtifactKind; slug: string }) {
 /** `/skills/:slug/history` and `/subagents/:slug/history`: published versions, newest first. */
 export function HistoryPage({ kind }: { kind: ArtifactKind }) {
   const { slug = '' } = useParams();
-  return <Loaded kind={kind} slug={slug} />;
+  return (
+    // Another artifact is another page: its versions are not the ones that are ticked.
+    <ArtifactGate key={`${kind}/${slug}`} kind={kind} slug={slug}>
+      {(view) => (
+        <ArtifactFrame view={view} shown={view.current} old={false} tab="history">
+          {isPublished(view) ? <Versions view={view} /> : <EmptyState title={t.empty} />}
+        </ArtifactFrame>
+      )}
+    </ArtifactGate>
+  );
 }

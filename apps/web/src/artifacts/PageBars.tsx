@@ -10,7 +10,7 @@ import { focusAfterDialog, useReturnFocus } from '@/lib/focus.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { artifactUrl } from './kinds.ts';
-import { RestoreQuestion } from './RestoreDialog.tsx';
+import { RestoreDialog } from './RestoreDialog.tsx';
 import { useFolderRights } from './rights.ts';
 
 const t = strings.artifacts.page;
@@ -135,7 +135,7 @@ export function OldVersionBar({
       )}
       {/* Outside the bar, which goes with the way to the current version, before the question has closed. */}
       {asked && (
-        <RestoreQuestion
+        <RestoreDialog
           artifact={view}
           version={asked}
           open={open}

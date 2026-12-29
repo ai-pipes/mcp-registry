@@ -1,6 +1,5 @@
 import type { ArtifactView, VersionView } from '@mcp/contracts';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ReactElement } from 'react';
 import { useRestoreVersion } from '@/api/artifactMutations.ts';
 import { artifactKeys } from '@/api/artifacts.ts';
 import { isApiError } from '@/api/errors.ts';
@@ -40,27 +39,21 @@ function What({ artifact: { kind, folder: at, pending } }: { artifact: ArtifactV
   return <VisibleText text={[...says, t.olderStay].join(' ')} />;
 }
 
-interface RestoreProps {
+interface RestoreDialogProps extends Pick<
+  ConfirmDialogProps,
+  'open' | 'onOpenChange' | 'finalFocus'
+> {
   artifact: ArtifactView & { version: number };
   version: VersionView & { number: number };
   /** Published, or sent for review. */
   onRestored?: () => void;
 }
 
-/** Makes a new version of the content of an old one, after a question that says what follows. */
-export function RestoreDialog(
-  props: RestoreProps & { /** Opens the question. */ trigger: ReactElement },
-) {
-  return <RestoreQuestion {...props} />;
-}
-
-/** The question alone, for a page whose button goes with the answer: code opens it. */
-export function RestoreQuestion({
-  artifact,
-  version,
-  onRestored,
-  ...dialog
-}: RestoreProps & Pick<ConfirmDialogProps, 'trigger' | 'open' | 'onOpenChange' | 'finalFocus'>) {
+/**
+ * Makes a new version of the content of an old one, after a question that says what follows. Code
+ * opens it: the button it is asked from may go with the answer.
+ */
+export function RestoreDialog({ artifact, version, onRestored, ...dialog }: RestoreDialogProps) {
   const { kind, slug } = artifact;
   const client = useQueryClient();
   const restore = useRestoreVersion(kind, slug);
