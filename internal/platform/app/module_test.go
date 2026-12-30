@@ -507,8 +507,10 @@ func TestAssembleKeysAnEventByTheModuleThatHandlesIt(t *testing.T) {
 	}
 }
 
-// searchedCatalogEvents are the catalog events search handles: all but ecosystem_changed, which
-// changes no searchable row.
+// searchedCatalogEvents are the catalog events search handles: all but ecosystem_changed and
+// bridge_needs_changed, which change no searchable row.
 func searchedCatalogEvents() []string {
-	return slices.DeleteFunc(catalog.EventTypes(), func(typ string) bool { return typ == catalog.EventEcosystemChanged })
+	return slices.DeleteFunc(catalog.EventTypes(), func(typ string) bool {
+		return typ == catalog.EventEcosystemChanged || typ == catalog.EventBridgeNeedsChanged
+	})
 }

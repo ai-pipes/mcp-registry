@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -124,6 +125,40 @@ type EcosystemPublisher interface {
 	PublishSections(ctx context.Context, sections []EcosystemSection) error
 }
 
+// AgentCardDocument is an agent's card as the agents registry has it.
+type AgentCardDocument struct {
+	Card []byte
+	// CardURL is where the registry read the card from; "" when it says none.
+	CardURL string
+	// AcceptsDelegated: the agent takes calls on behalf of a person.
+	AcceptsDelegated bool
+}
+
+// AgentCards reads the card of one agent through the bridge. The failures a synchronisation
+// records wrap ErrAgentCardUnavailable or ErrBridgeNotReady; any other error is unexpected.
+type AgentCards interface {
+	AgentCard(ctx context.Context, agentID string) (AgentCardDocument, error)
+}
+
+// The failures of AgentCards.
+var (
+	ErrAgentCardUnavailable = errors.New("the agent card cannot be read")
+	ErrBridgeNotReady       = errors.New("the bridge is not ready")
+)
+
+// BridgeNeed is one a2a server as the bridge card requires it: its agent and the skills behind its
+// visible tools.
+type BridgeNeed struct {
+	Server, ServerName, AgentID string
+	Skills                      []string
+}
+
+// BridgeNeedsPublisher makes the given needs the whole of what the bridge card requires. The
+// composition implements it over identity's root.
+type BridgeNeedsPublisher interface {
+	PublishBridgeNeeds(ctx context.Context, needs []BridgeNeed) error
+}
+
 // Logger receives the unexpected errors the module absorbs instead of returning, and one info
 // record per scheduled synchronisation that changed something, one info per protocol change and one
 // warn per tool dropped. Fields carry no secrets and no
@@ -150,6 +185,15 @@ type Deps struct {
 	People People
 	// Ecosystem receives the servers open to the ecosystem. Nil: publishing is off.
 	Ecosystem EcosystemPublisher
+
+	// Agents reads the card of an agent of the agents registry, for an a2a server. Nil: the bridge
+	// is not ready.
+	Agents AgentCards
+	// Bridge is told which skills of which agents the a2a servers need. Nil: publishing is off.
+	Bridge BridgeNeedsPublisher
+	// AgentHosts are the hosts A2A_ALLOWED_HOSTS names: an address of an agent card on one of them
+	// takes effect without review. The gateway's client of agents gets the same value.
+	AgentHosts kernel.AgentHosts
 
 	// Synchronisation only.
 	Upstream    kernel.UpstreamClient
@@ -194,6 +238,11 @@ type ServerView struct {
 	// ProtocolVersion is the MCP version of the upstream, nil until a synchronisation learned it.
 	ProtocolVersion *string
 	ToolCount       int
+	// Kind is mcp or a2a; AgentID is the agent of an a2a server.
+	Kind    domain.ServerKind
+	AgentID string
+	// ReviewURL is the address of the agent's card that waits for an administrator; "" when none.
+	ReviewURL string
 }
 
 // MemberServerView is what a member sees of a server they may use: no URL, no auth config, no
@@ -237,8 +286,13 @@ type ServerCallTarget struct {
 	Auth       domain.AuthMode
 	TimeoutMs  int
 	DailyLimit *int
-	// Protocol is the MCP version the upstream spoke at the last synchronisation ("" = unknown).
+	// Protocol is the MCP version the upstream spoke at the last synchronisation ("" = unknown);
+	// for an a2a server the A2A version of the address in effect.
 	Protocol string
+	// Kind is a2a for an agent's server and empty for an MCP server; AgentID is that agent, and URL
+	// then the address in effect: one that waits for review is never here.
+	Kind    domain.ServerKind
+	AgentID string
 }
 
 // CatalogTool is a tool as a member sees it when browsing.

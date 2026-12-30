@@ -98,6 +98,9 @@ func validateA2A(f editable, auth AuthMode, access Access) error {
 // ReviewURL returns the address that waits for an administrator.
 func (s *Server) ReviewURL() string { return s.s.ReviewURL }
 
+// ReviewProtocol returns the protocol of the waiting address.
+func (s *Server) ReviewProtocol() string { return s.s.ReviewProtocol }
+
 // NeedsReview reports whether an address of the agent's card waits for an administrator.
 func (s *Server) NeedsReview() bool { return s.s.ReviewURL != "" }
 

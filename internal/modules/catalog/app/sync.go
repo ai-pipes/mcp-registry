@@ -91,14 +91,15 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		startedBy = &id
 	}
 	scheduler := cmd.Principal == nil
-	syncAudit := func(meta map[string]any) []kernel.AuditEntry {
+	auditAs := func(action string, meta map[string]any) []kernel.AuditEntry {
 		if scheduler {
 			meta["via"] = viaScheduler
 			slug := server.Slug()
-			return []kernel.AuditEntry{{Action: "server.sync", Target: &slug, Meta: meta}}
+			return []kernel.AuditEntry{{Action: action, Target: &slug, Meta: meta}}
 		}
-		return []kernel.AuditEntry{auditOf(*cmd.Principal, "server.sync", server.Slug(), meta)}
+		return []kernel.AuditEntry{auditOf(*cmd.Principal, action, server.Slug(), meta)}
 	}
+	syncAudit := func(meta map[string]any) []kernel.AuditEntry { return auditAs("server.sync", meta) }
 	// saveState writes the sync state with its audit records in one transaction.
 	saveState := func(ctx context.Context, rec domain.SyncRecord, audit []kernel.AuditEntry) error {
 		err := deps.Servers.SaveSyncState(ctx, server.Slug(), rec, audit)
@@ -128,43 +129,32 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		return SyncCounts{}, kernel.NewDomainError(code, problem.Text()), nil
 	}
 
-	headers, failure, err := headersFor(ctx, deps, server, startedBy)
+	// An a2a server is synchronised from its agent's card, every other from its upstream.
+	source := upstreamTools
+	if server.Kind() == domain.KindA2A {
+		source = agentTools
+	}
+	found, problem, err := source(ctx, deps, server, startedBy, auditAs)
 	if err != nil {
 		return SyncCounts{}, nil, err
 	}
-	if failure != "" {
-		return fail(ctx, domain.Problem(failure))
-	}
-	listed, err := deps.Upstream.ListTools(ctx, kernel.UpstreamTarget{
-		URL: server.URL(), Headers: headers, Timeout: time.Duration(server.TimeoutMs()) * time.Millisecond,
-		MaxResponseBytes: deps.MaxResponseBytes,
-	})
-	if err != nil {
-		// A cancellation before or during tools/list comes back as a non-upstream error (the client
-		// never turns the caller's cancellation into an upstream failure) and records nothing.
-		if ue, ok := kernel.AsUpstreamError(err); ok {
-			return fail(context.WithoutCancel(ctx), domain.SyncProblemOfUpstream(ue))
-		}
-		return SyncCounts{}, nil, err
-	}
-	// tools/list has answered: what follows is written whole, so tools are never updated while the
+	// The source has answered: what follows is written whole, so tools are never updated while the
 	// sync state and the audit record are lost to a cancelled caller.
-	ctx = context.WithoutCancel(ctx)
-	snapshots := make([]domain.ToolSnapshot, len(listed.Tools))
-	for i, u := range listed.Tools {
-		snapshots[i] = domain.SnapshotFromUpstream(u)
+	if problem != nil {
+		return fail(context.WithoutCancel(ctx), *problem)
 	}
-	kept, skipped, failure := domain.LimitSnapshots(snapshots, deps.MaxTools)
+	ctx = context.WithoutCancel(ctx)
+	kept, skipped, failure := domain.LimitSnapshots(found.snapshots, deps.MaxTools)
 	if failure != "" {
 		return fail(ctx, domain.Problem(failure))
 	}
 	// A tool the client dropped for an invalid x-mcp-header is skipped like an over-long one:
 	// a stored live version stays, a new one is not added.
-	skipped = domain.MergeSkipped(skipped, listed.Dropped)
-	for _, d := range listed.Dropped {
+	skipped = domain.MergeSkipped(skipped, found.dropped)
+	for _, d := range found.dropped {
 		logWarn(deps, "upstream tool dropped: invalid x-mcp-header", "server", server.Slug(), "tool", d.Name, "reason", d.Reason)
 	}
-	protocolChanged := domain.ProtocolChanged(storedProtocol, listed.Protocol)
+	protocolChanged := domain.ProtocolChanged(storedProtocol, found.protocol)
 	if len(skipped) > 0 {
 		if kept, err = keepStoredVersions(ctx, deps, server.Slug(), kept, skipped); err != nil {
 			return SyncCounts{}, nil, err
@@ -178,7 +168,7 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 	counts := SyncCounts{Added: len(applied.AddedRefs), Changed: len(changedOnly), Removed: len(applied.RemovedRefs)}
 	if scheduler && counts == (SyncCounts{}) && len(skipped) == 0 && !protocolChanged {
 		// Nothing to tell: a scheduled run that changed nothing leaves no trace beyond its state.
-		if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt, listed.Protocol).WithListChanged(listed.ToolsListChanged), nil); err != nil {
+		if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt, found.protocol).WithListChanged(found.listChanged), nil); err != nil {
 			return SyncCounts{}, nil, err
 		}
 		return counts, nil, nil
@@ -203,13 +193,13 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		logWarn(deps, "content checks found something in upstream tools", "server", server.Slug(), "tools", len(flagged))
 	}
 	if protocolChanged {
-		meta["protocol"] = map[string]any{"from": *storedProtocol, "to": listed.Protocol}
+		meta["protocol"] = map[string]any{"from": *storedProtocol, "to": found.protocol}
 	}
-	if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt, listed.Protocol).WithListChanged(listed.ToolsListChanged), syncAudit(meta)); err != nil {
+	if err := saveState(ctx, domain.SyncSuccess(startedBy, startedAt, found.protocol).WithListChanged(found.listChanged), syncAudit(meta)); err != nil {
 		return SyncCounts{}, nil, err
 	}
 	if protocolChanged && deps.Logger != nil {
-		deps.Logger.Info("upstream protocol changed", "server", server.Slug(), "from", *storedProtocol, "to", listed.Protocol)
+		deps.Logger.Info("upstream protocol changed", "server", server.Slug(), "from", *storedProtocol, "to", found.protocol)
 	}
 	if scheduler && deps.Logger != nil {
 		args := []any{"server", server.Slug(), "added", counts.Added, "changed", counts.Changed, "removed", counts.Removed}
@@ -222,6 +212,97 @@ func syncServer(ctx context.Context, deps Deps, cmd SyncCommand) (SyncCounts, *k
 		deps.Logger.Info("catalog sync", args...)
 	}
 	return counts, nil, nil
+}
+
+// foundTools is what the source of a server's tools answered.
+type foundTools struct {
+	snapshots []domain.ToolSnapshot
+	// protocol is the MCP version of an upstream ("" = not known), and always "" for an agent: the
+	// version of its address is written with the address, never by the sync state.
+	protocol    string
+	listChanged bool
+	dropped     []kernel.UpstreamDroppedTool
+}
+
+// auditFunc makes the audit record of an action of this synchronisation.
+type auditFunc = func(action string, meta map[string]any) []kernel.AuditEntry
+
+// toolSource reads the tools of a server: what it found, or the problem to record, or an
+// unexpected error.
+type toolSource = func(ctx context.Context, deps Deps, server *domain.Server, startedBy *string, audit auditFunc) (foundTools, *domain.SyncProblem, error)
+
+func upstreamTools(ctx context.Context, deps Deps, server *domain.Server, startedBy *string, _ auditFunc) (foundTools, *domain.SyncProblem, error) {
+	headers, failure, err := headersFor(ctx, deps, server, startedBy)
+	if err != nil {
+		return foundTools{}, nil, err
+	}
+	if failure != "" {
+		return problemOf(domain.Problem(failure))
+	}
+	listed, err := deps.Upstream.ListTools(ctx, kernel.UpstreamTarget{
+		URL: server.URL(), Headers: headers, Timeout: time.Duration(server.TimeoutMs()) * time.Millisecond,
+		MaxResponseBytes: deps.MaxResponseBytes,
+	})
+	if err != nil {
+		// A cancellation before or during tools/list comes back as a non-upstream error (the client
+		// never turns the caller's cancellation into an upstream failure) and records nothing.
+		if ue, ok := kernel.AsUpstreamError(err); ok {
+			return problemOf(domain.SyncProblemOfUpstream(ue))
+		}
+		return foundTools{}, nil, err
+	}
+	snapshots := make([]domain.ToolSnapshot, len(listed.Tools))
+	for i, u := range listed.Tools {
+		snapshots[i] = domain.SnapshotFromUpstream(u)
+	}
+	return foundTools{snapshots: snapshots, protocol: listed.Protocol, listChanged: listed.ToolsListChanged, dropped: listed.Dropped}, nil, nil
+}
+
+func problemOf(p domain.SyncProblem) (foundTools, *domain.SyncProblem, error) {
+	return foundTools{}, &p, nil
+}
+
+// agentTools reads the card of the server's agent, takes its address by the domain's rules (saved
+// at once with its audit record, also when it only waits for review) and makes a tool of each
+// skill. While an address waits, the tools of that card are not taken either.
+func agentTools(ctx context.Context, deps Deps, server *domain.Server, _ *string, audit auditFunc) (foundTools, *domain.SyncProblem, error) {
+	if deps.Agents == nil {
+		return problemOf(domain.Problem(domain.FailureBridgeNotReady))
+	}
+	doc, err := deps.Agents.AgentCard(ctx, server.AgentID())
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return foundTools{}, nil, err
+	case errors.Is(err, ErrBridgeNotReady):
+		return problemOf(domain.Problem(domain.FailureBridgeNotReady))
+	case errors.Is(err, ErrAgentCardUnavailable):
+		return problemOf(domain.Problem(domain.FailureAgentCardUnread))
+	case err != nil:
+		return foundTools{}, nil, err
+	case !doc.AcceptsDelegated:
+		return problemOf(domain.Problem(domain.FailureAgentNoDelegation))
+	}
+	card, err := domain.ParseAgentCard(doc.Card)
+	if err != nil {
+		return problemOf(domain.SyncProblemOfCard(err))
+	}
+	if err := server.ApplyAgentCard(card.URL, card.Protocol, doc.CardURL, deps.AgentHosts, deps.Clock.Now()); err != nil {
+		return problemOf(domain.SyncProblemOfCard(err))
+	}
+	if events := server.PullEvents(); len(events) > 0 {
+		eff := kernel.Effects{Events: events, Audit: audit("server.agent_address", map[string]any{"held": server.NeedsReview()})}
+		if err := deps.Servers.Save(context.WithoutCancel(ctx), server, eff); err != nil {
+			return foundTools{}, nil, err
+		}
+	}
+	if server.NeedsReview() {
+		return problemOf(domain.Problem(domain.FailureAgentAddressReview))
+	}
+	snapshots, skipped := domain.ToolsFromAgentCard(card)
+	if len(skipped) > 0 {
+		logWarn(deps, "agent skills that cannot name a tool were skipped", "server", server.Slug(), "count", len(skipped))
+	}
+	return foundTools{snapshots: snapshots}, nil, nil
 }
 
 // viaScheduler is the audit meta "via" of a synchronisation nobody started by hand.

@@ -17,7 +17,8 @@ type EventHandler = func(ctx context.Context, payload map[string]any) error
 var ErrBadPayload = errors.New("event payload is malformed")
 
 // EventHandlers is the table of outbox handlers keyed by event type: catalog.EventTypes() without
-// catalog.EventEcosystemChanged (it changes no searchable row; the catalog's wiring handles it) and
+// catalog.EventEcosystemChanged and catalog.EventBridgeNeedsChanged (they change no searchable row;
+// the catalog's wiring handles them) and
 // artifacts.EventTypes(). The assembly refuses to start when a type a module emits has no handler.
 //
 // The catalog events:

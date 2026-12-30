@@ -135,6 +135,10 @@ func (w catalogWiring) module() Module {
 			catalog.EventEcosystemChanged: func(ctx context.Context, _ map[string]any) error {
 				return w.publishSections(ctx)
 			},
+			// What the bridge card must require changed; without Deps.Bridge it does nothing.
+			catalog.EventBridgeNeedsChanged: func(ctx context.Context, _ map[string]any) error {
+				return w.service.PublishBridgeNeeds(ctx)
+			},
 			// A new link: its registry has no sections of this gateway yet. The link may have been
 			// made by the CLI or another replica, so it is read again.
 			identity.EventEcosystemLinked: func(ctx context.Context, _ map[string]any) error {
