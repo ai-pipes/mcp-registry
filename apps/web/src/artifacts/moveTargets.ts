@@ -1,4 +1,5 @@
 import type { ArtifactView, FolderView } from '@mcp/contracts';
+import { publishable } from './rights.ts';
 
 export type NotOffered = { folder: FolderView; why: 'notReviewer' | 'ownVersion' };
 
@@ -14,10 +15,8 @@ export function moveTargets(
 ): { offered: FolderView[]; notOffered: NotOffered[] } {
   const offered: FolderView[] = [];
   const notOffered: NotOffered[] = [];
-  const others = folders
-    .filter((f) => f.slug !== artifact.folder.slug && f.status === 'active' && f.canPublish)
-    .toSorted((a, b) => a.name.localeCompare(b.name));
-  for (const folder of others) {
+  for (const folder of publishable(folders)) {
+    if (folder.slug === artifact.folder.slug) continue;
     if (folder.review !== 'required' || me.isAdmin) offered.push(folder);
     else if (!folder.canReview) notOffered.push({ folder, why: 'notReviewer' });
     else if (artifact.current?.authorId === me.userId)

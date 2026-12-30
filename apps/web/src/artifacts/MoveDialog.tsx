@@ -1,7 +1,7 @@
 import type { ArtifactView } from '@mcp/contracts';
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type RefObject } from 'react';
 import { useMoveArtifact } from '@/api/artifactMutations.ts';
-import { useArtifactAccess, useFolders } from '@/api/artifacts.ts';
+import { useArtifact, useArtifactAccess, useFolders } from '@/api/artifacts.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { ListAlert } from '@/components/ListAlert.tsx';
@@ -20,7 +20,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { notify } from '@/lib/notify.ts';
-import { together, useLoaded } from '@/lib/useLoaded.ts';
+import { together, useLoaded, type Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { artifactErrorText } from './errors.ts';
 import { FolderSelect } from './FolderSelect.tsx';
@@ -29,14 +29,21 @@ import { moveTargets } from './moveTargets.ts';
 
 const t = strings.artifacts.actions;
 
-/** Where the artifact can go, and what going to the chosen folder changes. */
+/**
+ * Where the artifact can go, and what going to the chosen folder changes. It rests only on answers
+ * that came since the window was opened: people act on what they read here.
+ */
 function useMove(artifact: ArtifactView, chosen: string | null) {
   const { kind, slug } = artifact;
   const { me } = useAuth();
   const isAdmin = me?.role === 'admin';
   const [openedAt] = useState(() => Date.now());
-  const folders = useLoaded(useFolders('all'));
-  const { offered, notOffered } = moveTargets(artifact, folders.data ?? [], {
+  const fresh = (part: Loaded<unknown>) => part.data !== undefined && part.updatedAt >= openedAt;
+  // The page has it already, perhaps from before somebody else moved it.
+  const itself = useLoaded(useArtifact(kind, slug, { again: true }));
+  const folders = useLoaded(useFolders('all', { again: true }));
+  const list = fresh(itself) && fresh(folders) ? folders.data : undefined;
+  const { offered, notOffered } = moveTargets(artifact, list ?? [], {
     userId: me?.userId ?? '',
     isAdmin,
   });
@@ -47,72 +54,75 @@ function useMove(artifact: ArtifactView, chosen: string | null) {
     useArtifactAccess(kind, slug, to ? { folder: to.slug } : {}, asks),
     to?.slug,
   );
-  let access: AccessChange | undefined;
-  // Not an answer kept from before: people act on what they read here.
-  if (
-    asks.enabled &&
-    now.data &&
-    after.data &&
-    Math.min(now.updatedAt, after.updatedAt) >= openedAt
-  )
-    access = { now: now.data, after: after.data };
-  const known = isAdmin
-    ? now.known !== undefined && after.known !== undefined
-    : folders.known !== undefined;
+  const access: AccessChange | undefined =
+    asks.enabled && fresh(now) && fresh(after) && now.data && after.data
+      ? { now: now.data, after: after.data }
+      : undefined;
+  const parts = asks.enabled ? [itself, folders, now, after] : [itself, folders];
+  const known = parts.every((part) => part.known !== undefined);
   const move: Move | undefined =
     to && (access !== undefined || !isAdmin)
       ? {
           artifact,
-          from: folders.data?.find((f) => f.slug === artifact.folder.slug),
+          from: list?.find((f) => f.slug === artifact.folder.slug),
           to,
           access,
           known,
         }
       : undefined;
-  let failed: string = move
-    ? strings.artifactAccess.move.stale
-    : strings.artifactAccess.move.failed;
-  if (folders.failure) failed = folders.data ? t.foldersStale : t.foldersFailed;
-  const request = together(asks.enabled ? [folders, now, after] : [folders]);
+  const changes = strings.artifactAccess.move;
+  let failed: string = move ? changes.stale : changes.failed;
+  if (itself.failure) failed = t.artifactFailed(kind);
+  else if (folders.failure) failed = t.foldersFailed;
+  const request = together(parts);
   return {
     artifact,
     offered,
     notOffered,
     to,
     move,
-    /** The list of folders is not out of date: what it lacks is not there. */
-    listed: folders.known !== undefined,
-    ready: move !== undefined && known && folders.known !== undefined,
+    /** The list is there and not out of date: what it lacks is not there. */
+    listed: list !== undefined && itself.known !== undefined && folders.known !== undefined,
+    // Not while something is asked again: the answer may be that everyone will see it.
+    ready: move !== undefined && known && !parts.some((part) => part.retry.retrying),
     failed,
     request,
-    loading: !request.failure && (folders.loading || (to !== undefined && !move)),
+    loading: !request.failure && (list === undefined || (to !== undefined && !move)),
   };
 }
 
 /** One opening of the window. */
 function MoveForm({
   artifact,
+  body,
   move,
   onMoved,
 }: {
   artifact: ArtifactView;
+  /** Takes the focus at the opening, and that of what goes. */
+  body: RefObject<HTMLDivElement | null>;
   move: ReturnType<typeof useMoveArtifact>;
   onMoved: () => void;
 }) {
   const id = useId();
-  const body = useRef<HTMLDivElement>(null);
   const [chosen, setChosen] = useState<string | null>(null);
-  /** The folder for which "everyone will see it" was confirmed: another choice asks again. */
+  /** The folder for which "everyone will see it" was confirmed: another one asks again. */
   const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const live = useMove(artifact, chosen);
   // The artifact is in its new folder before the window closes: until then it shows what was asked.
   const [sent, setSent] = useState<typeof live | null>(null);
   const shown = sent ?? live;
+  // It no longer opens it to everyone: if it does again, that is another question.
+  if (confirmedFor !== null && shown.move && !opensToEveryone(shown.move)) setConfirmedFor(null);
   const { offered, notOffered, to, listed, request } = shown;
   const confirmed = to !== undefined && confirmedFor === to.slug;
+  const none = listed && offered.length === 0;
   const ready =
-    shown.ready && shown.move !== undefined && (confirmed || !opensToEveryone(shown.move));
+    sent === null &&
+    shown.ready &&
+    shown.move !== undefined &&
+    (confirmed || !opensToEveryone(shown.move));
 
   async function confirm() {
     if (to === undefined || !ready) return;
@@ -153,7 +163,7 @@ function MoveForm({
             />
           </div>
         )}
-        {listed && offered.length === 0 && <p>{t.noOtherFolders}</p>}
+        {none && <p>{t.noOtherFolders}</p>}
         {listed && notOffered.length > 0 && (
           <p className="text-[0.8125rem] wrap-anywhere text-muted-foreground">
             <VisibleText
@@ -179,6 +189,7 @@ function MoveForm({
           <MoveChanges
             move={shown.move}
             confirmed={confirmed}
+            heir={body}
             onConfirmed={(yes) => setConfirmedFor(yes && to ? to.slug : null)}
           />
         )}
@@ -186,10 +197,11 @@ function MoveForm({
       </div>
       <DialogFooter>
         <DialogClose render={<Button variant="outline" disabled={sent !== null} />}>
-          {offered.length > 0 ? strings.confirm.cancel : strings.common.close}
+          {none ? strings.common.close : strings.confirm.cancel}
         </DialogClose>
-        {offered.length > 0 && (
-          <Button disabled={sent !== null || !ready} onClick={() => void confirm()}>
+        {!none && (
+          // It may go off for a moment while it has the focus.
+          <Button disabled={!ready} focusableWhenDisabled onClick={() => void confirm()}>
             {t.move}
           </Button>
         )}
@@ -206,6 +218,7 @@ function MoveForm({
 export function MoveDialog({ artifact }: { artifact: ArtifactView }) {
   const move = useMoveArtifact(artifact.kind, artifact.slug);
   const [open, setOpen] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
   return (
     <Dialog
       open={open}
@@ -214,8 +227,8 @@ export function MoveDialog({ artifact }: { artifact: ArtifactView }) {
       }}
     >
       <DialogTrigger render={<Button variant="outline">{t.move}</Button>} />
-      <DialogContent>
-        <MoveForm artifact={artifact} move={move} onMoved={() => setOpen(false)} />
+      <DialogContent initialFocus={body}>
+        <MoveForm artifact={artifact} body={body} move={move} onMoved={() => setOpen(false)} />
       </DialogContent>
     </Dialog>
   );

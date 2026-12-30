@@ -27,7 +27,6 @@ const didNotWork = (n: number) => `${formatCount(n)} did not work`;
 const folderCounts = (skills: number, subagents: number, and: string) =>
   `${formatCount(skills)} ${plural(skills, { one: 'skill', other: 'skills' })}${and}${formatCount(subagents)} ${plural(subagents, { one: 'subagent', other: 'subagents' })}`;
 
-/** Every user-facing string of the web UI (the UI is English-only). */
 /** Why a folder is not offered to move into. */
 const NOT_OFFERED = {
   notReviewer: 'you do not review there',
@@ -37,6 +36,7 @@ const NOT_OFFERED = {
 const membersOf = (groups: string[]) =>
   `Members of the ${plural(groups.length, { one: 'group', other: 'groups' })} ${groups.join(', ')}`;
 
+/** Every user-facing string of the web UI (the UI is English-only). */
 export const strings = {
   app: {
     title: 'MCP Registry',
@@ -342,7 +342,8 @@ export const strings = {
       notOffered: (folders: { name: string; why: 'notReviewer' | 'ownVersion' }[]) =>
         `Not offered: ${folders.map(({ name, why }) => `${name}, because its changes are reviewed and ${NOT_OFFERED[why]}`).join('; ')}. An administrator can move it there.`,
       foldersFailed: 'The folders could not be loaded, so it cannot be moved now',
-      foldersStale: 'The folders may be out of date, so it cannot be moved now',
+      artifactFailed: (kind: 'skill' | 'subagent') =>
+        `This ${kind} could not be loaded again, so it cannot be moved now`,
       moved: (folder: string) => `Moved to ${folder}`,
     },
     pending: {

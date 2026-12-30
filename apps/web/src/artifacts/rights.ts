@@ -48,10 +48,10 @@ export function usePendingRights({ folder, status, pending }: ArtifactView): {
   };
 }
 
-/** Active folders the caller can publish into, ordered by name. */
-export function usePublishableFolders(): FolderView[] {
-  const folders = useFolders('all');
-  return (folders.data ?? [])
+/** Those of the folders that are active and that the caller can publish into, ordered by name. */
+export const publishable = (folders: FolderView[]): FolderView[] =>
+  folders
     .filter((f) => f.status === 'active' && f.canPublish)
     .toSorted((a, b) => a.name.localeCompare(b.name));
-}
+
+export const usePublishableFolders = (): FolderView[] => publishable(useFolders('all').data ?? []);

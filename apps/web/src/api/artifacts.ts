@@ -126,6 +126,13 @@ interface Enabled {
   enabled?: boolean;
 }
 
+interface Again {
+  /** Ask again when a component begins to use it, however fresh the answer that is there. */
+  again?: boolean;
+}
+
+const onMount = ({ again }: Again) => (again ? { refetchOnMount: 'always' as const } : {});
+
 const LIST_PAGE = 20;
 
 /**
@@ -163,8 +170,9 @@ export const useAllActiveArtifacts = (kind: ArtifactKind, { enabled = true }: En
     queryFn: () => activeFrom(kind),
   });
 
-export const useArtifact = (kind: ArtifactKind, slug: string) =>
+export const useArtifact = (kind: ArtifactKind, slug: string, again: Again = {}) =>
   useQuery({
+    ...onMount(again),
     queryKey: artifactKeys.view(kind, slug),
     queryFn: () => api.get(artifactPath(kind, slug), ArtifactView),
   });
@@ -297,8 +305,12 @@ export const useChecks = (
     ),
   );
 
-export const useFolders = (status: ListStatus = 'active', { enabled = true }: Enabled = {}) =>
+export const useFolders = (
+  status: ListStatus = 'active',
+  { enabled = true, ...again }: Enabled & Again = {},
+) =>
   useQuery({
+    ...onMount(again),
     enabled,
     queryKey: artifactKeys.folderList(status),
     queryFn: () => api.get(`/api/folders?status=${status}`, z.array(FolderView)),

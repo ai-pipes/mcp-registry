@@ -140,20 +140,28 @@ describe('ArtifactActions', () => {
   });
 });
 
+/** Off for the person; one that is off for a moment keeps the focus. */
+const isOff = (button: HTMLButtonElement) =>
+  button.disabled || button.getAttribute('aria-disabled') === 'true';
+
 async function openMove() {
   const { user } = open();
   await user.click(await screen.findByRole('button', { name: 'Move' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Move deploy-docker' }));
   const picker = () => dialog.getByRole('combobox', { name: 'From General to' });
+  const move = () => dialog.getByRole<HTMLButtonElement>('button', { name: 'Move' });
   return {
     user,
     dialog,
     picker,
     choose: async (option: string | RegExp) => {
-      await user.click(picker());
+      await user.click(await dialog.findByRole('combobox', { name: 'From General to' }));
       await user.click(await screen.findByRole('option', { name: option }));
     },
-    move: () => dialog.getByRole<HTMLButtonElement>('button', { name: 'Move' }),
+    move,
+    off: () => isOff(move()),
+    /** Nothing is being asked, and nothing else keeps it from being moved. */
+    ready: () => waitFor(() => expect(isOff(move())).toBe(false)),
     /** The cells of a row, "Now" and "After the move". */
     row: async (name: string) =>
       within(await dialog.findByRole('row', { name: new RegExp(`^${name}`) }))
@@ -237,6 +245,38 @@ it('the question keeps its words when the answer comes before it has closed', as
   expect([...titles].filter((title) => title.startsWith('Restore'))).toEqual([]);
 });
 
+/** Answers of these addresses fail while `state.fail`, and wait while `state.wait` is there. */
+function refresh(folders: () => FolderView[], view: () => ArtifactView = () => artifactView()) {
+  const state: { fail: 'folders' | 'artifact' | null; wait: Promise<void> | null } = {
+    fail: null,
+    wait: null,
+  };
+  server.use(
+    http.get('/api/folders', async () => {
+      await state.wait;
+      return state.fail === 'folders'
+        ? errorResponse(500, 'internal')
+        : HttpResponse.json(folders());
+    }),
+    http.get('/api/artifacts/skill/deploy-docker', () =>
+      state.fail === 'artifact' ? errorResponse(500, 'internal') : HttpResponse.json(view()),
+    ),
+  );
+  return state;
+}
+
+/** Holds answers back until `go`. */
+function hold() {
+  let go!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  return { wait, go };
+}
+
+/** The person comes back to the tab: everything is asked again. */
+const back = () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+
 describe('MoveDialog', () => {
   const restricted = folderView({ audience: 'restricted' });
   const everyone = folderView({ ...docs, audience: 'everyone' });
@@ -256,12 +296,12 @@ describe('MoveDialog', () => {
   it('opens without a folder, and does not move before one is chosen', async () => {
     signIn();
     const posts = setup(artifactView(), [folderView(), folderView(docs)]);
-    const { user, dialog, picker, move, choose } = await openMove();
-    expect(picker().textContent).toContain('Choose a folder…');
-    expect(move().disabled).toBe(true);
+    const { user, dialog, move, choose, off, ready } = await openMove();
+    expect((await dialog.findByRole('combobox')).textContent).toContain('Choose a folder…');
+    expect(off()).toBe(true);
     expect(dialog.queryByRole('table')).toBeNull();
     await choose('Docs');
-    expect(move().disabled).toBe(false);
+    await ready();
     await user.click(move());
     expect(await screen.findByText('Moved to Docs')).toBeTruthy();
     expect(posts).toEqual([{ path: 'move', body: { folder: 'docs' } }]);
@@ -294,12 +334,13 @@ describe('MoveDialog', () => {
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    const { user, choose, move } = await openMove();
+    const { user, choose, move, ready } = await openMove();
     await choose('Docs');
     const dialog = screen.getByRole('dialog');
     const seen = new Set<string>();
     const watch = new MutationObserver(() => seen.add(dialog.textContent ?? ''));
     watch.observe(dialog, { subtree: true, childList: true, characterData: true });
+    await ready();
     await user.click(move());
     expect(await screen.findByText('Moved to Docs')).toBeTruthy();
     watch.disconnect();
@@ -309,7 +350,7 @@ describe('MoveDialog', () => {
   it('a move from a restricted folder to an open one waits for its own confirmation', async () => {
     signIn();
     const posts = setup(artifactView(), [restricted, everyone]);
-    const { user, dialog, choose, move, row } = await openMove();
+    const { user, dialog, choose, move, row, off, ready } = await openMove();
     await choose(/^Docs/);
     expect(dialog.getByText('Everyone will see it')).toBeTruthy();
     expect(
@@ -318,11 +359,11 @@ describe('MoveDialog', () => {
       ),
     ).toBeTruthy();
     expect(await row('Seen by')).toEqual(['Some groups and people', 'Everyone who can sign in']);
-    expect(move().disabled).toBe(true);
+    expect(off()).toBe(true);
     await user.click(move());
     expect(posts).toEqual([]);
     await user.click(dialog.getByRole('checkbox', { name: CONFIRM }));
-    expect(move().disabled).toBe(false);
+    await ready();
     await user.click(move());
     expect(await screen.findByText('Moved to Docs')).toBeTruthy();
     expect(posts).toEqual([{ path: 'move', body: { folder: 'docs' } }]);
@@ -335,13 +376,13 @@ describe('MoveDialog', () => {
       everyone,
       folderView({ slug: 'public', name: 'Public', audience: 'everyone' }),
     ]);
-    const { user, dialog, choose, move } = await openMove();
+    const { user, dialog, choose, off, ready } = await openMove();
     const confirmFor = async (name: RegExp) => {
       await choose(name);
       expect(dialog.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
-      expect(move().disabled).toBe(true);
+      expect(off()).toBe(true);
       await user.click(dialog.getByRole('checkbox'));
-      expect(move().disabled).toBe(false);
+      await ready();
     };
     await confirmFor(/^Docs/);
     await confirmFor(/^Public/);
@@ -351,10 +392,10 @@ describe('MoveDialog', () => {
   it('a source the server says nothing about counts as restricted, and nothing is said of it', async () => {
     signIn();
     setup(artifactView(), [folderView(), everyone]);
-    const { dialog, choose, move } = await openMove();
+    const { dialog, choose, off } = await openMove();
     await choose(/^Docs/);
     expect(dialog.getByRole('checkbox')).toBeTruthy();
-    expect(move().disabled).toBe(true);
+    expect(off()).toBe(true);
     expect(dialog.getByText('Docs is open to everyone who can sign in.')).toBeTruthy();
     expect(dialog.queryByRole('row', { name: /^Seen by/ })).toBeNull();
     expect(dialog.queryByText(/only some groups/)).toBeNull();
@@ -370,7 +411,7 @@ describe('MoveDialog', () => {
         return errorResponse(403, 'forbidden', 'admin only');
       }),
     );
-    const { dialog, choose, move, row, says } = await openMove();
+    const { dialog, choose, row, says, ready } = await openMove();
     await choose(/^Docs/);
     expect(says()).toEqual([
       'Both folders are open only to some, not necessarily the same ones. An administrator can tell who sees them.',
@@ -383,7 +424,7 @@ describe('MoveDialog', () => {
     expect(await row('Changes approved by')).toEqual(['Nobody, they go live at once', 'The same']);
     expect(dialog.queryByRole('row', { name: /^Published by/ })).toBeNull();
     expect(dialog.queryByRole('checkbox')).toBeNull();
-    expect(move().disabled).toBe(false);
+    await ready();
     expect(asked).toBe(false);
   });
 
@@ -425,7 +466,7 @@ describe('MoveDialog', () => {
         },
       ),
     );
-    const { user, dialog, choose, move, row, says } = await openMove();
+    const { user, dialog, choose, move, row, says, ready } = await openMove();
     await choose(/^Docs/);
     expect(await row('Seen by')).toEqual(['Groups dev, opsAnna', 'Groups qa, devBoris']);
     expect(await row('Published by')).toEqual(['Group dev', 'The same']);
@@ -440,6 +481,7 @@ describe('MoveDialog', () => {
     ]);
     expect(dialog.getByText(/“Docs” is not visible to the group ops/)).toBeTruthy();
     expect(dialog.queryByRole('checkbox')).toBeNull();
+    await ready();
     await user.click(move());
     expect(await screen.findByText('Moved to Docs')).toBeTruthy();
     expect(posts).toEqual([{ path: 'move', body: { folder: 'docs' } }]);
@@ -462,10 +504,10 @@ describe('MoveDialog', () => {
     // The list of folders is older.
     setup(artifactView(), [restricted, closed]);
     preview(access('General', { visibility: some(['dev']) }), access('Docs'));
-    const { user, dialog, choose, move } = await openMove();
+    const { user, dialog, choose, ready } = await openMove();
     await choose(/^Docs/);
     await user.click(await dialog.findByRole('checkbox', { name: CONFIRM }));
-    expect(move().disabled).toBe(false);
+    await ready();
   });
 
   it('of what is not published nobody is said to see it', async () => {
@@ -475,7 +517,7 @@ describe('MoveDialog', () => {
       access('General', { visibility: some(['dev']) }, { published: false }),
       access('Docs', {}, { published: false }),
     );
-    const { user, dialog, choose, move, row, says } = await openMove();
+    const { user, dialog, choose, row, says, ready } = await openMove();
     await choose(/^Docs/);
     expect(await row('Seen by, once published')).toEqual(['Group dev', 'Everyone who can sign in']);
     expect(says()).toEqual([
@@ -485,7 +527,7 @@ describe('MoveDialog', () => {
     expect(dialog.getByText('Everyone will see it once it is published')).toBeTruthy();
     expect(dialog.queryByText(/Now only some groups/)).toBeNull();
     await user.click(dialog.getByRole('checkbox', { name: `${CONFIRM} once it is published` }));
-    expect(move().disabled).toBe(false);
+    await ready();
   });
 
   describe('a version that waits for review', () => {
@@ -521,14 +563,14 @@ describe('MoveDialog', () => {
     setup(artifactView(), [restricted, everyone]);
     const state = preview(access('General', { visibility: some(['dev']) }), access('Docs'));
     state.fail = true;
-    const { user, dialog, picker, choose, move } = await openMove();
+    const { user, dialog, picker, choose, off, ready } = await openMove();
     await choose(/^Docs/);
     expect(
       await dialog.findByText(
         'What the move changes could not be loaded, so it cannot be moved now',
       ),
     ).toBeTruthy();
-    expect(move().disabled).toBe(true);
+    expect(off()).toBe(true);
     expect(dialog.queryByRole('table')).toBeNull();
     expect(dialog.queryByRole('checkbox')).toBeNull();
     state.fail = false;
@@ -537,23 +579,22 @@ describe('MoveDialog', () => {
     expect(dialog.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     expect(picker().textContent).toContain('Docs');
-    expect(move().disabled).toBe(false);
+    await ready();
   });
 
   it('an answer that can no longer be confirmed stays and does not let it be moved', async () => {
     signIn('admin');
     setup(artifactView(), [folderView(), folderView(docs)]);
     const state = preview(access('General', { review: 'required' }), access('Docs'));
-    const { user, dialog, choose, move, row } = await openMove();
+    const { user, dialog, choose, row, off, ready } = await openMove();
     await choose('Docs');
     expect(await row('Changes approved by')).toEqual([
       'Administrators only',
       'Nobody, they go live at once',
     ]);
-    expect(move().disabled).toBe(false);
+    await ready();
     state.fail = true;
-    // The person comes back to the tab: everything is asked again.
-    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    back();
     expect(
       await dialog.findByText(
         'What the move changes may be out of date, so it cannot be moved now',
@@ -563,10 +604,10 @@ describe('MoveDialog', () => {
       'Administrators only',
       'At the last check: nobody',
     ]);
-    expect(move().disabled).toBe(true);
+    expect(off()).toBe(true);
     state.fail = false;
     await user.click(dialog.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(move().disabled).toBe(false));
+    await ready();
     expect(dialog.queryByText(/out of date/)).toBeNull();
   });
 
@@ -578,19 +619,19 @@ describe('MoveDialog', () => {
         errorResponse(404, 'not_found', 'folder "docs" not found'),
       ),
     );
-    const { dialog, choose, move } = await openMove();
+    const { dialog, choose, off } = await openMove();
     await choose(/^Docs/);
     expect(await dialog.findByText('folder "docs" not found')).toBeTruthy();
-    expect(move().disabled).toBe(true);
+    expect(off()).toBe(true);
   });
 
   it('an answer from before the window was opened does not do', async () => {
     signIn('admin');
     setup(artifactView(), [folderView(), folderView(docs)]);
     const state = preview(access('General'), access('Docs'));
-    const { user, dialog, choose, move } = await openMove();
+    const { user, dialog, choose, ready } = await openMove();
     await choose('Docs');
-    await waitFor(() => expect(move().disabled).toBe(false));
+    await ready();
     await user.click(dialog.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     state.fail = true;
@@ -601,43 +642,179 @@ describe('MoveDialog', () => {
     expect(again.queryByRole('table')).toBeNull();
     expect(await again.findByText(/^What the move changes could not be loaded/)).toBeTruthy();
     expect(again.queryByRole('table')).toBeNull();
-    expect(again.getByRole<HTMLButtonElement>('button', { name: 'Move' }).disabled).toBe(true);
+    expect(isOff(again.getByRole('button', { name: 'Move' }))).toBe(true);
   });
 
   it.each([
-    ['with a folder to offer', [folderView(docs), legal], true],
-    ['with none to offer', [legal], false],
-  ])('folders that fail to load, %s, are not said to be none', async (_, others, offers) => {
+    ['folders', 'The folders could not be loaded, so it cannot be moved now'],
+    ['artifact', 'This skill could not be loaded again, so it cannot be moved now'],
+  ] as const)('without the latest %s nothing is offered or denied', async (what, title) => {
     signIn();
-    setup(artifactView(), [folderView(), ...others]);
+    setup(artifactView());
+    const state = refresh(() => [folderView(), folderView(docs), legal]);
     open();
     const button = await screen.findByRole('button', { name: 'Move' });
-    let fail = true;
-    server.use(
-      http.get('/api/folders', () =>
-        fail ? errorResponse(500, 'internal') : HttpResponse.json([folderView(), ...others]),
-      ),
-    );
+    state.fail = what;
     const user = userEvent.setup();
     await user.click(button);
     const dialog = within(await screen.findByRole('dialog'));
-    expect(await dialog.findByText(/so it cannot be moved now$/)).toBeTruthy();
-    expect(dialog.queryByText(/no other folder/)).toBeNull();
-    expect(dialog.queryByText(/Not offered/)).toBeNull();
-    const move = () => dialog.queryByRole<HTMLButtonElement>('button', { name: 'Move' });
-    if (offers) {
-      // What is chosen meanwhile stays.
-      await user.click(dialog.getByRole('combobox'));
-      await user.click(await screen.findByRole('option', { name: 'Docs' }));
-      expect(await dialog.findByText('At the last check: nobody')).toBeTruthy();
-    }
-    expect(move()?.disabled ?? true).toBe(true);
-    fail = false;
+    expect(await dialog.findByText(title)).toBeTruthy();
+    expect(dialog.queryByRole('combobox')).toBeNull();
+    expect(dialog.queryByText(/no other folder|Not offered/)).toBeNull();
+    expect(isOff(dialog.getByRole('button', { name: 'Move' }))).toBe(true);
+    state.fail = null;
     await user.click(dialog.getByRole('button', { name: 'Try again' }));
     expect(await dialog.findByText(/^Not offered: Legal/)).toBeTruthy();
+    expect(dialog.getByRole('combobox')).toBeTruthy();
     expect(dialog.queryByRole('button', { name: 'Try again' })).toBeNull();
-    if (offers) expect(move()?.disabled).toBe(false);
-    else expect(dialog.getByText(/no other folder/)).toBeTruthy();
+  });
+
+  it.each(['folders', 'artifact'] as const)(
+    'a refresh of the %s that fails keeps the choice and denies nothing',
+    async (what) => {
+      signIn();
+      setup(artifactView());
+      const state = refresh(() => [folderView(), folderView(docs), legal]);
+      const { user, dialog, picker, choose, off, ready } = await openMove();
+      await choose('Docs');
+      await ready();
+      expect(dialog.getByText(/^Not offered/)).toBeTruthy();
+      state.fail = what;
+      back();
+      expect(await dialog.findByText(/so it cannot be moved now$/)).toBeTruthy();
+      expect(dialog.getByText('At the last check: nobody')).toBeTruthy();
+      expect(dialog.queryByText(/^Not offered/)).toBeNull();
+      expect(picker().textContent).toContain('Docs');
+      expect(off()).toBe(true);
+      state.fail = null;
+      await user.click(dialog.getByRole('button', { name: 'Try again' }));
+      await ready();
+      expect(dialog.getByText(/^Not offered/)).toBeTruthy();
+    },
+  );
+
+  it('a list from before the window was opened offers nothing', async () => {
+    signIn();
+    const posts = setup(artifactView());
+    let source = folderView({ audience: 'everyone' });
+    const state = refresh(() => [source, everyone]);
+    open();
+    const button = await screen.findByRole('button', { name: 'Move' });
+    // Somebody restricts the folder meanwhile, and the answer that says so is slow.
+    source = restricted;
+    const { wait, go } = hold();
+    state.wait = wait;
+    const user = userEvent.setup();
+    await user.click(button);
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText('Loading…')).toBeTruthy();
+    expect(dialog.queryByRole('combobox')).toBeNull();
+    expect(isOff(dialog.getByRole('button', { name: 'Move' }))).toBe(true);
+    go();
+    await user.click(await dialog.findByRole('combobox'));
+    await user.click(await screen.findByRole('option', { name: /^Docs/ }));
+    expect(dialog.getByRole('checkbox', { name: CONFIRM })).toBeTruthy();
+    expect(isOff(dialog.getByRole('button', { name: 'Move' }))).toBe(true);
+    expect(posts).toEqual([]);
+  });
+
+  it('an artifact that was moved meanwhile is moved from where it is', async () => {
+    signIn();
+    const ops = { slug: 'ops', name: 'Ops' };
+    let view = artifactView();
+    setup(view);
+    refresh(
+      () => [
+        folderView({ audience: 'everyone' }),
+        everyone,
+        folderView({ ...ops, audience: 'restricted' }),
+      ],
+      () => view,
+    );
+    open();
+    const button = await screen.findByRole('button', { name: 'Move' });
+    view = artifactView({ folder: ops });
+    const user = userEvent.setup();
+    await user.click(button);
+    await user.click(await screen.findByRole('combobox', { name: 'From Ops to' }));
+    await user.click(await screen.findByRole('option', { name: /^Docs/ }));
+    expect(screen.getByRole('checkbox', { name: CONFIRM })).toBeTruthy();
+  });
+
+  it('while it is asked again it cannot be moved, and the focus and the tick stay', async () => {
+    signIn();
+    setup(artifactView());
+    let source = restricted;
+    const state = refresh(() => [source, everyone]);
+    const { user, dialog, choose, move, off, ready } = await openMove();
+    await choose(/^Docs/);
+    await user.click(dialog.getByRole('checkbox'));
+    await ready();
+    const ticked = () => dialog.getByRole('checkbox').getAttribute('aria-checked');
+    const again = async () => {
+      const { wait, go } = hold();
+      state.wait = wait;
+      back();
+      await waitFor(() => expect(off()).toBe(true));
+      return go;
+    };
+    move().focus();
+    let go = await again();
+    expect(document.activeElement).toBe(move());
+    expect(ticked()).toBe('true');
+    go();
+    await ready();
+    expect(document.activeElement).toBe(move());
+    expect(ticked()).toBe('true');
+
+    // Opened to everyone and closed again: that is another question.
+    dialog.getByRole('checkbox').focus();
+    source = folderView({ audience: 'everyone' });
+    go = await again();
+    go();
+    await waitFor(() => expect(dialog.queryByRole('checkbox')).toBeNull());
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+    await ready();
+    source = restricted;
+    go = await again();
+    go();
+    await waitFor(() => expect(ticked()).toBe('false'));
+    expect(off()).toBe(true);
+  });
+
+  it('an administrator back at an earlier folder waits for its new answer', async () => {
+    signIn('admin');
+    const posts = setup(artifactView(), [
+      restricted,
+      closed,
+      folderView({ slug: 'public', name: 'Public', audience: 'restricted' }),
+    ]);
+    let target = access('Docs', { visibility: some(['dev']) });
+    let wait: Promise<void> | null = null;
+    server.use(
+      http.get('/api/artifacts/skill/deploy-docker/access', async ({ request }) => {
+        const to = new URL(request.url).searchParams.get('folder');
+        if (to === 'docs') await wait;
+        return HttpResponse.json(
+          to === 'docs' ? target : access('General', { visibility: some(['dev']) }),
+        );
+      }),
+    );
+    const { user, dialog, choose, move, off, ready } = await openMove();
+    await choose(/^Docs/);
+    await ready();
+    await choose(/^Public/);
+    await ready();
+    target = access('Docs');
+    const held = hold();
+    wait = held.wait;
+    await choose(/^Docs/);
+    expect(off()).toBe(true);
+    await user.click(move());
+    expect(posts).toEqual([]);
+    held.go();
+    expect(await dialog.findByRole('checkbox', { name: CONFIRM })).toBeTruthy();
+    expect(off()).toBe(true);
   });
 
   it('lists only other active folders the user can publish into', async () => {
@@ -648,8 +825,8 @@ describe('MoveDialog', () => {
       folderView({ slug: 'old', name: 'Old', status: 'archived' }),
       folderView({ slug: 'ro', name: 'Read only', canPublish: false }),
     ]);
-    const { user, dialog, picker } = await openMove();
-    await user.click(picker());
+    const { user, dialog } = await openMove();
+    await user.click(await dialog.findByRole('combobox'));
     const options = (await screen.findAllByRole('option')).map((o) => o.textContent);
     expect(options).toEqual(['Docs']);
     expect(dialog.queryByText(/Not offered/)).toBeNull();
@@ -661,7 +838,9 @@ describe('MoveDialog', () => {
     const { user } = open();
     await user.click(await screen.findByRole('button', { name: 'Move' }));
     const dialog = within(await screen.findByRole('dialog'));
-    expect(dialog.getByText('There is no other folder you can move this into.')).toBeTruthy();
+    expect(
+      await dialog.findByText('There is no other folder you can move this into.'),
+    ).toBeTruthy();
     expect(
       dialog.getByText(
         'Not offered: Legal, because its changes are reviewed and you do not review there. An administrator can move it there.',
@@ -680,13 +859,13 @@ describe('MoveDialog', () => {
       reviewed,
       legal,
     ]);
-    const { dialog, choose, move, row } = await openMove();
+    const { dialog, choose, row, ready } = await openMove();
     await choose('Docs');
     expect(await row('Changes approved by')).toEqual([
       'Nobody, they go live at once',
       'A reviewer',
     ]);
-    expect(move().disabled).toBe(false);
+    await ready();
     expect(dialog.getByText(/^Not offered: Legal,/)).toBeTruthy();
   });
 
@@ -700,7 +879,7 @@ describe('MoveDialog', () => {
     ]);
     const { dialog } = await openMove();
     expect(
-      dialog.getByText(
+      await dialog.findByText(
         'Not offered: Docs, because its changes are reviewed and you wrote the current version; Legal, because its changes are reviewed and you do not review there. An administrator can move it there.',
       ),
     ).toBeTruthy();
@@ -710,14 +889,14 @@ describe('MoveDialog', () => {
     signIn('admin', 'u1');
     setup(artifactView({ current: versionView({ authorId: 'u1' }) }), [folderView(), reviewed]);
     preview(access('General'), access('Docs', { review: 'required', reviewers: some(['leads']) }));
-    const { dialog, choose, move, row } = await openMove();
+    const { dialog, choose, row, ready } = await openMove();
     expect(dialog.queryByText(/Not offered/)).toBeNull();
     await choose('Docs');
     expect(await row('Changes approved by')).toEqual([
       'Nobody, they go live at once',
       'Group leads',
     ]);
-    expect(move().disabled).toBe(false);
+    await ready();
   });
 
   it('a refused move shows the server message, and the choice stays', async () => {
@@ -729,12 +908,13 @@ describe('MoveDialog', () => {
         errorResponse(403, 'forbidden', refusal),
       ),
     );
-    const { user, dialog, picker, choose, move } = await openMove();
+    const { user, dialog, picker, choose, move, ready } = await openMove();
     await choose('Docs');
+    await ready();
     await user.click(move());
     expect(await dialog.findByText(refusal)).toBeTruthy();
     expect(picker().textContent).toContain('Docs');
-    expect(move().disabled).toBe(false);
+    await ready();
   });
 
   it('hidden characters of a name are shown', async () => {
