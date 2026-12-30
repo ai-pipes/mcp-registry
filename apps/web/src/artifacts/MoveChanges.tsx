@@ -48,6 +48,10 @@ export function opensToEveryone({ from, to, access }: Move): boolean {
   return to.audience === 'everyone' && from?.audience !== 'everyone';
 }
 
+/** Whether people and agents have it: a draft is seen by nobody because of its folder. */
+export const isOut = ({ artifact, access }: Move): boolean =>
+  access ? access.now.published : artifact.version !== null;
+
 interface Row {
   label: string;
   now: ReactNode;
@@ -207,8 +211,7 @@ export function MoveChanges({
 }) {
   const { artifact, from, to, access, known } = move;
   const { kind, folder } = artifact;
-  // A draft is seen by nobody because of its folder, and no agent and no computer has it.
-  const published = access ? access.now.published : artifact.version !== null;
+  const published = isOut(move);
   const seenBy = published ? t.seenBy : t.seenOncePublished;
   const nobody = known ? rules.nobody : rules.nobodyBefore;
   const says: string[] = [];

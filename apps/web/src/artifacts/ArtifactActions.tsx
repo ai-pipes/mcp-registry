@@ -79,7 +79,7 @@ export function ArtifactActions({ artifact, heir }: { artifact: ArtifactView; he
           {t.edit}
         </Button>
       )}
-      {active && <MoveDialog artifact={artifact} />}
+      {active && <MoveDialog artifact={artifact} heir={heir} />}
       <ArchiveButton artifact={artifact} heir={heir} />
     </div>
   );

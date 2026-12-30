@@ -18,13 +18,20 @@ import {
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { VisibleText } from '@/components/VisibleText.tsx';
+import { focusAfterDialog } from '@/lib/focus.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { notify } from '@/lib/notify.ts';
 import { together, useLoaded, type Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { artifactErrorText } from './errors.ts';
 import { FolderSelect } from './FolderSelect.tsx';
-import { MoveChanges, opensToEveryone, type AccessChange, type Move } from './MoveChanges.tsx';
+import {
+  isOut,
+  MoveChanges,
+  opensToEveryone,
+  type AccessChange,
+  type Move,
+} from './MoveChanges.tsx';
 import { moveTargets } from './moveTargets.ts';
 
 const t = strings.artifacts.actions;
@@ -106,17 +113,23 @@ function MoveForm({
 }) {
   const id = useId();
   const [chosen, setChosen] = useState<string | null>(null);
-  /** The folder for which "everyone will see it" was confirmed: another one asks again. */
-  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
+  /** For what "everyone will see it" was confirmed: another folder asks again. */
+  const [confirmedFor, setConfirmedFor] = useState<{ to: string; out: boolean } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const live = useMove(artifact, chosen);
   // The artifact is in its new folder before the window closes: until then it shows what was asked.
   const [sent, setSent] = useState<typeof live | null>(null);
   const shown = sent ?? live;
-  // It no longer opens it to everyone: if it does again, that is another question.
-  if (confirmedFor !== null && shown.move && !opensToEveryone(shown.move)) setConfirmedFor(null);
+  // It no longer opens it to everyone, or was published meanwhile: that is another question.
+  if (
+    confirmedFor !== null &&
+    shown.move &&
+    (!opensToEveryone(shown.move) || isOut(shown.move) !== confirmedFor.out)
+  ) {
+    setConfirmedFor(null);
+  }
   const { offered, notOffered, to, listed, request } = shown;
-  const confirmed = to !== undefined && confirmedFor === to.slug;
+  const confirmed = to !== undefined && confirmedFor?.to === to.slug;
   const none = listed && offered.length === 0;
   const ready =
     sent === null &&
@@ -190,7 +203,11 @@ function MoveForm({
             move={shown.move}
             confirmed={confirmed}
             heir={body}
-            onConfirmed={(yes) => setConfirmedFor(yes && to ? to.slug : null)}
+            onConfirmed={(yes) =>
+              setConfirmedFor(
+                yes && shown.move ? { to: shown.move.to.slug, out: isOut(shown.move) } : null,
+              )
+            }
           />
         )}
         {error !== null && <ErrorAlert message={artifactErrorText(error)} />}
@@ -215,10 +232,18 @@ function MoveForm({
  * made, and one that shows the artifact to everyone waits for a separate confirmation. Any refusal
  * is shown as the server sent it.
  */
-export function MoveDialog({ artifact }: { artifact: ArtifactView }) {
+export function MoveDialog({
+  artifact,
+  heir,
+}: {
+  artifact: ArtifactView;
+  /** Takes the focus when the window goes with its button: somebody archived or moved it. */
+  heir: RefObject<HTMLElement | null>;
+}) {
   const move = useMoveArtifact(artifact.kind, artifact.slug);
   const [open, setOpen] = useState(false);
   const body = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <Dialog
       open={open}
@@ -226,8 +251,8 @@ export function MoveDialog({ artifact }: { artifact: ArtifactView }) {
         if (!move.isPending) setOpen(next);
       }}
     >
-      <DialogTrigger render={<Button variant="outline">{t.move}</Button>} />
-      <DialogContent initialFocus={body}>
+      <DialogTrigger ref={trigger} render={<Button variant="outline">{t.move}</Button>} />
+      <DialogContent initialFocus={body} finalFocus={() => focusAfterDialog(trigger.current, heir)}>
         <MoveForm artifact={artifact} body={body} move={move} onMoved={() => setOpen(false)} />
       </DialogContent>
     </Dialog>

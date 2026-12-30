@@ -782,6 +782,49 @@ describe('MoveDialog', () => {
     expect(off()).toBe(true);
   });
 
+  it('what was agreed to of a draft is asked again when it has been published meanwhile', async () => {
+    signIn();
+    let view = artifactView(draft);
+    setup(view);
+    refresh(
+      () => [restricted, everyone],
+      () => view,
+    );
+    const { user, dialog, choose, off, ready } = await openMove();
+    await choose(/^Docs/);
+    await user.click(dialog.getByRole('checkbox', { name: `${CONFIRM} once it is published` }));
+    await ready();
+    view = artifactView();
+    back();
+    const tick = await dialog.findByRole('checkbox', { name: CONFIRM });
+    expect(tick.getAttribute('aria-checked')).toBe('false');
+    expect(off()).toBe(true);
+  });
+
+  it.each<[string, ArtifactView, string]>([
+    ['archived', artifactView({ status: 'archived' }), 'Restore'],
+    ['moved out of reach', artifactView({ folder: { slug: 'legal', name: 'Legal' } }), ''],
+  ])('the window goes with what was %s meanwhile, and the page has the focus', async (...row) => {
+    const [, changed, button] = row;
+    signIn();
+    let view = artifactView();
+    setup(view);
+    refresh(
+      () => [folderView(), folderView({ slug: 'legal', name: 'Legal', canPublish: false })],
+      () => view,
+    );
+    const { user } = open();
+    const trigger = await screen.findByRole('button', { name: 'Move' });
+    view = changed;
+    await user.click(trigger);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Move' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    if (button) expect(screen.getByRole('button', { name: button })).toBeTruthy();
+    const heading = screen.getByRole('heading', { level: 1, name: /^deploy-docker/ });
+    await waitFor(() => expect(document.activeElement?.contains(heading)).toBe(true));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it('an administrator back at an earlier folder waits for its new answer', async () => {
     signIn('admin');
     const posts = setup(artifactView(), [

@@ -659,6 +659,17 @@ export const strings = {
     archived: 'It is archived: agents do not get it.',
     unpublished:
       'Nothing is published yet: only its authors, the reviewers and administrators know about it.',
+    /** The same notes from an earlier answer. */
+    noteBefore: {
+      folderArchived:
+        'At the last check the folder was archived: agents did not get what was in it.',
+      archived: 'At the last check it was archived: agents did not get it.',
+      unpublished:
+        'At the last check nothing was published: only its authors, the reviewers and administrators knew about it.',
+      /** After one of the others. */
+      alsoUnpublished:
+        'Nothing was published either: only its authors, the reviewers and administrators knew about it.',
+    },
     given: {
       title: 'Given out',
       give: 'Give it out',

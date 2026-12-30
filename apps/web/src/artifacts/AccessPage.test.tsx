@@ -334,25 +334,25 @@ describe('an earlier answer about what nobody gets', () => {
       'an archived skill',
       { ...platform, status: 'archived' },
       'At the last check nobody got it, because it was archived.',
-      'At the last check: it is archived: agents do not get it.',
+      'At the last check it was archived: agents did not get it.',
     ],
     [
       'an archived folder',
       archivedFolder,
       'At the last check nobody got it, because its folder was archived.',
-      'At the last check: the folder is archived: agents do not get what is in it.',
+      'At the last check the folder was archived: agents did not get what was in it.',
     ],
     [
       'a draft',
       { ...platform, published: false },
       'At the last check nobody got it, because nothing was published.',
-      'At the last check: nothing is published yet: only its authors,',
+      'At the last check nothing was published: only its authors, the reviewers and administrators knew about it.',
     ],
     [
       'a draft in an archived folder',
       { ...archivedFolder, published: false },
       'At the last check nobody got it, because its folder was archived.',
-      'At the last check: the folder is archived: agents do not get what is in it. Nothing is published yet:',
+      'At the last check the folder was archived: agents did not get what was in it. Nothing was published either: only',
     ],
   ])('%s', async (_name, access, gift, note) => {
     signIn('admin');

@@ -26,11 +26,11 @@ function Rules({
   access: ArtifactAccess;
   known: boolean;
 }) {
+  const says = known ? { ...t, alsoUnpublished: t.unpublished } : t.noteBefore;
   const notes: string[] = [];
-  if (folder.status === 'archived') notes.push(t.folderArchived);
-  else if (status === 'archived') notes.push(t.archived);
-  if (!published) notes.push(t.unpublished);
-  const note = notes.length > 0 ? notes.join(' ') : undefined;
+  if (folder.status === 'archived') notes.push(says.folderArchived);
+  else if (status === 'archived') notes.push(says.archived);
+  if (!published) notes.push(notes.length > 0 ? says.alsoUnpublished : says.unpublished);
   let from = '';
   if (folder.ownPolicy) from = `${t.fromPolicy(folder.name)} `;
   else if (known) from = `${t.fromDefault(folder.name)} `;
@@ -41,7 +41,7 @@ function Rules({
         policy={folder.policy}
         people={people}
         known={known}
-        note={note === undefined || known ? note : t.before(note)}
+        note={notes.length > 0 ? notes.join(' ') : undefined}
       />
       <p className="border-t px-4 py-3.5 text-[0.8125rem] wrap-anywhere text-muted-foreground md:px-6">
         <VisibleText text={`${from}${t.admins}`} />
