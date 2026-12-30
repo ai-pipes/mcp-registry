@@ -148,17 +148,17 @@ func (r *pgBridge) SetNeeds(ctx context.Context, needs []domain.BridgeNeed) (int
 	return version, false, err
 }
 
-func (r *pgBridge) RecordRegistration(ctx context.Context, version int64, status domain.CardStatus, active bool) error {
+func (r *pgBridge) RecordRegistration(ctx context.Context, thumbprint string, version int64, status domain.CardStatus, active bool) error {
 	_, err := r.pool.Exec(ctx, `
     update identity.bridge set registered_version = $1, card_status = nullif($2, ''), registered_at = now(),
       state = case when $3 then 'active' else state end, updated_at = now()
-    where id = 1`, version, string(status), active)
+    where id = 1 and thumbprint = $4`, version, string(status), active, thumbprint)
 	return err
 }
 
-func (r *pgBridge) Delete(ctx context.Context, audit []kernel.AuditEntry) error {
+func (r *pgBridge) Delete(ctx context.Context, thumbprint string, audit []kernel.AuditEntry) error {
 	_, err := changeTx(ctx, r.pool, audit, func(tx pgx.Tx) (pgconn.CommandTag, error) {
-		tag, err := tx.Exec(ctx, `delete from identity.bridge where id = 1`)
+		tag, err := tx.Exec(ctx, `delete from identity.bridge where id = 1 and thumbprint = $1`, thumbprint)
 		if err != nil || tag.RowsAffected() == 0 {
 			return tag, err
 		}

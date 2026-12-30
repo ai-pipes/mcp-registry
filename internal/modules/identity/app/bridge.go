@@ -151,7 +151,7 @@ func registerCard(ctx context.Context, d Deps, b *Bridge, c BridgeCredentials) e
 	}
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ecosystemWriteTimeout)
 	defer cancel()
-	return d.Bridge.RecordRegistration(wctx, b.NeedsVersion, answer.CardStatus, answer.Lifecycle == agentActive)
+	return d.Bridge.RecordRegistration(wctx, b.Thumbprint, b.NeedsVersion, answer.CardStatus, answer.Lifecycle == agentActive)
 }
 
 // agentActive is the lifecycle of an agent the registry's administrator approved.
@@ -211,7 +211,7 @@ func RegisterBridge(ctx context.Context, d Deps, agentID string, actor *string) 
 		}
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ecosystemWriteTimeout)
 		defer cancel()
-		if err := d.Bridge.Delete(wctx, bridgeAudit(auditBridgeRemoved, agentID, actor)); err != nil {
+		if err := d.Bridge.Delete(wctx, b.Thumbprint, bridgeAudit(auditBridgeRemoved, agentID, actor)); err != nil {
 			return none, err
 		}
 		return none, refusal
@@ -244,7 +244,7 @@ func RemoveBridge(ctx context.Context, d Deps, actor *string) error {
 	if err != nil || b == nil {
 		return err
 	}
-	return d.Bridge.Delete(ctx, bridgeAudit(auditBridgeRemoved, b.AgentID, actor))
+	return d.Bridge.Delete(ctx, b.Thumbprint, bridgeAudit(auditBridgeRemoved, b.AgentID, actor))
 }
 
 // SetBridgeNeeds stores what the bridge card requires. A change of a usable bridge is registered at

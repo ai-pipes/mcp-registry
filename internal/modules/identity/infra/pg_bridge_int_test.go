@@ -71,17 +71,17 @@ func TestBridgeRepositoryCreateOnce(t *testing.T) {
 		t.Fatalf("bridge %+v", b)
 	}
 
-	if err := a.Bridge.RecordRegistration(ctx, 3, "", false); err != nil {
+	if err := a.Bridge.RecordRegistration(ctx, "tp", 3, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if b = getBridge(t, a.Bridge); b.RegisteredVersion == nil || *b.RegisteredVersion != 3 || b.CardStatus != "" ||
 		b.RegisteredAt == nil || b.State != domain.BridgePending {
 		t.Fatalf("after registration %+v", b)
 	}
-	if err := a.Bridge.RecordRegistration(ctx, 4, domain.CardPublished, true); err != nil {
+	if err := a.Bridge.RecordRegistration(ctx, "tp", 4, domain.CardPublished, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Bridge.RecordRegistration(ctx, 5, domain.CardPending, false); err != nil {
+	if err := a.Bridge.RecordRegistration(ctx, "tp", 5, domain.CardPending, false); err != nil {
 		t.Fatal(err)
 	}
 	if b = getBridge(t, a.Bridge); *b.RegisteredVersion != 5 || b.CardStatus != domain.CardPending || b.State != domain.BridgeActive {
@@ -156,11 +156,11 @@ func TestBridgeDeleteRemovesPeopleRows(t *testing.T) {
 	u := newUser(t, a, "bridge-u")
 	must(a.Bridge.Create(ctx, aBridge("k"), nil))
 	fillBridgeRows(t, a, u.ID)
-	if err := a.Bridge.Delete(ctx, badAudit()); err == nil || must(a.Bridge.Get(ctx)) == nil || bridgeRows(t, pool, u.ID) != [3]int{1, 1, 1} {
+	if err := a.Bridge.Delete(ctx, "tp", badAudit()); err == nil || must(a.Bridge.Get(ctx)) == nil || bridgeRows(t, pool, u.ID) != [3]int{1, 1, 1} {
 		t.Fatalf("a failed audit must delete nothing: %v", err)
 	}
 	for range 2 { // the second time there is nothing to remove, and nothing to record
-		if err := a.Bridge.Delete(ctx, auditOf("ecosystem.bridge_removed")); err != nil {
+		if err := a.Bridge.Delete(ctx, "tp", auditOf("ecosystem.bridge_removed")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -433,5 +433,26 @@ func TestBridgeDelegationPutWaitsForARunningDisable(t *testing.T) {
 	}
 	if n := count(t, pool, `select count(*) from identity.bridge_delegations`); n != 0 || audited(t, pool, "ecosystem.delegation_saved") != 0 {
 		t.Fatalf("%d delegations", n)
+	}
+}
+
+func TestBridgeWritesAreBoundToTheThumbprint(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "bridge-u")
+	must(a.Bridge.Create(ctx, aBridge("k"), nil))
+	fillBridgeRows(t, a, u.ID)
+	if err := a.Bridge.RecordRegistration(ctx, "tp-old", 3, domain.CardPublished, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Bridge.Delete(ctx, "tp-old", auditOf("ecosystem.bridge_removed")); err != nil {
+		t.Fatal(err)
+	}
+	b := getBridge(t, a.Bridge)
+	if b.State != domain.BridgePending || b.CardStatus != "" || b.RegisteredAt != nil || b.RegisteredVersion != nil {
+		t.Fatalf("an answer to another key was recorded: %+v", b)
+	}
+	if bridgeRows(t, pool, u.ID) != [3]int{1, 1, 1} || audited(t, pool, "ecosystem.bridge_removed") != 0 {
+		t.Fatalf("a removal for another key: %v", bridgeRows(t, pool, u.ID))
 	}
 }

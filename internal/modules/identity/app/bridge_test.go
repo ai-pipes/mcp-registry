@@ -56,9 +56,12 @@ func (r *fakeBridgeRepo) SetNeeds(_ context.Context, needs []domain.BridgeNeed) 
 	return r.row.NeedsVersion, true, nil
 }
 
-func (r *fakeBridgeRepo) RecordRegistration(ctx context.Context, version int64, status domain.CardStatus, active bool) error {
+func (r *fakeBridgeRepo) RecordRegistration(ctx context.Context, thumbprint string, version int64, status domain.CardStatus, active bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if r.row == nil || r.row.Thumbprint != thumbprint {
+		return nil
 	}
 	now := time.Unix(1, 0)
 	r.row.RegisteredVersion, r.row.CardStatus, r.row.RegisteredAt = &version, status, &now
@@ -68,8 +71,8 @@ func (r *fakeBridgeRepo) RecordRegistration(ctx context.Context, version int64, 
 	return nil
 }
 
-func (r *fakeBridgeRepo) Delete(_ context.Context, audit []kernel.AuditEntry) error {
-	if r.row != nil {
+func (r *fakeBridgeRepo) Delete(_ context.Context, thumbprint string, audit []kernel.AuditEntry) error {
+	if r.row != nil && r.row.Thumbprint == thumbprint {
 		r.row, r.audit = nil, append(r.audit, audit...)
 	}
 	return nil
@@ -86,11 +89,15 @@ type fakeBridgeRegistry struct {
 	agent       app.AgentRead
 	readErr     error
 	reads       []string
+	during      func() // runs while a registration is on its way
 }
 
 func (r *fakeBridgeRegistry) Register(_ context.Context, c app.BridgeCredentials, firstTime bool, publicURL string) (app.Registration, error) {
 	r.registered = append(r.registered, firstTime)
 	r.credentials, r.publicURL = c, publicURL
+	if r.during != nil {
+		r.during()
+	}
 	return r.answer, r.err
 }
 
@@ -476,4 +483,40 @@ func TestReadAgentCardNeedsUsableBridge(t *testing.T) {
 	if _, err := app.ReadAgentCard(ctx, e.f.Deps, brTargetID); !errors.Is(err, app.ErrBridgeNotReady) {
 		t.Fatalf("unreadable key: %v", err)
 	}
+}
+
+// replaced makes the registry's answer arrive after the bridge was removed and registered anew.
+func (e *bridgeEnv) replaced() {
+	e.br.during = func() {
+		e.repo.row = &app.Bridge{AgentID: brAgentID, Thumbprint: "tp-new", State: domain.BridgePending, Needs: []domain.BridgeNeed{}}
+	}
+}
+
+func (e *bridgeEnv) wantNewBridgeUntouched(t *testing.T) {
+	t.Helper()
+	if r := e.repo.row; r == nil || r.Thumbprint != "tp-new" || r.State != domain.BridgePending || r.CardStatus != "" ||
+		r.RegisteredAt != nil || r.RegisteredVersion != nil {
+		t.Fatalf("the new bridge was changed by the old answer: %+v", r)
+	}
+}
+
+// An approval of the old key must not mark the new identity approved.
+func TestSyncBridgeCardDiscardsTheAnswerToAReplacedBridge(t *testing.T) {
+	e := newBridgeEnv()
+	e.register(t)
+	e.br.answer = app.Registration{CardStatus: domain.CardPublished, Lifecycle: "active"}
+	e.replaced()
+	e.sync(t)
+	e.wantNewBridgeUntouched(t)
+}
+
+// A refusal of the old registration must not delete the new one.
+func TestRegisterBridgeRefusalLeavesAReplacementAlone(t *testing.T) {
+	e := newBridgeEnv()
+	e.br.err = app.ErrBridgeRefused
+	e.replaced()
+	actor := brActor
+	_, err := app.RegisterBridge(context.Background(), e.f.Deps, brAgentID, &actor)
+	_ = wantCode(t, err, domain.CodeInvalidInput)
+	e.wantNewBridgeUntouched(t)
 }

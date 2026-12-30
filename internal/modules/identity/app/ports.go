@@ -1095,10 +1095,12 @@ type BridgeRepository interface {
 	// does nothing and answers zero, false.
 	SetNeeds(ctx context.Context, needs []domain.BridgeNeed) (version int64, changed bool, err error)
 	// RecordRegistration records that the card of the needs' version was sent; active moves the
-	// bridge to active, which it never leaves.
-	RecordRegistration(ctx context.Context, version int64, status domain.CardStatus, active bool) error
-	// Delete removes the bridge and every delegation, consent and sign-in of its people.
-	Delete(ctx context.Context, audit []kernel.AuditEntry) error
+	// bridge to active, which it never leaves. It writes only to the bridge of that thumbprint: the
+	// answer to a registration of a bridge that was removed or replaced meanwhile is discarded.
+	RecordRegistration(ctx context.Context, thumbprint string, version int64, status domain.CardStatus, active bool) error
+	// Delete removes the bridge of that thumbprint and every delegation, consent and sign-in of its
+	// people. Another bridge is left alone, without a record.
+	Delete(ctx context.Context, thumbprint string, audit []kernel.AuditEntry) error
 	// ResealKey re-seals the bridge's key for a SECRETS_KEY rotation. The zero outcome: there is no
 	// bridge.
 	ResealKey(ctx context.Context, from, to kernel.SecretBox) (kernel.ResealOutcome, error)
