@@ -492,5 +492,76 @@ describe('the page of a folder', () => {
       await user.click(remove());
       expect(await screen.findByText('Rules removed')).toBeTruthy();
     });
+
+    it('does not open what was published after the question', async () => {
+      const none = { active: 0, archived: 0 };
+      const world = folderWorld(
+        folderOps(closedRules, { counts: { skill: none, subagent: none } }),
+      );
+      const { user, question, remove } = await ask();
+      const counts = { skill: { active: 5, archived: 0 }, subagent: none };
+      world.folder = folderOps(closedRules, { counts });
+      await user.click(remove());
+      expect(
+        await question.findByText(/^Not removed: what is in this folder has just changed/),
+      ).toBeTruthy();
+      expect(world.sent).toEqual([]);
+      expect(question.getByText('What is in this folder has changed meanwhile.')).toBeTruthy();
+      expect(
+        question.getByText(/only some groups and people see it, with 5 skills\./),
+      ).toBeTruthy();
+      await user.click(remove());
+      await waitFor(() => expect(world.sent).toEqual([null]));
+    });
+
+    it('other contents do not stop it where everyone sees them already', async () => {
+      const rules = { ...closedRules, visibility: everyone };
+      const world = folderWorld(folderOps(rules));
+      const { user, remove } = await ask();
+      const none = { active: 0, archived: 0 };
+      world.folder = folderOps(rules, { counts: { skill: none, subagent: none } });
+      await user.click(remove());
+      await waitFor(() => expect(world.sent).toEqual([null]));
+    });
+
+    it('removes nothing when the rules there are now do not load', async () => {
+      const world = folderWorld(folderOps(closedRules));
+      const { user, question, remove } = await ask();
+      world.foldersFail = true;
+      await user.click(remove());
+      expect(
+        await question.findByText(/^Not removed: the rules there are now could not be loaded/),
+      ).toBeTruthy();
+      expect(world.sent).toEqual([]);
+      // What it says of now is no longer known.
+      expect(
+        question.getByText(/At the last check only some groups and people saw it, with 3 skills/),
+      ).toBeTruthy();
+      expect(question.queryByText(/Now only some/)).toBeNull();
+    });
+
+    it('a refusal leaves the question open, with the text of the server', async () => {
+      const text = 'only administrators can change folder policies';
+      const world = folderWorld(folderOps(closedRules), {
+        refuse: errorResponse(403, 'forbidden', text),
+      });
+      const { user, question, remove } = await ask();
+      await user.click(remove());
+      expect(await question.findByText(text)).toBeTruthy();
+      expect(world.sent).toEqual([null]);
+      expect(question.getByText(/^Everyone who can sign in then sees the folder/)).toBeTruthy();
+      expect(screen.queryByText('Rules removed')).toBeNull();
+    });
+
+    it('says that somebody else changed the rules while it was open', async () => {
+      const world = folderWorld(folderOps(closedRules));
+      const { question, queryClient } = await ask();
+      const told = 'Somebody else changed these rules meanwhile.';
+      expect(question.queryByText(told)).toBeNull();
+      world.folder = folderOps({ ...closedRules, visibility: everyone });
+      await act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
+      expect(await question.findByText(told)).toBeTruthy();
+      expect(question.queryByText(/only some groups and people see it/)).toBeNull();
+    });
   });
 });

@@ -13,3 +13,9 @@ export const contentsOf = ({
 ];
 
 export const isEmpty = (counts: Counts): boolean => contentsOf(counts).every((n) => n === 0);
+
+/** Whether both are the same numbers: that is all that is said of what is in a folder. */
+export function sameContents(a: Counts, b: Counts): boolean {
+  const others = contentsOf(b);
+  return contentsOf(a).every((n, i) => n === others[i]);
+}

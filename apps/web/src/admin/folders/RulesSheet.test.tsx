@@ -62,6 +62,12 @@ async function refused(refuse: Response) {
 const closed = () =>
   waitFor(() => expect(screen.queryByRole('dialog', { name: 'Rules of Ops' })).toBeNull());
 
+const NONE = { active: 0, archived: 0 };
+const EMPTY = { skill: NONE, subagent: NONE };
+const FIVE = { skill: { active: 5, archived: 0 }, subagent: NONE };
+const CONFIRM_EMPTY = 'I understand that everyone will see this folder';
+const TICK_GONE = 'What is in this folder has changed meanwhile, so the tick is gone.';
+
 describe('RulesSheet', () => {
   it('begins with the rules there are, and saves a change', async () => {
     const world = folderWorld(ops(closedRules));
@@ -185,15 +191,80 @@ describe('RulesSheet', () => {
     });
 
     it('with nothing in it, it does not speak of what is in it', async () => {
-      const none = { active: 0, archived: 0 };
-      folderWorld(ops(closedRules, { counts: { skill: none, subagent: none } }));
+      folderWorld(ops(closedRules, { counts: EMPTY }));
       const { sheet, pick } = await openSheet();
       await pick(SEES, ALL);
       expect(sheet.getByText('Everyone will see this folder')).toBeTruthy();
       expect(sheet.getByText(/^Nothing is published in it now\./)).toBeTruthy();
+      expect(sheet.getByRole('checkbox', { name: CONFIRM_EMPTY })).toBeTruthy();
+    });
+
+    it('what is published after the tick is not opened with it: Save stops, and asks again', async () => {
+      const world = folderWorld(ops(closedRules, { counts: EMPTY }));
+      const { user, sheet, picked, pick, save } = await openSheet();
+      await pick(SEES, ALL);
+      await user.click(sheet.getByRole('checkbox', { name: CONFIRM_EMPTY }));
+      world.folder = ops(closedRules, { counts: FIVE });
+      await user.click(save());
       expect(
-        sheet.getByRole('checkbox', { name: 'I understand that everyone will see this folder' }),
+        await sheet.findByText(/^Not saved: what is in this folder has just changed/),
       ).toBeTruthy();
+      expect(world.sent).toEqual([]);
+      expect(sheet.getByText(TICK_GONE)).toBeTruthy();
+      expect(sheet.getByText('5 skills that only some groups and people see now.')).toBeTruthy();
+      expect(picked(SEES)).toEqual([ALL]);
+      const box = sheet.getByRole('checkbox', { name: CONFIRM });
+      expect(box.getAttribute('aria-checked')).toBe('false');
+      expect(isOff(save())).toBe(true);
+      await user.click(box);
+      expect(sheet.queryByText(TICK_GONE)).toBeNull();
+      expect(sheet.queryByText(/^Not saved/)).toBeNull();
+      await user.click(save());
+      await closed();
+      expect(world.sent).toHaveLength(1);
+    });
+
+    it('a refresh that brings other contents takes the tick away, and says so', async () => {
+      const world = folderWorld(ops(closedRules, { counts: EMPTY }));
+      const { user, sheet, pick, save, again } = await openSheet();
+      await pick(SEES, ALL);
+      await user.click(sheet.getByRole('checkbox', { name: CONFIRM_EMPTY }));
+      world.folder = ops(closedRules, { counts: FIVE });
+      await again();
+      expect(await sheet.findByText(TICK_GONE)).toBeTruthy();
+      expect(isOff(save())).toBe(true);
+      // Back to what it was: that is another question too.
+      world.folder = ops(closedRules, { counts: EMPTY });
+      await again();
+      const box = await sheet.findByRole('checkbox', { name: CONFIRM_EMPTY });
+      expect(box.getAttribute('aria-checked')).toBe('false');
+    });
+
+    it('other contents do not stop a change that opens nothing', async () => {
+      const world = folderWorld(ops(closedRules, { counts: EMPTY }));
+      const { user, pick, save } = await openSheet();
+      await pick(APPROVES, NOBODY);
+      world.folder = ops(closedRules, { counts: FIVE });
+      await user.click(save());
+      await closed();
+      expect(world.sent).toHaveLength(1);
+    });
+
+    it.each([
+      [EMPTY, /^At the last check nothing was published in it\./, /^Nothing is published/],
+      [
+        FIVE,
+        'At the last check: 5 skills that only some groups and people see.',
+        /that only some groups and people see now/,
+      ],
+    ])('after a failed refresh it speaks of the last check', async (counts, before, now) => {
+      const world = folderWorld(ops(closedRules, { counts }));
+      const { sheet, pick, again } = await openSheet();
+      await pick(SEES, ALL);
+      world.foldersFail = true;
+      await again();
+      expect(await sheet.findByText(before)).toBeTruthy();
+      expect(sheet.queryByText(now)).toBeNull();
     });
 
     it('one that everyone sees already needs no tick', async () => {
@@ -292,7 +363,7 @@ describe('RulesSheet', () => {
   });
 
   describe('what is given out', () => {
-    const NOTE = /given out/;
+    const NOTE = /from an administrator/;
 
     it('counts what agents can get, while only some see the folder', async () => {
       folderWorld(ops(closedRules), {
@@ -304,7 +375,7 @@ describe('RulesSheet', () => {
       const { sheet, pick } = await openSheet();
       expect(
         await sheet.findByText(
-          '2 skills of this folder are given out. Those who do not see the folder do not get them.',
+          'Agents get 2 skills of this folder from an administrator. Those who do not see the folder do not get them.',
         ),
       ).toBeTruthy();
       await pick(SEES, ALL);
@@ -322,7 +393,9 @@ describe('RulesSheet', () => {
       async (more) => {
         folderWorld(ops(closedRules), more);
         const { sheet } = await openSheet();
-        expect(await sheet.findByText(/^If skills of this folder are given out/)).toBeTruthy();
+        expect(
+          await sheet.findByText(/^If agents get skills of this folder from an administrator,/),
+        ).toBeTruthy();
       },
     );
   });

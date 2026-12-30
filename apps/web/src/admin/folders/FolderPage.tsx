@@ -112,6 +112,7 @@ function Folder({ folder, known }: { folder: FolderView; known: boolean }) {
       <RulesSheet
         key={sheet.n}
         folder={folder}
+        known={known}
         open={sheet.open}
         onClose={() => setSheet((s) => ({ ...s, open: false }))}
         heir={page}

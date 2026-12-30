@@ -555,17 +555,27 @@ export const strings = {
     groupNul: 'Group names must not contain a NUL character',
     opensTitle: 'Everyone will see what is in it',
     opensTitleEmpty: 'Everyone will see this folder',
-    opens: (skills: number, subagents: number, archived: number) =>
-      `${folderContents(skills, subagents, archived)} that only some groups and people see now.`,
-    opensEmpty: 'Nothing is published in it now. Everyone will see what is published in it later.',
+    opens: {
+      with: (skills: number, subagents: number, archived: number) =>
+        `${folderContents(skills, subagents, archived)} that only some groups and people see now.`,
+      empty: 'Nothing is published in it now. Everyone will see what is published in it later.',
+    },
+    /** The same when the latest could not be loaded. */
+    opensBefore: {
+      with: (skills: number, subagents: number, archived: number) =>
+        `At the last check: ${folderContents(skills, subagents, archived)} that only some groups and people see.`,
+      empty:
+        'At the last check nothing was published in it. Everyone will see what is published in it.',
+    },
+    tickGone: 'What is in this folder has changed meanwhile, so the tick is gone.',
     confirm: 'I understand that everyone will see them',
     confirmEmpty: 'I understand that everyone will see this folder',
     /** `n` skills that agents can get; undefined when that is not known. */
     given: (n: number | undefined) => {
       if (n === undefined) {
-        return 'If skills of this folder are given out, those who do not see the folder do not get them.';
+        return 'If agents get skills of this folder from an administrator, those who do not see the folder do not get them.';
       }
-      return `${formatCount(n)} ${plural(n, { one: 'skill of this folder is', other: 'skills of this folder are' })} given out. Those who do not see the folder do not get ${plural(n, { one: 'it', other: 'them' })}.`;
+      return `Agents get ${formatCount(n)} ${plural(n, { one: 'skill', other: 'skills' })} of this folder from an administrator. Those who do not see the folder do not get ${plural(n, { one: 'it', other: 'them' })}.`;
     },
     waiting: (n: number | undefined) => {
       if (n === undefined) {
@@ -576,8 +586,11 @@ export const strings = {
     changed: 'Somebody else changed these rules meanwhile. Saving replaces theirs with yours.',
     changedShown: 'Somebody else changed these rules meanwhile. These are the new ones.',
     stale: 'These rules may be out of date: the latest could not be loaded.',
-    notSaved: 'Not saved: the rules have just changed. Look at them before you save.',
-    notChecked: 'Not saved: the rules there are now could not be loaded.',
+    notSaved: {
+      rules: 'Not saved: the rules have just changed. Look at them before you save.',
+      contents: 'Not saved: what is in this folder has just changed. Look at it before you save.',
+      unknown: 'Not saved: the rules there are now could not be loaded.',
+    },
     save: 'Save the rules',
     saving: 'Saving…',
     saved: 'Rules saved',
@@ -587,11 +600,25 @@ export const strings = {
       'Everyone who can sign in then sees the folder and can publish into it, without a review.',
     removeHintArchived:
       'Everyone who can sign in then sees the folder and, once it is restored, can publish into it, without a review.',
-    onlySomeNow: 'Now only some groups and people see it.',
-    onlySomeNowWith: (skills: number, subagents: number, archived: number) =>
-      `Now only some groups and people see it, with ${folderContents(skills, subagents, archived)}.`,
-    notRemoved: 'Not removed: the rules have just changed. Read this again before you go on.',
-    notCheckedRemoved: 'Not removed: the rules there are now could not be loaded.',
+    onlySomeNow: {
+      with: (skills: number, subagents: number, archived: number) =>
+        `Now only some groups and people see it, with ${folderContents(skills, subagents, archived)}.`,
+      empty: 'Now only some groups and people see it.',
+    },
+    /** The same when the latest could not be loaded. */
+    onlySomeBefore: {
+      with: (skills: number, subagents: number, archived: number) =>
+        `At the last check only some groups and people saw it, with ${folderContents(skills, subagents, archived)}.`,
+      empty: 'At the last check only some groups and people saw it.',
+    },
+    changedMeanwhile: 'Somebody else changed these rules meanwhile.',
+    contentsMeanwhile: 'What is in this folder has changed meanwhile.',
+    notRemoved: {
+      rules: 'Not removed: the rules have just changed. Read this again before you go on.',
+      contents:
+        'Not removed: what is in this folder has just changed. Read this again before you go on.',
+      unknown: 'Not removed: the rules there are now could not be loaded.',
+    },
     removed: 'Rules removed',
   },
   /** Who may see a skill or subagent and why (`artifacts/AccessPage.tsx`), and what a move changes. */

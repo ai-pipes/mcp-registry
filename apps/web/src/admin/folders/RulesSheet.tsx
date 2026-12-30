@@ -25,7 +25,7 @@ import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { AccessFieldset } from '../access/AccessFieldset.tsx';
 import type { AccessValue } from '../access/accessModel.ts';
-import { contentsOf, isEmpty } from './folderContents.ts';
+import { contentsOf, isEmpty, sameContents } from './folderContents.ts';
 import {
   policyBodyOf,
   policyFormOf,
@@ -51,6 +51,7 @@ function Told({ children }: { children: ReactNode }) {
 
 interface FormProps {
   folder: FolderView;
+  known: boolean;
   given: number | undefined;
   waiting: number | undefined;
   onClose: () => void;
@@ -60,7 +61,7 @@ interface FormProps {
 }
 
 /** One opening of the panel. */
-function RulesForm({ folder, given, waiting, onClose, busy, onBusy }: FormProps) {
+function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: FormProps) {
   const root = useRef<HTMLFormElement>(null);
   const save = useSetFolderPolicy(folder.slug);
   const check = useRulesNow(folder);
@@ -81,19 +82,27 @@ function RulesForm({ folder, given, waiting, onClose, busy, onBusy }: FormProps)
   const [errors, setErrors] = useState<PolicyErrors>({});
   const [refusals, setRefusals] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
-  const [ticked, setTicked] = useState(false);
+  // What was in the folder when the tick was given: it is for that and nothing more.
+  const [tickedFor, setTickedFor] = useState<FolderView['counts'] | null>(null);
+  const [tickGone, setTickGone] = useState(false);
   const guard = useLeaveGuard({ dirty: edited !== null, doneRef: useRef(false) });
 
   // Rules that are not known count as closed.
   const opens = form.visibility.kind === 'all' && policy?.visibility.kind !== 'all';
-  // It no longer opens the folder: if it does again, that is another question.
-  if (ticked && !opens) setTicked(false);
+  // Without the opening, or with something else in the folder, it is another question.
+  if (tickedFor && (!opens || !sameContents(tickedFor, counts))) {
+    setTickedFor(null);
+    setTickGone(opens);
+  }
+  if (tickGone && !opens) setTickGone(false);
   const archived = status === 'archived';
   const contents = contentsOf(counts);
   const nothing = isEmpty(counts);
+  const text = known || sent ? t.opens : t.opensBefore;
+  const says = nothing ? text.empty : text.with(...contents);
   const off =
     busy ||
-    (opens && !ticked) ||
+    (opens && tickedFor === null) ||
     // Saving what nobody changed here could undo what another administrator has changed.
     (edited === null && ownPolicy === true);
 
@@ -133,6 +142,12 @@ function RulesForm({ folder, given, waiting, onClose, busy, onBusy }: FormProps)
   }
   const note = noteOf();
 
+  function tick(on: boolean) {
+    setTickedFor(on ? counts : null);
+    setTickGone(false);
+    setFormError(null);
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (off) return;
@@ -146,9 +161,9 @@ function RulesForm({ folder, given, waiting, onClose, busy, onBusy }: FormProps)
     setErrors({});
     onBusy(true);
     try {
-      const now = await check();
+      const now = await check(opens);
       if (now !== 'same') {
-        setFormError(now === 'changed' ? t.notSaved : t.notChecked);
+        setFormError(t.notSaved[now]);
         return;
       }
       setSent(folder);
@@ -183,17 +198,19 @@ function RulesForm({ folder, given, waiting, onClose, busy, onBusy }: FormProps)
         value={form.visibility}
         onChange={(visibility) => {
           edit('visibility', { visibility });
-          setTicked(false);
+          setTickedFor(null);
+          setTickGone(false);
         }}
         errors={errors.visibility}
       />
+      <Told>{tickGone && <p className="rounded-xl bg-muted px-4.5 py-3.5">{t.tickGone}</p>}</Told>
       {opens && (
         <OpensAlert
           title={nothing ? t.opensTitleEmpty : t.opensTitle}
-          text={nothing ? t.opensEmpty : t.opens(...contents)}
+          text={says}
           label={nothing ? t.confirmEmpty : t.confirm}
-          confirmed={ticked}
-          onConfirmed={setTicked}
+          confirmed={tickedFor !== null}
+          onConfirmed={tick}
           heir={root}
         />
       )}
@@ -263,6 +280,7 @@ function RulesForm({ folder, given, waiting, onClose, busy, onBusy }: FormProps)
  */
 export function RulesSheet({
   folder,
+  known,
   open,
   onClose,
   heir,
@@ -271,6 +289,8 @@ export function RulesSheet({
 }: {
   /** As the page has it now, not as it was at the opening. */
   folder: FolderView;
+  /** The folder is not out of date. */
+  known: boolean;
   open: boolean;
   onClose: () => void;
   /** Takes the focus when the button that opened the panel is gone. */
@@ -301,6 +321,7 @@ export function RulesSheet({
         <div className="px-[26px] pb-[26px]">
           <RulesForm
             folder={folder}
+            known={known}
             given={given}
             waiting={waiting}
             onClose={onClose}

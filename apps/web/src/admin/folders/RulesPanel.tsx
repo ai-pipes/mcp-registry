@@ -52,7 +52,7 @@ export function RulesPanel({
         <p className="min-w-0 flex-[1_1_12rem] text-[0.8125rem] text-muted-foreground">
           {t.admins}
         </p>
-        <RemoveRules folder={folder} waiting={waiting} heir={panel} />
+        <RemoveRules folder={folder} known={known} waiting={waiting} heir={panel} />
       </div>
     </Panel>
   );
