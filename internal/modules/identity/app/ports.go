@@ -742,8 +742,22 @@ type Deps struct {
 	FeedWatch   *FeedWatch
 	// Box seals the key of a link.
 	Box kernel.SecretBox
-	// NewResourceKey makes the key of a new link.
+	// NewResourceKey makes the key of a new link, and that of the bridge.
 	NewResourceKey func() (NewResourceKey, error)
+	// Bridge stores the gateway's registration as an agent of the agents registry, and
+	// BridgeRegistry talks to the registry as that agent.
+	Bridge         BridgeRepository
+	BridgeRegistry BridgeRegistry
+	// BridgeDelegations, BridgeConsents and BridgeLogins hold what the bridge keeps of each person.
+	BridgeDelegations BridgeDelegations
+	BridgeConsents    BridgeConsents
+	BridgeLogins      BridgeLogins
+	// BridgeTargets tells which agent a person may delegate to the bridge for.
+	BridgeTargets DelegationTargets
+	// OpenKey opens a sealed key of a link or of the bridge.
+	OpenKey func(kernel.SecretBytes) (ResourceKey, error)
+	// PublicURL is PUBLIC_URL, under which the registry reads the bridge's card.
+	PublicURL string
 	// EnvTrust is whether the CALL_TOKEN_* variables are set: a link cannot be made beside them.
 	EnvTrust bool
 	// OnBehalf is CALL_TOKEN_ON_BEHALF: a call token with sub_profile user is accepted.
@@ -1136,4 +1150,16 @@ type BridgeLogins interface {
 	Insert(ctx context.Context, l BridgeLogin) error
 	// Consume atomically removes and returns the record; nil if unknown or already consumed.
 	Consume(ctx context.Context, state string) (*BridgeLogin, error)
+}
+
+// DelegationTarget is a server of this gateway that is an agent, as one person may use it.
+type DelegationTarget struct {
+	Server, ServerName, AgentID string
+	Skills                      []string
+}
+
+// DelegationTargets is what the bridge asks the catalog of servers (adapter: the composition).
+type DelegationTargets interface {
+	// TargetFor answers false for a server that is unknown, not an agent or closed to p: one answer.
+	TargetFor(ctx context.Context, p domain.Principal, server string) (DelegationTarget, bool, error)
 }

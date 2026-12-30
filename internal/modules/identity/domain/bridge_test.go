@@ -149,3 +149,9 @@ func TestIsDelegationState(t *testing.T) {
 		t.Fatalf("prefix %q", domain.DelegationStatePrefix)
 	}
 }
+
+func TestIsAgentID(t *testing.T) {
+	if !domain.IsAgentID("0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01") || domain.IsAgentID("0D6E3F9A-1B2C-4D3E-8F4A-5B6C7D8E9F01") || domain.IsAgentID("x") {
+		t.Fatal("IsAgentID")
+	}
+}

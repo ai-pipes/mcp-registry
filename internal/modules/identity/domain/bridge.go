@@ -44,6 +44,9 @@ const (
 	maxSkillIDBytes = 128
 )
 
+// IsAgentID says whether s is an agent's id as the registry writes it: a canonical lowercase UUID.
+func IsAgentID(s string) bool { return isCanonicalUUID(s) }
+
 // NormalizeNeeds returns the needs in the order the card lists them (by agent, then server), with
 // sorted skills without duplicates, and refuses what the registry would not accept. The result is
 // never nil and shares nothing with in.
