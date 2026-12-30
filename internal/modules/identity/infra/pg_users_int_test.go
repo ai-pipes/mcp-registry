@@ -452,3 +452,23 @@ func TestListJoinsTheAgentsState(t *testing.T) {
 		t.Fatalf("single read: %+v %v", u, err)
 	}
 }
+
+// Disabling a person ends what the bridge keeps of them, however they are disabled.
+func TestDisableUserDeletesBridgeRows(t *testing.T) {
+	ctx := context.Background()
+	f := newDisableFixture(t)
+	fillBridgeRows(t, f.a, f.u.ID)
+	fillBridgeRows(t, f.a, f.o.ID)
+	if found, err := f.a.Users.DisableTx(ctx, f.u.ID, f.o.ID, f.dbNow(t), badAudit()); err == nil || found || bridgeRows(t, f.pool, f.u.ID) != [3]int{1, 1, 1} {
+		t.Fatalf("a failed audit must keep the rows: %v, %v", found, err)
+	}
+	if found, err := f.a.Users.DisableTx(ctx, f.u.ID, f.o.ID, f.dbNow(t), nil); err != nil || !found {
+		t.Fatalf("disable: %v, %v", found, err)
+	}
+	if got := bridgeRows(t, f.pool, f.u.ID); got != [3]int{} {
+		t.Fatalf("rows of the disabled person: %v", got)
+	}
+	if got := bridgeRows(t, f.pool, f.o.ID); got != [3]int{1, 1, 1} {
+		t.Fatalf("rows of the other: %v", got)
+	}
+}

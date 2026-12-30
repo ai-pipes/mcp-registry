@@ -63,6 +63,8 @@ type identityWiring struct {
 	// env is the agents registry of the CALL_TOKEN_* variables; nil while they are unset.
 	env   *idinfra.EnvTrust
 	links idapp.EcosystemLinkRepository
+	// bridge stores the gateway's registration as an agent of the registry, its key included.
+	bridge idapp.BridgeRepository
 	// resourceTokens are the resource's access tokens, one cache for every client of the registry.
 	resourceTokens *idinfra.ResourceTokens
 	service        *identity.Service // built once; identity's routes and the platform's routes share it
@@ -177,7 +179,7 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		OnBehalf: cfg.CallTokenOnBehalf && cfg.OIDC != nil,
 	})
 	return identityWiring{
-		rt: rt, deps: deps, env: env, links: pg.EcosystemLinks, resourceTokens: tokens,
+		rt: rt, deps: deps, env: env, links: pg.EcosystemLinks, bridge: pg.Bridge, resourceTokens: tokens,
 		service: identity.New(deps, identity.Options{CookieSecure: cfg.CookieSecure}),
 	}
 }

@@ -336,7 +336,7 @@ func (r *pgUserRepository) DisableTx(ctx context.Context, id string, by string, 
 
 // endAccess is the rest of disabling the person id, on tx after the update that set the flag
 // (which locked the row): their sessions and login links deleted, their live tokens revoked at now
-// (revoked_at of earlier revocations stays), their OAuth chains and codes deleted, and the event
+// (revoked_at of earlier revocations stays), their OAuth chains and codes deleted, what the bridge keeps of them deleted, and the event
 // identity.user_disabled (by, at: the database's now() of the transaction; an empty by is left out)
 // appended to the outbox.
 func endAccess(ctx context.Context, tx pgx.Tx, id, by string, now, at time.Time) error {
@@ -358,6 +358,16 @@ func endAccess(ctx context.Context, tx pgx.Tx, id, by string, now, at time.Time)
 	}
 	if _, err := tx.Exec(ctx, `delete from identity.oauth_codes where user_id = $1`, id); err != nil {
 		return err
+	}
+	// What the bridge keeps of them: the delegation, a waited-for consent, a sign-in under way.
+	for _, q := range []string{
+		`delete from identity.bridge_delegations where user_id = $1`,
+		`delete from identity.bridge_consents where user_id = $1`,
+		`delete from identity.bridge_logins where user_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, q, id); err != nil {
+			return err
+		}
 	}
 	return outbox.Append(ctx, tx, []kernel.Event{domain.UserDisabledEvent(id, by, at)})
 }

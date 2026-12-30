@@ -32,9 +32,11 @@ type keysWiring struct {
 	// resealEcosystem re-seals the key of the link to the agents registry; the zero outcome: there
 	// is none.
 	resealEcosystem func(ctx context.Context, from, to kernel.SecretBox) (kernel.ResealOutcome, error)
-	resealCheck     func(ctx context.Context, k crypto.Keys) (string, error)
-	removeCheck     func(ctx context.Context) (bool, error)
-	audit           kernel.AuditLog
+	// resealBridge re-seals the key of the bridge, as resealEcosystem that of the link.
+	resealBridge func(ctx context.Context, from, to kernel.SecretBox) (kernel.ResealOutcome, error)
+	resealCheck  func(ctx context.Context, k crypto.Keys) (string, error)
+	removeCheck  func(ctx context.Context) (bool, error)
+	audit        kernel.AuditLog
 }
 
 func newKeysWiring(rt Runtime, cat catalogWiring, con connectionsWiring) keysWiring {
@@ -46,6 +48,9 @@ func newKeysWiring(rt Runtime, cat catalogWiring, con connectionsWiring) keysWir
 		resealConns:   con.service.ResealConnections,
 		resealEcosystem: func(ctx context.Context, from, to kernel.SecretBox) (kernel.ResealOutcome, error) {
 			return cat.id.links.ResealKey(ctx, from, to)
+		},
+		resealBridge: func(ctx context.Context, from, to kernel.SecretBox) (kernel.ResealOutcome, error) {
+			return cat.id.bridge.ResealKey(ctx, from, to)
 		},
 		resealCheck: func(ctx context.Context, k crypto.Keys) (string, error) {
 			return crypto.ResealCheck(ctx, rt.Pool, k)
@@ -114,7 +119,7 @@ func (w keysWiring) recordDone(ctx context.Context, e kernel.AuditEntry) error {
 }
 
 // rotate is `rotate-secrets-key`: arguments, SECRETS_KEY_OLD, the two single-key boxes, the
-// catalog, connections, the ecosystem link, the key check (a cancel up to here is
+// catalog, connections, the ecosystem link, the bridge key, the key check (a cancel up to here is
 // `error: interrupted`, nothing printed or audited), then the audit record on a context that cannot be cancelled, and only then the
 // lines and the failures (the reference prints the lines first; ruling 2 and its amendment).
 // The boxes must each hold ONE key: the process's own box also opens with the old key, as the
@@ -152,6 +157,10 @@ func (w keysWiring) rotate(ctx context.Context, cio CLIIO, args []string) error 
 	if err != nil {
 		return interrupted(ctx, err)
 	}
+	bridge, err := w.resealBridge(ctx, from, to)
+	if err != nil {
+		return interrupted(ctx, err)
+	}
 	if ctx.Err() != nil {
 		return CommandError(msgInterrupted)
 	}
@@ -172,6 +181,9 @@ func (w keysWiring) rotate(ctx context.Context, cio CLIIO, args []string) error 
 	if link.Kind != "" {
 		meta["ecosystemLink"] = link.Kind
 	}
+	if bridge.Kind != "" {
+		meta["bridgeKey"] = bridge.Kind
+	}
 	if err := w.recordDone(ctx, kernel.AuditEntry{Action: "secrets.rotate", Meta: meta}); err != nil {
 		return err
 	}
@@ -186,6 +198,12 @@ func (w keysWiring) rotate(ctx context.Context, cio CLIIO, args []string) error 
 	case kernel.ResealCurrent:
 		out(cio, "ecosystem link: already under the new key")
 	}
+	switch bridge.Kind {
+	case kernel.ResealResealed:
+		out(cio, "bridge key: resealed")
+	case kernel.ResealCurrent:
+		out(cio, "bridge key: already under the new key")
+	}
 	out(cio, "key check: "+keyCheckText(verdict))
 
 	var failed []string
@@ -197,6 +215,9 @@ func (w keysWiring) rotate(ctx context.Context, cio CLIIO, args []string) error 
 	}
 	if link.Kind == kernel.ResealUnreadable {
 		failed = append(failed, "ecosystem link")
+	}
+	if bridge.Kind == kernel.ResealUnreadable {
+		failed = append(failed, "bridge key")
 	}
 	if verdict == kernel.ResealUnreadable {
 		failed = append(failed, "key check")

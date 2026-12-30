@@ -1053,3 +1053,87 @@ type Registry interface {
 	// Events reads one page of the events feed after the cursor; a nil cursor asks for the head.
 	Events(ctx context.Context, c ResourceCredentials, after *string) (FeedPage, error)
 }
+
+// Bridge is the stored registration of the gateway as an agent of the agents registry (at most one).
+type Bridge struct {
+	AgentID    string
+	State      domain.BridgeState
+	KeySealed  kernel.SecretBytes
+	Thumbprint string
+	// LinkGeneration is that of the link the bridge was registered under.
+	LinkGeneration int64
+	// Needs is what the bridge card requires; NeedsVersion grows when it changes.
+	Needs        []domain.BridgeNeed
+	NeedsVersion int64
+	// RegisteredVersion is the NeedsVersion of the card last sent; nil: none was.
+	RegisteredVersion *int64
+	CardStatus        domain.CardStatus
+	RegisteredAt      *time.Time
+}
+
+// BridgeRepository stores the bridge. Its times are the database's.
+type BridgeRepository interface {
+	// Get returns nil when there is none.
+	Get(ctx context.Context) (*Bridge, error)
+	// Create stores b; created is false, and nothing is written, when there is a bridge already.
+	Create(ctx context.Context, b Bridge, audit []kernel.AuditEntry) (created bool, err error)
+	// SetNeeds stores the needs and bumps NeedsVersion only when they differ; without a bridge it
+	// does nothing and answers zero, false.
+	SetNeeds(ctx context.Context, needs []domain.BridgeNeed) (version int64, changed bool, err error)
+	// RecordRegistration records that the card of the needs' version was sent; active moves the
+	// bridge to active, which it never leaves.
+	RecordRegistration(ctx context.Context, version int64, status domain.CardStatus, active bool) error
+	// Delete removes the bridge and every delegation, consent and sign-in of its people.
+	Delete(ctx context.Context, audit []kernel.AuditEntry) error
+	// ResealKey re-seals the bridge's key for a SECRETS_KEY rotation. The zero outcome: there is no
+	// bridge.
+	ResealKey(ctx context.Context, from, to kernel.SecretBox) (kernel.ResealOutcome, error)
+}
+
+// BridgeDelegations stores each person's delegation to the bridge.
+type BridgeDelegations interface {
+	Get(ctx context.Context, userID string) (delegationID string, found bool, err error)
+	// Put stores the person's delegation and deletes their waited-for consent.
+	Put(ctx context.Context, userID, delegationID string, audit []kernel.AuditEntry) error
+	// Forget deletes the person's delegation only while it is still delegationID.
+	Forget(ctx context.Context, userID, delegationID string, audit []kernel.AuditEntry) error
+}
+
+// BridgeConsent is a consent the person has to give in the registry, waited for by polling.
+type BridgeConsent struct {
+	UserID, ConsentRequestID, Server string
+	// AgentID and Scope are those of the exchange that opened it: a poll repeats them.
+	AgentID, Scope string
+	// Denied is that the person refused it; it is no longer polled.
+	Denied                bool
+	Interval              time.Duration
+	NextPollAt, ExpiresAt time.Time
+}
+
+// BridgeConsents stores the waited-for consents, one per person. The changes after Put name the
+// consent request, so that an answer about an older one does not touch its successor.
+type BridgeConsents interface {
+	Put(ctx context.Context, c BridgeConsent) error
+	// Get returns nil when the person has none.
+	Get(ctx context.Context, userID string) (*BridgeConsent, error)
+	// Due deletes the expired consents and returns those to poll at now, the longest due first.
+	Due(ctx context.Context, now time.Time, limit int) ([]BridgeConsent, error)
+	Reschedule(ctx context.Context, userID, consentRequestID string, next time.Time, interval time.Duration) error
+	Deny(ctx context.Context, userID, consentRequestID string) error
+	Delete(ctx context.Context, userID, consentRequestID string) error
+}
+
+// BridgeLogin is a fresh sign-in started on /delegate, not yet completed. One-time.
+type BridgeLogin struct {
+	State, CodeVerifier, Nonce kernel.Secret
+	UserID, Server             string
+	StartedAt, ExpiresAt       time.Time
+}
+
+// BridgeLogins stores the started sign-ins of /delegate.
+type BridgeLogins interface {
+	// Insert stores l after deleting the expired ones.
+	Insert(ctx context.Context, l BridgeLogin) error
+	// Consume atomically removes and returns the record; nil if unknown or already consumed.
+	Consume(ctx context.Context, state string) (*BridgeLogin, error)
+}
