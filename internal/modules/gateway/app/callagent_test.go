@@ -444,6 +444,10 @@ func TestCallAgentSharesThePersonsLimits(t *testing.T) {
 		if len(h.agents.calls) != 1 || h.quota.requests[0].UserID != "u-alice" || h.log.entries[1].Outcome != domain.OutcomeDeniedQuota {
 			t.Fatalf("calls %d, quota %+v", len(h.agents.calls), h.quota.requests)
 		}
+		// A call over the limit costs no exchange and issues no token.
+		if len(h.bridge.requests) != 1 {
+			t.Fatalf("%d token requests, want only the first call's", len(h.bridge.requests))
+		}
 	})
 	t.Run("a store failure of the limit", func(t *testing.T) {
 		h := newAgentHarness()

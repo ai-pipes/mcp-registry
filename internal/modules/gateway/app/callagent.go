@@ -81,6 +81,11 @@ func callAgent(ctx context.Context, d Deps, c CallToolCommand, server *catalog.S
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(server.TimeoutMs)*time.Millisecond)
 	defer cancel()
+	// Over the limit the registry is not asked: no exchange, no token issued. The unit is counted
+	// only once there is a token, so a refusal of the registry spends nothing.
+	if end, err := quota(ctx, d, server, c.Principal.UserID, d.Quota.Fits); end != nil || err != nil {
+		return deniedOr(end), err
+	}
 	if end, err := a.exchange(ctx); end != nil || err != nil {
 		return deniedOr(end), err
 	}

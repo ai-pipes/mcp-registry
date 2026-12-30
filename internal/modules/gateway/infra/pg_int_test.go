@@ -99,6 +99,35 @@ func TestQuotaIsPerPersonServerAndDay(t *testing.T) {
 	}
 }
 
+func TestQuotaFitsAnswersWithoutCounting(t *testing.T) {
+	pool, s := setup(t)
+	ctx := ctxT(t)
+	r := app.QuotaRequest{UserID: userA, Server: "gitea", Day: "2026-11-23", Limit: 1}
+	fits := func() bool {
+		ok, err := s.Quota.Fits(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if first, again := fits(), fits(); !first || !again {
+		t.Fatal("no call yet: it fits, however often it is asked")
+	}
+	if ok, err := s.Quota.TryConsume(ctx, r); err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if fits() {
+		t.Fatal("the limit is used up")
+	}
+	if n := quotaCount(t, pool, userA, "gitea", "2026-11-23"); n != 1 {
+		t.Fatalf("counter %d, want 1", n)
+	}
+	r.Day = "not-a-day"
+	if _, err := s.Quota.Fits(ctx, r); err == nil {
+		t.Fatal("a malformed day must be an error")
+	}
+}
+
 func TestQuotaFirstCallIsGrantedWhateverTheLimit(t *testing.T) {
 	_, s := setup(t)
 	ok, err := s.Quota.TryConsume(ctxT(t), app.QuotaRequest{UserID: userA, Server: "gitea", Day: "2026-11-23", Limit: 0})

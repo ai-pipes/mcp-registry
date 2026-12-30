@@ -133,6 +133,8 @@ type Quota interface {
 	// TryConsume counts one call and reports whether it fits the limit (one atomic statement; a
 	// refused call counts nothing).
 	TryConsume(ctx context.Context, r QuotaRequest) (ok bool, err error)
+	// Fits reports whether TryConsume would accept the call now; it counts nothing.
+	Fits(ctx context.Context, r QuotaRequest) (ok bool, err error)
 	// DeleteDaysBefore removes the counters of days before day (YYYY-MM-DD) and returns how many.
 	DeleteDaysBefore(ctx context.Context, day string) (int64, error)
 }
