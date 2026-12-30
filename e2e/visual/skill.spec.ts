@@ -1,6 +1,5 @@
 import type { Page, Route } from '@playwright/test';
 import {
-  ACCESS,
   ADMIN,
   API_DESIGN,
   CHANGED_FILES,
@@ -19,7 +18,6 @@ import {
   MANUAL_RELEASE,
   MANY_FOUND,
   MEMBER,
-  PEOPLE_AND_BOTS,
   RELEASE_NOTES,
   SAME_CONTENT,
   SECRETS,
@@ -60,7 +58,7 @@ interface World {
   more?: Api;
 }
 
-/** What the pages of one skill or subagent ask for; a member asks for no access. */
+/** What the pages of one skill or subagent ask for. */
 function world({ view, me = MEMBER, folders = READ_ONLY, added, more = {} }: World): Api {
   const path = `/api/artifacts/${view.kind}/${view.slug}`;
   const set = LIBRARY_SET.filter(({ slug }) => slug === added).map((entry) =>
@@ -79,15 +77,6 @@ function world({ view, me = MEMBER, folders = READ_ONLY, added, more = {} }: Wor
     ...(view.kind === 'skill' && {
       'GET /api/skill-set': send(set),
       'GET /api/skill-set/choices': send(added === undefined ? NO_CHOICES : onlyAdded(added)),
-    }),
-    ...(me.role === 'admin' && {
-      [`GET ${path}/access`]: send({
-        ...ACCESS,
-        status: view.status,
-        published: view.version !== null,
-        folder: { ...ACCESS.folder, ...view.folder },
-      }),
-      'GET /api/users': send(PEOPLE_AND_BOTS),
     }),
     ...more,
   };
@@ -131,7 +120,7 @@ const shown = async (page: Page, text: string) => {
 // Both themes, on a desktop and on a phone.
 for (const { name, path, of, text } of [
   { name: 'skill', path: SKILL, of: member, text: 'Content checks found nothing' },
-  { name: 'skill-admin', path: SKILL, of: admin, text: 'Check a person' },
+  { name: 'skill-admin', path: SKILL, of: admin, text: 'Content checks found nothing' },
   {
     name: 'subagent',
     path: '/subagents/code-reviewer',
@@ -248,7 +237,7 @@ const STATES: State[] = [
     me: ADMIN,
     folders: REVIEWED,
     path: '/skills/manual-release',
-    text: 'Check a person',
+    text: 'Content checks found nothing',
   },
   {
     name: 'archived-added',

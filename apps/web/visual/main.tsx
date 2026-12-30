@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Outlet, RouterProvider, type RouteObject } from 'react-router';
 import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
+import { FolderPage } from '@/admin/folders/FolderPage.tsx';
 import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
 import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
@@ -19,6 +20,7 @@ import { ServiceAccountsPage } from '@/admin/users/ServiceAccountsPage.tsx';
 import { UsersPage } from '@/admin/users/UsersPage.tsx';
 import { createQueryClient } from '@/api/queryClient.ts';
 import { routes } from '@/app/routes.tsx';
+import { AccessPage } from '@/artifacts/AccessPage.tsx';
 import { ArtifactListPage } from '@/artifacts/ArtifactListPage.tsx';
 import { ArtifactPage } from '@/artifacts/ArtifactPage.tsx';
 import { DiffPage } from '@/artifacts/DiffPage.tsx';
@@ -80,10 +82,14 @@ const pages: RouteObject[] = [
           { path: '/tokens', element: <TokensPage /> },
           { path: '/folders', element: <FoldersPage /> },
           { path: '/skills/:slug', element: <ArtifactPage kind="skill" /> },
+          { path: '/skills/:slug/access', element: <AccessPage kind="skill" /> },
           { path: '/skills/:slug/history', element: <HistoryPage kind="skill" /> },
           { path: '/skills/:slug/diff', element: <DiffPage kind="skill" /> },
           { path: '/subagents/:slug', element: <ArtifactPage kind="subagent" /> },
+          { path: '/subagents/:slug/access', element: <AccessPage kind="subagent" /> },
           { path: '/reviews/:kind/:slug', element: <ReviewPage /> },
+          { path: '/admin/folders/new', element: <FolderPage /> },
+          { path: '/admin/folders/:slug', element: <FolderPage /> },
           { path: '/admin/users/:id', element: <PersonPage /> },
           { path: '/admin/service-accounts/:id', element: <ServiceAccountPage /> },
         ],

@@ -24,6 +24,7 @@ import {
   type LocalGroup,
   type MeResponse,
   type OAuthGrantSummary,
+  type PersonAccess,
   type PersonServers,
   type ReviewItem,
   type ServerView,
@@ -987,7 +988,9 @@ export const PEOPLE_AND_BOTS: UserSummary[] = [
   // Made with the CLI: no email, and nobody has signed in.
   member('Release\u202eManager', [], null, { sub: 'release-manager', email: null, groups: [] }),
   REFUSED,
-  member('Aisha Bello', ['support', 'sales', 'design', 'finance'], '2026-12-24T17:02:00Z'),
+  member('Aisha Bello', ['support', 'sales', 'design', 'finance'], '2026-12-24T17:02:00Z', {
+    id: PEOPLE[1]!,
+  }),
   ...[
     'Ben Carter',
     'Chloe Dubois',
@@ -1004,7 +1007,9 @@ export const PEOPLE_AND_BOTS: UserSummary[] = [
     'Yusuf Berg',
     'Zoe Grant',
   ].map((name, i) =>
-    member(name, i % 3 === 0 ? ['developers'] : ['support'], '2026-12-23T13:20:00Z'),
+    member(name, i % 3 === 0 ? ['developers'] : ['support'], '2026-12-23T13:20:00Z', {
+      id: `00000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`,
+    }),
   ),
   DEPLOY_BOT,
   SERVICE_ACCOUNT,
@@ -1579,21 +1584,68 @@ export const withRules = (slug: string, rules: Partial<FolderView>): FolderView[
   [...LIBRARY_FOLDERS, ...ARCHIVED_FOLDERS].flatMap((folder) =>
     folder.slug === slug ? [{ ...folder, ...rules }] : [folder],
   );
-/** Who sees `CODE_REVIEW`. */
-export const ACCESS: ArtifactAccess = artifactAccess({
-  folder: {
-    ...ENGINEERING,
-    status: 'active',
-    policy: {
-      visibility: groups('developers', 'platform'),
-      publishers: groups('developers'),
-      review: 'required',
-      reviewers: { ...groups(), users: PEOPLE.slice(0, 1) },
-    },
-    ownPolicy: true,
+
+// Who can see a skill and why, the window of a move, and the page of a folder with its rules.
+const find = (name: string) => PEOPLE_AND_BOTS.find((user) => user.name === name)!;
+export const AISHA = find('Aisha Bello');
+export const BEN = find('Ben Carter');
+/** The folders, one of them with rules of every kind. */
+export const RULED_FOLDERS = withRules(ENGINEERING.slug, {
+  review: 'required',
+  canReview: true,
+  policy: {
+    visibility: groups('developers', 'platform'),
+    publishers: groups('developers'),
+    review: 'required',
+    reviewers: { ...groups('platform'), users: [PERSON.id] },
   },
-  people: [{ id: PEOPLE[0]!, name: 'Anna Petrova' }],
 });
+/** Who sees something in a folder: what the server says of its rules. */
+export function accessIn(slug: string, rest: Partial<ArtifactAccess> = {}): ArtifactAccess {
+  const { name, status, policy, ownPolicy } = RULED_FOLDERS.find((f) => f.slug === slug)!;
+  const listed = [policy!.visibility, policy!.publishers, policy!.reviewers, rest.baseline?.access];
+  const ids = new Set(
+    listed.flatMap((access) => (access?.kind === 'groups' ? (access.users ?? []) : [])),
+  );
+  return artifactAccess({
+    folder: { slug, name, status, policy: policy!, ownPolicy: ownPolicy ?? false },
+    people: PEOPLE_AND_BOTS.filter(({ id }) => ids.has(id)).map((user) => ({
+      id: user.id,
+      name: user.name,
+    })),
+    ...rest,
+  });
+}
+/** The answer about somebody who sees it. */
+export const checked = (user: UserSummary, rest: Partial<PersonAccess>): PersonAccess => ({
+  id: user.id,
+  name: user.name,
+  kind: user.kind,
+  managed: user.directoryManaged ?? false,
+  lastLoginAt: user.lastLoginAt,
+  sees: true,
+  denied: null,
+  reasons: [],
+  baseline: null,
+  ...rest,
+});
+export const BRANCH_NAMES = opened('branch-names', ['2026-11-21', 'Dmitry Sokolov', 'Shorter']);
+/** Written by the member of these pages. */
+export const OWN_BRANCH_NAMES: ArtifactView = {
+  ...BRANCH_NAMES,
+  current: { ...BRANCH_NAMES.current!, authorId: MEMBER.userId, authorName: MEMBER.name },
+};
+export const COHORT_QUERY = opened('cohort-query', ['2026-12-09', 'Aisha Bello', null]);
+export const INCIDENT_REPORT = opened('incident-report', ['2026-12-17', 'Anna Petrova', null]);
+const waitsIn = (slug: string): ReviewItem => ({
+  artifact: LIBRARY.find((item) => item.slug === slug)!,
+  pending: waitingVersion(slug, 'What to look for in a merge request here', 24, {
+    authorId: BEN.id,
+    authorName: BEN.name,
+  }),
+});
+/** One version waits in each of two folders. */
+export const WAITING_REVIEWS = ['code-review', 'clickhouse-guide'].map(waitsIn);
 
 /** The content checks that found nothing. */
 export const CLEAN: ContentChecks = { high: 0, warnings: 0, findings: [] };
