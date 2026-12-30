@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 )
 
@@ -1243,5 +1244,43 @@ func TestCallTokenOnBehalf(t *testing.T) {
 	want := []config.Issue{{Name: "CALL_TOKEN_ON_BEHALF", Message: "must be on or off"}}
 	if got := issueOf(err); !slices.Equal(got, want) {
 		t.Fatalf("issues = %+v, want %+v", got, want)
+	}
+}
+
+func TestA2AAllowedHosts(t *testing.T) {
+	endpoint := func(url string) kernel.AgentEndpoint {
+		e, ok := kernel.ParseAgentEndpoint(url)
+		if !ok {
+			t.Fatalf("endpoint %s", url)
+		}
+		return e
+	}
+	agent := endpoint("http://pilot-extractor:8000/a2a")
+	c, err := config.Load(baseEnv(t), noFiles)
+	if err != nil || c.A2AAllowedHosts.Allows(agent) {
+		t.Fatalf("by default no host is allowed: %v", err)
+	}
+	c, err = config.Load(baseEnv(t).with("A2A_ALLOWED_HOSTS", "other.test, pilot-extractor:8000"), noFiles)
+	if err != nil || !c.A2AAllowedHosts.Allows(agent) || c.A2AAllowedHosts.Allows(endpoint("http://pilot-extractor:9000/")) {
+		t.Fatalf("A2A_ALLOWED_HOSTS: %v", err)
+	}
+	_, err = config.Load(baseEnv(t).with("A2A_ALLOWED_HOSTS", "http://pilot-extractor:8000"), noFiles)
+	want := []config.Issue{{Name: "A2A_ALLOWED_HOSTS", Message: "must be a comma-separated list of host or host:port entries"}}
+	if got := issueOf(err); !slices.Equal(got, want) {
+		t.Errorf("issues = %+v, want %+v", got, want)
+	}
+}
+
+func TestBridgePresenceFromIAT(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "off": false, "on": true} {
+		c, err := config.Load(baseEnv(t).with("BRIDGE_PRESENCE_FROM_IAT", value), noFiles)
+		if err != nil || c.BridgePresenceFromIAT != want {
+			t.Errorf("%q: %v %v", value, c.BridgePresenceFromIAT, err)
+		}
+	}
+	_, err := config.Load(baseEnv(t).with("BRIDGE_PRESENCE_FROM_IAT", "true"), noFiles)
+	want := []config.Issue{{Name: "BRIDGE_PRESENCE_FROM_IAT", Message: "must be on or off"}}
+	if got := issueOf(err); !slices.Equal(got, want) {
+		t.Errorf("issues = %+v, want %+v", got, want)
 	}
 }

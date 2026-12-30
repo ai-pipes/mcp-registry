@@ -80,42 +80,47 @@ type CallTokenTrust struct {
 
 // Config is the validated configuration.
 type Config struct {
-	Port                      int
-	MetricsPort               int    // METRICS_PORT: the port of GET /metrics; 0 = no metrics listener
-	DatabaseURL               Secret // may carry a password
-	DatabaseMigrationURL      Secret // DATABASE_MIGRATION_URL: the address migrations use instead of DatabaseURL; the zero value when unset
-	DatabasePassword          Secret // from PGPASSWORD_FILE; the zero value when unset
-	DBPoolMax                 int32
-	DBStatementTimeoutMS      int // 0: no limit
-	PublicURL                 string
-	AllowedHosts              []string
-	TrustProxy                bool
-	TrustProxyHops            int
-	CookieSecure              bool
-	SessionIdleHours          int         // a session unused this long ends (default 12)
-	SessionMaxDays            int         // a session ends this long after sign-in, however active (default 30)
-	SecretsKey                SecretBytes // 32 bytes
-	SecretsKeyOld             SecretBytes // the zero value when unset
-	OIDC                      *OIDCClient
-	OIDCLoginGroup            string
-	OIDCAdminGroup            string
-	OIDCMaxLoginAgeDays       int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
-	OIDCScopes                string
-	OIDCGroupsClaim           string
-	OIDCSubjectClaim          string          // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
-	CallTokens                *CallTokenTrust // nil unless CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE are both set
-	CallTokenOnBehalf         bool            // CALL_TOKEN_ON_BEHALF: "on" | "off" (default); calls on behalf of a person
-	LoginLinks                string          // "auto" | "off"
-	MCPOAuth                  string          // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
-	MCPOAuthCIMD              string          // MCP_OAUTH_CIMD: "on" (a client_id may be a metadata document URL) | "off"; only with MCP_OAUTH=auto
-	AllowEEDowngrade          bool            // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
-	OAuthMaxSessionDays       int             // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
-	SyncIntervalHours         int
-	SyncMaxTools              int
-	CallLogRetentionDays      int
-	AuditRetentionDays        int // 0: the audit log is kept for good
-	UpstreamMaxResponseBytes  int
-	UpstreamDenyPrivate       bool
+	Port                     int
+	MetricsPort              int    // METRICS_PORT: the port of GET /metrics; 0 = no metrics listener
+	DatabaseURL              Secret // may carry a password
+	DatabaseMigrationURL     Secret // DATABASE_MIGRATION_URL: the address migrations use instead of DatabaseURL; the zero value when unset
+	DatabasePassword         Secret // from PGPASSWORD_FILE; the zero value when unset
+	DBPoolMax                int32
+	DBStatementTimeoutMS     int // 0: no limit
+	PublicURL                string
+	AllowedHosts             []string
+	TrustProxy               bool
+	TrustProxyHops           int
+	CookieSecure             bool
+	SessionIdleHours         int         // a session unused this long ends (default 12)
+	SessionMaxDays           int         // a session ends this long after sign-in, however active (default 30)
+	SecretsKey               SecretBytes // 32 bytes
+	SecretsKeyOld            SecretBytes // the zero value when unset
+	OIDC                     *OIDCClient
+	OIDCLoginGroup           string
+	OIDCAdminGroup           string
+	OIDCMaxLoginAgeDays      int // OIDC_MAX_LOGIN_AGE_DAYS: tokens stop working this long after a person's last sign-in; 0 = not set
+	OIDCScopes               string
+	OIDCGroupsClaim          string
+	OIDCSubjectClaim         string          // OIDC_SUBJECT_CLAIM: the ID token claim stored as the person's subject, default sub
+	CallTokens               *CallTokenTrust // nil unless CALL_TOKEN_ISSUER and CALL_TOKEN_AUDIENCE are both set
+	CallTokenOnBehalf        bool            // CALL_TOKEN_ON_BEHALF: "on" | "off" (default); calls on behalf of a person
+	LoginLinks               string          // "auto" | "off"
+	MCPOAuth                 string          // MCP_OAUTH: "auto" (the gateway is the OAuth server of its /mcp) | "off"
+	MCPOAuthCIMD             string          // MCP_OAUTH_CIMD: "on" (a client_id may be a metadata document URL) | "off"; only with MCP_OAUTH=auto
+	AllowEEDowngrade         bool            // ALLOW_EE_DOWNGRADE: start although the database carries the enterprise edition's restrictions
+	OAuthMaxSessionDays      int             // OAUTH_MAX_SESSION_DAYS: the longest life of an OAuth chain from consent (default 30)
+	SyncIntervalHours        int
+	SyncMaxTools             int
+	CallLogRetentionDays     int
+	AuditRetentionDays       int // 0: the audit log is kept for good
+	UpstreamMaxResponseBytes int
+	UpstreamDenyPrivate      bool
+	// A2AAllowedHosts (A2A_ALLOWED_HOSTS): the hosts of agents an a2a server may be on over http
+	// or at a private address; none by default. It has no exported field, so no JSON form.
+	A2AAllowedHosts kernel.AgentHosts `json:"-"`
+	// BridgePresenceFromIAT (BRIDGE_PRESENCE_FROM_IAT): "on" | "off" (default).
+	BridgePresenceFromIAT     bool
 	UpstreamWatch             bool // UPSTREAM_WATCH: on (default) | off; the leader follows tools.listChanged upstreams
 	MCPMaxBodyBytes           int
 	MCPMaxConcurrentPerUser   int    // a person's call_tool calls in flight; 0 = no cap
@@ -190,6 +195,8 @@ func Load(env map[string]string, readFile func(string) (string, error)) (Config,
 	cfg.AuditRetentionDays = intVar(set, "AUDIT_RETENTION_DAYS", 0, 1, maxAuditRetentionDays, &c)
 	cfg.UpstreamMaxResponseBytes = intVar(set, "UPSTREAM_MAX_RESPONSE_BYTES", defaultUpstreamMaxResponseSize, 1, 0, &c)
 	cfg.UpstreamDenyPrivate = boolVar(set, "UPSTREAM_DENY_PRIVATE", false, &c)
+	cfg.A2AAllowedHosts = agentHostsVar(set, "A2A_ALLOWED_HOSTS", &c)
+	cfg.BridgePresenceFromIAT = enumOnOff(set, "BRIDGE_PRESENCE_FROM_IAT", &c)
 	cfg.UpstreamWatch = upstreamWatchVar(set, &c)
 	cfg.MCPMaxBodyBytes = intVar(set, "MCP_MAX_BODY_BYTES", defaultMCPMaxBodyBytes, 1, 0, &c)
 	cfg.MCPMaxConcurrentPerUser = intVar(set, "MCP_MAX_CONCURRENT_PER_USER", defaultMCPMaxConcurrentPerUser, 0, maxMCPMaxConcurrentPerUser, &c)
@@ -424,6 +431,15 @@ func enumOnOff(set map[string]string, name string, c *issues) bool {
 	}
 	c.add(name, "must be on or off")
 	return false
+}
+
+// agentHostsVar is a list of hosts of agents; the message quotes nothing of the value.
+func agentHostsVar(set map[string]string, name string, c *issues) kernel.AgentHosts {
+	hosts, err := kernel.ParseAgentHosts(set[name])
+	if err != nil {
+		c.add(name, "must be a comma-separated list of host or host:port entries")
+	}
+	return hosts
 }
 
 // resourceKeyVar reads CALL_TOKEN_RESOURCE_KEY_FILE. There is no variant without _FILE: a PEM

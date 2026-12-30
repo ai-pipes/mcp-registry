@@ -520,3 +520,41 @@ func TestRegisterBridgeRefusalLeavesAReplacementAlone(t *testing.T) {
 	_ = wantCode(t, err, domain.CodeInvalidInput)
 	e.wantNewBridgeUntouched(t)
 }
+
+// republisher is the catalog as RegisterBridge asks it: it stores the needs of its a2a servers.
+type republisher struct {
+	t   *testing.T
+	e   *bridgeEnv
+	err error
+}
+
+func (r republisher) RepublishBridgeNeeds(context.Context) error {
+	if r.err != nil {
+		return r.err
+	}
+	r.e.setNeeds(r.t, "extract")
+	return nil
+}
+
+// Needs published while there was no bridge are gone: a new bridge asks for them, and its first
+// card already carries them.
+func TestRegisterBridgeRepublishesTheNeeds(t *testing.T) {
+	e := newBridgeEnv()
+	e.f.Deps.BridgeNeedsSource = republisher{t: t, e: e}
+	s := e.register(t)
+	if len(s.Needs) != 1 || s.Needs[0].Server != "ext" {
+		t.Fatalf("needs %+v", s.Needs)
+	}
+	if len(e.br.registered) != 1 || e.repo.row.RegisteredVersion == nil || *e.repo.row.RegisteredVersion != e.repo.row.NeedsVersion {
+		t.Fatalf("registered %v, version %v of %d", e.br.registered, e.repo.row.RegisteredVersion, e.repo.row.NeedsVersion)
+	}
+}
+
+// The bridge-needs job repairs a failed republication, so the registration goes on.
+func TestRegisterBridgeSurvivesNoNeeds(t *testing.T) {
+	e := newBridgeEnv()
+	e.f.Deps.BridgeNeedsSource = republisher{err: errors.New("no catalog")}
+	if s := e.register(t); !s.Configured || len(e.br.registered) != 1 {
+		t.Fatalf("%+v, registrations %v", s, e.br.registered)
+	}
+}

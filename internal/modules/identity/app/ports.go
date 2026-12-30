@@ -776,6 +776,9 @@ type Deps struct {
 	BridgePresenceFromIAT bool
 	// BridgeTargets tells which agent a person may delegate to the bridge for.
 	BridgeTargets DelegationTargets
+	// BridgeNeedsSource publishes anew what the bridge card requires, for a bridge just made; nil:
+	// nothing does.
+	BridgeNeedsSource BridgeNeedsSource
 	// OpenKey opens a sealed key of a link or of the bridge.
 	OpenKey func(kernel.SecretBytes) (ResourceKey, error)
 	// PublicURL is PUBLIC_URL, under which the registry reads the bridge's card.
@@ -1186,6 +1189,12 @@ type BridgeLogins interface {
 type DelegationTarget struct {
 	Server, ServerName, AgentID string
 	Skills                      []string
+}
+
+// BridgeNeedsSource is what knows the needs of the bridge card (adapter: the composition, over the
+// catalog of servers). It stores them with SetBridgeNeeds.
+type BridgeNeedsSource interface {
+	RepublishBridgeNeeds(ctx context.Context) error
 }
 
 // DelegationTargets is what the bridge asks the catalog of servers (adapter: the composition).
