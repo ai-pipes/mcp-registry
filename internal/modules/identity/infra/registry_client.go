@@ -1,6 +1,7 @@
 package infra
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"encoding/json"
@@ -31,6 +32,8 @@ const (
 	feedFieldMax = 128
 	// tokenTTLMax bounds how long a resource token is kept, whatever the answer says.
 	tokenTTLMax = time.Hour
+	// retryAfterMaxSeconds bounds a Retry-After taken from an answer.
+	retryAfterMaxSeconds = 24 * 60 * 60
 	// tokenMargin is how long before its expiry a resource token is no longer used.
 	tokenMargin = 10 * time.Second
 )
@@ -108,6 +111,8 @@ type resourceConn struct {
 	client *http.Client
 	clock  kernel.Clock
 	tokens *ResourceTokens
+	// answerMax bounds an answer's body; 0 is resourceAnswerMax.
+	answerMax int
 }
 
 // answer is what came of one request. status is 0 when nothing answered; reason is set when the
@@ -116,6 +121,8 @@ type answer struct {
 	status int
 	body   []byte
 	reason string
+	// retryAfter is the Retry-After header in seconds, 0 when there is none.
+	retryAfter time.Duration
 }
 
 // do makes one request. No error of the HTTP client is kept: it may quote the address or worse.
@@ -124,6 +131,11 @@ func (c resourceConn) do(ctx context.Context, method, address, contentType strin
 	if err != nil {
 		return answer{reason: reasonNetwork}
 	}
+	return c.send(req, contentType, bearer)
+}
+
+// send is do for a request the caller has made.
+func (c resourceConn) send(req *http.Request, contentType string, bearer kernel.Secret) answer {
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
@@ -131,17 +143,21 @@ func (c resourceConn) do(ctx context.Context, method, address, contentType strin
 	if bearer.IsSet() {
 		req.Header.Set("Authorization", "Bearer "+bearer.Reveal())
 	}
-	resp, err := c.client.Do(req)
+	resp, err := c.client.Do(req) //nolint:gosec // G704: the address is of the registry the operator linked, and redirects are not followed
 	if err != nil {
 		return answer{reason: registryTransportReason(err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	a := answer{status: resp.StatusCode}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, resourceAnswerMax+1))
+	if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && seconds > 0 {
+		a.retryAfter = time.Duration(min(seconds, retryAfterMaxSeconds)) * time.Second
+	}
+	limit := cmp.Or(c.answerMax, resourceAnswerMax)
+	b, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	switch {
 	case err != nil:
 		a.reason = registryTransportReason(err)
-	case len(b) > resourceAnswerMax:
+	case len(b) > limit:
 		a.reason = reasonMalformed
 	default:
 		a.body = b

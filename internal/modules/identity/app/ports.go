@@ -940,6 +940,96 @@ var (
 	ErrFeedCursor = errors.New("the agents registry refused the feed cursor")
 )
 
+// The failures of BridgeRegistry, beside ErrRegistryUnreachable. Each comes as a *RegistryError.
+var (
+	// ErrAgentNotFound is that the registry lists no such agent (not there, or not published).
+	ErrAgentNotFound = errors.New("the agents registry has no such agent")
+	// ErrBridgeRefused is that the registry does not take the bridge's own credentials.
+	ErrBridgeRefused = errors.New("the agents registry refused the bridge")
+	// ErrCredentialPending is that the bridge's key waits for the registry's administrator.
+	ErrCredentialPending = errors.New("the bridge key is not confirmed yet")
+	// ErrRegistrationRefused is that the registry refused the registration itself; Reason names why
+	// (RegistrationHostNotAllowed or RegistrationInvalidCard).
+	ErrRegistrationRefused = errors.New("the agents registry refused the registration")
+)
+
+// The reasons of ErrRegistrationRefused.
+const (
+	RegistrationHostNotAllowed = "host_not_allowed"
+	RegistrationInvalidCard    = "invalid_card"
+)
+
+// BridgeCredentials are what the gateway acts with as the bridge: the agent of the registry it
+// holds the key of.
+type BridgeCredentials struct {
+	AgentID string
+	// Issuer is the registry's identity; RegistryURL the base the requests are sent to.
+	Issuer, RegistryURL string
+	// TokenEndpoint is the address of the registry's token endpoint.
+	TokenEndpoint string
+	Key           ResourceKey
+}
+
+// Registration is what the registry answered to the bridge's registration.
+type Registration struct {
+	CardStatus domain.CardStatus
+	// Lifecycle is the agent's: "active" means the registry's administrator approved it.
+	Lifecycle string
+}
+
+// AgentRead is an agent of the registry as its read API tells it.
+type AgentRead struct {
+	ID, Label, Protocol, Lifecycle string
+	AcceptsDelegated               bool
+	Skills                         []AgentSkillRead
+}
+
+// AgentSkillRead is a skill of an agent's card.
+type AgentSkillRead struct{ ID, Name, Description string }
+
+// ExchangeAnswer is what the registry's token service answered: a token, or a refusal.
+type ExchangeAnswer struct {
+	Token        kernel.Secret
+	JTI          string
+	ExpiresAt    time.Time
+	DelegationID string
+	// Refusal is nil on success.
+	Refusal *STSRefusal
+}
+
+// STSRefusal is a refusal of the token service. Code and Reason are its `error` and `reason`.
+type STSRefusal struct {
+	Code, Reason        string
+	ConsentRequestID    string
+	ConsentURI          string
+	ConfirmationURI     string
+	DelegationID        string
+	Interval, ExpiresIn int
+	RetryAfter          time.Duration
+}
+
+// BridgeRegistry is the agents registry as the bridge talks to it (adapter: infra.BridgeClient).
+// An STS refusal is no error: it is ExchangeAnswer.Refusal. A request without a usable answer is
+// ErrRegistryUnreachable.
+type BridgeRegistry interface {
+	// Register registers the bridge's card. firstTime sends the public key with it, for a registry
+	// that does not know the key yet.
+	Register(ctx context.Context, c BridgeCredentials, firstTime bool, publicURL string) (Registration, error)
+	// ExchangeIDToken asks for a token for the person of the ID token.
+	ExchangeIDToken(ctx context.Context, c BridgeCredentials, idToken kernel.Secret, agentID string, skills []string) (ExchangeAnswer, error)
+	// PollConsent asks again about a consent; agentID and scope are those of the exchange that
+	// opened it. txn and traceparent may be empty.
+	PollConsent(ctx context.Context, c BridgeCredentials, consentRequestID, agentID, scope, txn, traceparent string) (ExchangeAnswer, error)
+	// ExchangeDelegation asks for the token of one call.
+	ExchangeDelegation(ctx context.Context, c BridgeCredentials, delegationID, agentID, skill, txn, traceparent string) (ExchangeAnswer, error)
+	// ReadAgent reads one listed agent: ErrAgentNotFound when there is none.
+	ReadAgent(ctx context.Context, c BridgeCredentials, agentID string) (AgentRead, error)
+	// ReadCard reads the card of one listed agent.
+	ReadCard(ctx context.Context, c BridgeCredentials, agentID string) ([]byte, error)
+	// ListAgents lists the registry's agents, at most 1000.
+	ListAgents(ctx context.Context, c BridgeCredentials) ([]AgentRead, error)
+}
+
 // RegistryError is a failure of Registry: one of the errors above with a reason from a small fixed
 // set, safe to log. Nothing the registry said is in it.
 type RegistryError struct {
