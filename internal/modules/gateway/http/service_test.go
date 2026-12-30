@@ -163,7 +163,7 @@ func TestServiceRunsTheUseCases(t *testing.T) {
 	if rows, err := svc.ListCalls(t.Context(), gateway.ListCallsQuery{Principal: admin}); err != nil || len(rows) != 1 {
 		t.Fatalf("ListCalls: %v %v", rows, err)
 	}
-	if got, ok := gateway.ParseOutcome("denied:quota"); !ok || got != gateway.OutcomeDeniedQuota || len(gateway.AllOutcomes()) != 12 {
+	if got, ok := gateway.ParseOutcome("denied:quota"); !ok || got != gateway.OutcomeDeniedQuota || len(gateway.AllOutcomes()) != 15 {
 		t.Fatalf("outcomes: %v %v %v", got, ok, gateway.AllOutcomes())
 	}
 }

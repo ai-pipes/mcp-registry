@@ -23,12 +23,21 @@ const (
 	OutcomeTask CallOutcome = "task"
 	// OutcomeCancelled is a task the agent fetched in the cancelled state.
 	OutcomeCancelled CallOutcome = "cancelled"
+	// OutcomeDeniedNeedsDelegation is a call to an agent the person has not allowed mcp-registry to
+	// make on their behalf.
+	OutcomeDeniedNeedsDelegation CallOutcome = "denied:needs_delegation"
+	// OutcomeDeniedNeedsConfirmation is a call to an agent that waits for the person's confirmation.
+	OutcomeDeniedNeedsConfirmation CallOutcome = "denied:needs_confirmation"
+	// OutcomeDeniedAgentRefused is a call the agents registry refused for a reason the person cannot
+	// settle by consenting.
+	OutcomeDeniedAgentRefused CallOutcome = "denied:agent_refused"
 )
 
 var outcomes = []CallOutcome{
 	OutcomeOK, OutcomeUpstreamError, OutcomeTimeout, OutcomeTransportError, OutcomeDeniedNotFound,
 	OutcomeDeniedInvalidArgs, OutcomeDeniedQuota, OutcomeDeniedNeedsConnection, OutcomeDeniedExpired,
 	OutcomeInputRequired, OutcomeTask, OutcomeCancelled,
+	OutcomeDeniedNeedsDelegation, OutcomeDeniedNeedsConfirmation, OutcomeDeniedAgentRefused,
 }
 
 // AllOutcomes lists the outcomes in the order of the call log's check constraint (a copy).
