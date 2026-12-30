@@ -45,6 +45,9 @@ type AgentCardRead struct {
 	Card             []byte
 	Label            string
 	AcceptsDelegated bool
+	// CardURL is where the registry read the card: an address of the card on this origin takes
+	// effect in the catalog without review.
+	CardURL string
 }
 
 // ErrBridgeNotReady is that the bridge cannot act: no bridge, not approved yet, or its link or key
@@ -315,5 +318,5 @@ func ReadAgentCard(ctx context.Context, d Deps, agentID string) (AgentCardRead, 
 	if err != nil {
 		return AgentCardRead{}, err
 	}
-	return AgentCardRead{Card: card, Label: agent.Label, AcceptsDelegated: agent.AcceptsDelegated}, nil
+	return AgentCardRead{Card: card, Label: agent.Label, AcceptsDelegated: agent.AcceptsDelegated, CardURL: agent.CardURL}, nil
 }
