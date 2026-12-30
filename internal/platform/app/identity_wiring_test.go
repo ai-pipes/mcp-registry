@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -403,15 +406,17 @@ func TestCallTokensWiredOnlyWhenConfigured(t *testing.T) {
 }
 
 func TestCallTokenOnBehalfWiring(t *testing.T) {
-	const warning = "call tokens: on behalf of a person needs OIDC; such tokens are refused"
+	const warning = "call tokens: on behalf of a person needs OIDC; such tokens are refused and contract 2 is not declared"
 	for _, tc := range []struct {
 		name           string
 		onBehalf, oidc bool
 		issuer         string
 		warned         bool
+		declared       bool // contract 2 goes with the published sections
 	}{
 		{name: "off by default"},
-		{name: "on with OIDC", onBehalf: true, oidc: true, issuer: "https://id.example.com"},
+		{name: "off with OIDC", oidc: true, issuer: "https://id.example.com"},
+		{name: "on with OIDC", onBehalf: true, oidc: true, issuer: "https://id.example.com", declared: true},
 		{name: "on without OIDC", onBehalf: true, warned: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -427,6 +432,37 @@ func TestCallTokenOnBehalfWiring(t *testing.T) {
 			if got := strings.Contains(e.logs.String(), warning); got != tc.warned {
 				t.Fatalf("warned = %v, log %q", got, e.logs.String())
 			}
+			doc := publishedSections(t, e.w.deps.Sections)
+			if got := strings.Contains(doc, `"contract":2`); got != tc.declared {
+				t.Fatalf("declared = %v, published %s", got, doc)
+			}
 		})
 	}
+}
+
+// publishedSections publishes through p to a fake agents registry and returns the document it got.
+func publishedSections(t *testing.T, p idapp.SectionPublisher) string {
+	t.Helper()
+	var doc []byte
+	reg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oauth/token" {
+			_, _ = io.WriteString(w, `{"access_token":"t","token_type":"Bearer","expires_in":60}`)
+			return
+		}
+		doc, _ = io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, `{"id":"x","name":"gw"}`)
+	}))
+	defer reg.Close()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = p.PublishSections(context.Background(), idapp.ResourceCredentials{
+		ID: "0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01", Name: "gw", Issuer: "https://reg.example", Key: idinfra.NewResourceKey(key),
+		Endpoints: domain.RegistryEndpoints{Issuer: "https://reg.example", Token: reg.URL + "/oauth/token", Sections: reg.URL + "/api/v1/resource/sections"},
+	}, []idapp.Section{{Name: "git", Title: "Git"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(doc)
 }

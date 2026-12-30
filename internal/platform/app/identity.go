@@ -143,12 +143,13 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 	if rt.Logger != nil {
 		deps.Logger, deps.FeedLogger = rt.Logger, rt.Logger
 	}
-	// CALL_TOKEN_ON_BEHALF: the person of such a token is one of OIDC_ISSUER's.
+	// CALL_TOKEN_ON_BEHALF: the person of such a token is one of OIDC_ISSUER's. Without OIDC every
+	// such token is refused, so the registry is not told to issue them (contract 2).
 	deps.OnBehalf = cfg.CallTokenOnBehalf
 	if cfg.OIDC != nil {
 		deps.PersonIssuer = cfg.OIDC.Issuer
 	} else if cfg.CallTokenOnBehalf && rt.Logger != nil {
-		rt.Logger.Warn("call tokens: on behalf of a person needs OIDC; such tokens are refused")
+		rt.Logger.Warn("call tokens: on behalf of a person needs OIDC; such tokens are refused and contract 2 is not declared")
 	}
 	deps.FeedMetrics = feedMetrics{kernel.MetricsOr(rt.Metrics)}
 	// Trust is the CALL_TOKEN_* variables or a link; both at once stop the start (checkEcosystem).
@@ -172,7 +173,8 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		Logger: rt.Logger, Clock: rt.Clock, Tokens: tokens,
 	})
 	deps.Sections = idinfra.NewResourcePublisher(idinfra.ResourcePublisherConfig{
-		Logger: rt.Logger, Clock: rt.Clock, Tokens: tokens, OnBehalf: cfg.CallTokenOnBehalf,
+		Logger: rt.Logger, Clock: rt.Clock, Tokens: tokens,
+		OnBehalf: cfg.CallTokenOnBehalf && cfg.OIDC != nil,
 	})
 	return identityWiring{
 		rt: rt, deps: deps, env: env, links: pg.EcosystemLinks, resourceTokens: tokens,
