@@ -345,6 +345,7 @@ func TestCallAgentFailures(t *testing.T) {
 		{"too large", agentStep{err: kernel.NewUpstreamError(kernel.UpstreamTooLarge)}, domain.OutcomeTransportError, domain.TextTooLarge("Extractor", 20<<20)},
 		{"JSON-RPC error", agentStep{body: `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"secret detail"}}`}, domain.OutcomeUpstreamError, "Extractor rejected the call (JSON-RPC -32602)."},
 		{"malformed", agentStep{body: `<html>`}, domain.OutcomeTransportError, domain.TextTransport("Extractor")},
+		{"unknown task state", agentStep{body: taskReply("TASK_STATE_PAUSED", "")}, domain.OutcomeTransportError, domain.TextTransport("Extractor")},
 		{"asks input", agentStep{body: taskReply("TASK_STATE_INPUT_REQUIRED", "")}, domain.OutcomeUpstreamError, domain.TextAgentAsksInput("Extractor")},
 		{"asks auth", agentStep{body: taskReply("TASK_STATE_AUTH_REQUIRED", "")}, domain.OutcomeUpstreamError, domain.TextAgentAsksInput("Extractor")},
 	}

@@ -238,8 +238,8 @@ func (a *agentCall) parse(answer []byte) (domain.AgentReply, *ended, error) {
 	return domain.AgentReply{}, &end, nil
 }
 
-// await polls the task until it ends, asks for what nobody can give it here, or the call's time
-// is over. A token near its end is exchanged again under the same txn.
+// await polls the task until it ends, asks for what nobody can give it here, takes a state that
+// cannot be read, or the call's time is over. A token near its end is exchanged again under the same txn.
 func (a *agentCall) await(ctx context.Context, reply domain.AgentReply) (ended, error) {
 	taskID := reply.TaskID
 	sleep := a.d.Sleep
@@ -249,6 +249,10 @@ func (a *agentCall) await(ctx context.Context, reply domain.AgentReply) (ended, 
 	for poll := 0; !reply.State.Terminal(); poll++ {
 		if reply.State == domain.AgentTaskInputRequired || reply.State == domain.AgentTaskAuthRequired {
 			return failed(domain.OutcomeUpstreamError, domain.TextAgentAsksInput(a.server.Name)), nil
+		}
+		// A state nobody can read never turns terminal for sure: do not hold the person's slot for it.
+		if reply.State == domain.AgentTaskUnknown {
+			return failed(domain.OutcomeTransportError, domain.TextTransport(a.server.Name)), nil
 		}
 		wait := min(pollDelays[min(poll, len(pollDelays)-1)], a.deadline.Sub(a.d.Clock.Now()))
 		if err := sleep(ctx, wait); err != nil {
