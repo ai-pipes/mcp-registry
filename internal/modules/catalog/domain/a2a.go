@@ -155,6 +155,7 @@ func (s *Server) takeAddress(url, protocol string, now time.Time) {
 	}
 	s.s.URL, s.s.ProtocolVersion, s.s.UpdatedAt = url, &protocol, now
 	s.s.ReviewURL, s.s.ReviewProtocol = "", ""
+	s.protocolSet = true
 	s.markChanged()
 }
 
