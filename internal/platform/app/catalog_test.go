@@ -66,8 +66,8 @@ var sessionOf = cookie
 func catalogPaths(t *testing.T, e *wiringEnv) []httpx.Route {
 	t.Helper()
 	composed := modules(e.c.rt)[2].Routes
-	if len(composed) != 12 {
-		t.Fatalf("the catalog registers %d routes, want 12", len(composed))
+	if len(composed) != 13 {
+		t.Fatalf("the catalog registers %d routes, want 13", len(composed))
 	}
 	served := e.c.module().Routes
 	key := func(r httpx.Route) string { return r.Method + " " + r.Path }
