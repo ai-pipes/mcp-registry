@@ -27,6 +27,8 @@ type Options struct {
 	OIDCConfigured bool
 	// Logger receives the unexpected error of the login callback; nil is slog's default.
 	Logger *slog.Logger
+	// Version is the version the bridge card names; "" is "dev".
+	Version string
 }
 
 type handlers struct {
@@ -76,6 +78,15 @@ func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []http
 		{Method: "GET", Path: "/api/ecosystem", Handler: fn(h.ecosystemStatus)},
 		{Method: "POST", Path: "/api/ecosystem/link", Handler: fn(h.linkEcosystem)},
 		{Method: "POST", Path: "/api/ecosystem/unlink", Handler: fn(h.unlinkEcosystem)},
+		{Method: "GET", Path: "/api/ecosystem/bridge", Handler: fn(h.bridgeStatus)},
+		{Method: "POST", Path: "/api/ecosystem/bridge", Handler: fn(h.registerBridge)},
+		{Method: "DELETE", Path: "/api/ecosystem/bridge", Handler: fn(h.removeBridge)},
+		{Method: "GET", Path: "/api/ecosystem/agents", Handler: fn(h.registryAgents)},
+		// The agents registry reads the card and may call the interface it names: neither has a
+		// credential. A person who has no session on /delegate is sent to sign in.
+		{Method: "GET", Path: "/bridge/agent-card.json", Handler: fn(h.bridgeCard)},
+		{Method: "POST", Path: "/bridge/a2a", Handler: fn(h.bridgeA2A)},
+		{Method: "GET", Path: "/delegate/{server}", Handler: fn(h.delegate)},
 	}
 	session := svc.RequireSession()
 	prefixes := []httpx.Prefix{

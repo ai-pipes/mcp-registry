@@ -115,6 +115,10 @@ func (h *handlers) login(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	if domain.IsDelegationState(q.Get("state")) {
+		h.delegationCallback(w, r)
+		return
+	}
 	var f httpx.Fields
 	state := f.String("state", q.Get("state"), 1, 256)
 	code := f.String("code", q.Get("code"), 1, 4096)

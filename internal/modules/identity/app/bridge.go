@@ -292,6 +292,15 @@ func SyncBridgeCard(ctx context.Context, d Deps) error {
 	return nil
 }
 
+// BridgeCardNeeds are what the bridge card requires, never nil; found is false without a bridge.
+func BridgeCardNeeds(ctx context.Context, d Deps) (needs []domain.BridgeNeed, found bool, err error) {
+	b, err := d.Bridge.Get(ctx)
+	if err != nil || b == nil {
+		return nil, false, err
+	}
+	return append([]domain.BridgeNeed{}, b.Needs...), true, nil
+}
+
 // ListRegistryAgents lists the registry's agents as the bridge sees them.
 func ListRegistryAgents(ctx context.Context, d Deps) ([]AgentRead, error) {
 	c, _, err := bridgeCredentials(ctx, d)
