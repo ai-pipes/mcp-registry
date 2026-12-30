@@ -9,6 +9,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { VisibleText } from '@/components/VisibleText.tsx';
+import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { addedTo, lostBy, sameAccess } from './accessText.ts';
 import { OpensAlert } from './OpensAlert.tsx';
@@ -52,6 +53,20 @@ export function opensToEveryone({ from, to, access }: Move): boolean {
 export const isOut = ({ artifact, access }: Move): boolean =>
   access ? access.now.published : artifact.version !== null;
 
+/** What people read before they agree to a move. When it differs, they have to read it again. */
+export const readOf = ({ artifact, from, to, access }: Move): string =>
+  JSON.stringify([
+    artifact.folder.slug,
+    artifact.version !== null,
+    artifact.pending !== null && artifact.pending !== undefined,
+    [from?.audience, from?.review, from?.canReview],
+    [to.audience, to.review],
+    access && [
+      [access.now.published, access.now.folder.policy],
+      [access.after.published, access.after.folder.policy, access.after.baseline?.unreached],
+    ],
+  ]);
+
 interface Row {
   label: string;
   now: ReactNode;
@@ -73,7 +88,7 @@ function accessRows({ now, after }: AccessChange, seenBy: string, nobody: string
   const approves = (of: ArtifactAccess) => {
     const { review, reviewers } = of.folder.policy;
     if (review === 'none') return nobody;
-    return reviewers ? who(reviewers, of, rules.whoSees) : rules.onlyAdmins;
+    return reviewers ? who(reviewers, of, t.whoSees(of.folder.name)) : rules.onlyAdmins;
   };
   return [
     {
@@ -84,8 +99,8 @@ function accessRows({ now, after }: AccessChange, seenBy: string, nobody: string
     },
     {
       label: t.publishedBy,
-      now: who(was.publishers, now, rules.whoSees),
-      after: who(will.publishers, after, rules.whoSees),
+      now: who(was.publishers, now, t.whoSees(now.folder.name)),
+      after: who(will.publishers, after, t.whoSees(after.folder.name)),
       same: same(was.publishers, will.publishers),
     },
     {
@@ -152,7 +167,8 @@ function Rows({ rows }: { rows: Row[] }) {
               {same ? (
                 <span className="text-muted-foreground">{t.same}</span>
               ) : (
-                <div className="font-medium">{after}</div>
+                // The same words of other people: a second one in bold would say that it changes.
+                <div className={cn(after !== now && 'font-medium')}>{after}</div>
               )}
             </TableCell>
           </TableRow>

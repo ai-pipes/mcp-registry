@@ -25,7 +25,7 @@ import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { AccessFieldset } from '../access/AccessFieldset.tsx';
 import type { AccessValue } from '../access/accessModel.ts';
-import { contentsOf, isEmpty, sameContents } from './folderContents.ts';
+import { contentsOf, isEmpty, waitingText } from './folderContents.ts';
 import {
   policyBodyOf,
   policyFormOf,
@@ -35,6 +35,7 @@ import {
   type PolicyField,
   type PolicyForm,
 } from './policyModel.ts';
+import { useOpeningTick } from './useOpeningTick.ts';
 import { useRulesNow } from './useRulesNow.ts';
 
 const t = strings.folderRules;
@@ -82,19 +83,11 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
   const [errors, setErrors] = useState<PolicyErrors>({});
   const [refusals, setRefusals] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
-  // What was in the folder when the tick was given: it is for that and nothing more.
-  const [tickedFor, setTickedFor] = useState<FolderView['counts'] | null>(null);
-  const [tickGone, setTickGone] = useState(false);
   const guard = useLeaveGuard({ dirty: edited !== null, doneRef: useRef(false) });
 
   // Rules that are not known count as closed.
   const opens = form.visibility.kind === 'all' && policy?.visibility.kind !== 'all';
-  // Without the opening, or with something else in the folder, it is another question.
-  if (tickedFor && (!opens || !sameContents(tickedFor, counts))) {
-    setTickedFor(null);
-    setTickGone(opens);
-  }
-  if (tickGone && !opens) setTickGone(false);
+  const { ticked, gone: tickGone, tick } = useOpeningTick(opens, counts);
   const archived = status === 'archived';
   const contents = contentsOf(counts);
   const nothing = isEmpty(counts);
@@ -102,7 +95,7 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
   const says = nothing ? text.empty : text.with(...contents);
   const off =
     busy ||
-    (opens && tickedFor === null) ||
+    (opens && !ticked) ||
     // Saving what nobody changed here could undo what another administrator has changed.
     (edited === null && ownPolicy === true);
 
@@ -141,12 +134,7 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
     return latest.failure ? t.stale : undefined;
   }
   const note = noteOf();
-
-  function tick(on: boolean) {
-    setTickedFor(on ? counts : null);
-    setTickGone(false);
-    setFormError(null);
-  }
+  const waits = waitingText({ status, counts }, waiting);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -198,8 +186,7 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
         value={form.visibility}
         onChange={(visibility) => {
           edit('visibility', { visibility });
-          setTickedFor(null);
-          setTickGone(false);
+          tick(false);
         }}
         errors={errors.visibility}
       />
@@ -209,8 +196,11 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
           title={nothing ? t.opensTitleEmpty : t.opensTitle}
           text={says}
           label={nothing ? t.confirmEmpty : t.confirm}
-          confirmed={tickedFor !== null}
-          onConfirmed={tick}
+          confirmed={ticked}
+          onConfirmed={(on) => {
+            tick(on);
+            setFormError(null);
+          }}
           heir={root}
         />
       )}
@@ -255,8 +245,8 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
         errors={errors.reviewers}
       />
       <Told>
-        {policy?.review === 'required' && form.review === 'none' && waiting !== 0 && (
-          <Bar>{t.waiting(waiting)}</Bar>
+        {policy?.review === 'required' && form.review === 'none' && waits !== undefined && (
+          <Bar>{waits}</Bar>
         )}
       </Told>
       {formError !== null && <ErrorAlert message={<VisibleText text={formError} />} />}
@@ -295,7 +285,7 @@ export function RulesSheet({
   onClose: () => void;
   /** Takes the focus when the button that opened the panel is gone. */
   heir: RefObject<HTMLElement | null>;
-  /** How many skills of the folder agents get from an administrator; undefined: not known. */
+  /** How many skills of the folder are given out; undefined: not known. */
   given: number | undefined;
   /** How many versions wait for review in the folder; undefined: not known. */
   waiting: number | undefined;

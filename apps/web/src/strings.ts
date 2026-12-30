@@ -36,7 +36,9 @@ const folderContents = (skills: number, subagents: number, archived: number) =>
     ...(subagents > 0
       ? [`${formatCount(subagents)} ${plural(subagents, { one: 'subagent', other: 'subagents' })}`]
       : []),
-    ...(archived > 0 ? [`${formatCount(archived)} archived`] : []),
+    ...(archived > 0
+      ? [`${formatCount(archived)} archived ${plural(archived, { one: 'item', other: 'items' })}`]
+      : []),
   ]);
 
 /** Why a folder is not offered to move into. */
@@ -44,6 +46,9 @@ const NOT_OFFERED = {
   notReviewer: 'you do not review there',
   ownVersion: 'you wrote the current version',
 };
+
+const rulesGroups = (n: number, names: string) =>
+  `${plural(n, { one: 'Group', other: 'Groups' })} ${names}`;
 
 const membersOf = (groups: string[]) =>
   `Members of the ${plural(groups.length, { one: 'group', other: 'groups' })} ${groups.join(', ')}`;
@@ -352,7 +357,7 @@ export const strings = {
       noOtherFolders: 'There is no other folder you can move this into.',
       /** The folders one may publish into and not move to, each with its reason. */
       notOffered: (folders: { name: string; why: 'notReviewer' | 'ownVersion' }[]) =>
-        `Not offered: ${folders.map(({ name, why }) => `${name}, because its changes are reviewed and ${NOT_OFFERED[why]}`).join('; ')}. An administrator can move it there.`,
+        `Not offered: ${folders.map(({ name, why }) => `${name}, because its changes are reviewed and ${NOT_OFFERED[why]}`).join('; ')}. An administrator can move it ${plural(folders.length, { one: 'there', other: 'to any of them' })}.`,
       foldersFailed: 'The folders could not be loaded, so it cannot be moved now',
       artifactFailed: (kind: 'skill' | 'subagent') =>
         `This ${kind} could not be loaded again, so it cannot be moved now`,
@@ -498,6 +503,7 @@ export const strings = {
       unknown: 'Not known',
       failed: 'This could not be loaded',
       stale: 'This may be out of date',
+      waitingArchived: 'Not counting what is archived here.',
       /** Of those given out. */
       unreached: (n: number) =>
         `${formatCount(n)} of them ${plural(n, { one: 'reaches', other: 'reach' })} nobody: archived, or nothing is published.`,
@@ -540,14 +546,14 @@ export const strings = {
     noneHint: 'Everyone who can sign in sees it and can publish into it, without a review.',
     noneHintArchived:
       'Everyone who can sign in sees it and, once it is restored, can publish into it, without a review.',
-    admins: 'Administrators see everything and may do all of this in every folder.',
+    admins: 'Administrators see and may do everything in every folder.',
     openPublishers:
       'Everyone who sees this folder can publish into it, and move and archive what is in it.',
     openPublishersArchived:
       'Once this folder is restored, everyone who sees it can publish into it, and move and archive what is in it.',
     titleOf: (folder: string) => `Rules of ${folder}`,
     onlySome: 'Only some groups and people',
-    seesHint: 'For everyone else except administrators it does not exist.',
+    seesHint: 'Nobody else sees the folder or what is in it, except administrators.',
     publishesHint: 'They also have to see the folder.',
     approvesAllHint: 'Not their own versions.',
     approvesSomeHint: 'Not their own versions. They also have to see the folder.',
@@ -557,25 +563,25 @@ export const strings = {
     opensTitleEmpty: 'Everyone will see this folder',
     opens: {
       with: (skills: number, subagents: number, archived: number) =>
-        `${folderContents(skills, subagents, archived)} that only some groups and people see now.`,
+        `Now only some groups and people see its ${folderContents(skills, subagents, archived)}.`,
       empty: 'Nothing is published in it now. Everyone will see what is published in it later.',
     },
     /** The same when the latest could not be loaded. */
     opensBefore: {
       with: (skills: number, subagents: number, archived: number) =>
-        `At the last check: ${folderContents(skills, subagents, archived)} that only some groups and people see.`,
+        `At the last check only some groups and people saw its ${folderContents(skills, subagents, archived)}.`,
       empty:
         'At the last check nothing was published in it. Everyone will see what is published in it.',
     },
     tickGone: 'What is in this folder has changed meanwhile, so the tick is gone.',
-    confirm: 'I understand that everyone will see them',
+    confirm: 'I understand that everyone will see what is in it',
     confirmEmpty: 'I understand that everyone will see this folder',
-    /** `n` skills that agents can get; undefined when that is not known. */
+    /** `n` skills that are given out, also those that nobody gets; undefined when that is not known. */
     given: (n: number | undefined) => {
       if (n === undefined) {
-        return 'If agents get skills of this folder from an administrator, those who do not see the folder do not get them.';
+        return 'If skills of this folder are given out, those who do not see the folder do not get them.';
       }
-      return `Agents get ${formatCount(n)} ${plural(n, { one: 'skill', other: 'skills' })} of this folder from an administrator. Those who do not see the folder do not get ${plural(n, { one: 'it', other: 'them' })}.`;
+      return `${formatCount(n)} ${plural(n, { one: 'skill of this folder is', other: 'skills of this folder are' })} given out. Those who do not see the folder do not get ${plural(n, { one: 'it', other: 'them' })}.`;
     },
     waiting: (n: number | undefined) => {
       if (n === undefined) {
@@ -583,6 +589,8 @@ export const strings = {
       }
       return `${formatCount(n)} ${plural(n, { one: 'version waits', other: 'versions wait' })} for review here. Without a review only an administrator can approve ${plural(n, { one: 'it', other: 'them' })}, and publishing a newer version makes that impossible.`;
     },
+    /** After that number. */
+    waitingArchived: 'What is archived here may have more.',
     changed: 'Somebody else changed these rules meanwhile. Saving replaces theirs with yours.',
     changedShown: 'Somebody else changed these rules meanwhile. These are the new ones.',
     stale: 'These rules may be out of date: the latest could not be loaded.',
@@ -600,17 +608,6 @@ export const strings = {
       'Everyone who can sign in then sees the folder and can publish into it, without a review.',
     removeHintArchived:
       'Everyone who can sign in then sees the folder and, once it is restored, can publish into it, without a review.',
-    onlySomeNow: {
-      with: (skills: number, subagents: number, archived: number) =>
-        `Now only some groups and people see it, with ${folderContents(skills, subagents, archived)}.`,
-      empty: 'Now only some groups and people see it.',
-    },
-    /** The same when the latest could not be loaded. */
-    onlySomeBefore: {
-      with: (skills: number, subagents: number, archived: number) =>
-        `At the last check only some groups and people saw it, with ${folderContents(skills, subagents, archived)}.`,
-      empty: 'At the last check only some groups and people saw it.',
-    },
     changedMeanwhile: 'Somebody else changed these rules meanwhile.',
     contentsMeanwhile: 'What is in this folder has changed meanwhile.',
     notRemoved: {
@@ -635,11 +632,28 @@ export const strings = {
       canSignIn: 'Everyone who can sign in',
       whoSees: 'Everyone who sees it',
       open: 'It is in the list of folders for everyone.',
-      closed: 'For everyone else except administrators the folder and what is in it do not exist.',
+      closed: 'Nobody else sees the folder or what is in it, except administrators.',
       publishes: { folder: 'Who publishes into it', artifact: 'Who publishes new versions' },
       alsoMove: {
         folder: 'They also move and archive what is in it.',
         artifact: 'They also move and archive it.',
+      },
+      /** In place of what is done there, while it is archived. */
+      archived: {
+        publishes: {
+          folder:
+            'Nothing can be published there until the folder is restored. Then they also move and archive what is in it.',
+          artifact:
+            'Nothing can be published until it is restored. Then they also move and archive it.',
+        },
+        approves: {
+          folder: 'Nothing can be approved there until the folder is restored.',
+          artifact: 'Nothing can be approved until it is restored.',
+        },
+        atOnce: {
+          folder: 'Nothing goes live there until the folder is restored.',
+          artifact: 'Nothing goes live until it is restored.',
+        },
       },
       approves: 'Who approves changes',
       nobody: 'Nobody, they go live at once',
@@ -647,14 +661,15 @@ export const strings = {
       onlyAdmins: 'Administrators only',
       waits:
         'A new version waits until one of them approves it. Nobody but an administrator approves their own.',
-      groupsOf: (names: string[]) =>
-        `${plural(names.length, { one: 'Group', other: 'Groups' })} ${names.join(', ')}`,
+      groupsOf: (names: string[]) => rulesGroups(names.length, names.join(', ')),
+      /** `n` groups, of which a long list is cut. */
+      groupsAs: rulesGroups,
       peopleOf: (n: number) => `${n} ${plural(n, { one: 'person', other: 'people' })}`,
     },
     fromPolicy: (folder: string) => `These are the rules of the folder ${folder}.`,
     fromDefault: (folder: string) =>
       `The folder ${folder} has no rules of its own, so it is open to everyone.`,
-    admins: 'Administrators see everything and may do all of it.',
+    admins: 'Administrators see and may do everything.',
     folderArchived: 'The folder is archived: agents do not get what is in it.',
     archived: 'It is archived: agents do not get it.',
     unpublished:
@@ -696,11 +711,11 @@ export const strings = {
       failed: 'It cannot be changed here now',
     },
     unreachedEveryone: (folder: string) =>
-      `It is given to everyone, but the folder “${folder}” is not visible to everyone: those who do not see it will not get the skill.`,
+      `It is given to everyone, but the folder ${folder} is not visible to everyone: those who do not see it will not get the skill.`,
     unreachedGroups: (folder: string, groups: string[]) =>
-      `The folder “${folder}” is not visible to the ${plural(groups.length, { one: 'group', other: 'groups' })} ${groups.join(', ')}: ${plural(groups.length, { one: 'its', other: 'their' })} members will not get the skill, unless they see the folder for another reason.`,
+      `The folder ${folder} is not visible to the ${plural(groups.length, { one: 'group', other: 'groups' })} ${groups.join(', ')}: ${plural(groups.length, { one: 'its', other: 'their' })} members will not get the skill, unless they see the folder for another reason.`,
     unreachedPeople: (folder: string, people: string[]) =>
-      `The folder “${folder}” is not visible to ${people.join(', ')}: they will not get the skill.`,
+      `The folder ${folder} is not visible to ${people.join(', ')}: they will not get the skill.`,
     check: 'Check a person',
     checkField: (kind: 'skill' | 'subagent') =>
       `Whether a person or a service account sees this ${kind}, and why`,
@@ -718,7 +733,8 @@ export const strings = {
       admin: 'administrator',
       everyone: 'the folder is open to everyone',
       named: 'named in the rules of the folder',
-      group: (name: string) => `through the group ${name}`,
+      groups: (names: string[]) =>
+        `through the ${plural(names.length, { one: 'group', other: 'groups' })} ${names.join(', ')}`,
     },
     denied: {
       disabled: 'The account is turned off.',
@@ -750,7 +766,7 @@ export const strings = {
       unpublished: 'Nothing is published yet.',
     },
     groupsAsOf: (date: string) =>
-      `Last sign-in: ${date}. A sign-in through your identity provider updates their groups.`,
+      `Last successful sign-in: ${date}. A sign-in through your identity provider updates their groups.`,
     neverSignedIn: 'They have never signed in: their groups may change at the first sign-in.',
     managed:
       'Only the groups of the identity provider count for them, not local groups or their name.',
@@ -767,6 +783,7 @@ export const strings = {
       approvedBy: 'Changes approved by',
       /** To who is not told their names. */
       some: 'Some groups and people',
+      whoSees: (folder: string) => `Everyone who sees ${folder}`,
       reviewer: 'A reviewer',
       failed: 'What the move changes could not be loaded, so it cannot be moved now',
       stale: 'What the move changes may be out of date, so it cannot be moved now',
@@ -778,7 +795,8 @@ export const strings = {
       confirm: (kind: 'skill' | 'subagent') => `I understand that everyone will see this ${kind}`,
       confirmDraft: (kind: 'skill' | 'subagent') =>
         `I understand that everyone will see this ${kind} once it is published`,
-      othersLose: 'Everyone else except administrators stops seeing it.',
+      othersLose:
+        'Everyone outside these groups and people stops seeing it, except administrators.',
       groupsLose: (groups: string[], to: string) =>
         `${membersOf(groups)} stop seeing it, unless they see ${to} for another reason.`,
       peopleLose: (names: string[], to: string) =>
@@ -796,7 +814,12 @@ export const strings = {
       waitingNotReviewed:
         'The version that waits for review goes with it, and only an administrator can approve it there.',
       /** To who would not be told of a waiting version. */
-      mayWait: 'If a version waits for review, it goes with it.',
+      mayWait: 'If a version waits for review, it moves too.',
+      notMoved: {
+        changed:
+          'Not moved: what the move changes is not the same any more. Look at it before you go on.',
+        unknown: 'Not moved: what the move changes could not be loaded again.',
+      },
       copies: {
         skill: 'Copies that people installed stay.',
         subagent: 'Copies already on computers stay.',

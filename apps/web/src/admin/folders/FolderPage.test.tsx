@@ -1,3 +1,4 @@
+import type { FolderView } from '@mcp/contracts';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it, onTestFinished } from 'vite-plus/test';
@@ -8,6 +9,7 @@ import {
   everyone,
   folderWorld,
   givenIn,
+  isOff,
   openFolder,
   openRules,
   ops as folderOps,
@@ -209,6 +211,9 @@ const rule = (label: string) => {
 };
 /** Nobody in the list of people. */
 const GONE = '22222222-2222-4222-8222-222222222222';
+const NONE = { active: 0, archived: 0 };
+const EMPTY = { skill: NONE, subagent: NONE };
+const ACTIVE = { skill: { active: 3, archived: 0 }, subagent: NONE };
 const SEES = 'Who sees it';
 const PUBLISHES = 'Who publishes into it';
 const APPROVES = 'Who approves changes';
@@ -220,6 +225,9 @@ async function edit() {
   return { ...app, dialog };
 }
 
+const CONFIRM = 'I understand that everyone will see what is in it';
+const CONFIRM_EMPTY = 'I understand that everyone will see this folder';
+
 async function ask() {
   const app = await openFolder();
   await app.user.click(screen.getByRole('button', { name: 'Remove the rules' }));
@@ -227,7 +235,8 @@ async function ask() {
     await screen.findByRole('alertdialog', { name: 'Remove the rules of Ops?' }),
   );
   const remove = () => question.getByRole('button', { name: 'Remove the rules' });
-  return { ...app, question, remove };
+  const tick = (name = CONFIRM) => app.user.click(question.getByRole('checkbox', { name }));
+  return { ...app, question, remove, tick };
 }
 
 describe('the page of a folder', () => {
@@ -240,14 +249,16 @@ describe('the page of a folder', () => {
     expect(main.getByText('Operations skills')).toBeTruthy();
     expect(main.getByText('ops')).toBeTruthy();
     expect(rule(SEES)).toContain('Group eng');
-    expect(rule(SEES)).toContain('For everyone else except administrators');
+    expect(rule(SEES)).toContain('Nobody else sees the folder');
     await waitFor(() => expect(rule(PUBLISHES)).toContain(`Anna Ivanova, ${GONE}`));
     expect(rule(PUBLISHES)).toContain('Groups eng, qa');
     expect(rule(APPROVES)).toContain('Group qa');
     expect(rule(APPROVES)).toContain('A new version waits until one of them approves it.');
     expect(screen.queryByText('This folder has no rules yet')).toBeNull();
     expect(screen.queryByText(/^Everyone who sees this folder can publish/)).toBeNull();
-    expect(region('Rules').getByText(/^Administrators see everything/)).toBeTruthy();
+    expect(
+      region('Rules').getByText('Administrators see and may do everything in every folder.'),
+    ).toBeTruthy();
   });
 
   it('without the names of the people it says how many', async () => {
@@ -278,6 +289,7 @@ describe('the page of a folder', () => {
     folderWorld(folderOps({ ...closedRules, publishers: everyone }));
     await openFolder();
     expect(region('Rules').getByText(/^Everyone who sees this folder can publish/)).toBeTruthy();
+    expect(rule(PUBLISHES)).toContain('They also move and archive what is in it.');
   });
 
   it('an archived folder says of a kind it has none of just that', async () => {
@@ -304,6 +316,8 @@ describe('the page of a folder', () => {
     expect(screen.getByText(/^This folder is archived: agents do not get/)).toBeTruthy();
     expect(screen.getByText(/once it is restored, can publish into it/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Ops Archived' })).toBeTruthy();
+    expect(rule(PUBLISHES)).toContain('Nothing can be published there until the folder is rest');
+    expect(rule(APPROVES)).toContain('Nothing goes live there until the folder is restored.');
     const links = region('What is in it').getAllByRole('link');
     expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['2 archived', '/skills?folder=ops&status=archived'],
@@ -362,6 +376,20 @@ describe('the page of a folder', () => {
     expect(
       await use.findByText('1 of them reaches nobody: archived, or nothing is published.'),
     ).toBeTruthy();
+  });
+
+  it.each<[string, Partial<FolderView>, boolean, string]>([
+    ['nothing archived', { counts: ACTIVE }, true, 'None'],
+    ['something archived', {}, true, 'NoneNot counting what is archived here.'],
+    ['something archived', {}, false, '1 versionNot counting what is archived here.'],
+    ['nothing published', { status: 'archived', counts: EMPTY }, true, 'NoneNot counting'],
+  ])('what waits is counted without what is archived: %s', async (_, rest, none, says) => {
+    folderWorld(folderOps(closedRules, rest), { reviews: none ? [] : [waitingIn('a')] });
+    await openFolder();
+    const label = await region('In use').findByText('Waiting for review');
+    const value = label.nextElementSibling;
+    if (says === 'None') expect(value?.textContent).toBe(says);
+    else expect(value?.textContent).toContain(says);
   });
 
   it('says "None" only when that is known', async () => {
@@ -458,14 +486,24 @@ describe('the page of a folder', () => {
   describe('Remove the rules', () => {
     it('says what follows, asks, and removes them', async () => {
       const world = folderWorld(folderOps(closedRules), { reviews: [waitingIn('a')] });
-      const { user, question, remove } = await ask();
+      const { user, question, remove, tick } = await ask();
       expect(
         question.getByText(
-          /^Everyone who can sign in then sees the folder and can publish into it, without a review\. Now only some groups and people see it, with 3 skills, 1 subagent and 2 archived\./,
+          /^Everyone who can sign in then sees the folder and can publish into it, without a review\./,
+        ),
+      ).toBeTruthy();
+      expect(question.getByText('Everyone will see what is in it')).toBeTruthy();
+      expect(
+        question.getByText(
+          'Now only some groups and people see its 3 skills, 1 subagent and 2 archived items.',
         ),
       ).toBeTruthy();
       expect(await question.findByText(/1 version waits for review here\./)).toBeTruthy();
+      // Not without the tick.
+      expect(isOff(remove())).toBe(true);
+      await user.click(remove());
       expect(world.sent).toEqual([]);
+      await tick();
       await user.click(remove());
       expect(await screen.findByText('Rules removed')).toBeTruthy();
       expect(world.sent).toEqual([null]);
@@ -481,23 +519,55 @@ describe('the page of a folder', () => {
       folderWorld(folderOps({ ...openRules, publishers: some('eng') }), {
         reviews: [waitingIn('a')],
       });
-      const { question } = await ask();
+      const { question, remove } = await ask();
       expect(
         question.getByText(
           'Everyone who can sign in then sees the folder and can publish into it, without a review.',
         ),
       ).toBeTruthy();
+      expect(question.queryByRole('checkbox')).toBeNull();
+      expect(isOff(remove())).toBe(false);
+    });
+
+    it.each<[string, Partial<FolderView>, boolean, RegExp | null]>([
+      ['nothing archived', { counts: ACTIVE }, true, null],
+      ['something archived', {}, true, /If a version waits for review here, only an admin/],
+      ['the folder archived', { status: 'archived' }, true, /If a version waits for review here/],
+      ['one that waits', {}, false, /^.*1 version waits .* What is archived here may have more\.$/],
+    ])('what waits is not denied of what is archived: %s', async (_, rest, none, says) => {
+      const rules = { ...closedRules, visibility: everyone };
+      folderWorld(folderOps(rules, rest), { reviews: none ? [] : [waitingIn('a')] });
+      const { question } = await ask();
+      await waitFor(() =>
+        says
+          ? expect(question.getByText(says)).toBeTruthy()
+          : expect(question.queryByText(/waits for review here/)).toBeNull(),
+      );
+    });
+
+    it('a tick is given for one opening of the question', async () => {
+      folderWorld(folderOps(closedRules));
+      const { user, question, remove, tick } = await ask();
+      await tick();
+      expect(isOff(remove())).toBe(false);
+      await user.click(question.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await user.click(screen.getByRole('button', { name: 'Remove the rules' }));
+      const again = within(await screen.findByRole('alertdialog'));
+      expect(again.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
     });
 
     it('does not remove rules that somebody has just changed', async () => {
       const world = folderWorld(folderOps({ ...openRules, publishers: some('eng') }));
-      const { user, question, remove } = await ask();
+      const { user, question, remove, tick } = await ask();
       await waitFor(() => expect(remove()).toBeTruthy());
       world.folder = folderOps(closedRules);
       await user.click(remove());
       expect(await question.findByText(/^Not removed: the rules have just changed/)).toBeTruthy();
-      expect(question.getByText(/Now only some groups and people see it/)).toBeTruthy();
+      expect(question.getByText(/^Now only some groups and people see its/)).toBeTruthy();
       expect(world.sent).toEqual([]);
+      expect(isOff(remove())).toBe(true);
+      await tick();
       await user.click(remove());
       expect(await screen.findByText('Rules removed')).toBeTruthy();
     });
@@ -507,7 +577,8 @@ describe('the page of a folder', () => {
       const world = folderWorld(
         folderOps(closedRules, { counts: { skill: none, subagent: none } }),
       );
-      const { user, question, remove } = await ask();
+      const { user, question, remove, tick } = await ask();
+      await tick(CONFIRM_EMPTY);
       const counts = { skill: { active: 5, archived: 0 }, subagent: none };
       world.folder = folderOps(closedRules, { counts });
       await user.click(remove());
@@ -515,10 +586,12 @@ describe('the page of a folder', () => {
         await question.findByText(/^Not removed: what is in this folder has just changed/),
       ).toBeTruthy();
       expect(world.sent).toEqual([]);
-      expect(question.getByText('What is in this folder has changed meanwhile.')).toBeTruthy();
       expect(
-        question.getByText(/only some groups and people see it, with 5 skills\./),
+        question.getByText('What is in this folder has changed meanwhile, so the tick is gone.'),
       ).toBeTruthy();
+      expect(question.getByText(/only some groups and people see its 5 skills\./)).toBeTruthy();
+      expect(isOff(remove())).toBe(true);
+      await tick();
       await user.click(remove());
       await waitFor(() => expect(world.sent).toEqual([null]));
     });
@@ -535,7 +608,8 @@ describe('the page of a folder', () => {
 
     it('removes nothing when the rules there are now do not load', async () => {
       const world = folderWorld(folderOps(closedRules));
-      const { user, question, remove } = await ask();
+      const { user, question, remove, tick } = await ask();
+      await tick();
       world.foldersFail = true;
       await user.click(remove());
       expect(
@@ -544,7 +618,7 @@ describe('the page of a folder', () => {
       expect(world.sent).toEqual([]);
       // What it says of now is no longer known.
       expect(
-        question.getByText(/At the last check only some groups and people saw it, with 3 skills/),
+        question.getByText(/^At the last check only some groups and people saw its 3 skills/),
       ).toBeTruthy();
       expect(question.queryByText(/Now only some/)).toBeNull();
     });
@@ -554,7 +628,8 @@ describe('the page of a folder', () => {
       const world = folderWorld(folderOps(closedRules), {
         refuse: errorResponse(403, 'forbidden', text),
       });
-      const { user, question, remove } = await ask();
+      const { user, question, remove, tick } = await ask();
+      await tick();
       await user.click(remove());
       expect(await question.findByText(text)).toBeTruthy();
       expect(world.sent).toEqual([null]);
@@ -570,7 +645,8 @@ describe('the page of a folder', () => {
       world.folder = folderOps({ ...closedRules, visibility: everyone });
       await act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
       expect(await question.findByText(told)).toBeTruthy();
-      expect(question.queryByText(/only some groups and people see it/)).toBeNull();
+      expect(question.queryByText(/only some groups and people see/)).toBeNull();
+      expect(question.queryByRole('checkbox')).toBeNull();
     });
   });
 });

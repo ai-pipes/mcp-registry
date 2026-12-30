@@ -203,11 +203,25 @@ describe('"Seen by" in About', () => {
     setup(platform);
     server.use(...artifactPageHandlers([folderView({ policy })]));
     const { user } = open(PAGE);
-    expect(await seenBy()).toBe('dev, opsU+200B, 1 personWho can see this');
+    expect(await seenBy()).toBe('Groups dev, opsU+200B, 1 personWho can see this');
     await user.click(screen.getByRole('link', { name: 'Who can see this' }));
     await rules();
-    expect(await seenBy()).toBe('dev, opsU+200B, 1 person');
+    expect(await seenBy()).toBe('Groups dev, opsU+200B, 1 person');
     expect(tab('Who can see this')).toBeNull();
+  });
+
+  it.each<[AccessInput, string]>([
+    [{ kind: 'all' }, 'Everyone who can sign in'],
+    [{ kind: 'groups', groups: ['dev'] }, 'Group dev'],
+    [{ kind: 'groups', groups: [], users: [ANNA, BOB] }, '2 people'],
+  ])('uses the words of that page', async (access, says) => {
+    signIn('admin');
+    setup(platform);
+    server.use(
+      ...artifactPageHandlers([folderView({ policy: { ...policy, visibility: access } })]),
+    );
+    open();
+    expect(await seenBy()).toBe(says);
   });
 
   it('does not say that a draft is seen by everyone', async () => {
@@ -236,7 +250,7 @@ describe('the rules', () => {
     );
     expect(row(part, 'Who approves changes')).toBe('Who approves changesGroup leads');
     expect(part.getByText(/These are the rules of the folder Platform\./)).toBeTruthy();
-    expect(part.getByText(/Administrators see everything/)).toBeTruthy();
+    expect(part.getByText(/Administrators see and may do everything\.$/)).toBeTruthy();
     expect(part.getByRole('link', { name: 'Rules of the folder' }).getAttribute('href')).toBe(
       '/admin/folders/platform',
     );
@@ -257,6 +271,19 @@ describe('the rules', () => {
     expect(part.getByText(/The folder is archived: agents do not get what is in it/)).toBeTruthy();
     expect(part.getByText(/Nothing is published yet: only its authors/)).toBeTruthy();
     expect(row(part, 'Who approves changes')).toContain('Nobody, they go live at once');
+  });
+
+  it.each([
+    ['skill', { ...platform, status: 'archived' as const }],
+    ['folder', archivedFolder],
+  ])('of an archived %s nothing is said to be published now', async (_, access) => {
+    signIn('admin');
+    setup(access);
+    open();
+    const part = await rules();
+    await part.findByText('Who sees it');
+    expect(row(part, 'Who publishes new versions')).toContain('until it is restored');
+    expect(row(part, 'Who approves changes')).toContain('until it is restored');
   });
 
   it('a subagent is not given out', async () => {
@@ -399,10 +426,55 @@ describe('the rules in words', () => {
       review: 'required',
       reviewers: all,
     });
-    expect(row(rows, 'Who sees it')).toMatch(/^Who sees itAnna, goneFor everyone else/);
+    expect(row(rows, 'Who sees it')).toBe(
+      'Who sees itAnna, goneNobody else sees the folder or what is in it, except administrators.',
+    );
     expect(row(rows, 'Who approves changes')).toMatch(
       /^Who approves changesEveryone who sees itA new version waits until one of them approves it\./,
     );
+  });
+
+  it.each<['folder' | 'skill' | 'subagent', Partial<FolderPolicy>, string, string]>([
+    [
+      'folder',
+      { review: 'required', reviewers: all },
+      'Nothing can be published there until the folder is restored. Then they also move and archive what is in it.',
+      'Everyone who sees itNothing can be approved there until the folder is restored.',
+    ],
+    [
+      'folder',
+      { review: 'none' },
+      'Nothing can be published there until the folder is restored. Then they also move and archive what is in it.',
+      'Nobody, they go live at onceNothing goes live there until the folder is restored.',
+    ],
+    [
+      'skill',
+      { review: 'required' },
+      'Nothing can be published until it is restored. Then they also move and archive it.',
+      'Administrators onlyNothing can be approved until it is restored.',
+    ],
+    [
+      'subagent',
+      { review: 'none' },
+      'Nothing can be published until it is restored. Then they also move and archive it.',
+      'Nobody, they go live at onceNothing goes live until it is restored.',
+    ],
+  ])('of an archived %s nobody is said to act now', (of, rest, publishes, approves) => {
+    const policy = { visibility: all, publishers: all, review: 'none' as const, ...rest };
+    const view = within(
+      render(<RuleRows of={of} policy={policy} people={PEOPLE} archived />).container,
+    );
+    const label = of === 'folder' ? 'Who publishes into it' : 'Who publishes new versions';
+    expect(row(view, label)).toBe(`${label}Everyone who sees it${publishes}`);
+    expect(row(view, 'Who approves changes')).toBe(`Who approves changes${approves}`);
+  });
+
+  it('an earlier answer does not say that it is archived now', () => {
+    const policy: FolderPolicy = { visibility: all, publishers: all, review: 'none' };
+    const view = render(
+      <RuleRows of="skill" policy={policy} people={PEOPLE} archived known={false} />,
+    );
+    expect(view.container.textContent).not.toMatch(/restored|They also move/);
   });
 
   it('without reviewers only an administrator approves', () => {
@@ -455,7 +527,9 @@ describe('the check of a person', () => {
     ).toBeTruthy();
     expect(part.getByText('An administrator gives it to them')).toBeTruthy();
     expect(part.getByText('Through the group platform. They cannot remove it.')).toBeTruthy();
-    expect(part.getByText(/^Last sign-in: Dec 20, 2026.*updates their groups\.$/)).toBeTruthy();
+    expect(
+      part.getByText(/^Last successful sign-in: Dec 20, 2026.*updates their groups\.$/),
+    ).toBeTruthy();
     expect(part.getByRole('link', { name: 'Open Anna' }).getAttribute('href')).toBe(
       `/admin/users/${ANNA}`,
     );
@@ -669,6 +743,37 @@ describe('the check of a person', () => {
     expect(await part.findByText('The answer about Bob may be out of date')).toBeTruthy();
     expect(part.getByText(/^At the last check, /)).toBeTruthy();
     expect(part.getByText('Does not see it')).toBeTruthy();
+  });
+
+  it('an answer from before the page was opened is told as one until the new one is there', async () => {
+    let wait: Promise<void> | undefined;
+    let person = bob;
+    signIn('admin');
+    setup(platform, async () => {
+      await wait;
+      return person;
+    });
+    const { user } = open(`${ACCESS}?user=${BOB}`);
+    let part = await checking();
+    expect(await part.findByText('Does not see it')).toBeTruthy();
+    expect(part.queryByText(/^At the last check/)).toBeNull();
+    await user.click(screen.getByRole('link', { name: 'Contents' }));
+    await waitFor(() => expect(screen.queryByText('Check a person')).toBeNull());
+    // Somebody lets him in meanwhile.
+    person = { ...bob, sees: true, denied: null, reasons: [{ kind: 'named' }] };
+    let go!: () => void;
+    wait = new Promise((resolve) => {
+      go = resolve;
+    });
+    await user.click(screen.getByRole('link', { name: 'Access' }));
+    part = await checking();
+    await user.type(await field(), 'bob');
+    await user.click(await screen.findByRole('option', { name: /Bob/ }));
+    expect(await part.findByText(/^At the last check, /)).toBeTruthy();
+    expect(part.getByText('Does not see it')).toBeTruthy();
+    go();
+    expect(await part.findByText('Sees it')).toBeTruthy();
+    expect(part.queryByText(/^At the last check/)).toBeNull();
   });
 
   it('nobody has the id of the address: the server says so, and the field keeps it', async () => {

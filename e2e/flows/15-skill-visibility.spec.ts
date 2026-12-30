@@ -152,7 +152,7 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
     await expect(checking.getByText(verdict, { exact: true })).toBeVisible();
     await expect(checking.getByText(why)).toBeVisible();
   };
-  await check(member.name, t.sees, t.reasons.group(names.group));
+  await check(member.name, t.sees, t.reasons.groups([names.group]));
   await check(outsider.name, t.seesNot, t.denied.folder(names.closed));
   await expect(page).toHaveURL(/\/access\?user=[0-9a-f-]{36}$/);
   await reloadDocument(page);

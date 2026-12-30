@@ -22,6 +22,9 @@ export interface ConfirmDialogProps {
   trigger?: ReactElement | null;
   title: string;
   description?: ReactNode;
+  /** Under the description, e.g. a tick that the confirmation waits for (`disabled`). */
+  children?: ReactNode;
+  disabled?: boolean;
   /** Text of the confirming button. */
   confirmLabel: string;
   /** Red confirming button (irreversible or disruptive actions). */
@@ -46,6 +49,8 @@ export function ConfirmDialog({
   trigger,
   title,
   description,
+  children,
+  disabled = false,
   confirmLabel,
   destructive = false,
   onConfirm,
@@ -91,12 +96,13 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
         </AlertDialogHeader>
+        {children}
         {error !== null && <ErrorAlert error={error} message={errorText?.(error)} />}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>{strings.confirm.cancel}</AlertDialogCancel>
           <AlertDialogAction
             variant={destructive ? 'destructive' : 'default'}
-            disabled={pending}
+            disabled={pending || disabled}
             onClick={() => void confirm()}
           >
             {confirmLabel}

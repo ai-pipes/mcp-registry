@@ -42,7 +42,15 @@ export function RulesPanel({
         </Button>
       }
     >
-      {policy && <RuleRows of="folder" policy={policy} people={people.data} known={known} />}
+      {policy && (
+        <RuleRows
+          of="folder"
+          policy={policy}
+          people={people.data}
+          known={known}
+          archived={status === 'archived'}
+        />
+      )}
       {policy?.visibility.kind === 'groups' && policy.publishers.kind === 'all' && (
         <div className="px-4 pb-5 md:px-6">
           <Bar>{status === 'archived' ? t.openPublishersArchived : t.openPublishers}</Bar>

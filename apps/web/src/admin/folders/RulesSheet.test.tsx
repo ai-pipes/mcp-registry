@@ -24,7 +24,7 @@ const ALL = 'Everyone who can sign in';
 const ALL_WHO_SEE = 'Everyone who sees it';
 const SOME = 'Only some groups and people';
 const NOBODY = 'Nobody, they go live at once';
-const CONFIRM = 'I understand that everyone will see them';
+const CONFIRM = 'I understand that everyone will see what is in it';
 const REPLACES = 'Somebody else changed these rules meanwhile. Saving replaces theirs with yours.';
 
 async function openSheet(button = 'Change the rules') {
@@ -173,7 +173,7 @@ describe('RulesSheet', () => {
       expect(sheet.getByText('Everyone will see what is in it')).toBeTruthy();
       expect(
         sheet.getByText(
-          '3 skills, 1 subagent and 2 archived that only some groups and people see now.',
+          'Now only some groups and people see its 3 skills, 1 subagent and 2 archived items.',
         ),
       ).toBeTruthy();
       expect(isOff(save())).toBe(true);
@@ -211,7 +211,7 @@ describe('RulesSheet', () => {
       ).toBeTruthy();
       expect(world.sent).toEqual([]);
       expect(sheet.getByText(TICK_GONE)).toBeTruthy();
-      expect(sheet.getByText('5 skills that only some groups and people see now.')).toBeTruthy();
+      expect(sheet.getByText('Now only some groups and people see its 5 skills.')).toBeTruthy();
       expect(picked(SEES)).toEqual([ALL]);
       const box = sheet.getByRole('checkbox', { name: CONFIRM });
       expect(box.getAttribute('aria-checked')).toBe('false');
@@ -252,11 +252,7 @@ describe('RulesSheet', () => {
 
     it.each([
       [EMPTY, /^At the last check nothing was published in it\./, /^Nothing is published/],
-      [
-        FIVE,
-        'At the last check: 5 skills that only some groups and people see.',
-        /that only some groups and people see now/,
-      ],
+      [FIVE, 'At the last check only some groups and people saw its 5 skills.', /^Now only some/],
     ])('after a failed refresh it speaks of the last check', async (counts, before, now) => {
       const world = folderWorld(ops(closedRules, { counts }));
       const { sheet, pick, again } = await openSheet();
@@ -363,9 +359,9 @@ describe('RulesSheet', () => {
   });
 
   describe('what is given out', () => {
-    const NOTE = /from an administrator/;
+    const NOTE = /given out/;
 
-    it('counts what agents can get, while only some see the folder', async () => {
+    it('counts it as the page does, while only some see the folder', async () => {
       folderWorld(ops(closedRules), {
         baselines: ['a', 'b', 'draft', 'gone']
           .map((s) => givenIn(s))
@@ -375,7 +371,7 @@ describe('RulesSheet', () => {
       const { sheet, pick } = await openSheet();
       expect(
         await sheet.findByText(
-          'Agents get 2 skills of this folder from an administrator. Those who do not see the folder do not get them.',
+          '4 skills of this folder are given out. Those who do not see the folder do not get them.',
         ),
       ).toBeTruthy();
       await pick(SEES, ALL);
@@ -388,14 +384,12 @@ describe('RulesSheet', () => {
       await waitFor(() => expect(sheet.queryByText(NOTE)).toBeNull());
     });
 
-    it.each([{ baselines: null }, { baselines: [givenIn('a')], skills: null }])(
+    it.each([{ baselines: null }])(
       'when that is not known, it says so with an if',
       async (more) => {
         folderWorld(ops(closedRules), more);
         const { sheet } = await openSheet();
-        expect(
-          await sheet.findByText(/^If agents get skills of this folder from an administrator,/),
-        ).toBeTruthy();
+        expect(await sheet.findByText(/^If skills of this folder are given out,/)).toBeTruthy();
       },
     );
   });
@@ -406,7 +400,7 @@ describe('RulesSheet', () => {
     it.each([
       [
         [waitingIn('a')],
-        /^1 version waits for review here\. Without a review only an administrator can approve it,/,
+        /^1 version waits for review here\. Without a review only an administrator can approve it,.* What is archived here may have more\.$/,
       ],
       [
         [waitingIn('a'), waitingIn('b'), waitingIn('c', { slug: 'general', name: 'General' })],
@@ -421,8 +415,18 @@ describe('RulesSheet', () => {
       expect(await sheet.findByText(text)).toBeTruthy();
     });
 
+    it.each([{}, { status: 'archived' as const, counts: EMPTY }])(
+      'what is archived may have one that is not counted',
+      async (rest) => {
+        folderWorld(ops(closedRules, rest));
+        const { sheet, pick } = await openSheet();
+        await pick(APPROVES, NOBODY);
+        expect(await sheet.findByText(/^If a version waits for review here/)).toBeTruthy();
+      },
+    );
+
     it('with none', async () => {
-      folderWorld(ops(closedRules));
+      folderWorld(ops(closedRules, { counts: { skill: { ...NONE, active: 1 }, subagent: NONE } }));
       const { sheet, pick } = await openSheet();
       await pick(APPROVES, NOBODY);
       await waitFor(() => expect(sheet.queryByText(NOTE)).toBeNull());

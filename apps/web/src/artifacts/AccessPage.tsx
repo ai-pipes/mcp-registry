@@ -41,6 +41,7 @@ function Rules({
         policy={folder.policy}
         people={people}
         known={known}
+        archived={folder.status === 'archived' || status === 'archived'}
         note={notes.length > 0 ? notes.join(' ') : undefined}
       />
       <p className="border-t px-4 py-3.5 text-[0.8125rem] wrap-anywhere text-muted-foreground md:px-6">

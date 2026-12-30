@@ -1,5 +1,5 @@
 import type { ArtifactAccess, ArtifactView, PersonAccess } from '@mcp/contracts';
-import { useId, useRef, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { personPath } from '@/admin/users/people.ts';
 import { PeoplePicker } from '@/admin/users/PeoplePicker.tsx';
@@ -102,6 +102,11 @@ export function PersonCheck({
     useArtifactAccess(kind, slug, { user }, { enabled: user !== undefined }),
     user,
   );
+  // People and groups change without any answer here: what came before this page was opened, or this
+  // person was chosen, is not how it is now.
+  const [asked, setAsked] = useState(() => ({ user, at: Date.now() }));
+  if (asked.user !== user) setAsked({ user, at: Date.now() });
+  const known = answer.known !== undefined && answer.updatedAt >= asked.at;
   const access = user === undefined ? undefined : answer.data;
   const person = access?.person;
   const name = users.data?.find((u) => u.id === user)?.name || person?.name || (user ?? '');
@@ -163,7 +168,7 @@ export function PersonCheck({
         )}
         {access && person && (
           <>
-            {!answer.known && (
+            {!known && (
               <p className="text-[0.8125rem] text-muted-foreground">
                 {t.asOf(formatDateTime(new Date(answer.updatedAt).toISOString()))}
               </p>

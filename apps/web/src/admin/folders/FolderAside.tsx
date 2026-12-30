@@ -8,14 +8,18 @@ import { NARROW_PANEL_ALERT, Panel, PanelLoading } from '@/components/Panel.tsx'
 import { folderUrl } from '@/folders/folderList.ts';
 import { formatCount } from '@/lib/count.ts';
 import { together } from '@/lib/useLoaded.ts';
+import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
-import { isEmpty } from './folderContents.ts';
+import { hasArchived, isEmpty } from './folderContents.ts';
 import type { FolderUse } from './useFolderUse.ts';
 
 const { contents: c, use: u } = strings.folders;
 
 const LINK = 'font-medium text-brand-text underline-offset-4 hover:underline';
 const BODY = 'px-4 pb-5 text-sm md:px-6';
+/** Facts right under the title stand as near to it as in a card without a head of its own. */
+const UNDER_TITLE = '-mt-3';
+const NOTE = 'block text-[0.8125rem] text-muted-foreground';
 
 /** The active ones and the archived ones of a kind, each number a link to its list. */
 function Counted({
@@ -101,28 +105,28 @@ export function FolderAside({
           to={`/admin/baselines?${new URLSearchParams({ folder: folder.slug })}`}
           text={u.skills}
         />
-        {unreached > 0 && (
-          <span className="block text-[0.8125rem] text-muted-foreground">
-            {u.unreached(unreached)}
-          </span>
-        )}
+        {unreached > 0 && <span className={NOTE}>{u.unreached(unreached)}</span>}
       </Fragment>,
     ],
     [
       u.waiting,
-      <Used
-        key="waiting"
-        n={waiting.data}
-        known={waiting.known !== undefined}
-        to="/reviews"
-        text={u.versions}
-      />,
+      <Fragment key="waiting">
+        <Used
+          n={waiting.data}
+          known={waiting.known !== undefined}
+          to="/reviews"
+          text={u.versions}
+        />
+        {waiting.data !== undefined && hasArchived(folder) && (
+          <span className={NOTE}>{u.waitingArchived}</span>
+        )}
+      </Fragment>,
     ],
   ];
   return (
     <aside className="flex min-w-0 flex-col gap-4">
       <Panel title={c.title} ref={contents} heir={heir}>
-        <div className={BODY}>
+        <div className={cn(BODY, UNDER_TITLE)}>
           {isEmpty(folder.counts) ? (
             <p className="text-muted-foreground">{known ? c.nothing : c.nothingBefore}</p>
           ) : (
@@ -151,7 +155,7 @@ export function FolderAside({
         {loading ? (
           <PanelLoading />
         ) : (
-          <div className={BODY}>
+          <div className={cn(BODY, !failure && UNDER_TITLE)}>
             <Facts facts={facts} />
           </div>
         )}

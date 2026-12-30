@@ -1,15 +1,17 @@
 import type { FolderView } from '@mcp/contracts';
-import { useState, type ReactNode, type RefObject } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { useClearFolderPolicy } from '@/api/artifactMutations.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
+import { OpensAlert } from '@/artifacts/OpensAlert.tsx';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { useReturnFocus } from '@/lib/focus.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
-import { contentsOf, isEmpty, sameContents } from './folderContents.ts';
+import { contentsOf, isEmpty, sameContents, waitingText } from './folderContents.ts';
 import { sameRules } from './policyModel.ts';
+import { useOpeningTick } from './useOpeningTick.ts';
 import { useRulesNow } from './useRulesNow.ts';
 
 const t = strings.folderRules;
@@ -17,29 +19,26 @@ const t = strings.folderRules;
 /** Its text is the whole message. */
 class NotRemoved extends Error {}
 
-/** What the folder without rules is, and what that changes. */
-function consequences(
-  { policy, status, counts }: FolderView,
-  known: boolean,
-  waiting: number | undefined,
-): string {
-  const says: string[] = [status === 'archived' ? t.removeHintArchived : t.removeHint];
-  if (policy?.visibility.kind !== 'all') {
-    const only = known ? t.onlySomeNow : t.onlySomeBefore;
-    says.push(isEmpty(counts) ? only.empty : only.with(...contentsOf(counts)));
-  }
-  if (policy?.review === 'required' && waiting !== 0) says.push(t.waiting(waiting));
+const opensIt = ({ policy }: FolderView): boolean => policy?.visibility.kind !== 'all';
+
+/** What the folder without rules is, and what becomes of the versions that wait. */
+function consequences(folder: FolderView, waiting: number | undefined): string {
+  const says: string[] = [folder.status === 'archived' ? t.removeHintArchived : t.removeHint];
+  const waits = folder.policy?.review === 'required' ? waitingText(folder, waiting) : undefined;
+  if (waits !== undefined) says.push(waits);
   return says.join(' ');
 }
 
 /** What somebody else changed since the question was asked, of what it speaks of. */
-function changedSince(asked: FolderView, now: FolderView): string | undefined {
+function changedSince(asked: FolderView, now: FolderView, tickGone: boolean): string | undefined {
   if (!sameRules(asked.policy, now.policy)) return t.changedMeanwhile;
-  const opens = now.policy?.visibility.kind !== 'all';
-  return opens && !sameContents(asked.counts, now.counts) ? t.contentsMeanwhile : undefined;
+  if (tickGone) return t.tickGone;
+  return opensIt(now) && !sameContents(asked.counts, now.counts) ? t.contentsMeanwhile : undefined;
 }
 
-/** Takes the folder's own rules away, after a question. The button is there while it has them. */
+/**
+ * Takes the folder's own rules away, after a question; with a tick when that opens the folder. The button is there while it has them.
+ */
 export function RemoveRules({
   folder,
   known,
@@ -60,18 +59,16 @@ export function RemoveRules({
   // The folder as it was when the question was opened.
   const [asked, setAsked] = useState(folder);
   // The rules are gone before the question closes: until then it says what was asked.
-  const [sent, setSent] = useState<ReactNode>(null);
+  const [sent, setSent] = useState<{ folder: FolderView; known: boolean } | null>(null);
+  const shown = sent ?? { folder, known };
+  const { counts } = shown.folder;
+  const opens = opensIt(shown.folder);
+  const { ticked, gone, tick } = useOpeningTick(opens, counts);
   const finalFocus = useReturnFocus(open, heir);
-  const changed = changedSince(asked, folder);
-  const text = (
-    <>
-      {/* There before what it says, or a screen reader may not tell it. */}
-      <span role="status" className="block">
-        {changed && <span className="block pb-2">{changed}</span>}
-      </span>
-      {consequences(folder, known, waiting)}
-    </>
-  );
+  const body = useRef<HTMLDivElement>(null);
+  const changed = changedSince(asked, shown.folder, gone);
+  const nothing = isEmpty(counts);
+  const text = shown.known ? t.opens : t.opensBefore;
   return (
     <>
       {folder.ownPolicy === true && (
@@ -83,6 +80,7 @@ export function RemoveRules({
           onClick={() => {
             setAsked(folder);
             setSent(null);
+            tick(false);
             setOpen(true);
           }}
         >
@@ -93,15 +91,24 @@ export function RemoveRules({
         open={open}
         onOpenChange={setOpen}
         title={visibleText(t.removeTitle(folder.name))}
-        description={sent ?? text}
+        description={
+          <>
+            {/* There before what it says, or a screen reader may not tell it. */}
+            <span role="status" className="block">
+              {changed && <span className="block pb-2">{changed}</span>}
+            </span>
+            {consequences(shown.folder, waiting)}
+          </>
+        }
+        disabled={opens && !ticked}
         confirmLabel={t.remove}
         destructive
         errorText={(e) => (e instanceof NotRemoved ? e.message : artifactErrorText(e))}
         finalFocus={finalFocus}
         onConfirm={async () => {
-          const now = await check(folder.policy?.visibility.kind !== 'all');
+          const now = await check(opens);
           if (now !== 'same') throw new NotRemoved(t.notRemoved[now]);
-          setSent(text);
+          setSent({ folder, known });
           try {
             await clear.mutateAsync(undefined);
           } catch (e) {
@@ -110,7 +117,21 @@ export function RemoveRules({
           }
           notify.success(t.removed);
         }}
-      />
+      >
+        {/* Holds the focus of the tick when the question goes. */}
+        <div ref={body} tabIndex={-1} className="outline-none empty:absolute">
+          {opens && (
+            <OpensAlert
+              title={nothing ? t.opensTitleEmpty : t.opensTitle}
+              text={nothing ? text.empty : text.with(...contentsOf(counts))}
+              label={nothing ? t.confirmEmpty : t.confirm}
+              confirmed={ticked}
+              onConfirmed={tick}
+              heir={body}
+            />
+          )}
+        </div>
+      </ConfirmDialog>
     </>
   );
 }

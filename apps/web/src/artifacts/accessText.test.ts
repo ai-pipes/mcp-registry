@@ -1,6 +1,6 @@
-import type { AccessInput } from '@mcp/contracts';
+import type { AccessInput, AccessReason } from '@mcp/contracts';
 import { expect, it } from 'vite-plus/test';
-import { lostBy } from './accessText.ts';
+import { lostBy, reasonsText } from './accessText.ts';
 
 const all: AccessInput = { kind: 'all' };
 const some = (groups: string[], users: string[] = []): AccessInput => ({
@@ -39,4 +39,19 @@ it.each<[string, AccessInput, AccessInput, ReturnType<typeof lostBy>]>([
   ],
 ])('a move loses %s', (_, now, after, lost) => {
   expect(lostBy(now, after)).toEqual(lost);
+});
+
+const group = (name: string): AccessReason => ({ kind: 'group', group: name });
+
+it.each<[AccessReason[], string]>([
+  [[], ''],
+  [[group('developers')], 'Through the group developers.'],
+  [[group('developers'), group('platform')], 'Through the groups developers, platform.'],
+  [
+    [group('developers'), { kind: 'named' }, group('platform')],
+    'By name, through the groups developers, platform.',
+  ],
+])('the reasons are one sentence, the groups together and last', (reasons, text) => {
+  const texts = { admin: 'as an administrator', everyone: 'as everyone', named: 'by name' };
+  expect(reasonsText(reasons, texts)).toBe(text);
 });

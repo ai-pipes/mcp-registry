@@ -116,7 +116,7 @@ function Folder({ folder, known }: { folder: FolderView; known: boolean }) {
         open={sheet.open}
         onClose={() => setSheet((s) => ({ ...s, open: false }))}
         heir={page}
-        given={use.reaching}
+        given={use.given.known}
         waiting={use.waiting.known}
       />
       {asked && (

@@ -23,7 +23,7 @@ export function Who({
   people: People;
   everyone: string;
 }): ReactNode {
-  if (access.kind === 'all') return everyone;
+  if (access.kind === 'all') return <VisibleText text={everyone} />;
   const { groups, users = [] } = access;
   const names = people
     ? users.map((id) => people.find((p) => p.id === id)?.name || id).join(', ')
@@ -79,6 +79,7 @@ export function RuleRows({
   of,
   note,
   known = true,
+  archived = false,
 }: {
   policy: FolderPolicy;
   people: People;
@@ -87,11 +88,22 @@ export function RuleRows({
   note?: string | undefined;
   /** The rules are not out of date: only then nobody is said to approve. */
   known?: boolean;
+  /** Nothing can be published, moved or approved there now. */
+  archived?: boolean;
 }): ReactNode {
   const { visibility, publishers, review, reviewers } = policy;
   const what = of === 'folder' ? 'folder' : 'artifact';
   const reach = visibility.kind === 'all' ? t.open : t.closed;
   let approves: ReactNode = known ? t.nobody : t.nobodyBefore;
+  let publishesHint: string | undefined = t.alsoMove[what];
+  let approvesHint: string | undefined =
+    of === 'folder' && review === 'required' && reviewers ? t.waits : undefined;
+  if (archived) {
+    // From an earlier answer it may be restored by now.
+    const then = known ? t.archived : undefined;
+    publishesHint = then?.publishes[what];
+    approvesHint = then?.[review === 'required' ? 'approves' : 'atOnce'][what];
+  }
   if (review === 'required') {
     approves = reviewers ? (
       <Who access={reviewers} people={people} everyone={t.whoSees} />
@@ -104,14 +116,10 @@ export function RuleRows({
       <Rule icon={EyeIcon} label={t.sees} hint={note ?? (of === 'folder' ? reach : undefined)}>
         <Who access={visibility} people={people} everyone={t.canSignIn} />
       </Rule>
-      <Rule icon={PlusIcon} label={t.publishes[what]} hint={t.alsoMove[what]}>
+      <Rule icon={PlusIcon} label={t.publishes[what]} hint={publishesHint}>
         <Who access={publishers} people={people} everyone={t.whoSees} />
       </Rule>
-      <Rule
-        icon={SquareCheckBigIcon}
-        label={t.approves}
-        hint={of === 'folder' && review === 'required' && reviewers ? t.waits : undefined}
-      >
+      <Rule icon={SquareCheckBigIcon} label={t.approves} hint={approvesHint}>
         {approves}
       </Rule>
     </ul>

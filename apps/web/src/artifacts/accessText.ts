@@ -25,14 +25,17 @@ export function lostBy(now: AccessInput, after: AccessInput): AccessInput | 'oth
 export const sameAccess = (a: AccessInput, b: AccessInput): boolean =>
   a.kind === b.kind && without(a, b) === undefined && without(b, a) === undefined;
 
-/** The reasons the server gave, in its order, as a sentence; empty without any. */
+/** The reasons the server gave as a sentence, the groups together; empty without any. */
 export function reasonsText(
   reasons: AccessReason[],
   texts: Record<'admin' | 'everyone' | 'named', string>,
 ): string {
-  const text = reasons
-    .map((r) => (r.kind === 'group' ? t.reasons.group(r.group ?? '') : texts[r.kind]))
-    .join(', ');
+  const groups = reasons.flatMap((r) => (r.kind === 'group' ? [r.group ?? ''] : []));
+  const text = [
+    ...reasons.flatMap((r) => (r.kind === 'group' ? [] : [texts[r.kind]])),
+    // Last: after their names nothing else may look like one more.
+    ...(groups.length > 0 ? [t.reasons.groups(groups)] : []),
+  ].join(', ');
   return text === '' ? '' : `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }
 

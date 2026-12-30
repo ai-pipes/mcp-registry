@@ -1,4 +1,4 @@
-import type { ArtifactView, VersionView } from '@mcp/contracts';
+import type { AccessInput, ArtifactView, VersionView } from '@mcp/contracts';
 import { Fragment, useId } from 'react';
 import { Link } from 'react-router';
 import { serverAudience } from '@/admin/servers/serverList.ts';
@@ -15,6 +15,14 @@ import { artifactUrl } from './kinds.ts';
 import { useFolderRights } from './rights.ts';
 
 const t = strings.artifacts.about;
+const { canSignIn, groupsAs } = strings.artifactAccess.rules;
+
+/** Who sees the folder, in the words of the page about it: a long list of groups is cut. */
+function seenBy(access: AccessInput): string {
+  if (access.kind === 'all') return canSignIn;
+  const who = serverAudience(access).join(' ');
+  return access.groups.length > 0 ? groupsAs(access.groups.length, who) : who;
+}
 
 function Day({ iso }: { iso: string }) {
   return (
@@ -91,11 +99,7 @@ export function AboutPanel({
       t.seenBy,
       <Fragment key="seenBy">
         <VisibleText
-          text={
-            view.version === null
-              ? t.seenBeforePublished
-              : serverAudience(folder.policy.visibility).join(' ')
-          }
+          text={view.version === null ? t.seenBeforePublished : seenBy(folder.policy.visibility)}
         />
         {!onAccess && (
           <Link

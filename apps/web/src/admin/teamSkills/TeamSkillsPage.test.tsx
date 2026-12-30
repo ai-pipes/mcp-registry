@@ -651,14 +651,14 @@ describe('Change', () => {
     const dialog = await change(user, 'code-review');
     expect(dialog.queryByRole('combobox', { name: 'Skill' })).toBeNull();
     expect(dialog.queryByText(ALREADY)).toBeNull();
-    const warning = /The folder “General stuff” is not visible to the group qa/;
+    const warning = /The folder General stuff is not visible to the group qa/;
     expect(await dialog.findByText(warning)).toBeTruthy();
     await user.click(dialog.getByRole('button', { name: 'Remove group qa' }));
     await waitFor(() => expect(dialog.queryByText(warning)).toBeNull());
     await user.click(dialog.getByRole('radio', { name: 'Everyone' }));
     expect(
       await dialog.findByText(
-        'It is given to everyone, but the folder “General stuff” is not visible to everyone: those who do not see it will not get the skill.',
+        'It is given to everyone, but the folder General stuff is not visible to everyone: those who do not see it will not get the skill.',
       ),
     ).toBeTruthy();
     expect(calls.puts).toEqual([]);
