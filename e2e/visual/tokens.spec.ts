@@ -52,34 +52,11 @@ const PLACES = {
   service: { path: `/admin/service-accounts/${SERVICE_ACCOUNT.id}`, api: ofService, open: create },
 };
 
-/**
- * Draws the whole page anew. After the choice of an agent the browser draws only a part of the
- * dialog, and under load that part has other shades of grey on the edges of round corners.
- */
-const redraw = async (page: Page) => {
-  await page.evaluate(() =>
-    Promise.allSettled(document.getAnimations().map((animation) => animation.finished)),
-  );
-  // Not `display`: that would start the animation of the dialog again.
-  await ['0', ''].reduce(async (before, opacity) => {
-    await before;
-    await page.evaluate(
-      (value) =>
-        new Promise((drawn) => {
-          document.documentElement.style.opacity = value;
-          requestAnimationFrame(() => requestAnimationFrame(drawn));
-        }),
-      opacity,
-    );
-  }, Promise.resolve());
-};
-
 const shown = async (page: Page, agent: keyof typeof AGENTS) => {
   const dialog = page.getByRole('dialog', { name: 'New token' });
   await expect(dialog.getByText('The token is shown only once')).toBeVisible();
   await dialog.getByRole('radio', { name: AGENTS[agent] }).click();
   await page.mouse.move(0, 0);
-  await redraw(page);
 };
 
 for (const place of ['create', 'rotate', 'service'] as const) {

@@ -64,9 +64,22 @@ set -m
 WEB_PID=$!
 set +m
 
+# A part of a page drawn over the old picture has darker edges of round corners, and it depends on the
+# load which part that is: the browser always draws the whole. The flag is added here, in front of the
+# browser: a server that takes flags from its clients (--unsafe) would take them from any web page.
+# shellcheck disable=SC2016 # expanded in the container
+START_BROWSER='
+set -eu
+for shell in /ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell; do
+  mv "$shell" "$shell.real"
+  printf "#!/bin/sh\nexec \"%s.real\" --disable-partial-raster \"\$@\"\n" "$shell" >"$shell"
+  chmod +x "$shell"
+done
+exec node /pw/cli.js run-server --port "$1" --host 0.0.0.0
+'
 docker run -d --name "$CONTAINER" --platform linux/amd64 --init --ipc=host \
   -p "127.0.0.1:${BROWSER_PORT}:${BROWSER_PORT}" -v "${PW_CORE}:/pw:ro" \
-  "$IMAGE" node /pw/cli.js run-server --port "$BROWSER_PORT" --host 0.0.0.0 >/dev/null
+  "$IMAGE" sh -c "$START_BROWSER" sh "$BROWSER_PORT" >/dev/null
 
 fail_start() {
   echo "FAIL: $1" >&2
