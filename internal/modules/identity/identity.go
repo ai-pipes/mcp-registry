@@ -19,6 +19,9 @@ type Principal = domain.Principal
 // OnBehalf is the agent that acts for a person.
 type OnBehalf = domain.OnBehalf
 
+// MCPClient is the OAuth client of a principal.
+type MCPClient = domain.MCPClient
+
 // Role is the type of Principal.Role, so another module can read a principal without importing
 // identity's domain.
 type Role = domain.Role

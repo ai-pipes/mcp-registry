@@ -50,7 +50,13 @@ type Principal struct {
 	OnBehalf *OnBehalf
 	// Txn is the call token's txn, "" otherwise.
 	Txn string
+	// Client is the MCP client the person authorized: nil unless Via is ViaOAuth.
+	Client *MCPClient
 }
+
+// MCPClient is an OAuth client of the gateway as it names itself. ID is the URL of its metadata
+// document, or the id it was registered under.
+type MCPClient struct{ ID, Name string }
 
 // OnBehalf is the agent that acts for a person.
 type OnBehalf struct {

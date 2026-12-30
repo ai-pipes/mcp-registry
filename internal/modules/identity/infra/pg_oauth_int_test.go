@@ -297,6 +297,26 @@ func TestFindAccessReturnsTheChainStart(t *testing.T) {
 	}
 }
 
+// An access token names its client: the URL of a metadata document, the id of a registered client.
+func TestFindAccessReadsClient(t *testing.T) {
+	ctx := context.Background()
+	f := newOAuthFixture(t)
+	f.redeemed(t, "one")
+	a := must(f.a.OAuth.FindAccess(ctx, "access-one"))
+	if a == nil || a.ClientID != f.client || a.ClientName != "Claude Code" {
+		t.Fatalf("registered client: %+v", a)
+	}
+	const document = "https://client.example/metadata.json"
+	reg := must(domain.NewClientRegistration("Desk", []string{"https://client.example/cb"}, "", "web"))
+	c := must(f.a.OAuth.UpsertMetadataClient(ctx, document, reg, t0, time.Hour))
+	f.client = c.ID
+	f.redeemed(t, "two")
+	a = must(f.a.OAuth.FindAccess(ctx, "access-two"))
+	if a == nil || a.ClientID != document || a.ClientName != "Desk" {
+		t.Fatalf("metadata client: %+v", a)
+	}
+}
+
 func TestRedeemIsOneTime(t *testing.T) {
 	ctx := context.Background()
 	f := newOAuthFixture(t)

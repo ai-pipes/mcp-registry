@@ -574,6 +574,8 @@ type AccessRow struct {
 	ExpiresAt    time.Time
 	StartedAt    time.Time
 	GrantRevoked bool
+	// ClientID and ClientName are the chain's client (domain.MCPClient).
+	ClientID, ClientName string
 }
 
 // GrantSummary is a live chain as the person's Tokens page lists it. LastUsedAt is the last refresh

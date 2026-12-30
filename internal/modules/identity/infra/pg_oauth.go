@@ -360,9 +360,12 @@ func (r *pgOAuthStore) FindAccess(ctx context.Context, accessHash string) (*app.
 	var a app.AccessRow
 	var exp time.Time
 	var started time.Time
-	err := r.pool.QueryRow(ctx, `select g.id::text, g.user_id::text, g.resource, t.expires_at, g.started_at, g.revoked_at is not null
+	err := r.pool.QueryRow(ctx, `select g.id::text, g.user_id::text, g.resource, t.expires_at, g.started_at, g.revoked_at is not null,
+        coalesce(c.metadata_url, c.id::text), c.name
       from identity.oauth_tokens t join identity.oauth_grants g on g.id = t.grant_id
-      where t.hash = $1 and t.kind = 'access'`, accessHash).Scan(&a.GrantID, &a.UserID, &a.Resource, &exp, &started, &a.GrantRevoked)
+        join identity.oauth_clients c on c.id = g.client_id
+      where t.hash = $1 and t.kind = 'access'`, accessHash).Scan(&a.GrantID, &a.UserID, &a.Resource, &exp, &started, &a.GrantRevoked,
+		&a.ClientID, &a.ClientName)
 	a.ExpiresAt, a.StartedAt = exp.UTC(), started.UTC()
 	return one(a, err)
 }
