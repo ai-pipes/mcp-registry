@@ -22,6 +22,11 @@ type callEntry struct {
 	ActorID      *string `json:"actorId"`
 	DelegationID *string `json:"delegationId"`
 	Txn          *string `json:"txn"`
+	// The four below are there for a call to an agent only, so every other row is as before.
+	ParentTraceID string `json:"parentTraceId,omitempty"`
+	JTI           string `json:"jti,omitempty"`
+	MCPClientID   string `json:"mcpClientId,omitempty"`
+	MCPClientName string `json:"mcpClientName,omitempty"`
 }
 
 func nullable(s string) *string {
@@ -95,6 +100,7 @@ func (h *callsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			DurationMs: e.DurationMs, Outcome: string(e.Outcome),
 			TokenID: nullable(e.TokenID), ActorID: nullable(e.ActorID),
 			DelegationID: nullable(e.DelegationID), Txn: nullable(e.Txn),
+			ParentTraceID: e.ParentTraceID, JTI: e.JTI, MCPClientID: e.MCPClientID, MCPClientName: e.MCPClientName,
 		}
 		out = append(out, c)
 	}

@@ -144,3 +144,22 @@ func TestCallsListShowsTheActor(t *testing.T) {
 		t.Fatalf("%d %s", r.status, r.body)
 	}
 }
+
+// A call to an agent also names the client's trace, the token and the MCP client; other rows are
+// as before.
+func TestCallsViewBridgeFields(t *testing.T) {
+	e := newEnv(t)
+	at := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	e.gw.rows = []gateway.CallRecord{{ID: "8", CallLogEntry: gateway.CallLogEntry{
+		UserID: "u-1", Server: "extractor", Tool: "x", StartedAt: at, Outcome: gateway.OutcomeDeniedNeedsDelegation,
+		Txn: "0123456789abcdef0123456789abcdef", ParentTraceID: "4bf92f3577b34da6a3ce929d0e0e4736", JTI: "jti-1",
+		MCPClientID: "https://client.example/app.json", MCPClientName: "Claude Code",
+	}}}
+	r := e.calls(t, "admin-session", "")
+	want := `[{"id":"8","userId":"u-1","tokenId":null,"server":"extractor","tool":"x","startedAt":"2026-12-30T10:00:00.000Z","durationMs":0,"outcome":"denied:needs_delegation",` +
+		`"actorId":null,"delegationId":null,"txn":"0123456789abcdef0123456789abcdef",` +
+		`"parentTraceId":"4bf92f3577b34da6a3ce929d0e0e4736","jti":"jti-1","mcpClientId":"https://client.example/app.json","mcpClientName":"Claude Code"}]`
+	if r.status != 200 || string(r.body) != want {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+}
