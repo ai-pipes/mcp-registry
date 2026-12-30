@@ -28,11 +28,13 @@ type (
 	SecretLookup = app.SecretLookup
 	// ServerKind is what stands behind a server: an MCP server or an agent.
 	ServerKind = domain.ServerKind
-	// AgentCards is the port of Deps.Agents, AgentCardDocument its answer.
-	AgentCards        = app.AgentCards
+	// AgentCards is the port of Deps.Agents.
+	AgentCards = app.AgentCards
+	// AgentCardDocument is the answer of AgentCards.
 	AgentCardDocument = app.AgentCardDocument
-	// BridgeNeed and BridgeNeedsPublisher are what Deps.Bridge is told.
-	BridgeNeed           = app.BridgeNeed
+	// BridgeNeed is one a2a server as the bridge card requires it.
+	BridgeNeed = app.BridgeNeed
+	// BridgeNeedsPublisher is the port of Deps.Bridge.
 	BridgeNeedsPublisher = app.BridgeNeedsPublisher
 	// A2ATarget is the agent and the skills a person may let the bridge use.
 	A2ATarget = app.A2ATarget
