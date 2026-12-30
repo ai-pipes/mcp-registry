@@ -16,12 +16,14 @@ type FolderView struct {
 	Status                  domain.FolderStatus
 	Policy                  domain.Policy
 	OwnPolicy               bool
+	// Revision grows with every change of the folder itself, not of what is in it.
+	Revision int
 }
 
 func toFolderView(f *domain.Folder) FolderView {
 	return FolderView{
 		Slug: f.Slug(), Name: f.Name(), Description: f.Description(),
-		Status: f.Status(), Policy: f.Policy(), OwnPolicy: f.HasOwnPolicy(),
+		Status: f.Status(), Policy: f.Policy(), OwnPolicy: f.HasOwnPolicy(), Revision: f.LoadedRevision(),
 	}
 }
 
@@ -37,11 +39,13 @@ type EditFolderCommand struct {
 	Slug, Name, Description string
 }
 
-// SetFolderPolicyCommand sets a folder's own policy; a nil Policy clears it.
+// SetFolderPolicyCommand sets a folder's own policy; a nil Policy clears it. SeenRevision, unless
+// 0, is the revision the principal decided on: a folder changed since is refused.
 type SetFolderPolicyCommand struct {
 	Principal
-	Slug   string
-	Policy *domain.Policy
+	Slug         string
+	Policy       *domain.Policy
+	SeenRevision int
 }
 
 // FolderCommand names a folder.
@@ -73,7 +77,7 @@ func CreateFolder(ctx context.Context, deps Deps, cmd CreateFolderCommand) (Fold
 	if err := deps.Folders.Create(ctx, f, eff); err != nil {
 		return FolderListing{}, err
 	}
-	return toListing(f, emptyCounts(), cmd.Principal), nil
+	return written(toListing(f, emptyCounts(), cmd.Principal), nil)
 }
 
 // EditFolder changes a folder's name and description (admin only); nothing is written when they
@@ -85,12 +89,17 @@ func EditFolder(ctx context.Context, deps Deps, cmd EditFolderCommand) (FolderLi
 }
 
 // SetFolderPolicy sets the folder's own policy, or clears it when the policy is nil (admin only).
+// The folder is written by compare-and-set, so a seen revision that is the one read is still the one
+// there when it is written.
 func SetFolderPolicy(ctx context.Context, deps Deps, cmd SetFolderPolicyCommand) (FolderListing, error) {
 	action := "folder.policy_set"
 	if cmd.Policy == nil {
 		action = "folder.policy_clear"
 	}
 	return changeFolder(ctx, deps, cmd.Principal, cmd.Slug, action, func(f *domain.Folder, now time.Time) (bool, error) {
+		if err := f.CheckSeen(cmd.SeenRevision); err != nil {
+			return false, err
+		}
 		if cmd.Policy == nil {
 			return f.ClearPolicy(now), nil
 		}
@@ -151,7 +160,13 @@ func ArchiveFolder(ctx context.Context, deps Deps, cmd FolderCommand) (FolderLis
 	if err := deps.Folders.ArchiveWithContents(ctx, f, archived, eff); err != nil {
 		return FolderListing{}, err
 	}
-	return listingOf(ctx, deps, cmd.Principal, f)
+	return written(listingOf(ctx, deps, cmd.Principal, f))
+}
+
+// written is the answer of a folder that was just stored: at the next revision.
+func written(l FolderListing, err error) (FolderListing, error) {
+	l.Revision++
+	return l, err
 }
 
 // changeFolder is the shape of the admin edits of one folder: load, change, write with the event
@@ -175,5 +190,5 @@ func changeFolder(ctx context.Context, deps Deps, p Principal, slug, action stri
 	if err := deps.Folders.Save(ctx, f, eff); err != nil {
 		return FolderListing{}, err
 	}
-	return listingOf(ctx, deps, p, f)
+	return written(listingOf(ctx, deps, p, f))
 }

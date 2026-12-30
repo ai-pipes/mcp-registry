@@ -368,3 +368,12 @@ func (a *Artifact) MoveTo(folderID, folderSlug string, now time.Time) (bool, err
 		map[string]any{"folder": folderSlug}))
 	return true, nil
 }
+
+// CheckSeen refuses, with version_conflict, a change decided on another revision of the artifact than
+// the one loaded; 0 was not told.
+func (a *Artifact) CheckSeen(revision int) error {
+	if revision == 0 || revision == a.loadedRev {
+		return nil
+	}
+	return newError(CodeVersionConflict, fmt.Sprintf("%s %q was changed meanwhile; reload it and try again", a.kind, a.slug))
+}

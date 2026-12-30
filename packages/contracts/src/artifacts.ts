@@ -17,6 +17,11 @@ const Slug = z
 const message = z.string().max(2000);
 /** The largest version number (the database's int4). */
 const MAX_VERSION = 2_147_483_647;
+/**
+ * Which state of an artifact or a folder an answer shows: it grows with every change, and says
+ * nothing about what changed. A server of an earlier 3.x gives none.
+ */
+const revision = z.number().int().min(1).max(MAX_VERSION);
 /** The folder's name and description as the domain bounds them (code points). */
 const folderName = z.string().min(1).max(100);
 const folderDescription = z.string().min(1).max(1000);
@@ -119,6 +124,8 @@ export const ArtifactView = ArtifactSummary.extend({
   /** The kind's entry file (`SKILL.md`, `SUBAGENT.md`) of the current version. */
   entry: z.object({ path: z.string(), content: z.string(), sha256: z.string() }).nullable(),
   source: ArtifactSource.nullable(),
+  /** For those who may publish into its folder. */
+  revision: revision.optional(),
 });
 export type ArtifactView = z.infer<typeof ArtifactView>;
 
@@ -172,7 +179,11 @@ export type ReviewItem = z.infer<typeof ReviewItem>;
 
 const ReviewMode = z.enum(['none', 'required']);
 
-/** A folder's own policy (`PUT /api/folders/{slug}/policy`); `reviewers` only with `review: required`. */
+/**
+ * A folder's own policy (`PUT /api/folders/{slug}/policy`); `reviewers` only with `review: required`.
+ * With `?revision=` (of the folder as it was seen) a folder changed since is not written: 409
+ * `version_conflict`. So it is for `DELETE`, which clears the policy.
+ */
 export const FolderPolicy = z.object({
   visibility: AccessInput,
   publishers: AccessInput,
@@ -187,7 +198,8 @@ export type KindCounts = z.infer<typeof KindCounts>;
 /**
  * A folder as the caller sees it; `review` is the effective mode. `policy` (the effective one) and
  * `ownPolicy` (whether the folder has its own) are given to admins only. `audience` is whether
- * everyone sees the folder or not, without saying who; it is given to those who may publish there.
+ * everyone sees the folder or not, without saying who; it is given to those who may publish there, as
+ * `revision` is, which changes with the folder itself and not with what is in it.
  */
 export const FolderView = z.object({
   slug: z.string(),
@@ -201,6 +213,7 @@ export const FolderView = z.object({
   policy: FolderPolicy.optional(),
   ownPolicy: z.boolean().optional(),
   audience: z.enum(['everyone', 'restricted']).optional(),
+  revision: revision.optional(),
 });
 export type FolderView = z.infer<typeof FolderView>;
 
@@ -314,8 +327,15 @@ export const RestoreVersionRequest = z.object({
 });
 export type RestoreVersionRequest = z.infer<typeof RestoreVersionRequest>;
 
-/** `POST /api/artifacts/{kind}/{slug}/move` */
-export const MoveArtifactRequest = z.object({ folder: Slug });
+/**
+ * `POST /api/artifacts/{kind}/{slug}/move`. `seen` is the revisions the move was decided on: of the
+ * artifact, of the folder it was in and of the one it goes to. When one is no longer so, nothing is
+ * moved: 409 `version_conflict`.
+ */
+export const MoveArtifactRequest = z.object({
+  folder: Slug,
+  seen: z.object({ artifact: revision, from: revision, to: revision }).optional(),
+});
 export type MoveArtifactRequest = z.infer<typeof MoveArtifactRequest>;
 
 /** `POST /api/artifacts/{kind}/{slug}/{approve,reject}`: the pending version the reviewer saw. */

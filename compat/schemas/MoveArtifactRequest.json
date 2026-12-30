@@ -7,6 +7,32 @@
       "minLength": 1,
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
       "type": "string"
+    },
+    "seen": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "from": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "to": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "artifact",
+        "from",
+        "to"
+      ],
+      "type": "object"
     }
   },
   "required": [

@@ -86,6 +86,8 @@ type artifactDTO struct {
 	Pending *versionDTO `json:"pending"`
 	Entry   *entryDTO   `json:"entry"`
 	Source  *sourceDTO  `json:"source"`
+	// Revision: see folderDTO.Revision.
+	Revision int `json:"revision,omitempty"`
 }
 
 type versionResponseDTO struct {
@@ -241,6 +243,7 @@ func toHitDTOs(hits []artifacts.ArtifactHit) []summaryDTO {
 func toArtifactDTO(a artifacts.ArtifactView, entry *entryDTO) artifactDTO {
 	out := artifactDTO{
 		summaryDTO: toSummaryDTO(a), Current: toVersionDTOPtr(a.Current), Pending: toVersionDTOPtr(a.Pending), Entry: entry,
+		Revision: a.Revision,
 	}
 	if s := a.Source; s != nil {
 		out.Source = &sourceDTO{Host: s.Host, Repo: s.Repo, Path: s.Path, Ref: s.Ref, SyncedVersion: s.SyncedVersion}

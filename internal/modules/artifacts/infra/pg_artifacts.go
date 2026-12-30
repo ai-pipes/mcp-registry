@@ -326,7 +326,7 @@ func insertArtifactRow(ctx context.Context, tx pgx.Tx, a *domain.Artifact, creat
 // writes nothing.
 func (r *pgArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error {
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := lockFolderForWrite(ctx, tx, a.FolderID(), a.Status() == domain.StatusActive); err != nil {
+		if err := lockFolderForWrite(ctx, tx, a.FolderID(), a.Status() == domain.StatusActive, nil); err != nil {
 			return err
 		}
 		if err := insertArtifactRow(ctx, tx, a, a.State().CreatedAt); err != nil {
@@ -346,8 +346,18 @@ func (r *pgArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map[
 // keeps the submission) before the new one is stored, so the partial unique index never sees two
 // pending rows.
 func (r *pgArtifacts) Save(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error {
+	return r.save(ctx, a, blobs, nil, eff)
+}
+
+// Move is Save with the folders it locks compared to the revisions in seen. A folder of seen that is
+// not locked is one the artifact has left meanwhile, and then the compare-and-set fails.
+func (r *pgArtifacts) Move(ctx context.Context, a *domain.Artifact, seen []app.FolderRevision, eff kernel.Effects) error {
+	return r.save(ctx, a, nil, seen, eff)
+}
+
+func (r *pgArtifacts) save(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, seen []app.FolderRevision, eff kernel.Effects) error {
 	return db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := lockFolders(ctx, tx, a); err != nil {
+		if err := lockFolders(ctx, tx, a, seen); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `update artifacts.artifacts set
@@ -367,15 +377,22 @@ func (r *pgArtifacts) Save(ctx context.Context, a *domain.Artifact, blobs map[st
 // lockFolderForWrite locks the folder row FOR SHARE, so a write of an artifact in it waits for
 // an archive of the folder (which locks the row FOR UPDATE) and an archive waits for it. When the
 // written artifact is active, an archived folder refuses the write: no artifact ends up active in
-// an archived folder.
-func lockFolderForWrite(ctx context.Context, tx pgx.Tx, folderID string, active bool) error {
+// an archived folder. A change of the folder itself waits and is waited for in the same way, so a
+// folder that is at its revision in seen stays there until the write is stored.
+func lockFolderForWrite(ctx context.Context, tx pgx.Tx, folderID string, active bool, seen []app.FolderRevision) error {
 	var slug, status string
-	err := tx.QueryRow(ctx, `select slug, status from artifacts.folders where id = $1::uuid for share`, folderID).Scan(&slug, &status)
+	var revision int
+	err := tx.QueryRow(ctx, `select slug, status, revision from artifacts.folders where id = $1::uuid for share`, folderID).Scan(&slug, &status, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domainErr(domain.CodeNotFound, "folder %q not found", folderID)
 	}
 	if err != nil {
 		return err
+	}
+	for _, f := range seen {
+		if f.ID == folderID && f.Revision != revision {
+			return folderChanged(slug)
+		}
 	}
 	if active && domain.FolderStatus(status) == domain.FolderArchived {
 		return domainErr(domain.CodeArchived, "folder %q is archived", slug)
@@ -388,7 +405,7 @@ func lockFolderForWrite(ctx context.Context, tx pgx.Tx, folderID string, active 
 // then artifact rows. Only the folder it is written to refuses an active artifact when archived.
 // The stored folder is read without a lock; a move landing meanwhile changes the revision, so the
 // compare-and-set that follows fails.
-func lockFolders(ctx context.Context, tx pgx.Tx, a *domain.Artifact) error {
+func lockFolders(ctx context.Context, tx pgx.Tx, a *domain.Artifact, seen []app.FolderRevision) error {
 	var stored string
 	err := tx.QueryRow(ctx, `select folder_id::text from artifacts.artifacts where id = $1::uuid`, a.ID()).Scan(&stored)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -400,7 +417,7 @@ func lockFolders(ctx context.Context, tx pgx.Tx, a *domain.Artifact) error {
 		slices.Sort(folders)
 	}
 	for _, id := range folders {
-		if err := lockFolderForWrite(ctx, tx, id, id == a.FolderID() && a.Status() == domain.StatusActive); err != nil {
+		if err := lockFolderForWrite(ctx, tx, id, id == a.FolderID() && a.Status() == domain.StatusActive, seen); err != nil {
 			return err
 		}
 	}

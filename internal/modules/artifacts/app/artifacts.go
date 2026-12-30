@@ -54,12 +54,17 @@ type ArtifactCommand struct {
 	Slug string
 }
 
-// MoveArtifactCommand moves an artifact to another folder.
+// MoveArtifactCommand moves an artifact to another folder. Seen, when given, is what the principal
+// decided on: the move is refused when any of it has changed since.
 type MoveArtifactCommand struct {
 	Principal
 	Kind           domain.Kind
 	Slug, ToFolder string
+	Seen           *MoveSeen
 }
+
+// MoveSeen is the revisions of the artifact, of the folder it was in and of the one it goes to.
+type MoveSeen struct{ Artifact, From, To int }
 
 // versionAudit is the meta of an audit record about a version: its number once published, else
 // its id.
@@ -326,9 +331,11 @@ func UnarchiveArtifact(ctx context.Context, deps Deps, cmd ArtifactCommand) erro
 }
 
 // MoveArtifact moves an artifact to another folder; the principal must be able to publish into
-// both, both must be active, and the target must be visible to them.
+// both, both must be active, and the target must be visible to them. What they saw (cmd.Seen) is
+// compared here with what was read, also when there is nothing to move, and by the repository with
+// what is there when the move is written.
 func MoveArtifact(ctx context.Context, deps Deps, cmd MoveArtifactCommand) error {
-	a, _, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug, true)
+	a, from, err := publishableArtifact(ctx, deps, cmd.Principal, cmd.Kind, cmd.Slug, true)
 	if err != nil {
 		return err
 	}
@@ -338,6 +345,10 @@ func MoveArtifact(ctx context.Context, deps Deps, cmd MoveArtifactCommand) error
 	}
 	if !to.Policy().CanPublish(actorOf(cmd.Principal)) {
 		return forbiddenIn(to, "publish")
+	}
+	seen, err := checkMoveSeen(cmd.Seen, a, from, to)
+	if err != nil {
+		return err
 	}
 	if to.Status() == domain.FolderArchived {
 		return archivedFolder(to)
@@ -349,7 +360,28 @@ func MoveArtifact(ctx context.Context, deps Deps, cmd MoveArtifactCommand) error
 	if err != nil || !moved {
 		return err
 	}
-	return writeChange(ctx, deps, cmd.Principal, a, nil, "artifact.move", map[string]any{"folder": to.Slug()})
+	eff := kernel.Effects{Events: a.PullEvents(), Audit: []kernel.AuditEntry{
+		auditOf(cmd.Principal, "artifact.move", targetOf(a), map[string]any{"folder": to.Slug()}),
+	}}
+	return deps.Artifacts.Move(ctx, a, seen, eff)
+}
+
+// checkMoveSeen compares what was seen, if told, with what was read, and answers the folders for the
+// repository to compare again. The artifact needs no second look: it is written by compare-and-set.
+func checkMoveSeen(seen *MoveSeen, a *domain.Artifact, from, to *domain.Folder) ([]FolderRevision, error) {
+	if seen == nil {
+		return nil, nil
+	}
+	if err := a.CheckSeen(seen.Artifact); err != nil {
+		return nil, err
+	}
+	if err := from.CheckSeen(seen.From); err != nil {
+		return nil, err
+	}
+	if err := to.CheckSeen(seen.To); err != nil {
+		return nil, err
+	}
+	return []FolderRevision{{ID: from.ID(), Revision: seen.From}, {ID: to.ID(), Revision: seen.To}}, nil
 }
 
 // checkMoveUnderReview keeps a move from putting unreviewed content under a review guarantee: only

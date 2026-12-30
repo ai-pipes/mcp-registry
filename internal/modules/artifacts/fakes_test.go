@@ -196,6 +196,10 @@ func (r *repo) Save(_ context.Context, a *domain.Artifact, b map[string][]byte, 
 	return nil
 }
 
+func (r *repo) Move(ctx context.Context, a *domain.Artifact, _ []app.FolderRevision, eff kernel.Effects) error {
+	return r.Save(ctx, a, nil, eff)
+}
+
 // folders keeps folders by id and hands out fresh copies, as a database would.
 type folders struct{ byID map[string]*domain.Folder }
 

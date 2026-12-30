@@ -375,6 +375,11 @@
         }
       ]
     },
+    "revision": {
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
     "score": {
       "type": "number"
     },

@@ -184,11 +184,11 @@ func folderMiss(ctx context.Context, tx pgx.Tx, f *domain.Folder) error {
 	if err != nil {
 		return err
 	}
-	return folderChanged(f)
+	return folderChanged(f.Slug())
 }
 
-func folderChanged(f *domain.Folder) error {
-	return domainErr(domain.CodeVersionConflict, "folder %q was changed meanwhile; reload it and try again", f.Slug())
+func folderChanged(slug string) error {
+	return domainErr(domain.CodeVersionConflict, "folder %q was changed meanwhile; reload it and try again", slug)
 }
 
 // ArchiveWithContents stores the archived folder and its archived artifacts in one transaction.
@@ -215,7 +215,7 @@ func (r *pgFolders) ArchiveWithContents(ctx context.Context, f *domain.Folder, a
 			return err
 		}
 		if revision != f.LoadedRevision() {
-			return folderChanged(f)
+			return folderChanged(f.Slug())
 		}
 		for _, a := range ordered {
 			tag, err := tx.Exec(ctx, `update artifacts.artifacts set status = $2, updated_at = $3, revision = $4 + 1
@@ -234,7 +234,7 @@ func (r *pgFolders) ArchiveWithContents(ctx context.Context, f *domain.Folder, a
 			return err
 		}
 		if active > 0 {
-			return folderChanged(f)
+			return folderChanged(f.Slug())
 		}
 		hit, err := updateFolder(ctx, tx, f, policy)
 		if err != nil {
@@ -242,7 +242,7 @@ func (r *pgFolders) ArchiveWithContents(ctx context.Context, f *domain.Folder, a
 		}
 		if !hit {
 			// Unreachable while the folder row is held FOR UPDATE and its revision was just checked.
-			return folderChanged(f)
+			return folderChanged(f.Slug())
 		}
 		return appendEffects(ctx, tx, eff, r.afterEvents)
 	})

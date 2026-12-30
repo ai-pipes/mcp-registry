@@ -314,3 +314,12 @@ func (f *Folder) PullEvents() []kernel.Event {
 	f.events = nil
 	return ev
 }
+
+// CheckSeen refuses, with version_conflict, a change decided on another revision of the folder than
+// the one loaded; 0 was not told.
+func (f *Folder) CheckSeen(revision int) error {
+	if revision == 0 || revision == f.s.Revision {
+		return nil
+	}
+	return newError(CodeVersionConflict, fmt.Sprintf("folder %q was changed meanwhile; reload it and try again", f.s.Slug))
+}

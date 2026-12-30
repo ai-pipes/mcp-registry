@@ -102,6 +102,8 @@ type (
 
 	// FolderView is a folder as the interfaces show it.
 	FolderView = app.FolderView
+	// MoveSeen is what a move was decided on.
+	MoveSeen = app.MoveSeen
 	// FolderListing is a folder with its counts and the principal's permissions.
 	FolderListing = app.FolderListing
 	// FolderCounts counts a folder's artifacts of one kind.

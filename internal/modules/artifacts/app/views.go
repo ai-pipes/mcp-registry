@@ -50,6 +50,9 @@ type ArtifactView struct {
 	Pending           *VersionView
 	Source            *domain.Source
 	UpdatedAt         time.Time
+	// Revision grows with every change of the artifact; 0 (not told) for who may not publish into
+	// its folder.
+	Revision int
 }
 
 // ArtifactSummary is an artifact in a listing, without its versions' contents. Version is the
@@ -142,6 +145,9 @@ func toArtifactView(a *domain.Artifact, f *domain.Folder, p Principal) ArtifactV
 		Current: versionViewPtr(a.Current()), Source: a.Source(), UpdatedAt: a.State().UpdatedAt,
 	}
 	v.Pending = versionViewPtr(visiblePending(a, f, p))
+	if f.Policy().CanPublish(actorOf(p)) {
+		v.Revision = a.LoadedRevision()
+	}
 	for _, shown := range []*VersionView{v.Current, v.Pending} {
 		if shown != nil {
 			v.Name, v.Description = shown.Name, shown.Description

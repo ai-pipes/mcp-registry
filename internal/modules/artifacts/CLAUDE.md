@@ -15,12 +15,13 @@ Skills and subagents, folders with policies, reviews, skill sets. Schema `artifa
 - An artifact with nothing published exists only for admins, the folder's reviewers while it is pending, and authors of any of its versions. Everyone else gets the answer for a missing one. `ListPage` applies the same rule in SQL as `knowsArtifact` in Go: **change both**.
 - **Every search hit is checked on the live artifact** (kind, status, version, its current folder) before the limit: the index follows a move only later.
 - Folder policies are shown to admins only: group names and user ids are administrative information.
-- Explain access only through `Reasons` / `CanSee`, so the explanation cannot differ from the decision. `audience` (everyone or restricted, no names) goes only to those who may publish in the folder.
+- Explain access only through `Reasons` / `CanSee`, so the explanation cannot differ from the decision. `audience` (everyone or restricted, no names) and `revision` go only to those who may publish in the folder.
 - A person the directory owns is matched by groups only, as for servers.
 
 ## Writes
 
 - Artifacts and folders are compare-and-set on `revision`; `baseVersion` catches an editor working from an old version. Approve and reject name the version id the reviewer saw, so a version replaced meanwhile is refused, never approved unseen.
+- `seen` of a move and `?revision=` of a policy change are the revisions the person decided on. A move compares its two folders under their share locks: compared before, a folder opened between the read and the write would take the skill.
 - Archiving a folder locks its row; creating or saving an active artifact locks it for share. Together they keep an archived folder free of active artifacts.
 - Administration and review need a browser session: an `sk_` token is refused even for an admin. A move into a folder that requires review counts as review.
 - File contents are stored once per SHA-256; a version is a manifest over them.

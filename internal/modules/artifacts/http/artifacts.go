@@ -21,6 +21,7 @@ import (
 // The bounds of packages/contracts/src/artifacts.ts.
 const (
 	maxVersion     = math.MaxInt32 // the database's int4
+	maxRevision    = math.MaxInt32
 	maxMessage     = 2000
 	maxQuery       = 500
 	maxSourceRepo  = 200
@@ -546,7 +547,28 @@ func (h *handlers) unarchive(w http.ResponseWriter, r *http.Request) {
 }
 
 type moveBody struct {
-	Folder *string `json:"folder"`
+	Folder *string   `json:"folder"`
+	Seen   *seenBody `json:"seen"`
+}
+
+type seenBody struct {
+	Artifact *float64 `json:"artifact"`
+	From     *float64 `json:"from"`
+	To       *float64 `json:"to"`
+}
+
+// readSeen reads the three revisions of a move, all or none.
+func readSeen(f *httpx.Fields, b *seenBody) *artifacts.MoveSeen {
+	if b == nil {
+		return nil
+	}
+	revision := func(path string, value *float64) int {
+		f.Check(value != nil, path, "is required")
+		return f.OptionalInt(path, value, 1, maxRevision)
+	}
+	return &artifacts.MoveSeen{
+		Artifact: revision("seen.artifact", b.Artifact), From: revision("seen.from", b.From), To: revision("seen.to", b.To),
+	}
 }
 
 func (h *handlers) move(w http.ResponseWriter, r *http.Request) {
@@ -566,11 +588,12 @@ func (h *handlers) move(w http.ResponseWriter, r *http.Request) {
 	} else {
 		folder = slugField(&f, "folder", *body.Folder)
 	}
+	seen := readSeen(&f, body.Seen)
 	if err := f.Err(); err != nil {
 		fail(w, r, err)
 		return
 	}
-	if err := h.art.MoveArtifact(detached(r), artifacts.MoveArtifactCommand{Principal: p, Kind: kind, Slug: slug, ToFolder: folder}); err != nil {
+	if err := h.art.MoveArtifact(detached(r), artifacts.MoveArtifactCommand{Principal: p, Kind: kind, Slug: slug, ToFolder: folder, Seen: seen}); err != nil {
 		fail(w, r, err)
 		return
 	}

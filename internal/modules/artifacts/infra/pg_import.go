@@ -19,7 +19,7 @@ var _ app.ImportRepository = (*pgArtifacts)(nil)
 // locked as for any write: an active artifact is refused in an archived folder.
 func (r *pgArtifacts) Import(ctx context.Context, a *domain.Artifact, history []domain.Version, createdAt time.Time, blobs map[string][]byte, eff kernel.Effects) error {
 	err := db.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := lockFolderForWrite(ctx, tx, a.FolderID(), a.Status() == domain.StatusActive); err != nil {
+		if err := lockFolderForWrite(ctx, tx, a.FolderID(), a.Status() == domain.StatusActive, nil); err != nil {
 			return err
 		}
 		if err := insertArtifactRow(ctx, tx, a, createdAt); err != nil {

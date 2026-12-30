@@ -112,8 +112,10 @@ type folderDTO struct {
 	Policy      *policyDTO               `json:"policy,omitempty"`
 	OwnPolicy   *bool                    `json:"ownPolicy,omitempty"`
 	// Audience is set for those who may publish into the folder, who could otherwise move a skill
-	// from a restricted folder to an open one without knowing it.
+	// from a restricted folder to an open one without knowing it. Revision, which a move or a change of
+	// the policy may name as what was seen, goes to the same people: it tells that something changed.
 	Audience string `json:"audience,omitempty"`
+	Revision int    `json:"revision,omitempty"`
 }
 
 // audienceOf says whether everyone sees the folder, without telling who does when not everyone.
@@ -135,7 +137,7 @@ func toFolderDTO(l artifacts.FolderListing, p identity.Principal) folderDTO {
 		CanPublish: l.CanPublish, CanReview: l.CanReview, Counts: counts,
 	}
 	if l.CanPublish {
-		out.Audience = audienceOf(l.Policy)
+		out.Audience, out.Revision = audienceOf(l.Policy), l.Revision
 	}
 	if p.Role == identity.RoleAdmin {
 		policy, own := toPolicyDTO(l.Policy), l.OwnPolicy
@@ -241,6 +243,12 @@ type policyBody struct {
 	Reviewers  *accessBody `json:"reviewers"`
 }
 
+// seenRevision is the optional ?revision=: the one of the folder the change was decided on; 0 when
+// absent.
+func seenRevision(f *httpx.Fields, r *http.Request) int {
+	return f.QueryInt("revision", httpx.QueryValues(r.URL.RawQuery), "revision", 1, maxRevision, 0)
+}
+
 func (h *handlers) setFolderPolicy(w http.ResponseWriter, r *http.Request) {
 	p, slug, ok := h.slugParam(w, r, "folder")
 	if !ok {
@@ -252,6 +260,7 @@ func (h *handlers) setFolderPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var f httpx.Fields
+	seen := seenRevision(&f, r)
 	policy := artifacts.Policy{Visibility: readAccess(&f, "visibility", body.Visibility), Publishers: readAccess(&f, "publishers", body.Publishers)}
 	if body.Review == nil {
 		f.Check(false, "review", "is required")
@@ -266,7 +275,7 @@ func (h *handlers) setFolderPolicy(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	l, err := h.art.SetFolderPolicy(detached(r), artifacts.SetFolderPolicyCommand{Principal: p, Slug: slug, Policy: &policy})
+	l, err := h.art.SetFolderPolicy(detached(r), artifacts.SetFolderPolicyCommand{Principal: p, Slug: slug, Policy: &policy, SeenRevision: seen})
 	writeFolder(w, r, p, http.StatusOK, l, err)
 }
 
@@ -275,7 +284,13 @@ func (h *handlers) clearFolderPolicy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	l, err := h.art.SetFolderPolicy(detached(r), artifacts.SetFolderPolicyCommand{Principal: p, Slug: slug})
+	var f httpx.Fields
+	seen := seenRevision(&f, r)
+	if err := f.Err(); err != nil {
+		fail(w, r, err)
+		return
+	}
+	l, err := h.art.SetFolderPolicy(detached(r), artifacts.SetFolderPolicyCommand{Principal: p, Slug: slug, SeenRevision: seen})
 	writeFolder(w, r, p, http.StatusOK, l, err)
 }
 

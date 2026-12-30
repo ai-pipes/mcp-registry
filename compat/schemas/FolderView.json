@@ -246,6 +246,11 @@
       ],
       "type": "string"
     },
+    "revision": {
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
     "slug": {
       "type": "string"
     },

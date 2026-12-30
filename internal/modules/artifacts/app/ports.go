@@ -57,6 +57,16 @@ type ArtifactRepository interface {
 	// version_conflict (and writes nothing) when the stored revision differs from
 	// a.LoadedRevision().
 	Save(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error
+	// Move is Save of an artifact put into another folder. It also fails with version_conflict (and
+	// writes nothing) unless each folder of seen is at that revision, compared under a lock that no
+	// change of the folder passes until the move is stored.
+	Move(ctx context.Context, a *domain.Artifact, seen []FolderRevision, eff kernel.Effects) error
+}
+
+// FolderRevision is a folder by its id at a revision.
+type FolderRevision struct {
+	ID       string
+	Revision int
 }
 
 // ListPageQuery selects a page of a listing for one viewer. The rules are knowsArtifact's and

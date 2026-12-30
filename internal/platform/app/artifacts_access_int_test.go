@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -133,5 +134,50 @@ func TestArtifactAccessOverREST(t *testing.T) {
 	}
 	if raw := ok(bob, "GET", "/api/folders", nil); strings.Contains(raw, "closed") || strings.Contains(raw, "restricted") {
 		t.Errorf("bob's folders: %s", raw)
+	}
+
+	// The revision an answer carries is what a change may name as seen; once the folder has changed,
+	// the change is refused and nothing is written.
+	revision := func(raw, slug string) string {
+		t.Helper()
+		var folders []struct {
+			Slug     string
+			Revision int
+		}
+		if err := json.Unmarshal([]byte(raw), &folders); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range folders {
+			if f.Slug == slug && f.Revision > 0 {
+				return strconv.Itoa(f.Revision)
+			}
+		}
+		t.Fatalf("no revision of %s in %s", slug, raw)
+		return ""
+	}
+	var note struct{ Revision int }
+	if err := json.Unmarshal([]byte(ok(ann, "GET", "/api/artifacts/skill/notes", nil)), &note); err != nil || note.Revision < 1 {
+		t.Fatalf("the skill's revision: %+v, %v", note, err)
+	}
+	mine := ok(ann, "GET", "/api/folders", nil)
+	from, to := revision(mine, "closed"), revision(mine, "general")
+	open := map[string]any{"visibility": map[string]any{"kind": "all"}, "publishers": map[string]any{"kind": "all"}, "review": "none"}
+	ok(admin, "PUT", "/api/folders/closed/policy?revision="+from, open)
+	move := json.RawMessage(`{"folder":"general","seen":{"artifact":` + strconv.Itoa(note.Revision) + `,"from":` + from + `,"to":` + to + `}}`)
+	for _, late := range []struct {
+		who          person
+		method, path string
+		body         any
+	}{
+		{admin, "PUT", "/api/folders/closed/policy?revision=" + from, open},
+		{admin, "DELETE", "/api/folders/closed/policy?revision=" + from, nil},
+		{ann, "POST", "/api/artifacts/skill/notes/move", move},
+	} {
+		if status, _, raw := late.who.do(late.method, late.path, late.body); status != 409 || !strings.Contains(raw, `"version_conflict"`) {
+			t.Errorf("%s %s on what is no longer there: %d %s", late.method, late.path, status, raw)
+		}
+	}
+	if raw := ok(ann, "GET", "/api/artifacts/skill/notes", nil); !strings.Contains(raw, `"folder":{"slug":"closed"`) {
+		t.Errorf("a refused move moved: %s", raw)
 	}
 }

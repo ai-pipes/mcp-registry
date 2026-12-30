@@ -78,6 +78,7 @@ type memArtifacts struct {
 	versions map[string][]domain.Version // published versions per artifact id, by number
 	authors  map[string][]string         // authors of every version per artifact id (AuthoredAmong)
 	blobs    *memBlobs
+	folders  *memFolders // Move compares their revisions
 	writes   []write
 	// beforeWrite, when set, runs once at the start of the next write: a competing write that
 	// lands between the use case's load and its write.
@@ -340,6 +341,16 @@ func (m *memArtifacts) Save(_ context.Context, a *domain.Artifact, blobs map[str
 	return nil
 }
 
+func (m *memArtifacts) Move(ctx context.Context, a *domain.Artifact, seen []app.FolderRevision, eff kernel.Effects) error {
+	runOnce(&m.beforeWrite)
+	for _, f := range seen {
+		if stored := m.folders.byID[f.ID]; stored == nil || stored.LoadedRevision() != f.Revision {
+			return conflict()
+		}
+	}
+	return m.Save(ctx, a, nil, eff)
+}
+
 // Import stores an imported artifact with its whole history; a taken id or (kind, slug) is
 // exists, as the Postgres repository answers.
 func (m *memArtifacts) Import(ctx context.Context, a *domain.Artifact, history []domain.Version, createdAt time.Time, blobs map[string][]byte, eff kernel.Effects) error {
@@ -598,7 +609,7 @@ func newEnv() *env {
 		people: &memPeople{names: map[string]string{}},
 		search: &fakeSearch{},
 	}
-	e.folders.artifacts = e.artifacts
+	e.folders.artifacts, e.artifacts.folders = e.artifacts, e.folders
 	e.deps = app.Deps{
 		Artifacts: e.artifacts, Folders: e.folders, SkillSets: e.sets, Blobs: blobs,
 		Hasher: sha{}, Decoder: miniYAML{}, IDs: &seqIDs{}, Clock: kernel.FixedClock{T: t0}, People: e.people,
