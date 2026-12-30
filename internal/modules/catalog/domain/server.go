@@ -27,6 +27,8 @@ const (
 
 // editable is the part of a server an admin edits; validate is the one place that checks it.
 type editable struct {
+	kind            ServerKind
+	agentID         string
 	name            string
 	description     string
 	url             string
@@ -40,7 +42,7 @@ type editable struct {
 
 func invalidServer(message string) error { return newError(CodeInvalidServer, message) }
 
-// validate checks the fields in the order name, description, URL, timeout, daily limit, new tools, auth
+// validate checks the fields in the order name, description, kind, URL, timeout, daily limit, new tools, auth
 // (with it, whether the server may be open to the ecosystem) and access, and returns them normalised
 // (name and description trimmed; the URL exactly as given).
 func validate(f editable) (editable, error) {
@@ -58,7 +60,10 @@ func validateFrom(f editable, storedHeader string) (editable, error) {
 	if utf16Len(description) > maxDescription {
 		return editable{}, invalidServer("server description must be at most " + strconv.Itoa(maxDescription) + " characters")
 	}
-	if !ValidHTTPURL(f.url) {
+	if err := validateKind(f); err != nil {
+		return editable{}, err
+	}
+	if !ValidHTTPURL(f.url) && (f.kind != KindA2A || f.url != "") {
 		return editable{}, invalidServer("upstream URL must be a valid http(s) URL")
 	}
 	if f.timeoutMs < 1 || f.timeoutMs > maxTimeoutMs {
@@ -90,8 +95,11 @@ func validateFrom(f editable, storedHeader string) (editable, error) {
 	if err != nil {
 		return editable{}, err
 	}
+	if err := validateA2A(f, auth, access); err != nil {
+		return editable{}, err
+	}
 	return editable{
-		name: name, description: description, url: f.url, auth: auth, access: access,
+		kind: f.kind, agentID: f.agentID, name: name, description: description, url: f.url, auth: auth, access: access,
 		timeoutMs: f.timeoutMs, dailyLimit: copyInt(f.dailyLimit), newTools: newTools, openToEcosystem: f.openToEcosystem,
 	}, nil
 }
@@ -131,7 +139,11 @@ type ServerState struct {
 	Slug string
 	// Version is the stored row's version when it was read (optimistic concurrency): the
 	// repository writes an edit only if the row is still at it. 0 for a new server.
-	Version      int64
+	Version int64
+	// Kind is empty for an MCP server stored before kinds.
+	Kind ServerKind
+	// AgentID is the agent of the agents registry an a2a server calls.
+	AgentID      string
 	Name         string
 	Description  string
 	URL          string
@@ -177,9 +189,11 @@ type Server struct {
 // DailyLimit nil means no limit; NewTools empty means ShowNewTools.
 type NewServerParams struct {
 	Slug        string
+	Kind        ServerKind // empty: KindMCP
+	AgentID     string     // of an a2a server only
 	Name        string
 	Description string
-	URL         string
+	URL         string // empty for an a2a server: its agent card says it
 	Auth        AuthMode
 	Access      Access
 	TimeoutMs   *int
@@ -202,7 +216,7 @@ func NewServer(p NewServerParams) (*Server, error) {
 		timeout = *p.TimeoutMs
 	}
 	v, err := validate(editable{
-		name: p.Name, description: p.Description, url: p.URL, auth: p.Auth, access: p.Access,
+		kind: kindOf(p.Kind), agentID: p.AgentID, name: p.Name, description: p.Description, url: p.URL, auth: p.Auth, access: p.Access,
 		timeoutMs: timeout, dailyLimit: p.DailyLimit, newTools: p.NewTools, openToEcosystem: p.OpenToEcosystem,
 	})
 	if err != nil {
@@ -210,7 +224,7 @@ func NewServer(p NewServerParams) (*Server, error) {
 	}
 	s := &Server{
 		s: ServerState{
-			Slug: slug, Name: v.name, Description: v.description, URL: v.url, Auth: v.auth, Access: v.access,
+			Slug: slug, Kind: v.kind, AgentID: v.agentID, Name: v.name, Description: v.description, URL: v.url, Auth: v.auth, Access: v.access,
 			TimeoutMs: v.timeoutMs, DailyLimit: v.dailyLimit, NewTools: v.newTools, Status: StatusActive, CreatedAt: p.Now, UpdatedAt: p.Now,
 			OpenToEcosystem: v.openToEcosystem,
 		},
@@ -350,7 +364,12 @@ func (s *Server) ProtocolCleared() bool { return s.protocolCleared }
 // EcosystemAllows alone, so the server's access, "open to all" and the admin rule do not apply to
 // it. An agent acting for a person (Ecosystem.OnBehalf) needs both EcosystemAllows and the server's
 // access for that person, taken as a member: the person's admin right never passes to the agent.
+//
+// An a2a server is open to people and service accounts only, its administrators as members.
 func (s *Server) CanBeUsedBy(a Actor) bool {
+	if s.Kind() == KindA2A {
+		return s.canBeUsedByA2A(a)
+	}
 	if a.Ecosystem != nil {
 		return EcosystemAllows(s.s.Slug, s.s.OpenToEcosystem, s.s.Status, s.s.Auth.Kind, *a.Ecosystem) &&
 			(!a.Ecosystem.OnBehalf || allows(s.s.Access, a))
@@ -381,6 +400,10 @@ func SealedSecretOf(sealed []byte) kernel.SecretBytes {
 
 // Changes is a partial edit: only the fields marked with Some are changed.
 type Changes struct {
+	// Kind and AgentID cannot change: they are here so that an edit which sends back the whole
+	// server is judged, not ignored.
+	Kind        Opt[ServerKind]
+	AgentID     Opt[string]
 	Name        Opt[string]
 	Description Opt[string]
 	URL         Opt[string]
@@ -393,17 +416,35 @@ type Changes struct {
 	OpenToEcosystem Opt[bool]
 }
 
+// checkFixed refuses an edit of what cannot change: the kind of any server, and the agent and the
+// address of an a2a server. The same values sent back are no edit.
+func checkFixed(current editable, c Changes) error {
+	switch {
+	case current.kind == KindA2A:
+		if kindOf(c.Kind.or(current.kind)) != current.kind || c.AgentID.or(current.agentID) != current.agentID ||
+			c.URL.or(current.url) != current.url {
+			return invalidServer("the address of an a2a server comes from the agent card")
+		}
+	case kindOf(c.Kind.or(current.kind)) != current.kind:
+		return invalidServer("the kind of a server cannot be changed")
+	}
+	return nil
+}
+
 // Update is an all-or-nothing edit of the given fields. A change of name, description or access
 // tells the search index; opening or closing the server to the ecosystem, or renaming an open
 // one, tells the publication of its section. A change of auth kind, or of the place the secret
 // is sent to (secretDestinationChanged), drops the stored secret; secretCleared says so, for the audit.
 func (s *Server) Update(c Changes, now time.Time) (secretCleared bool, err error) {
 	current := editable{
-		name: s.s.Name, description: s.s.Description, url: s.s.URL, auth: s.s.Auth, access: s.s.Access,
+		kind: s.Kind(), agentID: s.s.AgentID, name: s.s.Name, description: s.s.Description, url: s.s.URL, auth: s.s.Auth, access: s.s.Access,
 		timeoutMs: s.s.TimeoutMs, dailyLimit: s.s.DailyLimit, newTools: s.NewTools(), openToEcosystem: s.s.OpenToEcosystem,
 	}
+	if err := checkFixed(current, c); err != nil {
+		return false, err
+	}
 	v, err := validateFrom(editable{
-		name: c.Name.or(current.name), description: c.Description.or(current.description), url: c.URL.or(current.url),
+		kind: current.kind, agentID: c.AgentID.or(current.agentID), name: c.Name.or(current.name), description: c.Description.or(current.description), url: c.URL.or(current.url),
 		auth: c.Auth.or(current.auth), access: c.Access.or(current.access),
 		timeoutMs: c.TimeoutMs.or(current.timeoutMs), dailyLimit: c.DailyLimit.or(current.dailyLimit),
 		newTools: c.NewTools.or(current.newTools), openToEcosystem: c.OpenToEcosystem.or(current.openToEcosystem),
