@@ -1,6 +1,7 @@
 import type { FolderView } from '@mcp/contracts';
 import { useRef, useState, type RefObject } from 'react';
 import { useClearFolderPolicy } from '@/api/artifactMutations.ts';
+import { isOutdated } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { OpensAlert } from '@/artifacts/OpensAlert.tsx';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
@@ -13,7 +14,7 @@ import { strings } from '@/strings.ts';
 import { contentsOf, isEmpty, sameContents, waitingText } from './folderContents.ts';
 import { sameRules } from './policyModel.ts';
 import { useOpeningTick } from './useOpeningTick.ts';
-import { useRulesNow } from './useRulesNow.ts';
+import { useRulesNow, whyOutdated } from './useRulesNow.ts';
 
 const t = strings.folderRules;
 
@@ -110,13 +111,16 @@ export function RemoveRules({
         onConfirm={async () => {
           const now = await check(opens);
           if (!stillHere()) return;
-          if (now !== 'same') throw new NotRemoved(t.notRemoved[now]);
+          if (now.found !== 'same') throw new NotRemoved(t.notRemoved[now.found]);
           setSent({ folder, known });
           try {
-            await clear.mutateAsync(undefined);
+            await clear.mutateAsync({ revision: now.revision });
           } catch (e) {
+            const why = isOutdated(e) ? whyOutdated(await check(opens)) : undefined;
             setSent(null);
-            throw e;
+            if (why === undefined) throw e;
+            tick(false);
+            throw new NotRemoved(t.notRemoved[why]);
           }
           notify.success(t.removed);
         }}

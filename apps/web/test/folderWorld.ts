@@ -76,8 +76,14 @@ export interface World {
   foldersFail: boolean;
   /** Changes of the rules that came: a body, or null for a removal. */
   sent: unknown[];
+  /** The query of each of them. */
+  asked: string[];
   refuse: Response | undefined;
 }
+
+/** What a folder that was changed since is answered with. */
+export const stale = () =>
+  errorResponse(409, 'version_conflict', 'folder "ops" was changed meanwhile; reload it');
 
 const listed = (rows: object[] | null) =>
   rows ? HttpResponse.json(rows) : errorResponse(500, 'internal');
@@ -92,12 +98,14 @@ export function folderWorld(folder: FolderView, more: Partial<World> = {}): Worl
     skills: [],
     foldersFail: false,
     sent: [],
+    asked: [],
     refuse: undefined,
     ...more,
   };
   signIn('admin');
-  const change = (body: unknown, next: FolderView) => {
+  const change = (request: Request, body: unknown, next: FolderView) => {
     world.sent.push(body);
+    world.asked.push(new URL(request.url).search);
     if (world.refuse) return world.refuse;
     world.folder = next;
     return HttpResponse.json(next);
@@ -115,10 +123,20 @@ export function folderWorld(folder: FolderView, more: Partial<World> = {}): Worl
     ),
     http.put('/api/folders/ops/policy', async ({ request }) => {
       const body = FolderPolicy.parse(await request.json());
-      return change(body, { ...world.folder, policy: body, ownPolicy: true, review: body.review });
+      return change(request, body, {
+        ...world.folder,
+        policy: body,
+        ownPolicy: true,
+        review: body.review,
+      });
     }),
-    http.delete('/api/folders/ops/policy', () =>
-      change(null, { ...world.folder, policy: openRules, ownPolicy: false, review: 'none' }),
+    http.delete('/api/folders/ops/policy', ({ request }) =>
+      change(request, null, {
+        ...world.folder,
+        policy: openRules,
+        ownPolicy: false,
+        review: 'none',
+      }),
     ),
   );
   return world;

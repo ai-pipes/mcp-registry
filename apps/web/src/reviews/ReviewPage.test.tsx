@@ -79,6 +79,29 @@ const open = (path = '/reviews/skill/deploy-docker') => renderWithApp(routes, { 
 /** Resolvers of the gates a test holds a response behind. */
 const gateOpen: (() => void)[] = [];
 
+/** As the server: from the answer to the decision on, there is no version that waits. */
+function decided(answer: () => Response) {
+  const calls = setup(undefined, undefined, answer);
+  const late: string[] = [];
+  const gone = () => calls.posts.length > 0;
+  const about = (what: string, there: object) =>
+    http.get(`/api/artifacts/skill/deploy-docker/${what}`, () => {
+      if (!gone()) return HttpResponse.json(there);
+      late.push(what);
+      return errorResponse(404, 'not_found', 'no version waits for review');
+    });
+  server.use(
+    about('diff', diffs),
+    about('checks', { high: 0, warnings: 0, findings: [] }),
+    http.get('/api/artifacts/skill/deploy-docker', () =>
+      HttpResponse.json(
+        gone() ? artifactView({ version: 2 }) : artifactView({ hasPending: true, pending }),
+      ),
+    ),
+  );
+  return late;
+}
+
 describe('ReviewPage', () => {
   it('shows the diff from the current version to the pending one', async () => {
     signIn('member', 'u2');
@@ -164,6 +187,48 @@ describe('ReviewPage', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/reviews'));
     expect(calls.posts).toEqual([{ action: 'reject', body: { versionId: PENDING_ID } }]);
     expect(await screen.findByText('Version rejected')).toBeTruthy();
+  });
+
+  describe('a version that no longer waits is not asked about again', () => {
+    it.each([
+      ['Approve', 'published', 'Version 2 published'],
+      ['Reject', 'rejected', 'Version rejected'],
+    ])('after %s, and no failure shows', async (button, state, says) => {
+      signIn('member', 'u2');
+      const late = decided(() =>
+        HttpResponse.json({
+          kind: 'skill',
+          slug: 'deploy-docker',
+          version: { ...pending, number: state === 'published' ? 2 : null, state },
+        }),
+      );
+      const { user, router } = open();
+      await screen.findByText('Rollback');
+      const alerts: string[] = [];
+      const watch = new MutationObserver(() => {
+        for (const alert of screen.queryAllByRole('alert')) alerts.push(alert.textContent ?? '');
+        if (screen.queryByText(/no version waits/)) alerts.push('no version waits');
+      });
+      watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+      await user.click(screen.getByRole('button', { name: button }));
+      expect(await screen.findByText(says)).toBeTruthy();
+      await waitFor(() => expect(router.state.location.pathname).toBe('/reviews'));
+      watch.disconnect();
+      expect(late).toEqual([]);
+      expect(alerts).toEqual([]);
+    });
+
+    it('when somebody else has decided on it', async () => {
+      signIn('member', 'u2');
+      const text = 'skill "deploy-docker" has no pending version';
+      const late = decided(() => errorResponse(409, 'no_pending', text));
+      const { user } = open();
+      await screen.findByText('Rollback');
+      await user.click(screen.getByRole('button', { name: 'Approve' }));
+      expect(await screen.findByText('Nothing is waiting for review')).toBeTruthy();
+      expect(screen.getByText(text)).toBeTruthy();
+      expect(late).toEqual([]);
+    });
   });
 
   it('an approval refused as stale shows the server message and refetches', async () => {

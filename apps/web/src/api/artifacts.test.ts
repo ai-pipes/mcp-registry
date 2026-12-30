@@ -266,7 +266,11 @@ describe('mutations', () => {
     server.use(
       http.all('/api/*', async ({ request }) => {
         const u = new URL(request.url);
-        calls.push({ method: request.method, path: u.pathname, body: await request.text() });
+        calls.push({
+          method: request.method,
+          path: u.pathname + u.search,
+          body: await request.text(),
+        });
         if (u.pathname.startsWith('/api/folders')) return HttpResponse.json(folderView());
         if (
           /\/(approve|reject|restore)$/.test(u.pathname) ||
@@ -314,7 +318,10 @@ describe('mutations', () => {
     await step('restore', () => h.restore.mutateAsync({ version: 1, baseVersion: 2 }));
     await step('archive', () => h.archive.mutateAsync(true));
     await step('archive', () => h.archive.mutateAsync(false));
-    await step('move', () => h.move.mutateAsync('docs'));
+    await step('move', () => h.move.mutateAsync({ folder: 'docs' }));
+    await step('move', () =>
+      h.move.mutateAsync({ folder: 'docs', seen: { artifact: 7, from: 3, to: 5 } }),
+    );
     await step('review', () =>
       h.review.mutateAsync({ action: 'approve', versionId: id, note: '  ' }),
     );
@@ -325,14 +332,15 @@ describe('mutations', () => {
       h.createFolder.mutateAsync({ slug: 'docs', name: 'Docs', description: 'd' }),
     );
     await step('updateFolder', () => h.updateFolder.mutateAsync({ name: 'G', description: 'd' }));
-    await step('policy', () =>
-      h.policy.mutateAsync({
-        visibility: { kind: 'all' },
-        publishers: { kind: 'all' },
-        review: 'none',
-      }),
-    );
-    await step('clearPolicy', () => h.clearPolicy.mutateAsync());
+    const policy = {
+      visibility: { kind: 'all' as const },
+      publishers: { kind: 'all' as const },
+      review: 'none' as const,
+    };
+    await step('policy', () => h.policy.mutateAsync({ policy }));
+    await step('policy', () => h.policy.mutateAsync({ policy, revision: 4 }));
+    await step('clearPolicy', () => h.clearPolicy.mutateAsync({}));
+    await step('clearPolicy', () => h.clearPolicy.mutateAsync({ revision: 4 }));
     await step('archiveFolder', () => h.archiveFolder.mutateAsync(true));
     await step('archiveFolder', () => h.archiveFolder.mutateAsync(false));
     await step('setBaseline', () =>
@@ -347,12 +355,15 @@ describe('mutations', () => {
       `POST /api/artifacts/skill/${slug}/archive`,
       `POST /api/artifacts/skill/${slug}/unarchive`,
       `POST /api/artifacts/skill/${slug}/move {"folder":"docs"}`,
+      `POST /api/artifacts/skill/${slug}/move {"folder":"docs","seen":{"artifact":7,"from":3,"to":5}}`,
       `POST /api/artifacts/skill/${slug}/approve {"versionId":"${id}"}`,
       `POST /api/artifacts/skill/${slug}/reject {"versionId":"${id}","note":"no"}`,
       'POST /api/folders {"slug":"docs","name":"Docs","description":"d"}',
       'PUT /api/folders/general {"name":"G","description":"d"}',
       'PUT /api/folders/general/policy {"visibility":{"kind":"all"},"publishers":{"kind":"all"},"review":"none"}',
+      'PUT /api/folders/general/policy?revision=4 {"visibility":{"kind":"all"},"publishers":{"kind":"all"},"review":"none"}',
       'DELETE /api/folders/general/policy',
+      'DELETE /api/folders/general/policy?revision=4',
       'POST /api/folders/general/archive',
       'POST /api/folders/general/unarchive',
       `PUT /api/baselines/${slug} {"access":{"kind":"all"},"mode":"default"}`,

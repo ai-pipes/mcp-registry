@@ -56,6 +56,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- **Two administrators who change the rules of a folder at the same moment no longer overwrite each other**, and a skill or subagent no longer lands in a folder that is opened to everyone while it is being moved there. The second change is refused, and the web UI says what has changed. For scripts: `GET /api/folders` and `GET /api/artifacts/{kind}/{slug}` give those who may publish a `revision`; `PUT` and `DELETE /api/folders/{slug}/policy` take it as `?revision=`, `POST /api/artifacts/{kind}/{slug}/move` takes the three as `seen`, and answer 409 `version_conflict` when something has changed since. Without them these routes work as before.
+- **The review page no longer asks for the changes and the content checks of a version that has just been approved or rejected**, which failed with 404.
 - **"Check a person" no longer promises that a sign-in restores access** to somebody whose groups the identity provider sends (SCIM): it says that the login group has to be restored there.
 - **`create-token` and `rotate-token` no longer promise that a sign-in restores access** to somebody whose groups the identity provider sends (SCIM): the warning about suspended access says that their groups there have to give access again. For everyone else it is the same as before.
 - **Signing in from Codex through the browser failed** with "This client is not registered here, or its metadata document could not be used". Codex names itself by a document on a site that answers in HTTP/2, which the gateway offered but could not read. It affected every client whose document is on such a site.

@@ -602,6 +602,8 @@ export const strings = {
     notSaved: {
       title: 'Not saved',
       rules: 'The rules have just changed. Look at them before you save.',
+      /** Not its rules, nor what is in it. */
+      folder: 'This folder has just changed. Look at it before you save.',
       contents: 'What is in this folder has just changed. Look at it before you save.',
       unknown: 'The rules there are now could not be loaded.',
     },
@@ -619,6 +621,7 @@ export const strings = {
     notRemoved: {
       title: 'Not removed',
       rules: 'The rules have just changed. Read this again before you go on.',
+      folder: 'This folder has just changed. Read this again before you go on.',
       contents: 'What is in this folder has just changed. Read this again before you go on.',
       unknown: 'The rules there are now could not be loaded.',
     },
@@ -827,6 +830,8 @@ export const strings = {
       notMoved: {
         title: 'Not moved',
         changed: 'What the move changes is not the same any more. Look at it before you go on.',
+        /** What the move changes is the same. */
+        outdated: 'It or one of the two folders has just changed. Look at this before you go on.',
         unknown: 'What the move changes could not be loaded again.',
         /** `others`: there are folders left to choose from. */
         gone: (folder: string, others: boolean) =>

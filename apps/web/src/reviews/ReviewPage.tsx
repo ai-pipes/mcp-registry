@@ -87,7 +87,8 @@ function Review({ artifact, pending, onError }: BodyProps) {
     } catch (e) {
       onError(artifactErrorText(e));
       // The queue and the artifact may have moved (409, 403): show their current state.
-      await invalidateArtifacts(client);
+      const gone = isApiError(e) && e.code === 'no_pending';
+      await invalidateArtifacts(client, gone ? pending.id : undefined);
     }
   }
 

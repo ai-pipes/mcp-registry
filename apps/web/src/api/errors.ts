@@ -22,3 +22,8 @@ export class ApiError extends Error {
 export function isApiError(e: unknown): e is ApiError {
   return e instanceof ApiError;
 }
+
+/** What the change was decided on is no longer what the server has: nothing was written. */
+export function isOutdated(e: unknown): boolean {
+  return isApiError(e) && e.code === 'version_conflict';
+}

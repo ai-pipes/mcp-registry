@@ -13,6 +13,7 @@ import {
   ops,
   skillIn,
   some,
+  stale,
   waitingIn,
 } from '../../../test/folderWorld.ts';
 import { errorResponse } from '../../../test/msw/handlers.ts';
@@ -357,6 +358,69 @@ describe('RulesSheet', () => {
     await user.click(save());
     await closed();
     expect(world.sent).toHaveLength(1);
+  });
+
+  describe('the revision of the folder', () => {
+    it('goes with the rules, as the answer they were compared with had it', async () => {
+      const world = folderWorld(ops(closedRules, { revision: 4 }));
+      const { user, pick, save } = await openSheet();
+      await pick(APPROVES, NOBODY);
+      // Another name: the rules are the same.
+      world.folder = ops(closedRules, { revision: 5 });
+      await user.click(save());
+      await closed();
+      expect(world.asked).toEqual(['?revision=5']);
+    });
+
+    it('is left out when the server gives none', async () => {
+      const world = folderWorld(ops(closedRules));
+      const { user, pick, save } = await openSheet();
+      await pick(APPROVES, NOBODY);
+      await user.click(save());
+      await closed();
+      expect(world.asked).toEqual(['']);
+    });
+
+    it.each<[string, () => ReturnType<typeof ops>, string]>([
+      [
+        'its rules',
+        () => ops({ ...closedRules, reviewers: some('leads') }, { revision: 5 }),
+        'The rules have just changed. Look at them before you save.',
+      ],
+      [
+        'something else of it',
+        () => ops(closedRules, { revision: 5, description: 'Other' }),
+        'This folder has just changed. Look at it before you save.',
+      ],
+    ])(
+      'when somebody changes %s at that very moment nothing is saved, and the tick goes',
+      async (_, next, says) => {
+        const world = folderWorld(ops(closedRules, { revision: 4 }), { refuse: stale() });
+        const { user, sheet, picked, pick, save } = await openSheet();
+        await pick(SEES, ALL);
+        await user.click(sheet.getByRole('checkbox', { name: CONFIRM }));
+        const put = () => world.sent.length;
+        // Between the check and the write.
+        Object.defineProperty(world, 'folder', {
+          configurable: true,
+          get: () => (put() > 0 ? next() : ops(closedRules, { revision: 4 })),
+        });
+        await user.click(save());
+        expect(await sheet.findByText(says)).toBeTruthy();
+        expect(sheet.getByText('Not saved')).toBeTruthy();
+        expect(sheet.queryByText('Error')).toBeNull();
+        expect(sheet.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
+        expect(isOff(save())).toBe(true);
+        // What was chosen is still there, and can be saved over what is there now.
+        expect(picked(SEES)).toEqual([ALL]);
+        Object.defineProperty(world, 'folder', { value: next(), writable: true });
+        world.refuse = undefined;
+        await user.click(sheet.getByRole('checkbox', { name: CONFIRM }));
+        await user.click(save());
+        await closed();
+        expect(world.asked).toEqual(['?revision=4', '?revision=5']);
+      },
+    );
   });
 
   it('nothing is saved when the page was left meanwhile', async () => {

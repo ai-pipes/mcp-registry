@@ -115,13 +115,6 @@ test('an administrator closes a folder, has its changes reviewed, and opens it o
   await expect(panel.getByText(rules.nobody)).toBeVisible();
   await use.getByRole('link', { name: f.use.versions(1) }).click();
   await page.getByRole('link', { name: skill }).click();
-  // A fault of that page, older than this flow: when it no longer asks, this goes with it.
-  guard.excuseRefusal(
-    404,
-    new RegExp(`^/api/artifacts/skill/${skill}/(checks|diff)$`),
-    'the page of the review asks again for the waiting version, which is approved by then',
-    page,
-  );
   await page.getByRole('button', { name: reviews.approve, exact: true }).click();
   await expect(page.getByText(reviews.approved(1))).toBeVisible();
   await outsiderSees(outsiderPage, false);

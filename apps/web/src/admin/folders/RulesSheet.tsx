@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { useSetFolderPolicy } from '@/api/artifactMutations.ts';
 import { useFolders } from '@/api/artifacts.ts';
+import { isOutdated } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { OpensAlert } from '@/artifacts/OpensAlert.tsx';
 import { Bar } from '@/components/Bar.tsx';
@@ -37,7 +38,7 @@ import {
   type PolicyForm,
 } from './policyModel.ts';
 import { useOpeningTick } from './useOpeningTick.ts';
-import { useRulesNow } from './useRulesNow.ts';
+import { useRulesNow, whyOutdated } from './useRulesNow.ts';
 
 const t = strings.folderRules;
 const rules = strings.artifactAccess.rules;
@@ -152,15 +153,22 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
     try {
       const now = await check(opens);
       if (!stillHere()) return;
-      if (now !== 'same') {
-        setFormError({ title: t.notSaved.title, text: t.notSaved[now] });
+      if (now.found !== 'same') {
+        setFormError({ title: t.notSaved.title, text: t.notSaved[now.found] });
         return;
       }
       setSent(folder);
-      await save.mutateAsync(built.body);
+      await save.mutateAsync({ policy: built.body, revision: now.revision });
       notify.success(t.saved);
       onClose();
     } catch (error) {
+      if (isOutdated(error)) {
+        const why = whyOutdated(await check(opens));
+        setSent(null);
+        tick(false);
+        setFormError({ title: t.notSaved.title, text: t.notSaved[why] });
+        return;
+      }
       setSent(null);
       const refused = refusalOf(error, form);
       if (refused) refuse(refused);

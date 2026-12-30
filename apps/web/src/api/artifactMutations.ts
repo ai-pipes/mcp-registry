@@ -4,6 +4,7 @@ import {
   type ArtifactKind,
   type CreateFolderRequest,
   type FolderPolicy,
+  type MoveArtifactRequest,
   type RestoreVersionRequest,
   type SetBaselineRequest,
   type UpdateFolderRequest,
@@ -14,11 +15,15 @@ import { api } from './client.ts';
 
 /**
  * Any artifact change can move lists, folder counts, the review queue, the skill set and the
- * baselines (whose rows name artifacts).
+ * baselines (whose rows name artifacts). `decided` is the id of a version that waits no more: what was
+ * read of it as the waiting one is not asked for again, as there is none.
  */
-export async function invalidateArtifacts(client: QueryClient): Promise<void> {
+export async function invalidateArtifacts(client: QueryClient, decided?: string): Promise<void> {
   await Promise.all([
-    client.invalidateQueries({ queryKey: artifactKeys.all }),
+    client.invalidateQueries({
+      queryKey: artifactKeys.all,
+      predicate: ({ queryKey }) => decided === undefined || !queryKey.includes(decided),
+    }),
     client.invalidateQueries({ queryKey: artifactKeys.folders }),
     client.invalidateQueries({ queryKey: artifactKeys.reviews }),
     client.invalidateQueries({ queryKey: artifactKeys.skillSet }),
@@ -26,9 +31,12 @@ export async function invalidateArtifacts(client: QueryClient): Promise<void> {
   ]);
 }
 
-function useArtifactMutation<V, R>(fn: (v: V) => Promise<R>) {
+function useArtifactMutation<V, R>(fn: (v: V) => Promise<R>, decided?: (v: V) => string) {
   const client = useQueryClient();
-  return useMutation({ mutationFn: fn, onSuccess: () => invalidateArtifacts(client) });
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (_, v) => invalidateArtifacts(client, decided?.(v)),
+  });
 }
 
 const seg = encodeURIComponent;
@@ -54,7 +62,9 @@ export const useSetArtifactArchived = (kind: ArtifactKind, slug: string) =>
   );
 
 export const useMoveArtifact = (kind: ArtifactKind, slug: string) =>
-  useArtifactMutation((folder: string) => api.post(artifactPath(kind, slug, 'move'), { folder }));
+  useArtifactMutation((body: MoveArtifactRequest) =>
+    api.post(artifactPath(kind, slug, 'move'), body),
+  );
 
 export const useReview = (kind: ArtifactKind, slug: string) =>
   useArtifactMutation(
@@ -72,6 +82,7 @@ export const useReview = (kind: ArtifactKind, slug: string) =>
         note?.trim() ? { versionId, note } : { versionId },
         ArtifactVersionResponse,
       ),
+    ({ versionId }) => versionId,
   );
 
 export const useCreateFolder = () =>
@@ -82,13 +93,20 @@ export const useUpdateFolder = (slug: string) =>
     api.put(`/api/folders/${seg(slug)}`, body, FolderView),
   );
 
+/** `revision` is that of the folder as it was seen; an earlier server gives none. */
+const policyPath = (slug: string, revision: number | undefined) =>
+  `/api/folders/${seg(slug)}/policy${revision === undefined ? '' : `?revision=${revision}`}`;
+
 export const useSetFolderPolicy = (slug: string) =>
-  useArtifactMutation((body: FolderPolicy) =>
-    api.put(`/api/folders/${seg(slug)}/policy`, body, FolderView),
+  useArtifactMutation(
+    ({ policy, revision }: { policy: FolderPolicy; revision?: number | undefined }) =>
+      api.put(policyPath(slug, revision), policy, FolderView),
   );
 
 export const useClearFolderPolicy = (slug: string) =>
-  useArtifactMutation(() => api.deleteJson(`/api/folders/${seg(slug)}/policy`, FolderView));
+  useArtifactMutation(({ revision }: { revision?: number | undefined }) =>
+    api.deleteJson(policyPath(slug, revision), FolderView),
+  );
 
 export const useSetFolderArchived = (slug: string) =>
   useArtifactMutation((archived: boolean) =>

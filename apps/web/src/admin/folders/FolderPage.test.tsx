@@ -17,6 +17,7 @@ import {
   region,
   skillIn,
   some,
+  stale,
   waitingIn,
 } from '../../../test/folderWorld.ts';
 import { errorResponse, foldersHandler, server, signIn } from '../../../test/msw/handlers.ts';
@@ -681,6 +682,31 @@ describe('the page of a folder', () => {
       expect(question.getByText('Error')).toBeTruthy();
       expect(world.sent).toEqual([null]);
       expect(question.getByText(/^Everyone who can sign in then sees the folder/)).toBeTruthy();
+      expect(screen.queryByText('Rules removed')).toBeNull();
+    });
+
+    it('the revision of the folder goes with it', async () => {
+      const world = folderWorld(folderOps(closedRules, { revision: 4 }));
+      const { user, remove, tick } = await ask();
+      await tick();
+      await user.click(remove());
+      await waitFor(() => expect(world.asked).toEqual(['?revision=4']));
+    });
+
+    it('when the folder changes at that very moment nothing is removed, and the tick goes', async () => {
+      folderWorld(folderOps(closedRules, { revision: 4 }), { refuse: stale() });
+      const { user, question, remove, tick } = await ask();
+      await tick();
+      await user.click(remove());
+      expect(
+        await question.findByText(
+          'This folder has just changed. Read this again before you go on.',
+        ),
+      ).toBeTruthy();
+      expect(question.getByText('Not removed')).toBeTruthy();
+      expect(question.queryByText('Error')).toBeNull();
+      expect(question.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
+      expect(isOff(remove())).toBe(true);
       expect(screen.queryByText('Rules removed')).toBeNull();
     });
 

@@ -283,6 +283,15 @@ describe('MoveDialog', () => {
   const everyone = folderView({ ...docs, audience: 'everyone' });
   const closed = folderView({ ...docs, audience: 'restricted' });
   const reviewed = folderView({ ...docs, review: 'required', canReview: true });
+  /** The artifact at 7, General at 3, Docs at 5. */
+  const at = (more: Partial<FolderView> = {}) => {
+    const folders = [
+      { ...restricted, revision: 3 },
+      { ...closed, revision: 5, ...more },
+    ];
+    return { view: artifactView({ revision: 7 }), folders };
+  };
+
   const legal = folderView({ slug: 'legal', name: 'Legal', review: 'required' });
   const waiting = {
     hasPending: true,
@@ -872,6 +881,118 @@ describe('MoveDialog', () => {
   describe('what the move changes is asked again before it is made', () => {
     const CHANGED = 'What the move changes is not the same any more. Look at it before you go on.';
     const inGroups = access('General', { visibility: some(['dev']) });
+
+    const SEEN = { artifact: 7, from: 3, to: 5 };
+
+    it.each(['member', 'admin'] as const)(
+      'the revisions of what a %s read go with the move',
+      async (role) => {
+        signIn(role);
+        const { view, folders } = at();
+        const posts = setup(view, folders);
+        preview(inGroups, access('Docs', { visibility: some(['qa']) }));
+        const { user, choose, move, ready } = await openMove();
+        await choose(/^Docs/);
+        await ready();
+        await user.click(move());
+        expect(await screen.findByText('Moved to Docs')).toBeTruthy();
+        expect(posts).toEqual([{ path: 'move', body: { folder: 'docs', seen: SEEN } }]);
+      },
+    );
+
+    it('unless one of them is not known: then none does', async () => {
+      signIn();
+      const { view, folders } = at({ revision: undefined });
+      const posts = setup(view, folders);
+      const { user, choose, move, ready } = await openMove();
+      await choose(/^Docs/);
+      await ready();
+      await user.click(move());
+      expect(await screen.findByText('Moved to Docs')).toBeTruthy();
+      expect(posts).toEqual([{ path: 'move', body: { folder: 'docs' } }]);
+    });
+
+    it('who sees it is asked after the revisions: a folder opened in between has an older one', async () => {
+      signIn('admin');
+      const { view, folders } = at();
+      const posts = setup(view, folders);
+      preview(inGroups, access('Docs', { visibility: some(['qa']) }));
+      const asked: string[] = [];
+      const { user, choose, move, ready } = await openMove();
+      await choose(/^Docs/);
+      await ready();
+      server.events.on('request:start', ({ request }) => {
+        asked.push(new URL(request.url).pathname);
+      });
+      const { wait, go } = hold();
+      server.use(
+        http.get('/api/folders', async () => {
+          await wait;
+          return HttpResponse.json(folders);
+        }),
+      );
+      await user.click(move());
+      await waitFor(() => expect(asked).toContain('/api/folders'));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(asked.filter((path) => path.endsWith('/access'))).toEqual([]);
+      go();
+      expect(await screen.findByText('Moved to Docs')).toBeTruthy();
+      server.events.removeAllListeners();
+      expect(asked.filter((path) => path.endsWith('/access'))).not.toEqual([]);
+      expect(posts).toHaveLength(1);
+    });
+
+    it.each<[string, Partial<FolderView>, Partial<FolderView>, string]>([
+      ['opened to everyone', { audience: 'restricted' }, { audience: 'everyone' }, CHANGED],
+      [
+        'given another description',
+        { audience: 'everyone' },
+        { audience: 'everyone', description: 'Other' },
+        'It or one of the two folders has just changed. Look at this before you go on.',
+      ],
+    ])(
+      'a folder that is %s at that very moment does not get it, and the tick goes',
+      async (_, was, is, says) => {
+        signIn();
+        const before = at(was);
+        const after = at({ ...is, revision: 6 });
+        setup(before.view);
+        const bodies: unknown[] = [];
+        refresh(
+          () => (bodies.length > 0 ? after : before).folders,
+          () => before.view,
+        );
+        server.use(
+          http.post('/api/artifacts/skill/deploy-docker/move', async ({ request }) => {
+            bodies.push(await request.json());
+            return bodies.length > 1
+              ? new HttpResponse(null, { status: 204 })
+              : errorResponse(409, 'version_conflict', 'folder "docs" was changed meanwhile');
+          }),
+        );
+        const { user, dialog, picker, choose, move, off, ready } = await openMove();
+        await choose(/^Docs/);
+        if (was.audience === 'everyone') {
+          await user.click(await dialog.findByRole('checkbox', { name: CONFIRM }));
+        }
+        await ready();
+        await user.click(move());
+        expect(await dialog.findByText(says)).toBeTruthy();
+        expect(dialog.getByText('Not moved')).toBeTruthy();
+        expect(dialog.queryByText('Error')).toBeNull();
+        expect(dialog.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
+        expect(off()).toBe(true);
+        expect(picker().textContent).toContain('Docs');
+        await user.click(dialog.getByRole('checkbox', { name: CONFIRM }));
+        await ready();
+        await user.click(move());
+        expect(await screen.findByText('Moved to Docs')).toBeTruthy();
+        expect(bodies).toEqual([
+          { folder: 'docs', seen: SEEN },
+          { folder: 'docs', seen: { ...SEEN, to: 6 } },
+        ]);
+      },
+    );
 
     it('a folder that was opened to everyone meanwhile asks for the tick', async () => {
       signIn();

@@ -1,7 +1,8 @@
-import type { ArtifactView } from '@mcp/contracts';
+import type { ArtifactView, MoveArtifactRequest } from '@mcp/contracts';
 import { useId, useRef, useState, type RefObject } from 'react';
 import { useMoveArtifact } from '@/api/artifactMutations.ts';
 import { useArtifact, useArtifactAccess, useFolders } from '@/api/artifacts.ts';
+import { isOutdated } from '@/api/errors.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { ListAlert } from '@/components/ListAlert.tsx';
@@ -38,6 +39,15 @@ import { moveTargets } from './moveTargets.ts';
 
 const t = strings.artifacts.actions;
 const changes = strings.artifactAccess.move;
+
+/** What the answers were read at, when the server tells it of all three. */
+function seenOf({ artifact, from, to }: Move): MoveArtifactRequest['seen'] {
+  return artifact.revision !== undefined &&
+    from?.revision !== undefined &&
+    to.revision !== undefined
+    ? { artifact: artifact.revision, from: from.revision, to: to.revision }
+    : undefined;
+}
 
 /** Its text says why. */
 class NotMoved extends Error {
@@ -93,21 +103,21 @@ function useMove(artifact: ArtifactView, chosen: string | null) {
 
   /**
    * Asks the server whether the move still changes what is on the screen: another administrator may
-   * have opened the folder since. What is on its way at the same moment is not seen.
+   * have opened the folder since. What changes after these answers the server finds by `seen`; who
+   * gets the skill by a baseline or a group is not in it.
    */
-  async function check(): Promise<'same' | NotMoved> {
+  async function check(): Promise<{ seen: MoveArtifactRequest['seen'] } | NotMoved> {
     const { changed, unknown, gone } = changes.notMoved;
     if (!move) return new NotMoved(unknown, false);
-    const [view, all, was, will] = await Promise.all([
-      itselfQuery.refetch(),
-      foldersQuery.refetch(),
-      isAdmin ? nowQuery.refetch() : undefined,
-      isAdmin ? afterQuery.refetch() : undefined,
-    ]);
+    const [view, all] = await Promise.all([itselfQuery.refetch(), foldersQuery.refetch()]);
     if (!view.isSuccess || !all.isSuccess) return new NotMoved(unknown, false);
     const left = moveTargets(view.data, all.data, mine).offered;
     const target = left.find((f) => f.slug === move.to.slug);
     if (!target) return new NotMoved(gone(move.to.name, left.length > 0));
+    // After the revisions: a folder changed between the two would pass for the one that was read.
+    const [was, will] = isAdmin
+      ? await Promise.all([nowQuery.refetch(), afterQuery.refetch()])
+      : [undefined, undefined];
     if (isAdmin && !(was?.isSuccess && will?.isSuccess)) return new NotMoved(unknown, false);
     if (view.data.status !== 'active') return new NotMoved(changed);
     const latest: Move = {
@@ -117,7 +127,7 @@ function useMove(artifact: ArtifactView, chosen: string | null) {
       access: was?.data && will?.data ? { now: was.data, after: will.data } : undefined,
       known: true,
     };
-    return readOf(latest) === readOf(move) ? 'same' : new NotMoved(changed);
+    return readOf(latest) === readOf(move) ? { seen: seenOf(latest) } : new NotMoved(changed);
   }
 
   let failed: string = move ? changes.stale : changes.failed;
@@ -190,17 +200,23 @@ function MoveForm({
     try {
       const found = await live.check();
       if (!stillHere()) return;
-      if (found !== 'same') {
+      if (found instanceof NotMoved) {
         setError(found);
         if (found.untick) setConfirmedFor(null);
         return;
       }
       setSent(live);
-      await move.mutateAsync(to.slug);
+      await move.mutateAsync({ folder: to.slug, seen: found.seen });
       notify.success(t.moved(visibleText(to.name)));
       onMoved();
     } catch (e) {
-      setError(e);
+      if (isOutdated(e)) {
+        const found = await live.check();
+        setError(found instanceof NotMoved ? found : new NotMoved(changes.notMoved.outdated));
+        setConfirmedFor(null);
+      } else {
+        setError(e);
+      }
       setSent(null);
     } finally {
       onBusy(false);
