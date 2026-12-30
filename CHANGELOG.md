@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org). What stays stable within a major version is described in [UPGRADING.md](UPGRADING.md#what-stays-stable-within-3x), section "What stays stable within 3.x".
 
-## [3.1.1] - 2026-12-30
+## [3.1.1] - 2026-12-31
 
 The server does not change: no migration, no new setting. A rollback to 3.1.0 needs only the older image.
 
@@ -10,6 +10,7 @@ The server does not change: no migration, no new setting. A rollback to 3.1.0 ne
 
 - `vite-plus` 1.12.0, the tool that builds and tests the web UI (GHSA-wjh6-3hx9-jchm, GHSA-ff83-cvp9-h5h3, GHSA-w3fr-4c3g-xhw3, GHSA-h9gv-f842-2hfx, GHSA-9hp4-wvx6-pwcw: a malicious repository could run code on the machine of a developer who works in it). It is not in the image, so running installations were not exposed.
 - `minimatch` 11.0.30 in the development tooling (GHSA-p9q2-3w37-w9wr, a denial of service), through a pnpm override. It is not in the image.
+- `ws` 8.23.4 in the test tooling (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, two ways to crash or exhaust a WebSocket peer), through a pnpm override. It is not in the image.
 
 ### Changed
 

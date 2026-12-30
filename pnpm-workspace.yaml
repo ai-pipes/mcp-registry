@@ -29,6 +29,9 @@ overrides:
   # postcss-selector-parser quadratic parsing (GHSA-67xj-gfww-g738), via shadcn. Development CLI
   # only. Remove when the lockfile resolves no postcss-selector-parser < 7.1.8 without this entry.
   'postcss-selector-parser@>=7.0.0 <7.1.8': ^7.1.8
+  # ws denial of service (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr), via vite-plus > @vitest/browser.
+  # Development only. Remove when the lockfile resolves no ws < 8.23.2 without this entry.
+  'ws@>=8.0.0 <8.23.2': ^8.23.2
 # Advisories `pnpm audit` skips. Each entry needs a reason and a removal condition.
 auditConfig:
   ignoreGhsas:
