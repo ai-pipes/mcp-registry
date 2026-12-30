@@ -49,8 +49,8 @@ type AgentReply struct {
 	RPCErrorCode *int
 }
 
-// A2ASendBody is the JSON-RPC request that sends one message: the text and, when given, data as a
-// data part.
+// A2ASendBody is the JSON-RPC request that sends one message: the text and, when given and not
+// null, data as a data part. It is nil when data is not JSON.
 func A2ASendBody(d A2ADialect, messageID, text string, data json.RawMessage) []byte {
 	type part struct {
 		Kind string          `json:"kind,omitempty"`
@@ -70,7 +70,7 @@ func A2ASendBody(d A2ADialect, messageID, text string, data json.RawMessage) []b
 		textPart.Kind, dataPart.Kind = "text", "data"
 	}
 	m.Parts = []part{textPart}
-	if len(data) > 0 {
+	if len(data) > 0 && !isJSONNull(data) {
 		m.Parts = append(m.Parts, dataPart)
 	}
 	return a2aRequest(method, struct {
@@ -88,6 +88,8 @@ func A2AGetTaskBody(d A2ADialect, taskID string) []byte {
 		ID string `json:"id"`
 	}{taskID})
 }
+
+func isJSONNull(v json.RawMessage) bool { return string(bytes.TrimSpace(v)) == "null" }
 
 // a2aRequest is nil only when a data part is not JSON, which validated arguments cannot be.
 func a2aRequest(method string, params any) []byte {
@@ -195,8 +197,8 @@ func ParseA2AReply(d A2ADialect, body []byte) (AgentReply, error) {
 	}
 }
 
-// parseA2ATask takes the parts from the artifacts of a completed task and from the status message
-// of any other.
+// parseA2ATask takes the parts from the artifacts of a completed task, and from the status message
+// of any other and of a completed one whose artifacts hold none.
 func parseA2ATask(d A2ADialect, raw json.RawMessage) (AgentReply, error) {
 	var t a2aTask
 	if json.Unmarshal(raw, &t) != nil || t.ID == "" || t.Status == nil {
@@ -210,12 +212,12 @@ func parseA2ATask(d A2ADialect, raw json.RawMessage) (AgentReply, error) {
 	if r.State == "" {
 		r.State = AgentTaskUnknown
 	}
-	switch {
-	case r.State == AgentTaskCompleted:
+	if r.State == AgentTaskCompleted {
 		for _, a := range t.Artifacts {
 			r.Parts = append(r.Parts, agentParts(d, a.Parts)...)
 		}
-	case t.Status.Message != nil:
+	}
+	if len(r.Parts) == 0 && t.Status.Message != nil {
 		r.Parts = agentParts(d, t.Status.Message.Parts)
 	}
 	return r, nil

@@ -207,3 +207,27 @@ func TestProjectAgentReplyFailed(t *testing.T) {
 		}
 	}
 }
+
+// Some agents finish with the answer in the status message and no artifacts.
+func TestParseA2AReplyCompletedWithoutArtifactsReadsStatusMessage(t *testing.T) {
+	for _, artifacts := range []string{``, `,"artifacts":[]`, `,"artifacts":[{"parts":[]}]`} {
+		got := parsed(t, domain.A2AV1, `{"result":{"task":{"id":"t","status":{"state":"TASK_STATE_COMPLETED","message":{"parts":[{"text":"done"}]}}`+artifacts+`}}}`)
+		if want := []domain.AgentPart{{Text: "done"}}; !reflect.DeepEqual(want, got.Parts) {
+			t.Errorf("%q: %+v", artifacts, got.Parts)
+		}
+	}
+}
+
+func TestA2ASendBodyWithoutData(t *testing.T) {
+	for _, d := range []domain.A2ADialect{domain.A2AV1, domain.A2AV03} {
+		want := string(domain.A2ASendBody(d, "m", "hi", nil))
+		for _, data := range []string{`null`, " null\n"} {
+			if got := string(domain.A2ASendBody(d, "m", "hi", json.RawMessage(data))); got != want {
+				t.Errorf("%s %q: %s", d, data, got)
+			}
+		}
+		if got := domain.A2ASendBody(d, "m", "hi", json.RawMessage(`{`)); got != nil {
+			t.Errorf("%s: a body with broken data: %s", d, got)
+		}
+	}
+}

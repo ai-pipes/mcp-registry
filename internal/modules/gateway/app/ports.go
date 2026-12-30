@@ -184,14 +184,15 @@ type AgentCall struct {
 	Token       kernel.Secret
 	Traceparent string
 	Body        []byte
-	// Timeout bounds this request; 0 leaves only the context's deadline.
+	// Timeout bounds this request; it and MaxResponseBytes must be positive, and Body not empty.
 	Timeout          time.Duration
 	MaxResponseBytes int64
 }
 
 // AgentCaller sends requests to agents and returns the body of a 2xx answer. A failure is a
-// *kernel.UpstreamError: unauthorized (401), timeout, too_large, rejected (any other 4xx or 5xx;
-// Rejection holds the HTTP status as its code and no message) or transport (a redirect included).
+// *kernel.UpstreamError: unauthorized (401), timeout, too_large, rejected (any other 4xx but 429;
+// Rejection holds the HTTP status, not a JSON-RPC code, and no message, so do not print it with
+// domain.TextUpstreamRejected) or transport (a redirect, 429 and 5xx included).
 type AgentCaller interface {
 	Call(ctx context.Context, c AgentCall) ([]byte, error)
 }

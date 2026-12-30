@@ -55,13 +55,14 @@ func NewA2AClient(cfg A2AClientConfig) *A2AClient {
 	}}
 }
 
-// Call sends one request. No error carries the address, the token or anything of the answer.
+// Call sends one request. No error carries the address, the token or anything of the answer. A call
+// without a body, a timeout or a size limit is a mistake of the caller: nothing is sent.
 func (a *A2AClient) Call(ctx context.Context, c app.AgentCall) ([]byte, error) {
-	if c.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
-		defer cancel()
+	if len(c.Body) == 0 || c.Timeout <= 0 || c.MaxResponseBytes <= 0 {
+		return nil, &kernel.UpstreamError{Kind: kernel.UpstreamTransport}
 	}
+	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, bytes.NewReader(c.Body))
 	if err != nil {
 		return nil, &kernel.UpstreamError{Kind: kernel.UpstreamTransport}
@@ -69,7 +70,9 @@ func (a *A2AClient) Call(ctx context.Context, c app.AgentCall) ([]byte, error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.Token.Reveal())
-	req.Header.Set("Traceparent", c.Traceparent)
+	if c.Traceparent != "" {
+		req.Header.Set("Traceparent", c.Traceparent)
+	}
 	if c.Dialect == domain.A2AV1 {
 		req.Header.Set("A2A-Version", string(domain.A2AV1))
 	}
@@ -81,6 +84,9 @@ func (a *A2AClient) Call(ctx context.Context, c app.AgentCall) ([]byte, error) {
 	switch {
 	case res.StatusCode == http.StatusUnauthorized:
 		return nil, &kernel.UpstreamError{Kind: kernel.UpstreamUnauthorized}
+	case res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= http.StatusInternalServerError:
+		// The agent (or a proxy before it) cannot serve now: nothing was judged.
+		return nil, &kernel.UpstreamError{Kind: kernel.UpstreamTransport}
 	case res.StatusCode >= http.StatusBadRequest:
 		return nil, &kernel.UpstreamError{Kind: kernel.UpstreamRejected, Rejection: &kernel.UpstreamRejection{Code: res.StatusCode}}
 	case res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices:

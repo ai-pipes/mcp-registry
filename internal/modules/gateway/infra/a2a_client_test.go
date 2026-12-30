@@ -152,7 +152,7 @@ func TestA2AClientDenyPrivate(t *testing.T) {
 }
 
 func TestA2AClientErrorKeepsNoBody(t *testing.T) {
-	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound, http.StatusBadGateway} {
+	for _, status := range []int{http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound} {
 		url, _ := agentServer(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(status)
 			_, _ = io.WriteString(w, `{"error":{"code":1,"message":"internal-host-name"}}`)
@@ -180,5 +180,49 @@ func TestA2AClientUnreachable(t *testing.T) {
 		if strings.Contains(err.Error(), "localhost") {
 			t.Errorf("error text names the address: %v", err)
 		}
+	}
+}
+
+// A server error and "too many requests" say nothing of the request: they are no rejection.
+func TestA2AClientTransientStatus(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable} {
+		url, _ := agentServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+		_, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), agentCall(url))
+		var ue *kernel.UpstreamError
+		if !errors.As(err, &ue) || ue.Kind != kernel.UpstreamTransport || ue.Rejection != nil {
+			t.Errorf("%d: %+v", status, err)
+		}
+	}
+}
+
+func TestA2AClientRefusesWhatItCannotSend(t *testing.T) {
+	url, hits := agentServer(t, func(http.ResponseWriter, *http.Request) {})
+	for name, mutate := range map[string]func(*app.AgentCall){
+		"no body":    func(c *app.AgentCall) { c.Body = nil },
+		"no timeout": func(c *app.AgentCall) { c.Timeout = 0 },
+		"no limit":   func(c *app.AgentCall) { c.MaxResponseBytes = 0 },
+	} {
+		c := agentCall(url)
+		mutate(&c)
+		_, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), c)
+		if k := upstreamKind(t, err); k != kernel.UpstreamTransport {
+			t.Errorf("%s: %s", name, k)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("%d requests sent", hits.Load())
+	}
+}
+
+func TestA2AClientNoEmptyTraceparent(t *testing.T) {
+	var sent []string
+	url, _ := agentServer(t, func(_ http.ResponseWriter, r *http.Request) { sent = r.Header.Values("Traceparent") })
+	c := agentCall(url)
+	c.Traceparent = ""
+	if _, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 0 {
+		t.Errorf("traceparent %q", sent)
 	}
 }
