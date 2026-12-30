@@ -210,7 +210,10 @@ func (a *agentCall) send(ctx context.Context, body []byte) (domain.AgentReply, *
 			continue
 		case ue.Kind == kernel.UpstreamUnauthorized:
 			end = failed(domain.OutcomeTransportError, domain.TextAgentUnauthorized(a.server.Name))
-		case ue.Kind == kernel.UpstreamRejected && ue.Rejection != nil:
+		case ue.Kind == kernel.UpstreamRejected && (ue.Rejection == nil || ue.Rejection.Code == 0):
+			// Never a JSON-RPC text for what the client did not get from the agent.
+			end = failed(domain.OutcomeTransportError, domain.TextTransport(a.server.Name))
+		case ue.Kind == kernel.UpstreamRejected:
 			// An HTTP status, not a JSON-RPC code.
 			end = failed(domain.OutcomeUpstreamError, domain.TextAgentRefused(a.server.Name, ue.Rejection.Code))
 		default:

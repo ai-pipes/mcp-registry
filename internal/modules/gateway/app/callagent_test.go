@@ -337,6 +337,8 @@ func TestCallAgentFailures(t *testing.T) {
 		text    string
 	}{
 		{"403", agentStep{err: status(403)}, domain.OutcomeUpstreamError, "Extractor refused the call (HTTP 403)."},
+		{"rejected without a status", agentStep{err: kernel.NewUpstreamError(kernel.UpstreamRejected)}, domain.OutcomeTransportError, domain.TextTransport("Extractor")},
+		{"rejected with status zero", agentStep{err: status(0)}, domain.OutcomeTransportError, domain.TextTransport("Extractor")},
 		// The client reports 429 and 5xx, 503 among them, and a refused address as transport.
 		{"503", agentStep{err: kernel.NewUpstreamError(kernel.UpstreamTransport)}, domain.OutcomeTransportError, domain.TextTransport("Extractor")},
 		{"timeout", agentStep{err: kernel.NewUpstreamError(kernel.UpstreamTimeout)}, domain.OutcomeTimeout, domain.TextTimeout("Extractor", 30000)},
