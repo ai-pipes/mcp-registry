@@ -71,6 +71,28 @@ func TestCreateServerA2ABody(t *testing.T) {
 	}
 }
 
+// A server the web contract cannot read is never stored: no agent, or one that is not a UUID.
+func TestCreateServerA2AAgentID(t *testing.T) {
+	e, _ := a2aEnv(t)
+	for name, id := range map[string]any{"missing": nil, "empty": "", "text": "extractor", "no version": "11111111-1111-1111-1111-111111111111"} {
+		body := a2aBody()
+		delete(body, "agentId")
+		if id != nil {
+			body["agentId"] = id
+		}
+		r := e.admin("POST", "/api/servers", body)
+		if r.Status != 422 || !strings.Contains(r.Body, `"invalid_server"`) || !strings.Contains(r.Body, "agent id must be a UUID") {
+			t.Fatalf("%s: %d %s", name, r.Status, r.Body)
+		}
+	}
+	// An edit cannot put another agent in the place of the stored one.
+	got := view(t, e.admin("POST", "/api/servers", a2aBody()), 201)
+	got["agentId"] = "extractor"
+	if r := e.admin("PUT", "/api/servers/ext", got); r.Status != 422 || !strings.Contains(r.Body, `"invalid_server"`) {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+}
+
 // Only an a2a server shows kind and agentId: the view of an MCP server stays as it was.
 func TestServerViewKind(t *testing.T) {
 	e, _ := a2aEnv(t)
