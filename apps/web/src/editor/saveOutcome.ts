@@ -115,14 +115,24 @@ export function useArtifactSave({
     const folder = draft.folder ?? '';
     setFormError(null);
     if (isNew) {
-      if (draft.slug === '') return setSlugError(t.slugRequired);
-      if (!isSlug(draft.slug)) {
-        return setSlugError(t.slugInvalid);
+      if (draft.slug === '') {
+        setSlugError(t.slugRequired);
+        return;
       }
-      if (folder === '') return setFolderError(t.folderRequired);
+      if (!isSlug(draft.slug)) {
+        setSlugError(t.slugInvalid);
+        return;
+      }
+      if (folder === '') {
+        setFolderError(t.folderRequired);
+        return;
+      }
     }
     const limit = checkLimits(files, kind);
-    if (limit !== null) return setFormError(limit);
+    if (limit !== null) {
+      setFormError(limit);
+      return;
+    }
     setSaving(true);
     setSlugError(null);
     setFolderError(null);

@@ -187,7 +187,10 @@ function SkillEditor({
       return f.text !== undefined || (info !== undefined && !info.binary);
     };
     const missing = files.filter((f) => gone(f) && !readable(f)).map((f) => f.path);
-    if (missing.length > 0) return setConflict({ ...c, missing });
+    if (missing.length > 0) {
+      setConflict({ ...c, missing });
+      return;
+    }
     setSaving(true);
     let next: DraftFile[];
     try {
