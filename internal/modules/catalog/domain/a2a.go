@@ -204,3 +204,17 @@ func ToolsFromAgentCard(c AgentCard) (tools []ToolSnapshot, skipped []string) {
 	}
 	return tools, skipped
 }
+
+// AllowsToolRule reports whether a tool's rule lets the actor through on this server: the rule
+// judges the actor as the server does (ActorFor), so on an a2a server an administrator passes no
+// rule by being one. Like ToolRuleAllows it judges the rule alone.
+func (s *Server) AllowsToolRule(rule *Access, a Actor) bool {
+	return ToolRuleAllows(rule, s.ActorFor(a))
+}
+
+// CanUseTool is the one rule of using a tool: the server is the tool's and open to the actor, the
+// tool is visible and its rule lets the actor through, as the server judges them. Callers pass the
+// actor as it is.
+func (s *Server) CanUseTool(t *Tool, a Actor) bool {
+	return t.Server() == s.Slug() && s.CanBeUsedBy(a) && t.CanBeUsedBy(s.ActorFor(a))
+}
