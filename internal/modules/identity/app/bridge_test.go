@@ -466,9 +466,9 @@ func TestReadAgentCardNeedsUsableBridge(t *testing.T) {
 		}
 	}
 	e = newBridgeEnv().active(t)
-	e.br.agent = app.AgentRead{ID: brTargetID, Label: "Extractor", AcceptsDelegated: true}
+	e.br.agent = app.AgentRead{ID: brTargetID, Label: "Extractor", AcceptsDelegated: true, CardURL: "https://x.example.com/card.json"}
 	got, err := app.ReadAgentCard(ctx, e.f.Deps, brTargetID)
-	if err != nil || got.Label != "Extractor" || !got.AcceptsDelegated || string(got.Card) != `{"name":"x"}` {
+	if err != nil || got.Label != "Extractor" || !got.AcceptsDelegated || string(got.Card) != `{"name":"x"}` || got.CardURL != "https://x.example.com/card.json" {
 		t.Fatalf("card %v %q", err, got.Label)
 	}
 	list, err := app.ListRegistryAgents(ctx, e.f.Deps)

@@ -27,6 +27,9 @@ func CreateServer(ctx context.Context, deps Deps, cmd CreateServerCommand) (Serv
 	}
 	fields, issues := normaliseFields(cmd.Input.Fields)
 	issues = append(issues, slugIssues(cmd.Input.Slug)...)
+	if fields.Kind == domain.KindA2A && fields.URL != "" {
+		issues = append(issues, Issue{Path: "url", Message: "the address of an a2a server comes from the agent card"})
+	}
 	if len(issues) > 0 {
 		return ServerView{}, invalidRequest(issues[0])
 	}
@@ -39,6 +42,7 @@ func CreateServer(ctx context.Context, deps Deps, cmd CreateServerCommand) (Serv
 		Slug: cmd.Input.Slug, Name: fields.Name, Description: fields.Description, URL: fields.URL, Auth: fields.Auth,
 		Access: fields.Access, TimeoutMs: fields.TimeoutMs, DailyLimit: fields.DailyLimit, NewTools: newTools, Now: now,
 		OpenToEcosystem: fields.OpenToEcosystem != nil && *fields.OpenToEcosystem,
+		Kind:            fields.Kind, AgentID: fields.AgentID,
 	})
 	if err != nil {
 		return ServerView{}, err
@@ -115,9 +119,19 @@ func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (Serv
 	}
 	before, newTools, open := server.Access(), server.NewTools(), server.OpenToEcosystem()
 	changes := domain.Changes{
-		Name: domain.Some(fields.Name), Description: domain.Some(fields.Description), URL: domain.Some(fields.URL),
+		Name: domain.Some(fields.Name), Description: domain.Some(fields.Description),
 		Auth: domain.Some(fields.Auth), Access: domain.Some(fields.Access), TimeoutMs: domain.Some(*fields.TimeoutMs),
 		DailyLimit: domain.Some(fields.DailyLimit),
+	}
+	// The address of an a2a server is its card's: an edit that names none keeps it.
+	if fields.URL != "" || server.Kind() != domain.KindA2A {
+		changes.URL = domain.Some(fields.URL)
+	}
+	if fields.Kind != "" {
+		changes.Kind = domain.Some(fields.Kind)
+	}
+	if fields.AgentID != "" {
+		changes.AgentID = domain.Some(fields.AgentID)
 	}
 	if fields.NewTools != nil {
 		changes.NewTools = domain.Some(*fields.NewTools)

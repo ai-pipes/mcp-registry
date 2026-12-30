@@ -62,6 +62,7 @@ func stateOf(s *domain.Server, version int64) domain.ServerState {
 		SealedSecret: domain.SealedSecretOf(s.SealedSecret()), Access: s.Access(), TimeoutMs: s.TimeoutMs(), DailyLimit: s.DailyLimit(), NewTools: s.NewTools(), OpenToEcosystem: s.OpenToEcosystem(),
 		Status: s.Status(), LastSyncAt: s.LastSyncAt(), LastSyncError: s.LastSyncError(), SyncUserID: s.SyncUserID(),
 		CreatedAt: s.CreatedAt(), UpdatedAt: s.UpdatedAt(),
+		Kind: s.Kind(), AgentID: s.AgentID(), ReviewURL: s.ReviewURL(), ReviewProtocol: s.ReviewProtocol(), ProtocolVersion: s.ProtocolVersion(),
 	}
 }
 

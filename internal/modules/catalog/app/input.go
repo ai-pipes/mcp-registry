@@ -47,6 +47,11 @@ type ServerFields struct {
 	NewTools    *domain.NewTools
 
 	OpenToEcosystem *bool
+
+	// Kind is empty for an MCP server, or in an edit that does not name it; AgentID is the agent of
+	// an a2a server.
+	Kind    domain.ServerKind
+	AgentID string
 }
 
 // ServerInput is the body of POST /api/servers without its secret: the fields plus the slug, the
@@ -155,9 +160,10 @@ func normaliseFields(f ServerFields) (ServerFields, []Issue) {
 	if runeLen(f.Description) > maxDescriptionLen {
 		issues = append(issues, Issue{Path: "description", Message: "must be at most " + strconv.Itoa(maxDescriptionLen) + " characters"})
 	}
+	// An a2a server has no address until its agent's card gives one.
 	if cleaned, ok := cleanURL(f.URL); ok {
 		out.URL = cleaned
-	} else {
+	} else if f.Kind != domain.KindA2A || f.URL != "" {
 		issues = append(issues, urlIssue("url")...)
 	}
 	auth, authIssues := normaliseAuth(f.Auth)
@@ -184,6 +190,9 @@ func normaliseFields(f ServerFields) (ServerFields, []Issue) {
 	}
 	if f.NewTools != nil && *f.NewTools != domain.ShowNewTools && *f.NewTools != domain.HideNewTools {
 		issues = append(issues, Issue{Path: "newTools", Message: "must be one of show, hide"})
+	}
+	if f.Kind != "" && f.Kind != domain.KindMCP && f.Kind != domain.KindA2A {
+		issues = append(issues, Issue{Path: "kind", Message: "must be one of mcp, a2a"})
 	}
 	return out, issues
 }

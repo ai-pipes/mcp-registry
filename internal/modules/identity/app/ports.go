@@ -1015,7 +1015,9 @@ type Registration struct {
 type AgentRead struct {
 	ID, Label, Protocol, Lifecycle string
 	AcceptsDelegated               bool
-	Skills                         []AgentSkillRead
+	// CardURL is where the registry read the agent's card (agent_card_url); "" when it says none.
+	CardURL string
+	Skills  []AgentSkillRead
 }
 
 // AgentSkillRead is a skill of an agent's card.

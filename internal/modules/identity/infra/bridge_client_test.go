@@ -401,7 +401,7 @@ func TestReadAgentUsesRegistryToken(t *testing.T) {
 		case 1: // the cached token is refused once
 			w.WriteHeader(401)
 		case 2:
-			_, _ = io.WriteString(w, `{"id":"`+brTarget+`","label":"Extractor","lifecycle":"active","card":{"protocol":"1.0",
+			_, _ = io.WriteString(w, `{"id":"`+brTarget+`","label":"Extractor","lifecycle":"active","agent_card_url":"https://x.example.com/card.json","card":{"protocol":"1.0",
 			  "accepts_delegated":true,"skills":[{"id":"extract","name":"Extract","description":"d"}]}}`)
 		case 3:
 			_, _ = io.WriteString(w, `{"id":"`+brTarget+`","label":"Extractor","lifecycle":"active","card":{"protocol":"1.0","skills":[]}}`)
@@ -417,7 +417,8 @@ func TestReadAgentUsesRegistryToken(t *testing.T) {
 	}
 	want := app.AgentRead{
 		ID: brTarget, Label: "Extractor", Protocol: "1.0", Lifecycle: "active", AcceptsDelegated: true,
-		Skills: []app.AgentSkillRead{{ID: "extract", Name: "Extract", Description: "d"}},
+		CardURL: "https://x.example.com/card.json",
+		Skills:  []app.AgentSkillRead{{ID: "extract", Name: "Extract", Description: "d"}},
 	}
 	if fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {
 		t.Fatalf("got %+v", got)

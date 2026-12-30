@@ -247,6 +247,7 @@ type agentDocument struct {
 	ID        string `json:"id"`
 	Label     string `json:"label"`
 	Lifecycle string `json:"lifecycle"`
+	CardURL   string `json:"agent_card_url"`
 	Card      *struct {
 		Protocol         string `json:"protocol"`
 		AcceptsDelegated bool   `json:"accepts_delegated"`
@@ -259,7 +260,7 @@ type agentDocument struct {
 }
 
 func (d agentDocument) read() app.AgentRead {
-	a := app.AgentRead{ID: d.ID, Label: d.Label, Lifecycle: d.Lifecycle}
+	a := app.AgentRead{ID: d.ID, Label: d.Label, Lifecycle: d.Lifecycle, CardURL: d.CardURL}
 	if d.Card == nil {
 		return a
 	}

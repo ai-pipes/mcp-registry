@@ -87,6 +87,7 @@ type fakeServers struct {
 
 func state(s *domain.Server, version int64) domain.ServerState {
 	return domain.ServerState{
+		Kind: s.Kind(), AgentID: s.AgentID(), ReviewURL: s.ReviewURL(), ReviewProtocol: s.ReviewProtocol(),
 		Slug: s.Slug(), Version: version, Name: s.Name(), Description: s.Description(), URL: s.URL(), Auth: s.Auth(),
 		SealedSecret: domain.SealedSecretOf(s.SealedSecret()), Access: s.Access(), TimeoutMs: s.TimeoutMs(), DailyLimit: s.DailyLimit(), NewTools: s.NewTools(), OpenToEcosystem: s.OpenToEcosystem(),
 		Status: s.Status(), LastSyncAt: s.LastSyncAt(), LastSyncError: s.LastSyncError(), SyncUserID: s.SyncUserID(), ProtocolVersion: s.ProtocolVersion(),
@@ -249,6 +250,7 @@ type fakeTools struct {
 	exists func(slug string) bool
 	// newTools is the setting of a stored server.
 	newTools func(slug string) domain.NewTools
+	kind     func(slug string) domain.ServerKind
 
 	mu     sync.Mutex
 	rows   map[string]domain.ToolState
@@ -318,7 +320,7 @@ func (r *fakeTools) Save(_ context.Context, t *domain.Tool, eff kernel.Effects) 
 	}
 	r.j.add("tools.save:" + t.Ref())
 	r.rows[toolKey(t.Server(), t.Name())] = toolState(t)
-	*r.outbox = append(*r.outbox, eff.Events...)
+	*r.outbox = append(*r.outbox, domain.WithBridgeNeeds(r.kind(t.Server()), t.Server(), eff.Events)...)
 	r.writes = append(r.writes, toolWrite{Op: "save", Server: t.Server(), Events: eff.Events, Audit: eff.Audit})
 	r.audit.add(eff.Audit)
 	return nil
@@ -363,7 +365,7 @@ func (r *fakeTools) EditTools(_ context.Context, server string, names []string, 
 	for _, t := range changed {
 		r.rows[toolKey(server, t.Name())] = toolState(t)
 	}
-	*r.outbox = append(*r.outbox, eff.Events...)
+	*r.outbox = append(*r.outbox, domain.WithBridgeNeeds(r.kind(server), server, eff.Events)...)
 	r.writes = append(r.writes, toolWrite{Op: "edit", Server: server, Events: eff.Events, Audit: eff.Audit})
 	r.audit.add(eff.Audit)
 	return nil
@@ -383,7 +385,7 @@ func (r *fakeTools) ApplySnapshot(ctx context.Context, server string, snaps []do
 	for _, t := range rec.Upserts {
 		r.rows[toolKey(t.Server(), t.Name())] = toolState(t)
 	}
-	*r.outbox = append(*r.outbox, rec.Events...)
+	*r.outbox = append(*r.outbox, domain.WithBridgeNeeds(r.kind(server), server, rec.Events)...)
 	r.writes = append(r.writes, toolWrite{Op: "apply", Server: server, Events: rec.Events})
 	return app.SnapshotResult{ChangedRefs: rec.ChangedRefs, AddedRefs: rec.AddedRefs, RemovedRefs: rec.RemovedRefs}, nil
 }
@@ -524,6 +526,11 @@ func newHarness() *harness {
 		servers.mu.Lock()
 		defer servers.mu.Unlock()
 		return servers.rows[slug].NewTools
+	}
+	tools.kind = func(slug string) domain.ServerKind {
+		servers.mu.Lock()
+		defer servers.mu.Unlock()
+		return servers.rows[slug].Kind
 	}
 	clk := &clock{t: t0}
 	people := &fakePeople{known: map[string]bool{}}

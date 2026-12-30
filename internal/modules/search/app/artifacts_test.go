@@ -169,8 +169,11 @@ func TestEventHandlersCoverCatalogAndArtifacts(t *testing.T) {
 	for k := range h {
 		got = append(got, k)
 	}
-	// ecosystem_changed changes no searchable row: the catalog's wiring handles it, not search.
-	want := append(slices.DeleteFunc(catalog.EventTypes(), func(typ string) bool { return typ == catalog.EventEcosystemChanged }), artifacts.EventTypes()...)
+	// ecosystem_changed and bridge_needs_changed change no searchable row: the catalog's wiring
+	// handles them, not search.
+	catalogOwn := []string{catalog.EventEcosystemChanged, catalog.EventBridgeNeedsChanged}
+	searched := slices.DeleteFunc(catalog.EventTypes(), func(typ string) bool { return slices.Contains(catalogOwn, typ) })
+	want := append(searched, artifacts.EventTypes()...)
 	sort.Strings(got)
 	sort.Strings(want)
 	if !slices.Equal(got, want) {

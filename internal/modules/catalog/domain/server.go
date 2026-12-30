@@ -187,6 +187,9 @@ type Server struct {
 	// protocolCleared: an edit changed the URL and so cleared the stored protocol version. The
 	// repository writes protocol_version (and tools_list_changed) only then, so any other edit keeps what a sync stored.
 	protocolCleared bool
+	// protocolSet: the agent's card or an approval set the address and the protocol. An edit of an
+	// a2a server writes protocol_version then (no synchronisation record carries it).
+	protocolSet bool
 }
 
 // NewServerParams are the values of a new server. TimeoutMs nil means the default (120 s);
@@ -235,6 +238,9 @@ func NewServer(p NewServerParams) (*Server, error) {
 		secretDirty: true,
 	}
 	s.markChanged()
+	if v.kind == KindA2A {
+		s.markNeedsChanged()
+	}
 	if v.openToEcosystem {
 		s.markEcosystemChanged()
 	}
@@ -313,8 +319,13 @@ func (s *Server) NewTools() NewTools {
 	return s.s.NewTools
 }
 
-// OpenToEcosystem reports whether the server is published to the agents of the agents registry.
-func (s *Server) OpenToEcosystem() bool { return s.s.OpenToEcosystem }
+// OpenToEcosystem reports whether the server is published to the agents of the agents registry. An
+// a2a server never is, though a replica of an older release can set the flag.
+func (s *Server) OpenToEcosystem() bool { return s.s.OpenToEcosystem && s.Kind() != KindA2A }
+
+// ProtocolSet reports whether the agent's card or an approval set the protocol since the load: the
+// repository writes protocol_version with the edit then.
+func (s *Server) ProtocolSet() bool { return s.protocolSet }
 
 // Status returns the server's Status.
 func (s *Server) Status() ServerStatus { return s.s.Status }
@@ -460,6 +471,8 @@ func (s *Server) Update(c Changes, now time.Time) (secretCleared bool, err error
 	// The section's title is the server's name.
 	published := v.openToEcosystem != s.s.OpenToEcosystem || (v.openToEcosystem && v.name != s.s.Name)
 	secretCleared = s.s.SealedSecret.IsSet() && secretDestinationChanged(current, v)
+	// The bridge card gives the server's name as the reason of its need.
+	renamed := v.kind == KindA2A && v.name != s.s.Name
 	if v.url != s.s.URL {
 		// The stored protocol is the old upstream's: clear it, so the next sync records the new
 		// upstream's version as its first (no protocol-change record) and calls probe meanwhile.
@@ -477,6 +490,9 @@ func (s *Server) Update(c Changes, now time.Time) (secretCleared bool, err error
 	}
 	if searchable {
 		s.markChanged()
+	}
+	if renamed {
+		s.markNeedsChanged()
 	}
 	if published {
 		s.markEcosystemChanged()
@@ -560,6 +576,9 @@ func (s *Server) ApplySync(r SyncRecord) bool {
 // markChanged records server_changed; one pending event is enough however many fields changed
 // before the save.
 func (s *Server) markChanged() { s.record(ServerChangedEvent(s.s.Slug)) }
+
+// markNeedsChanged records bridge_needs_changed, once per save like server_changed.
+func (s *Server) markNeedsChanged() { s.record(BridgeNeedsChangedEvent(s.s.Slug)) }
 
 // markEcosystemChanged records ecosystem_changed, once per save like server_changed.
 func (s *Server) markEcosystemChanged() { s.record(EcosystemChangedEvent(s.s.Slug)) }

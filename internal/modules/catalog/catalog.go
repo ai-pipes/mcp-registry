@@ -26,6 +26,18 @@ type (
 	ServerCallTarget = app.ServerCallTarget
 	// SecretLookup is what GetServerSecretFor found.
 	SecretLookup = app.SecretLookup
+	// ServerKind is what stands behind a server: an MCP server or an agent.
+	ServerKind = domain.ServerKind
+	// AgentCards is the port of Deps.Agents.
+	AgentCards = app.AgentCards
+	// AgentCardDocument is the answer of AgentCards.
+	AgentCardDocument = app.AgentCardDocument
+	// BridgeNeed is one a2a server as the bridge card requires it.
+	BridgeNeed = app.BridgeNeed
+	// BridgeNeedsPublisher is the port of Deps.Bridge.
+	BridgeNeedsPublisher = app.BridgeNeedsPublisher
+	// A2ATarget is the agent and the skills a person may let the bridge use.
+	A2ATarget = app.A2ATarget
 	// Entry is a server a person may browse, with its visible tools (TypeScript CatalogEntry).
 	Entry = app.CatalogEntry
 	// EntryTool is a tool of an Entry (TypeScript CatalogTool).
@@ -114,6 +126,18 @@ const (
 	SecretMoved  = app.SecretMoved
 )
 
+// The kinds of a server.
+const (
+	KindMCP = domain.KindMCP
+	KindA2A = domain.KindA2A
+)
+
+// The failures of AgentCards that a synchronisation records.
+var (
+	ErrAgentCardUnavailable = app.ErrAgentCardUnavailable
+	ErrBridgeNotReady       = app.ErrBridgeNotReady
+)
+
 // The error codes the module answers with (kernel.DomainError.Code).
 const (
 	CodeNotFound        = domain.CodeNotFound
@@ -150,6 +174,9 @@ const (
 	// EventEcosystemChanged: a server was opened or closed to the ecosystem, or an open one was
 	// renamed. Payload {server}. The catalog's wiring handles it, not search.
 	EventEcosystemChanged = domain.EventEcosystemChanged
+	// EventBridgeNeedsChanged: what the bridge card must require changed. Payload {server}. The
+	// catalog's wiring handles it, not search.
+	EventBridgeNeedsChanged = domain.EventBridgeNeedsChanged
 )
 
 // ToolsEvent is the payload of EventToolsChanged and EventToolsRemoved.
@@ -268,6 +295,17 @@ func (s *Service) RegisterServer(ctx context.Context, cmd CreateServerCommand) (
 // without Deps.Ecosystem.
 func (s *Service) PublishEcosystemSections(ctx context.Context) error {
 	return app.PublishEcosystemSections(ctx, s.d)
+}
+
+// PublishBridgeNeeds tells the bridge which skills of which agents the a2a servers need (the
+// outbox handler of bridge_needs_changed). It does nothing without Deps.Bridge.
+func (s *Service) PublishBridgeNeeds(ctx context.Context) error {
+	return app.PublishBridgeNeeds(ctx, s.d)
+}
+
+// A2ATargetFor is what the person may let the bridge do on an a2a server; false when nothing.
+func (s *Service) A2ATargetFor(ctx context.Context, p Principal, slug string) (A2ATarget, bool, error) {
+	return app.A2ATargetFor(ctx, s.d, p, slug)
 }
 
 // ResealServerSecrets re-seals every stored server secret from one key to the other (the CLI's
