@@ -10,6 +10,9 @@ export const CallOutcome = z.enum([
   'denied:quota',
   'denied:needs_connection',
   'denied:expired',
+  'denied:needs_delegation',
+  'denied:needs_confirmation',
+  'denied:agent_refused',
   'input_required',
   'task',
   'cancelled',
@@ -65,6 +68,14 @@ export const CallEntry = z.object({
     .regex(/^[0-9a-f]{32}$/)
     .nullable()
     .optional(),
+  /**
+   * The four below are sent for a call to an agent only: the client's trace id, the call token's
+   * id and the MCP client.
+   */
+  parentTraceId: z.string().optional(),
+  jti: z.string().optional(),
+  mcpClientId: z.string().optional(),
+  mcpClientName: z.string().optional(),
 });
 export type CallEntry = z.infer<typeof CallEntry>;
 

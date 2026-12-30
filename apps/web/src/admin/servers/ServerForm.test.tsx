@@ -488,3 +488,131 @@ describe('ServerForm', () => {
     });
   });
 });
+
+const AGENT = '0198f0a2-7b1c-7c3e-9a10-2f4b5c6d7e8f';
+
+const agents = {
+  agents: [
+    {
+      id: AGENT,
+      label: 'URL Content Extractor',
+      protocol: '1.0',
+      acceptsDelegated: true,
+      skills: [{ id: 'extract-content', name: 'Extract content' }],
+    },
+    {
+      id: '0198f0a2-7b1c-7c3e-9a10-000000000002',
+      label: 'Closed agent',
+      protocol: '1.0',
+      acceptsDelegated: false,
+      skills: [],
+    },
+  ],
+};
+
+const a2aView = () =>
+  serverView({
+    slug: 'extractor',
+    name: 'Extractor',
+    url: 'http://extractor:8000/a2a',
+    access: { kind: 'groups', groups: ['dev'] },
+    kind: 'a2a',
+    agentId: AGENT,
+  });
+
+const serveAgents = () => {
+  server.use(
+    http.get('/api/ecosystem/agents', () => HttpResponse.json(agents)),
+    http.get('/api/groups/known', () => HttpResponse.json(['dev'])),
+  );
+};
+
+describe('ServerForm for an agent (a2a)', () => {
+  it('a2a hides URL and auth and sends kind and agentId', async () => {
+    serveAgents();
+    let body: unknown;
+    server.use(
+      http.post('/api/servers', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(a2aView(), { status: 201 });
+      }),
+    );
+    const { user } = renderWithApp(<ServerForm onSaved={noop} />);
+    await user.click(screen.getByRole('radio', { name: 'Agent (A2A)' }));
+    expect(screen.queryByLabelText('URL')).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Shared secret' })).toBeNull();
+    await user.type(screen.getByLabelText('Slug'), 'extractor');
+    await user.type(screen.getByLabelText('Name'), 'Extractor');
+    await user.click(screen.getByRole('combobox', { name: 'Agent' }));
+    const closed = await screen.findByRole('option', { name: /Closed agent/ });
+    expect(closed.getAttribute('aria-disabled')).toBe('true');
+    await user.click(screen.getByRole('option', { name: 'URL Content Extractor' }));
+    await user.type(screen.getByLabelText('Groups'), 'dev{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(body).toEqual({
+        slug: 'extractor',
+        name: 'Extractor',
+        description: '',
+        kind: 'a2a',
+        agentId: AGENT,
+        access: { kind: 'groups', groups: ['dev'] },
+        timeoutMs: 120_000,
+        dailyLimit: null,
+        newTools: 'show',
+      }),
+    );
+  });
+
+  it('a2a offers groups only', async () => {
+    serveAgents();
+    const { user } = renderWithApp(<ServerForm onSaved={noop} />);
+    expect(screen.getByRole('radio', { name: 'Everyone' })).toBeTruthy();
+    await user.click(screen.getByRole('radio', { name: 'Agent (A2A)' }));
+    expect(screen.queryByRole('radio', { name: 'Everyone' })).toBeNull();
+    expect(screen.getByLabelText('Groups')).toBeTruthy();
+    expect(screen.queryByLabelText('Open to the agents ecosystem')).toBeNull();
+  });
+
+  it('asks to pick an agent before sending', async () => {
+    serveAgents();
+    const { user } = renderWithApp(<ServerForm onSaved={noop} />);
+    await user.click(screen.getByRole('radio', { name: 'Agent (A2A)' }));
+    await user.type(screen.getByLabelText('Slug'), 'extractor');
+    await user.type(screen.getByLabelText('Name'), 'Extractor');
+    await user.type(screen.getByLabelText('Groups'), 'dev{Enter}');
+    // An unhandled POST would fail the test.
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Pick the agent the server calls.')).toBeTruthy();
+  });
+
+  it('says why the agents cannot be listed', async () => {
+    server.use(
+      http.get('/api/ecosystem/agents', () => errorResponse(409, 'bridge_not_ready')),
+      http.get('/api/groups/known', () => HttpResponse.json([])),
+    );
+    const { user } = renderWithApp(<ServerForm onSaved={noop} />);
+    await user.click(screen.getByRole('radio', { name: 'Agent (A2A)' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('bridge is not ready');
+  });
+
+  it('an edit keeps the kind and agent and sends no URL or auth', async () => {
+    let body: unknown;
+    server.use(
+      http.get('/api/groups/known', () => HttpResponse.json([])),
+      http.put('/api/servers/extractor', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(a2aView());
+      }),
+    );
+    const { user } = renderWithApp(<ServerForm server={a2aView()} onSaved={noop} />);
+    expect(screen.queryByRole('radio', { name: 'MCP server' })).toBeNull();
+    expect(screen.queryByLabelText('URL')).toBeNull();
+    expect(screen.getByText(AGENT)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(body).toMatchObject({ kind: 'a2a', agentId: AGENT }));
+    expect(body).not.toHaveProperty('url');
+    expect(body).not.toHaveProperty('auth');
+    expect(body).not.toHaveProperty('openToEcosystem');
+  });
+});

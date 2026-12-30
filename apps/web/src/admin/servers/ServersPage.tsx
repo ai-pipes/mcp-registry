@@ -60,7 +60,7 @@ export function ServersPage() {
                 </Link>
                 <div className="font-mono text-xs text-muted-foreground">{s.slug}</div>
               </TableCell>
-              <TableCell>{t.authKind[s.auth.kind]}</TableCell>
+              <TableCell>{s.kind === 'a2a' ? t.kindAgent : t.authKind[s.auth.kind]}</TableCell>
               <TableCell>
                 <Badge variant={s.status === 'active' ? 'outline' : 'secondary'}>
                   {t.status[s.status]}

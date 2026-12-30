@@ -2,6 +2,7 @@ import {
   CreateServerRequest,
   UpdateServerRequest,
   type AuthInput,
+  type ServerKind,
   type ServerView,
 } from '@mcp/contracts';
 import type { ZodIssue } from 'zod';
@@ -19,7 +20,11 @@ export interface FormState {
   slug: string;
   name: string;
   description: string;
+  /** An MCP server or an agent; fixed once the server exists. */
+  serverKind: ServerKind;
+  agentId: string;
   url: string;
+  /** The auth kind of an MCP server. */
   kind: AuthKind;
   header: string;
   template: string;
@@ -46,6 +51,7 @@ export interface FormState {
 }
 
 export type FieldName =
+  | 'agentId'
   | 'slug'
   | 'name'
   | 'description'
@@ -68,6 +74,7 @@ export type FieldName =
 export type FieldErrors = Partial<Record<FieldName, string>>;
 
 const FIELD_NAMES: readonly FieldName[] = [
+  'agentId',
   'slug',
   'name',
   'description',
@@ -103,6 +110,8 @@ export function initialState(server?: ServerView): FormState {
     slug: server?.slug ?? '',
     name: server?.name ?? '',
     description: server?.description ?? '',
+    serverKind: server?.kind ?? 'mcp',
+    agentId: server?.agentId ?? '',
     url: server?.url ?? '',
     kind: a?.kind ?? 'none',
     header: a && a.kind !== 'none' ? a.header : DEFAULT_HEADER.header,
@@ -208,21 +217,33 @@ export type Built =
   | { ok: true; body: Record<string, unknown>; secret: string | undefined }
   | { ok: false; errors: FieldErrors };
 
+/** `f` as a server of `kind`: an agent is never open to everyone. */
+export function withServerKind(f: FormState, kind: ServerKind): FormState {
+  return { ...f, serverKind: kind, accessKind: kind === 'a2a' ? 'groups' : f.accessKind };
+}
+
 /** The request body for the form, or the schema errors keyed by field. */
 export function build(f: FormState, mode: 'create' | 'edit'): Built {
   const body: Record<string, unknown> = {
     ...(mode === 'create' ? { slug: f.slug.trim() } : {}),
     name: f.name.trim(),
     description: f.description.trim(),
-    url: f.url.trim(),
-    auth: authOf(f),
+    // An agent's address comes from its card and it takes no auth settings of its own.
+    ...(f.serverKind === 'a2a'
+      ? { kind: 'a2a', agentId: f.agentId }
+      : { url: f.url.trim(), auth: authOf(f) }),
     access: accessInputOf(accessOf(f)),
     timeoutMs: f.timeoutMs.trim() === '' ? undefined : Number(f.timeoutMs),
     dailyLimit: f.dailyLimit.trim() === '' ? null : Number(f.dailyLimit),
     newTools: f.hideNewTools ? 'hide' : 'show',
-    openToEcosystem: f.openToEcosystem && !hasPersonalCredentials(f.kind),
+    ...(f.serverKind === 'a2a'
+      ? {}
+      : { openToEcosystem: f.openToEcosystem && !hasPersonalCredentials(f.kind) }),
   };
-  const secret = f.secret === '' ? undefined : f.secret;
+  if (f.serverKind === 'a2a' && f.agentId === '') {
+    return { ok: false, errors: { agentId: strings.form.agentRequired } };
+  }
+  const secret = f.serverKind === 'a2a' || f.secret === '' ? undefined : f.secret;
   const schema = mode === 'create' ? CreateServerRequest : UpdateServerRequest;
   const parsed = schema.safeParse({ ...body, ...(secret === undefined ? {} : { secret }) });
   if (parsed.success) return { ok: true, body: parsed.data, secret };

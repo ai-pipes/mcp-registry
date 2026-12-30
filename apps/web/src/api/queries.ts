@@ -1,10 +1,12 @@
 import {
   AdminToolList,
   AuthMethods,
+  BridgeStatus,
   CatalogResponse,
   ConnectionSummary,
   KnownGroups,
   LocalGroupList,
+  RegistryAgentList,
   ServerList,
   ServerView,
   TokenSummary,
@@ -28,6 +30,8 @@ export const queryKeys = {
   groups: ['groups'] as const,
   knownGroups: ['groups', 'known'] as const,
   ecosystem: ['ecosystem'] as const,
+  bridge: ['ecosystem', 'bridge'] as const,
+  registryAgents: ['ecosystem', 'agents'] as const,
 };
 
 /**
@@ -98,4 +102,19 @@ export const useKnownGroups = () =>
   useQuery({
     queryKey: queryKeys.knownGroups,
     queryFn: () => api.get('/api/groups/known', KnownGroups),
+  });
+/** The gateway as an agent of the agents registry (admin); read again while it is set up. */
+export const useBridge = () =>
+  useQuery({
+    queryKey: queryKeys.bridge,
+    queryFn: () => api.get('/api/ecosystem/bridge', BridgeStatus),
+    // The registry's approval arrives on its own.
+    refetchInterval: (query) => (query.state.data?.configured ? 5000 : false),
+  });
+/** The agents of the agents registry, for an `a2a` server (admin). */
+export const useRegistryAgents = () =>
+  useQuery({
+    queryKey: queryKeys.registryAgents,
+    retry: false,
+    queryFn: () => api.get('/api/ecosystem/agents', RegistryAgentList),
   });

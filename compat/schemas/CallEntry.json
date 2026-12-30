@@ -34,6 +34,15 @@
     "id": {
       "type": "string"
     },
+    "jti": {
+      "type": "string"
+    },
+    "mcpClientId": {
+      "type": "string"
+    },
+    "mcpClientName": {
+      "type": "string"
+    },
     "outcome": {
       "enum": [
         "ok",
@@ -45,10 +54,16 @@
         "denied:quota",
         "denied:needs_connection",
         "denied:expired",
+        "denied:needs_delegation",
+        "denied:needs_confirmation",
+        "denied:agent_refused",
         "input_required",
         "task",
         "cancelled"
       ],
+      "type": "string"
+    },
+    "parentTraceId": {
       "type": "string"
     },
     "server": {

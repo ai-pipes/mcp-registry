@@ -1,7 +1,7 @@
-import type { EcosystemStatus } from '@mcp/contracts';
+import type { BridgeStatus, EcosystemStatus } from '@mcp/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
 import { formatDateTime } from '@/lib/format.ts';
 import { strings } from '@/strings.ts';
@@ -29,6 +29,32 @@ const linked: EcosystemStatus = {
   feed: { enabled: true, lastSuccessAt: '2026-12-25T10:00:00Z' },
 };
 
+const noBridge: BridgeStatus = {
+  configured: false,
+  usable: false,
+  agentId: null,
+  thumbprint: null,
+  state: null,
+  cardStatus: null,
+  problem: null,
+  needs: [],
+};
+
+const AGENT = '0198f0a2-7b1c-7c3e-9a10-2f4b5c6d7e8f';
+
+const pendingBridge: BridgeStatus = {
+  ...noBridge,
+  configured: true,
+  agentId: AGENT,
+  thumbprint: 'thumb-print-1',
+  state: 'pending',
+  cardStatus: 'pending',
+};
+
+function serveBridge(bridge: BridgeStatus) {
+  server.use(http.get('/api/ecosystem/bridge', () => HttpResponse.json(bridge)));
+}
+
 function serveStatus(status: EcosystemStatus) {
   server.use(http.get('/api/ecosystem', () => HttpResponse.json(status)));
 }
@@ -36,6 +62,8 @@ function serveStatus(status: EcosystemStatus) {
 const field = () => screen.findByLabelText(t.ecosystemLinkLabel);
 
 describe('EcosystemPage', () => {
+  beforeEach(() => serveBridge(noBridge));
+
   it('asks for a link string when there is no link, and shows the link once made', async () => {
     serveStatus(none);
     let body: unknown;
@@ -167,6 +195,97 @@ describe('EcosystemPage', () => {
     await user.click(within(dialog).getByRole('button', { name: t.ecosystemUnlink }));
     expect(await field()).toBeTruthy();
     expect(unlinks).toBe(1);
+  });
+
+  it('registers the bridge with an agent id', async () => {
+    serveStatus(linked);
+    let body: unknown;
+    server.use(
+      http.post('/api/ecosystem/bridge', async ({ request }) => {
+        body = await request.json();
+        serveBridge(pendingBridge);
+        return HttpResponse.json(pendingBridge, { status: 201 });
+      }),
+    );
+    const { user } = renderWithApp(<EcosystemPage />);
+    const input = await screen.findByLabelText('Agent id');
+    await user.type(input, ` ${AGENT} `);
+    await user.click(screen.getByRole('button', { name: 'Register' }));
+    expect(await screen.findByText(/confirm the key thumb-print-1/)).toBeTruthy();
+    expect(body).toEqual({ agentId: AGENT });
+    expect(screen.queryByLabelText('Agent id')).toBeNull();
+  });
+
+  it('shows why the registry refused the registration', async () => {
+    serveStatus(linked);
+    server.use(
+      http.post('/api/ecosystem/bridge', () =>
+        errorResponse(422, 'invalid_request', 'the agents registry refused the bridge card'),
+      ),
+    );
+    const { user } = renderWithApp(<EcosystemPage />);
+    await user.type(await screen.findByLabelText('Agent id'), AGENT);
+    await user.click(screen.getByRole('button', { name: 'Register' }));
+    expect(await screen.findByText('the agents registry refused the bridge card')).toBeTruthy();
+  });
+
+  it('shows the thumbprint while pending', async () => {
+    serveStatus(linked);
+    serveBridge(pendingBridge);
+    renderWithApp(<EcosystemPage />);
+    expect(
+      await screen.findByText(
+        'Waiting for the agents registry: confirm the key thumb-print-1 and approve the agent',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('shows the card status and the needs of an active bridge', async () => {
+    serveStatus(linked);
+    serveBridge({
+      ...pendingBridge,
+      usable: true,
+      state: 'active',
+      cardStatus: 'published',
+      needs: [
+        { server: 'extractor', agentId: AGENT, skills: ['extract-content'], approved: true },
+        { server: 'other', agentId: AGENT, skills: ['a', 'b'], approved: false },
+      ],
+    });
+    renderWithApp(<EcosystemPage />);
+    expect(await screen.findByText('extract-content')).toBeTruthy();
+    expect(screen.getByText('published')).toBeTruthy();
+    expect(screen.getByText('a, b')).toBeTruthy();
+    expect(screen.getByText('Approved')).toBeTruthy();
+    expect(screen.getByText('Waiting for approval')).toBeTruthy();
+    expect(screen.queryByText(/Waiting for the agents registry:/)).toBeNull();
+  });
+
+  it('says why a bridge cannot work', async () => {
+    serveStatus(linked);
+    serveBridge({ ...pendingBridge, problem: 'link_changed' });
+    renderWithApp(<EcosystemPage />);
+    expect((await screen.findByRole('alert')).textContent).toContain('another link');
+  });
+
+  it('removes the bridge only after a confirmation', async () => {
+    serveStatus(linked);
+    serveBridge(pendingBridge);
+    let removals = 0;
+    server.use(
+      http.delete('/api/ecosystem/bridge', () => {
+        removals++;
+        serveBridge(noBridge);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderWithApp(<EcosystemPage />);
+    await user.click(await screen.findByRole('button', { name: 'Remove bridge' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(removals).toBe(0);
+    await user.click(within(dialog).getByRole('button', { name: 'Remove bridge' }));
+    expect(await screen.findByLabelText('Agent id')).toBeTruthy();
+    expect(removals).toBe(1);
   });
 
   it('is an admin page at /admin/ecosystem with a menu item', async () => {

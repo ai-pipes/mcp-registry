@@ -138,3 +138,76 @@ describe('ServerPage', () => {
     expect(screen.queryByText(/content checks/i)).toBeNull();
   });
 });
+
+const agentView = (extra = {}) =>
+  serverView({
+    url: 'https://agent.example.com/a2a',
+    access: { kind: 'groups', groups: ['dev'] },
+    kind: 'a2a',
+    agentId: '0198f0a2-7b1c-7c3e-9a10-2f4b5c6d7e8f',
+    protocolVersion: '1.0',
+    ...extra,
+  });
+const serveNeed = (approved: boolean) =>
+  server.use(
+    http.get('/api/groups/known', () => HttpResponse.json([])),
+    http.get('/api/ecosystem/bridge', () =>
+      HttpResponse.json({
+        configured: true,
+        usable: true,
+        agentId: 'x',
+        thumbprint: 't',
+        state: 'active',
+        cardStatus: 'pending',
+        problem: null,
+        needs: [{ server: 'gitea', agentId: 'y', skills: ['a'], approved }],
+      }),
+    ),
+  );
+const cardBadge = 'Waiting for the agents registry to approve the bridge card';
+
+describe('ServerPage of an agent (a2a)', () => {
+  it('shows the card review badge', async () => {
+    serveNeed(false);
+    mount(agentView());
+    expect(await screen.findByText(cardBadge)).toBeTruthy();
+    expect(screen.getByText('A2A protocol')).toBeTruthy();
+  });
+
+  it('shows no badge once the need is approved', async () => {
+    let read = false;
+    serveNeed(true);
+    server.events.on('response:mocked', ({ request }) => {
+      if (request.url.endsWith('/api/ecosystem/bridge')) read = true;
+    });
+    mount(agentView());
+    await waitFor(() => expect(read).toBe(true));
+    await screen.findByText('create_issue');
+    expect(screen.queryByText(cardBadge)).toBeNull();
+  });
+
+  it('approves a held address only after a confirmation', async () => {
+    serveNeed(true);
+    let body: unknown;
+    const held = 'https://elsewhere.example.org/a2a';
+    server.use(
+      http.post('/api/servers/gitea/agent-address/approve', async ({ request }) => {
+        body = await request.json();
+        server.use(
+          http.get('/api/servers/gitea', () => HttpResponse.json(agentView({ url: held }))),
+        );
+        return HttpResponse.json(agentView({ url: held }));
+      }),
+    );
+    const { user } = mount(agentView({ reviewUrl: held }));
+    expect(await screen.findByText(held)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Approve address' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(body).toBeUndefined();
+    await user.click(within(dialog).getByRole('button', { name: 'Approve address' }));
+    await waitFor(() => expect(body).toEqual({ url: held }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Approve address' })).toBeNull(),
+    );
+  });
+});
