@@ -262,7 +262,7 @@ const moved: World = {
 };
 for (const { theme, width, look } of LOOKS) {
   test(`a move to other groups, ${look}`, async ({ page, visual }) => {
-    await visual.open('/skills/branch-names', { theme, width, height: 1100, api: world(moved) });
+    await visual.open('/skills/branch-names', { theme, width, height: 1200, api: world(moved) });
     const dialog = await openMove(page, 'Support');
     await expect(dialog.getByText('is not visible to the group developers')).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Move' })).toBeEnabled();
