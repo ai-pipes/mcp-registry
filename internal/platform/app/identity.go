@@ -50,6 +50,14 @@ const (
 	ecosystemAgentsRetentionEvery = time.Hour
 )
 
+// bridgeConsentsEvery is the period of the poll of the consents people were sent to give, and
+// bridgeCardEvery that of the registration of the bridge card, which sends a request only while
+// something of it waits.
+const (
+	bridgeConsentsEvery = 5 * time.Second
+	bridgeCardEvery     = time.Minute
+)
+
 // feedMetrics counts the feed's polls in the process's metrics.
 type feedMetrics struct{ m kernel.Metrics }
 
@@ -65,6 +73,8 @@ type identityWiring struct {
 	links idapp.EcosystemLinkRepository
 	// bridge stores the gateway's registration as an agent of the registry, its key included.
 	bridge idapp.BridgeRepository
+	// catalog is what the bridge asks of the catalog, which is built after identity.
+	catalog *lateBridgeCatalog
 	// resourceTokens are the resource's access tokens, one cache for every client of the registry.
 	resourceTokens *idinfra.ResourceTokens
 	service        *identity.Service // built once; identity's routes and the platform's routes share it
@@ -182,8 +192,23 @@ func identityWiringOver(rt Runtime, pg idinfra.Adapters, provider idapp.OIDCProv
 		Logger: rt.Logger, Clock: rt.Clock, Tokens: tokens,
 		OnBehalf: cfg.CallTokenOnBehalf && cfg.OIDC != nil,
 	})
+	// The bridge: the gateway as an agent of the registry. Without a registration each of its
+	// use cases answers that there is none.
+	late := &lateBridgeCatalog{}
+	deps.Bridge, deps.BridgeDelegations = pg.Bridge, pg.BridgeDelegations
+	deps.BridgeConsents, deps.BridgeLogins = pg.BridgeConsents, pg.BridgeLogins
+	deps.BridgeRegistry = idinfra.NewBridgeClient(idinfra.RegistryClientConfig{
+		Logger: rt.Logger, Clock: rt.Clock, Tokens: tokens,
+	})
+	deps.BridgeTargets, deps.BridgeNeedsSource = late, late
+	deps.BridgePresenceFromIAT = cfg.BridgePresenceFromIAT
+	deps.PublicURL = cfg.PublicURL
+	deps.OpenKey = func(sealed kernel.SecretBytes) (idapp.ResourceKey, error) {
+		return idinfra.OpenResourceKey(rt.Box, sealed)
+	}
 	return identityWiring{
 		rt: rt, deps: deps, env: env, links: pg.EcosystemLinks, bridge: pg.Bridge, resourceTokens: tokens,
+		catalog: late,
 		service: identity.New(deps, identity.Options{CookieSecure: cfg.CookieSecure}),
 	}
 }
@@ -251,6 +276,7 @@ func (w identityWiring) module() Module {
 	routes, prefixes := idhttp.Routes(w.service, w.deps, idhttp.Options{
 		OIDCConfigured: w.rt.Config.OIDC != nil,
 		Logger:         w.rt.Logger,
+		Version:        w.rt.Version,
 	})
 	return Module{
 		Routes:   routes,
@@ -263,6 +289,10 @@ func (w identityWiring) module() Module {
 			Name: "ecosystem-feed", Every: ecosystemFeedEvery, Run: w.service.PollEcosystemFeed,
 		}, {
 			Name: "ecosystem-agents-retention", Every: ecosystemAgentsRetentionEvery, Run: w.service.SweepEcosystemAgents,
+		}, {
+			Name: "bridge-consents", Every: bridgeConsentsEvery, Run: w.service.PollBridgeConsents,
+		}, {
+			Name: "bridge-card", Every: bridgeCardEvery, Run: w.service.SyncBridgeCard,
 		}},
 		FirstStart:         w.firstStart,
 		BeforeServingCheck: w.checkEcosystem,

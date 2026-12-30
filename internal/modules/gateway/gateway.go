@@ -152,6 +152,9 @@ func New(d Deps) (*Service, error) {
 		{"Clock", d.Clock == nil},
 		{"Logger", d.Logger == nil},
 		{"Secrets", d.Secrets == nil},
+		{"Bridge", d.Bridge == nil},
+		{"Agents", d.Agents == nil},
+		{"Tracing", d.Tracing == nil},
 		{"PublicURL", d.PublicURL == ""},
 		{"MaxResponseBytes", d.MaxResponseBytes <= 0},
 	} {

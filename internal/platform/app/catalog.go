@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
@@ -72,8 +73,15 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 	}
 	// Whether anything is published is told at each publication: a link may come at any time.
 	deps.Ecosystem = catalogEcosystem{id.service}
+	// a2a servers: their cards are read, and what they need is required, through the bridge.
+	deps.Agents, deps.Bridge = catalogAgents{id.service}, catalogBridge{id.service}
+	deps.AgentHosts = rt.Config.A2AAllowedHosts
+	service := catalog.New(deps)
+	if id.catalog != nil {
+		id.catalog.service = service
+	}
 	return catalogWiring{
-		rt: rt, id: id, deps: deps, service: catalog.New(deps), creds: creds, upstream: client,
+		rt: rt, id: id, deps: deps, service: service, creds: creds, upstream: client,
 		interval: time.Duration(rt.Config.SyncIntervalHours) * time.Hour,
 	}
 }
@@ -135,7 +143,7 @@ func (w catalogWiring) module() Module {
 			catalog.EventEcosystemChanged: func(ctx context.Context, _ map[string]any) error {
 				return w.publishSections(ctx)
 			},
-			// What the bridge card must require changed; without Deps.Bridge it does nothing.
+			// What the bridge card must require changed.
 			catalog.EventBridgeNeedsChanged: func(ctx context.Context, _ map[string]any) error {
 				return w.service.PublishBridgeNeeds(ctx)
 			},
@@ -143,7 +151,7 @@ func (w catalogWiring) module() Module {
 			// made by the CLI or another replica, so it is read again.
 			identity.EventEcosystemLinked: func(ctx context.Context, _ map[string]any) error {
 				w.id.service.ForgetTrust()
-				return w.publishSections(ctx)
+				return errors.Join(w.publishSections(ctx), w.service.PublishBridgeNeeds(ctx))
 			},
 		},
 		Commands: w.commands(),
@@ -162,6 +170,9 @@ const watchRestart = time.Minute
 
 // ecosystemEvery is how often the list of open servers is published anew.
 const ecosystemEvery = 10 * time.Minute
+
+// bridgeNeedsEvery is how often what the bridge card requires is published anew.
+const bridgeNeedsEvery = 10 * time.Minute
 
 // publishSections publishes the open servers to the agents registry; without a resource key there
 // it does nothing and reads nothing of the catalog.
@@ -182,7 +193,10 @@ func (w catalogWiring) jobs() []scheduler.Job {
 	if w.rt.Config.UpstreamWatch {
 		jobs = append(jobs, scheduler.Job{Name: "catalog-watch", Every: watchRestart, Run: w.service.Watch})
 	}
-	return append(jobs, scheduler.Job{Name: "ecosystem-sections", Every: ecosystemEvery, Run: w.publishSections})
+	// bridge-needs makes good a change of the needs whose event or republication was lost.
+	return append(jobs,
+		scheduler.Job{Name: "ecosystem-sections", Every: ecosystemEvery, Run: w.publishSections},
+		scheduler.Job{Name: "bridge-needs", Every: bridgeNeedsEvery, Run: w.service.PublishBridgeNeeds})
 }
 
 // syncAll is the job of v1.0.1:apps/server/src/platform/scheduler.ts syncAll: every active server, at start and then every

@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -246,13 +247,30 @@ func (t *EcosystemTrust) fromLink(ctx context.Context, row *app.EcosystemLink) a
 	return s
 }
 
-// openKey is the private key of a link: sealed PKCS#8 PEM, Ed25519 or ECDSA P-256. Nothing of a
-// failure is kept, it could quote the key.
+// openKey is the private key of a link (openSealedKey).
 func (t *EcosystemTrust) openKey(sealed kernel.SecretBytes) (crypto.Signer, bool) {
-	if t.cfg.Box == nil {
+	return openSealedKey(t.cfg.Box, sealed)
+}
+
+// errSealedKey is all that is told of a sealed key that does not open.
+var errSealedKey = errors.New("the sealed key cannot be opened")
+
+// OpenResourceKey opens the sealed key of a link or of the bridge (app.Deps.OpenKey).
+func OpenResourceKey(box kernel.SecretBox, sealed kernel.SecretBytes) (app.ResourceKey, error) {
+	key, ok := openSealedKey(box, sealed)
+	if !ok {
+		return nil, errSealedKey
+	}
+	return NewResourceKey(key), nil
+}
+
+// openSealedKey is a private key: sealed PKCS#8 PEM, Ed25519 or ECDSA P-256. Nothing of a failure
+// is kept, it could quote the key.
+func openSealedKey(box kernel.SecretBox, sealed kernel.SecretBytes) (crypto.Signer, bool) {
+	if box == nil {
 		return nil, false
 	}
-	plain, err := t.cfg.Box.Open(sealed.Reveal())
+	plain, err := box.Open(sealed.Reveal())
 	if err != nil {
 		return nil, false
 	}

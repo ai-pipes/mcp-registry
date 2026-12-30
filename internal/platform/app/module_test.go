@@ -47,7 +47,8 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 	if p := paths(got[2]); !slices.Contains(p, "GET /api/catalog") || !slices.Contains(p, "POST /api/servers/{slug}/sync") {
 		t.Errorf("catalog routes: %v", p)
 	}
-	if len(got[2].Jobs) != 2 || got[2].Jobs[0].Name != "catalog-sync" || got[2].Jobs[1].Name != "ecosystem-sections" {
+	if len(got[2].Jobs) != 3 || got[2].Jobs[0].Name != "catalog-sync" || got[2].Jobs[1].Name != "ecosystem-sections" ||
+		got[2].Jobs[2].Name != "bridge-needs" {
 		t.Errorf("catalog job: %+v", got[2].Jobs)
 	}
 	// The catalog owns the process's one upstream client and closes its pooled connections last.
@@ -82,7 +83,8 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 		!slices.Equal(a.Emits, artifacts.EventTypes()) {
 		t.Errorf("artifacts module: %+v", a)
 	}
-	if j := got[0].Jobs; len(j) != 4 || j[0].Every != 24*time.Hour || j[1].Every != time.Minute ||
+	if j := got[0].Jobs; len(j) != 6 || j[0].Every != 24*time.Hour || j[1].Every != time.Minute ||
+		j[4].Name != "bridge-consents" || j[4].Every != 5*time.Second || j[5].Name != "bridge-card" || j[5].Every != time.Minute ||
 		j[2].Name != "ecosystem-feed" || j[2].Every != 5*time.Second ||
 		j[3].Name != "ecosystem-agents-retention" || j[3].Every != time.Hour || got[0].FirstStart == nil {
 		t.Errorf("identity job or first start: %+v", got[0])

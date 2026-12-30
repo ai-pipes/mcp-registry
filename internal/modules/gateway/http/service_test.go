@@ -103,12 +103,20 @@ func (r *records) Error(msg string, args ...any) {
 	r.lines = append(r.lines, "ERROR "+msg+" "+strings.TrimSpace(fmt.Sprintln(args...)))
 }
 
+// The ports of calls to agents, which New only asks to be there.
+type (
+	stubBridge  struct{ gateway.BridgeTokens }
+	stubAgents  struct{ gateway.AgentCaller }
+	stubTracing struct{ gateway.Tracing }
+)
+
 func fullDeps() (gateway.Deps, *stubLog, *stubQuota) {
 	log, quota := &stubLog{}, &stubQuota{}
 	return gateway.Deps{
 		Catalog: stubCatalog{}, Credentials: stubCreds{}, Validator: stubValidator{}, CallLog: log, Quota: quota,
 		Upstream: stubUpstream{}, Clock: kernel.FixedClock{T: time.Date(2026, 10, 30, 1, 0, 0, 0, time.UTC)},
 		Logger: &records{}, Secrets: stubSecrets{}, PublicURL: "http://localhost:3000", MaxResponseBytes: 1 << 20,
+		Bridge: stubBridge{}, Agents: stubAgents{}, Tracing: stubTracing{},
 	}, log, quota
 }
 
@@ -126,6 +134,9 @@ func TestNewRefusesAHalfWiredComposition(t *testing.T) {
 		{"Clock", func(d *gateway.Deps) { d.Clock = nil }},
 		{"Logger", func(d *gateway.Deps) { d.Logger = nil }},
 		{"Secrets", func(d *gateway.Deps) { d.Secrets = nil }},
+		{"Bridge", func(d *gateway.Deps) { d.Bridge = nil }},
+		{"Agents", func(d *gateway.Deps) { d.Agents = nil }},
+		{"Tracing", func(d *gateway.Deps) { d.Tracing = nil }},
 		{"PublicURL", func(d *gateway.Deps) { d.PublicURL = "" }},
 		{"MaxResponseBytes", func(d *gateway.Deps) { d.MaxResponseBytes = 0 }},
 	} {

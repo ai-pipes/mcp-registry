@@ -23,6 +23,8 @@ type (
 	DelegationTarget = app.DelegationTarget
 	// BridgeRefusalKind is why there is no token.
 	BridgeRefusalKind = domain.BridgeRefusalKind
+	// RegistryError is a request to the agents registry that got no usable answer.
+	RegistryError = app.RegistryError
 )
 
 // The kinds of refusal of AgentToken.

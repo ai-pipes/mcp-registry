@@ -178,7 +178,8 @@ func TestCatalogWiringFacts(t *testing.T) {
 		t.Errorf("interval = %v, want SYNC_INTERVAL_HOURS", e.c.interval)
 	}
 	jobs := e.c.module().Jobs
-	if len(jobs) != 2 || jobs[0].Name != "catalog-sync" || jobs[0].Every != 6*time.Hour || jobs[1].Name != "ecosystem-sections" {
+	if len(jobs) != 3 || jobs[0].Name != "catalog-sync" || jobs[0].Every != 6*time.Hour || jobs[1].Name != "ecosystem-sections" ||
+		jobs[2].Name != "bridge-needs" || jobs[2].Every != 10*time.Minute {
 		t.Errorf("jobs = %+v", jobs)
 	}
 	if d.Watcher != nil {
@@ -298,7 +299,7 @@ func sortedCopy(in []string) []string {
 func TestTheWatchJobFollowsTheSetting(t *testing.T) {
 	e := newWiringEnvWith(t, func(c *config.Config) { c.UpstreamWatch = true }, "")
 	jobs := e.c.module().Jobs
-	if len(jobs) != 3 || jobs[0].Name != "catalog-sync" || jobs[1].Name != "catalog-watch" || jobs[1].Every != time.Minute || jobs[2].Name != "ecosystem-sections" {
+	if len(jobs) != 4 || jobs[0].Name != "catalog-sync" || jobs[1].Name != "catalog-watch" || jobs[1].Every != time.Minute || jobs[2].Name != "ecosystem-sections" {
 		t.Fatalf("jobs = %+v", jobs)
 	}
 	rt := Runtime{Config: e.c.rt.Config, Logger: e.c.rt.Logger, Clock: kernel.SystemClock{}, Audit: e.c.rt.Audit}
@@ -400,7 +401,7 @@ func TestEcosystemLinkedEventPublishesAtOnce(t *testing.T) {
 	rt := e.c.rt
 	links := &memEcosystemLinks{}
 	pg := idinfra.NewPg(nil, rt.Clock)
-	pg.EcosystemLinks = links
+	pg.EcosystemLinks, pg.Bridge = links, noBridge{}
 	id := identityWiringOver(rt, pg, rejectingOIDC{})
 	handle := catalogWiringOver(rt, id, catinfraRepos(memServers{}), noUpstream{}).module().Handlers[identity.EventEcosystemLinked]
 	if handle == nil {
@@ -427,4 +428,13 @@ func TestEcosystemLinkedEventPublishesAtOnce(t *testing.T) {
 	if err := handle(ctx, map[string]any{"resourceId": links.row.ResourceID}); err == nil {
 		t.Error("nothing was published to a registry that refuses everything")
 	}
+}
+
+// noBridge is the store of a gateway that is no agent of the registry.
+type noBridge struct{ idapp.BridgeRepository }
+
+func (noBridge) Get(context.Context) (*idapp.Bridge, error) { return nil, nil }
+
+func (noBridge) SetNeeds(context.Context, []iddomain.BridgeNeed) (int64, bool, error) {
+	return 0, false, nil
 }

@@ -7,7 +7,7 @@ Composition and cross-cutting infrastructure. `app` wires every module (one file
 - A module's wiring returns an `app.Module` (routes, guarded prefixes, reserved paths, jobs, outbox handlers, sweeps, hooks, closers, CLI commands). `modules(rt)` is the one list the server AND the CLI build, for every command: a module constructor does no I/O and starts no goroutine.
 - A duplicate command, route, prefix, event handler, reserved path or audit retention policy is a fatal start error, so an extension can never replace a core one. Extensions (`Options.Extensions`, the enterprise edition) are merged after the core modules and get the very same service pointers (`app.Core`).
 - `Module.Emits` lists the event types a module writes. Once any handler is registered, each needs one: the worker marks an event of an unhandled type as processed, so a partial table would lose events.
-- Catalog and connections need each other (sync borrows a person's credential): the catalog is built with `lateSyncCredentials`, bound right after. Search and artifacts are tied the same way (`lateArtifactSearch`).
+- Catalog and connections need each other (sync borrows a person's credential): the catalog is built with `lateSyncCredentials`, bound right after. Search and artifacts are tied the same way (`lateArtifactSearch`). So are identity and the catalog for the bridge to agents (`lateBridgeCatalog`): a new bridge asks the catalog for its needs before its first registration.
 - Bearer tokens work on `/mcp` and, for an `sk_` token without cookie or `Origin`, on the artifact prefixes (`Module.TokenPrefixes`). Every other `/api` route is session-only.
 
 ## Lifecycle
