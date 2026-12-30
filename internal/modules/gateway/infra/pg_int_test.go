@@ -462,3 +462,28 @@ func TestCallLogAcceptsEveryOutcome(t *testing.T) {
 		record(t, s, entry(userA, "gitea", t0.Add(time.Duration(i)*time.Second), o))
 	}
 }
+
+// A call to an agent keeps the client's trace, the token's id and the MCP client; any other call
+// reads them back empty.
+func TestCallLogStoresBridgeFields(t *testing.T) {
+	_, s := setup(t)
+	with := entry(userA, "extractor", t0.Add(time.Second), domain.OutcomeDeniedNeedsDelegation)
+	with.Txn = "0123456789abcdef0123456789abcdef"
+	with.ParentTraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+	with.JTI = "jti-1"
+	with.MCPClientID = "https://client.example/app.json"
+	with.MCPClientName = "Claude Code"
+	without := entry(userA, "gitea", t0, domain.OutcomeOK)
+	record(t, s, with)
+	record(t, s, without)
+	got, err := s.CallLog.List(ctxT(t), app.CallLogFilter{Limit: 10})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	for i, want := range []app.CallLogEntry{with, without} {
+		g := got[i].CallLogEntry
+		if g.ParentTraceID != want.ParentTraceID || g.JTI != want.JTI || g.MCPClientID != want.MCPClientID || g.MCPClientName != want.MCPClientName {
+			t.Errorf("row %d: got %+v, want %+v", i, g, want)
+		}
+	}
+}
