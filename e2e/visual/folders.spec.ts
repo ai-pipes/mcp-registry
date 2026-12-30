@@ -69,7 +69,7 @@ for (const { theme, width, look } of LOOKS) {
     // The whole panel.
     await visual.open(ENGINEERING, { theme, width, height: 1640, api });
     const sheet = await openRules(page);
-    await expect(sheet.getByText('Agents get 2 skills of this folder')).toBeVisible();
+    await expect(sheet.getByText('3 skills of this folder are given out.')).toBeVisible();
     await page.mouse.move(0, 0);
     await visual.expectPicture(`folder-rules-${look}`);
     await expectNoOverflow(page, WINDOW);

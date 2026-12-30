@@ -1589,20 +1589,31 @@ export const withRules = (slug: string, rules: Partial<FolderView>): FolderView[
 const find = (name: string) => PEOPLE_AND_BOTS.find((user) => user.name === name)!;
 export const AISHA = find('Aisha Bello');
 export const BEN = find('Ben Carter');
-/** The folders, one of them with rules of every kind. */
+const adminReviews = (folder: FolderView): FolderView => ({ ...folder, canReview: true });
+/** The folders for an administrator, who may review everywhere; one has rules of every kind. */
 export const RULED_FOLDERS = withRules(ENGINEERING.slug, {
   review: 'required',
-  canReview: true,
   policy: {
     visibility: groups('developers', 'platform'),
     publishers: groups('developers'),
     review: 'required',
     reviewers: { ...groups('platform'), users: [PERSON.id] },
   },
-});
+}).map(adminReviews);
+/** The same folders, one of them with other rules of its own. */
+export const ruledAs = (slug: string, rules: Partial<FolderPolicy>): FolderView[] =>
+  RULED_FOLDERS.map((folder) => {
+    if (folder.slug !== slug) return folder;
+    const policy = { ...folder.policy!, ...rules };
+    return { ...folder, policy, ownPolicy: true, review: policy.review };
+  });
 /** Who sees something in a folder: what the server says of its rules. */
-export function accessIn(slug: string, rest: Partial<ArtifactAccess> = {}): ArtifactAccess {
-  const { name, status, policy, ownPolicy } = RULED_FOLDERS.find((f) => f.slug === slug)!;
+export function accessIn(
+  slug: string,
+  rest: Partial<ArtifactAccess> = {},
+  folders = RULED_FOLDERS,
+): ArtifactAccess {
+  const { name, status, policy, ownPolicy } = folders.find((f) => f.slug === slug)!;
   const listed = [policy!.visibility, policy!.publishers, policy!.reviewers, rest.baseline?.access];
   const ids = new Set(
     listed.flatMap((access) => (access?.kind === 'groups' ? (access.users ?? []) : [])),

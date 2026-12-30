@@ -19,6 +19,7 @@ import {
   PEOPLE_AND_BOTS,
   PERSON,
   REFUSED,
+  ruledAs,
   RULED_FOLDERS,
 } from '../../apps/web/visual/data.ts';
 import { broken, expect, expectNoOverflow, LOOKS, send, test, type Api } from './page.ts';
@@ -87,15 +88,19 @@ function world(of: World): Api {
         const params = new URL(route.request().url()).searchParams;
         const to = params.get('folder');
         return route.fulfill({
-          json: accessIn(to ?? view.folder.slug, {
-            status: view.status,
-            published: view.version !== null,
-            baseline:
-              given && to !== null && of.unreachedThere
-                ? { ...given, unreached: of.unreachedThere }
-                : given,
-            ...(params.has('user') && person && { person }),
-          }),
+          json: accessIn(
+            to ?? view.folder.slug,
+            {
+              status: view.status,
+              published: view.version !== null,
+              baseline:
+                given && to !== null && of.unreachedThere
+                  ? { ...given, unreached: of.unreachedThere }
+                  : given,
+              ...(params.has('user') && person && { person }),
+            },
+            folders,
+          ),
         });
       },
     }),
@@ -149,7 +154,13 @@ const STATES: State[] = [
   { name: 'open', view: COHORT_QUERY, text: 'To nobody.' },
   { name: 'unreached', view: INCIDENT_REPORT, given: beyond, text: 'is not visible to Ben Carter' },
   { name: 'subagent', view: CODE_REVIEWER, text: 'Who approves changes' },
-  { name: 'unpublished', view: FIRST_WAITS, given: toOncall, text: 'Nobody gets it yet' },
+  {
+    name: 'unpublished',
+    view: FIRST_WAITS,
+    folders: ruledAs('support', { review: 'required', reviewers: groups('support') }),
+    given: toOncall,
+    text: 'Nobody gets it yet',
+  },
   { name: 'archived', view: MANUAL_RELEASE, given: toDevelopers, text: 'Nobody gets it now' },
   {
     name: 'not-given',
@@ -282,12 +293,13 @@ const MOVES: MoveState[] = [
     name: 'not-all',
     view: COHORT_QUERY,
     to: 'Support',
-    text: 'Everyone else except administrators stops seeing it.',
+    text: 'Everyone outside these groups and people stops seeing it, except administrators.',
   },
   { name: 'everyone', view: BRANCH_NAMES, to: 'Analytics', text: 'Everyone will see it' },
   {
     name: 'waiting',
     view: clickhouse(BEN.id, BEN.name),
+    folders: ruledAs('analytics', { review: 'required', reviewers: groups('analysts') }),
     to: 'Engineering',
     text: 'The version that waits for review goes with it',
   },
@@ -329,6 +341,25 @@ for (const { name, to, text, ...of } of MOVES) {
     await expectNoOverflow(page, WINDOW);
   });
 }
+
+test('a move to a folder that was opened to everyone meanwhile', async ({ page, visual }) => {
+  const before: World = { view: BRANCH_NAMES };
+  let now = world(before);
+  const api = Object.fromEntries(
+    Object.keys(now).map((path): [string, Api[string]] => [path, (route) => now[path]!(route)]),
+  );
+  await visual.open('/skills/branch-names', { ...LIGHT, height: 1100, api });
+  const dialog = await openMove(page, 'Support');
+  const move = dialog.getByRole('button', { name: 'Move' });
+  await expect(move).toBeEnabled();
+  now = world({ ...before, folders: ruledAs('support', { visibility: { kind: 'all' } }) });
+  await move.click();
+  await expect(dialog.getByText('Not moved: what the move changes')).toBeVisible();
+  await expect(dialog.getByRole('checkbox')).not.toBeChecked();
+  await page.mouse.move(0, 0);
+  await visual.expectPicture('move-changed-light-1280');
+  await expectNoOverflow(page, WINDOW);
+});
 
 test('a move that the server refuses', async ({ page, visual }) => {
   const refusal = { code: 'archived', message: 'folder "support" is archived' };
