@@ -1104,6 +1104,10 @@ type BridgeRepository interface {
 	ResealKey(ctx context.Context, from, to kernel.SecretBox) (kernel.ResealOutcome, error)
 }
 
+// What the bridge keeps of a person (BridgeDelegations, BridgeConsents, BridgeLogins) is never of a
+// disabled one: for a person who is disabled or unknown a store writes nothing, without an error,
+// and a read finds nothing.
+
 // BridgeDelegations stores each person's delegation to the bridge.
 type BridgeDelegations interface {
 	Get(ctx context.Context, userID string) (delegationID string, found bool, err error)

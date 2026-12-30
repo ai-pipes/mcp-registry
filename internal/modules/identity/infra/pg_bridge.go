@@ -10,6 +10,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	"github.com/ai-pipes/mcp-registry/internal/platform/auditlog"
 	"github.com/ai-pipes/mcp-registry/internal/platform/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -18,6 +19,38 @@ import (
 
 // The bridge is one row (id 1); identity.bridge_delegations, bridge_consents and bridge_logins hold
 // what it keeps of each person.
+
+// Nothing is stored for, or read about, a person who is disabled: a store locks their row, so a
+// disable that runs beside it is waited for, and every read leaves them out.
+
+// enabledPerson is the condition of a read: the row's person is not disabled.
+const enabledPerson = `exists (select 1 from identity.users u where u.id = user_id and not u.disabled)`
+
+// forEnabled runs write in a transaction that holds the person's row, as pgTokenRepository.Insert
+// does. For a person who is unknown or disabled nothing is written, the audit records included.
+func forEnabled(ctx context.Context, pool *pgxpool.Pool, userID string, audit []kernel.AuditEntry, write func(pgx.Tx) error) error {
+	if !isUUID(userID) {
+		return nil
+	}
+	err := db.InTx(ctx, pool, func(tx pgx.Tx) error {
+		var one int
+		err := tx.QueryRow(ctx, `select 1 from identity.users where id = $1 and not disabled for share`, userID).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNothingStored
+		}
+		if err != nil {
+			return err
+		}
+		if err := write(tx); err != nil {
+			return err
+		}
+		return auditlog.Append(ctx, tx, audit)
+	})
+	if errors.Is(err, errNothingStored) {
+		return nil
+	}
+	return err
+}
 
 // pgBridge is app.BridgeRepository.
 type pgBridge struct{ pool *pgxpool.Pool }
@@ -181,7 +214,8 @@ func (r *pgBridgeDelegations) Get(ctx context.Context, userID string) (string, b
 		return "", false, nil
 	}
 	var id string
-	err := r.pool.QueryRow(ctx, `select delegation_id::text from identity.bridge_delegations where user_id = $1`, userID).Scan(&id)
+	err := r.pool.QueryRow(ctx, `select delegation_id::text from identity.bridge_delegations
+    where user_id = $1 and `+enabledPerson, userID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
@@ -189,7 +223,7 @@ func (r *pgBridgeDelegations) Get(ctx context.Context, userID string) (string, b
 }
 
 func (r *pgBridgeDelegations) Put(ctx context.Context, userID, delegationID string, audit []kernel.AuditEntry) error {
-	return writeTx(ctx, r.pool, audit, func(tx pgx.Tx) error {
+	return forEnabled(ctx, r.pool, userID, audit, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
       insert into identity.bridge_delegations (user_id, delegation_id) values ($1, $2)
       on conflict (user_id) do update set delegation_id = excluded.delegation_id, updated_at = now()`,
@@ -236,7 +270,8 @@ func (r *pgBridgeConsents) Put(ctx context.Context, c app.BridgeConsent) error {
 	if c.Denied {
 		state = "denied"
 	}
-	_, err := r.pool.Exec(ctx, `
+	return forEnabled(ctx, r.pool, c.UserID, nil, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
     insert into identity.bridge_consents
       (user_id, consent_request_id, server, agent_id, scope, state, interval_seconds, next_poll_at, expires_at)
     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -244,16 +279,18 @@ func (r *pgBridgeConsents) Put(ctx context.Context, c app.BridgeConsent) error {
       consent_request_id = excluded.consent_request_id, server = excluded.server, agent_id = excluded.agent_id,
       scope = excluded.scope, state = excluded.state, interval_seconds = excluded.interval_seconds,
       next_poll_at = excluded.next_poll_at, expires_at = excluded.expires_at, created_at = now()`,
-		c.UserID, c.ConsentRequestID, c.Server, c.AgentID, c.Scope, state, int(c.Interval/time.Second),
-		us(c.NextPollAt), us(c.ExpiresAt))
-	return err
+			c.UserID, c.ConsentRequestID, c.Server, c.AgentID, c.Scope, state, int(c.Interval/time.Second),
+			us(c.NextPollAt), us(c.ExpiresAt))
+		return err
+	})
 }
 
 func (r *pgBridgeConsents) Get(ctx context.Context, userID string) (*app.BridgeConsent, error) {
 	if !isUUID(userID) {
 		return nil, nil
 	}
-	return one(scanConsent(r.pool.QueryRow(ctx, `select `+consentColumns+` from identity.bridge_consents where user_id = $1`, userID)))
+	return one(scanConsent(r.pool.QueryRow(ctx, `select `+consentColumns+` from identity.bridge_consents
+    where user_id = $1 and `+enabledPerson, userID)))
 }
 
 // Due takes now from the caller, whose clock also set the times it compares.
@@ -266,7 +303,7 @@ func (r *pgBridgeConsents) Due(ctx context.Context, now time.Time, limit int) ([
 		}
 		rows, err := tx.Query(ctx, `
       select `+consentColumns+` from identity.bridge_consents
-      where state = 'pending' and next_poll_at <= $1
+      where state = 'pending' and next_poll_at <= $1 and `+enabledPerson+`
       order by next_poll_at, user_id limit $2`, us(now), limit)
 		if err != nil {
 			return err
@@ -311,18 +348,20 @@ func (r *pgBridgeLogins) Insert(ctx context.Context, l app.BridgeLogin) error {
 	if _, err := r.pool.Exec(ctx, `delete from identity.bridge_logins where expires_at < now() - interval '1 minute'`); err != nil {
 		return err
 	}
-	_, err := r.pool.Exec(ctx, `
+	return forEnabled(ctx, r.pool, l.UserID, nil, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
     insert into identity.bridge_logins (state, code_verifier, nonce, user_id, server, started_at, expires_at)
     values ($1, $2, $3, $4, $5, $6, $7)`, l.State.Reveal(), l.CodeVerifier.Reveal(), l.Nonce.Reveal(),
-		l.UserID, l.Server, us(l.StartedAt), us(l.ExpiresAt))
-	return err
+			l.UserID, l.Server, us(l.StartedAt), us(l.ExpiresAt))
+		return err
+	})
 }
 
 func (r *pgBridgeLogins) Consume(ctx context.Context, state string) (*app.BridgeLogin, error) {
 	var l app.BridgeLogin
 	var st, verifier, nonce string
 	var started, expires time.Time
-	err := r.pool.QueryRow(ctx, `delete from identity.bridge_logins where state = $1
+	err := r.pool.QueryRow(ctx, `delete from identity.bridge_logins where state = $1 and `+enabledPerson+`
     returning state, code_verifier, nonce, user_id::text, server, started_at, expires_at`, state).
 		Scan(&st, &verifier, &nonce, &l.UserID, &l.Server, &started, &expires)
 	l.State, l.CodeVerifier, l.Nonce = kernel.NewSecret(st), kernel.NewSecret(verifier), kernel.NewSecret(nonce)

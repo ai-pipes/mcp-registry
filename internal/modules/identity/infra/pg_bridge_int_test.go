@@ -358,3 +358,80 @@ func TestBridgeLoginsConsumeOnce(t *testing.T) {
 		t.Fatal("consumed twice")
 	}
 }
+
+// disableOnly flags the person disabled without removing anything of theirs.
+func disableOnly(t *testing.T, pool *pgxpool.Pool, userID string) {
+	t.Helper()
+	exec(t, pool, `update identity.users set disabled = true where id = $1`, userID)
+}
+
+func TestBridgeStoresNothingForADisabledOrUnknownPerson(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "bridge-off")
+	disableOnly(t, pool, u.ID)
+	for _, id := range []string{u.ID, noSuchID, "nonsense"} {
+		if err := a.BridgeDelegations.Put(ctx, id, delegationA, auditOf("ecosystem.delegation_saved")); err != nil {
+			t.Fatalf("delegation of %s: %v", id, err)
+		}
+		if err := a.BridgeConsents.Put(ctx, aConsent(id, "cr-1", t0, t0.Add(time.Hour))); err != nil {
+			t.Fatalf("consent of %s: %v", id, err)
+		}
+		if err := a.BridgeLogins.Insert(ctx, aLogin(id, "dlg."+id, time.Now().Add(time.Hour))); err != nil {
+			t.Fatalf("sign-in of %s: %v", id, err)
+		}
+	}
+	rows := count(t, pool, `select (select count(*) from identity.bridge_delegations) +
+    (select count(*) from identity.bridge_consents) + (select count(*) from identity.bridge_logins)`)
+	if rows != 0 || audited(t, pool, "ecosystem.delegation_saved") != 0 {
+		t.Fatalf("%d rows, %d records", rows, audited(t, pool, "ecosystem.delegation_saved"))
+	}
+}
+
+// Rows that outlived a disable, however it came about, are not used.
+func TestBridgeIgnoresRowsOfADisabledPerson(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "bridge-left")
+	fillBridgeRows(t, a, u.ID)
+	disableOnly(t, pool, u.ID)
+	if id, found := delegationOf(t, a, u.ID); found {
+		t.Errorf("delegation %s", id)
+	}
+	if c := must(a.BridgeConsents.Get(ctx, u.ID)); c != nil {
+		t.Errorf("consent %+v", c)
+	}
+	if due := must(a.BridgeConsents.Due(ctx, t0, 10)); len(due) != 0 {
+		t.Errorf("due %+v", due)
+	}
+	if l := must(a.BridgeLogins.Consume(ctx, "dlg."+u.ID)); l != nil {
+		t.Errorf("sign-in of %s", l.UserID)
+	}
+}
+
+// A disable that commits while a delegation is being stored wins: the store waits for the person's
+// row and then sees the flag.
+func TestBridgeDelegationPutWaitsForARunningDisable(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	u := newUser(t, a, "bridge-race")
+	tx := must(pool.Begin(ctx))
+	defer func() { _ = tx.Rollback(ctx) }()
+	must(tx.Exec(ctx, `update identity.users set disabled = true where id = $1`, u.ID))
+	done := make(chan error, 1)
+	go func() { done <- a.BridgeDelegations.Put(ctx, u.ID, delegationA, auditOf("ecosystem.delegation_saved")) }()
+	select {
+	case err := <-done:
+		t.Fatalf("stored beside a running disable: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, pool, `select count(*) from identity.bridge_delegations`); n != 0 || audited(t, pool, "ecosystem.delegation_saved") != 0 {
+		t.Fatalf("%d delegations", n)
+	}
+}
