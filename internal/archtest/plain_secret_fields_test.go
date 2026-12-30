@@ -48,6 +48,8 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 		"an OAuth state",
 	"modules/identity/app.STSRefusal.Code": "the OAuth error code of the registry's refusal (consent_required...), not an " +
 		"authorization code",
+	"modules/gateway/domain.AgentTaskState": "the state of an agent's A2A task (submitted/working/completed...), not an OAuth " +
+		"state",
 	"archtest.FieldViolation.Key": "this check's own allowlist key (a field path)",
 	"modules/identity/domain.RegistryEndpoints.Token": "the URL of the agents registry's token endpoint, from its public " +
 		"discovery document, not a token",

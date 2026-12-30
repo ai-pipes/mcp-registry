@@ -84,16 +84,16 @@ func (r ToolResult) JSON() []byte {
 
 // FailureResult is the answer for a failed call: exactly one text block and isError: true.
 func FailureResult(text string) ToolResult {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(struct {
+	t := true
+	return ToolResult{Content: append(append([]byte("["), textBlock(text)...), ']'), IsError: &t}
+}
+
+// textBlock is one text content block.
+func textBlock(text string) []byte {
+	return encodeJSON(struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}{"text", text}) // a struct of strings always encodes
-	block := bytes.TrimRight(b.Bytes(), "\n")
-	t := true
-	return ToolResult{Content: append(append([]byte("["), block...), ']'), IsError: &t}
 }
 
 // IsInputRequired covers: a successful tools/call result whose top-level resultType is exactly

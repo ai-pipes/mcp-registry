@@ -117,6 +117,46 @@ func TextTooLarge(name string, maxBytes int64) string {
 	return name + " returned a response larger than " + round2(float64(maxBytes)/mib) + " MiB."
 }
 
+// The texts of a bridge call (a call to an agent). name is the server's display name, link is
+// <PUBLIC_URL>/delegate/<slug>.
+
+// TextNeedsDelegation covers: the person has not allowed mcp-registry to act on their behalf.
+func TextNeedsDelegation(name, link string) string {
+	return "needs_delegation: to use " + name + ", allow mcp-registry to act on your behalf: open " + link +
+		", sign in and allow it in the agents registry, then call the tool again."
+}
+
+// TextNeedsConfirmation covers: the agents registry asks the person to confirm this call.
+func TextNeedsConfirmation(name, link string) string {
+	return "needs_confirmation: " + name + " needs your confirmation for this call: open " + link +
+		" and approve it, then call the tool again."
+}
+
+// TextConsentDenied covers: the person refused the consent.
+func TextConsentDenied(name, link string) string {
+	return "You refused to let mcp-registry use " + name + " on your behalf. To allow it, open " + link + "."
+}
+
+// TextBridgeCardPending covers: the bridge's card is not approved in the agents registry yet.
+func TextBridgeCardPending(name string) string {
+	return name + " is waiting for the agents registry to approve mcp-registry's agent card."
+}
+
+// TextNoRegistryAccess covers: the person may not use the agents registry.
+func TextNoRegistryAccess(name string) string {
+	return "You have no access to the agents registry, which " + name + " needs. Ask your administrator."
+}
+
+// TextTemporarilyUnavailable covers: a transient failure of the agents registry.
+func TextTemporarilyUnavailable(name string) string {
+	return name + " is temporarily unavailable. Try again later."
+}
+
+// TextAgentAsksInput covers: the agent's task asks for input or authorisation.
+func TextAgentAsksInput(name string) string {
+	return name + " asked for more input, which this gateway cannot pass on."
+}
+
 // round2 is Number(n.toFixed(2)) printed by JavaScript: the exact decimal value of the double
 // is rounded to two places with an exact tie going UP (Go's strconv rounds ties to even), and
 // trailing zeros are dropped. Only non-negative finite values occur; others print as "0".

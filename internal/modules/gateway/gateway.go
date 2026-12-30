@@ -94,6 +94,10 @@ const (
 	OutcomeInputRequired         = domain.OutcomeInputRequired
 	OutcomeTask                  = domain.OutcomeTask
 	OutcomeCancelled             = domain.OutcomeCancelled
+	// The outcomes of a call to an agent.
+	OutcomeDeniedNeedsDelegation   = domain.OutcomeDeniedNeedsDelegation
+	OutcomeDeniedNeedsConfirmation = domain.OutcomeDeniedNeedsConfirmation
+	OutcomeDeniedAgentRefused      = domain.OutcomeDeniedAgentRefused
 )
 
 // EnvelopePurpose says what a sealed envelope is for.
