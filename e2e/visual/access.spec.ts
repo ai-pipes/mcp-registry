@@ -262,6 +262,8 @@ const moved: World = {
 };
 for (const { theme, width, look } of LOOKS) {
   test(`a move to other groups, ${look}`, async ({ page, visual }) => {
+    // On a phone the page is 1113px high. In a lower window it may be scrolled behind the dialog, and
+    // the picture is not the same every time.
     await visual.open('/skills/branch-names', { theme, width, height: 1200, api: world(moved) });
     const dialog = await openMove(page, 'Support');
     await expect(dialog.getByText('is not visible to the group developers')).toBeVisible();
@@ -354,7 +356,7 @@ test('a move to a folder that was opened to everyone meanwhile', async ({ page, 
   await expect(move).toBeEnabled();
   now = world({ ...before, folders: ruledAs('support', { visibility: { kind: 'all' } }) });
   await move.click();
-  await expect(dialog.getByText('Not moved: what the move changes')).toBeVisible();
+  await expect(dialog.getByText('What the move changes is not the same any more')).toBeVisible();
   await expect(dialog.getByRole('checkbox')).not.toBeChecked();
   await page.mouse.move(0, 0);
   await visual.expectPicture('move-changed-light-1280');

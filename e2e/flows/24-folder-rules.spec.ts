@@ -128,7 +128,8 @@ test('an administrator closes a folder, has its changes reviewed, and opens it o
 
   // Open to everyone: not without the tick.
   await openFolder();
-  await expect(use.getByText(f.use.none)).toHaveCount(2);
+  await expect(use.getByText(f.use.none, { exact: true })).toBeVisible();
+  await expect(use.getByText(f.use.noneWaits)).toBeVisible();
   await page.getByRole('button', { name: t.change }).click();
   await question(rules.sees).getByRole('radio', { name: rules.canSignIn }).click();
   await expect(sheet.getByText(t.opens.with(1, 0, 0))).toBeVisible();
