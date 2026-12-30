@@ -17,7 +17,11 @@ url = "https://mcp.example.com/mcp"
 
 ```jsonc
 // opencode, opencode.json; then: opencode mcp auth mcp-registry
-{ "mcp": { "mcp-registry": { "type": "remote", "url": "https://mcp.example.com/mcp" } } }
+{
+  "mcp": {
+    "mcp-registry": { "type": "remote", "url": "https://mcp.example.com/mcp" },
+  },
+}
 ```
 
 What happens: `/mcp` answers the client's first request with 401 and `WWW-Authenticate: Bearer resource_metadata="<origin of PUBLIC_URL>/.well-known/oauth-protected-resource<path of PUBLIC_URL>/mcp", scope="mcp"` (for `https://example.com`: `https://example.com/.well-known/oauth-protected-resource/mcp`); the client reads that document and the authorization server metadata, registers itself (dynamic client registration, RFC 7591: a public client with a loopback `http://127.0.0.1`/`localhost` or an `https` redirect address, no secret) and opens `/oauth/authorize` in the browser. The person signs in to the web UI as usual (OIDC or a sign-in link) and sees a consent page naming the client and the host it will return to; **Allow** sends the client back with a one-time code (PKCE S256, valid 60 seconds), which it exchanges for an access token (`oat_...`, one hour) and a refresh token (`ort_...`). Every refresh issues a new pair and spends the old refresh token; presenting a spent one again revokes the whole chain (the client signs in again). A chain lasts at most `OAUTH_MAX_SESSION_DAYS` days (default 30) from the consent: then its access token is refused too, even within its hour. The tokens act exactly as the person's `sk_` token would: the same servers, the same per-call checks, refused while the person is disabled, suspended or past `OIDC_MAX_LOGIN_AGE_DAYS`; service accounts cannot allow clients. The Tokens page lists the person's **Connected clients** with a **Revoke** button; disabling a person ends all their clients.
@@ -46,7 +50,13 @@ POST /mcp HTTP/1.1
 Authorization: Bearer <call token>
 ```
 
-The token is short-lived: the agent gets a new one when it expires. It works only at `/mcp` (elsewhere 401). The agent sees the servers that are both in its `scope` and open to the agents ecosystem, and the skills its account may see. A W3C `traceparent` may go as an HTTP header or in `params._meta` of a request of either era ([Trace context](#protocol-versions-towards-upstream-servers)).
+The token is short-lived: the agent gets a new one when it expires. It works only at `/mcp` (elsewhere 401). An agent acting on its own sees the servers that are both in its `scope` and open to the agents ecosystem, and the skills its account may see. A W3C `traceparent` may go as an HTTP header or in `params._meta` of a request of either era ([Trace context](#protocol-versions-towards-upstream-servers)).
+
+**Acting for a person.** When a person has delegated to the agent in the registry and the gateway has [`CALL_TOKEN_ON_BEHALF=on`](CONFIGURATION.md#calls-on-behalf-of-a-person), the agent sends the token issued for that person the same way (the registry's documentation and SDKs describe how to get it). The call runs as the person: the agent sees the person's servers that are also in the token's `scope` and open to the agents ecosystem, the tools the person may use there, and the skills the person may see; an administrator's extra reach is left out. A refusal is 401 `invalid_token`; these texts (in `error_description`) need the person, so pass them on:
+
+- `the person this token acts for has not signed in to this gateway yet: they sign in to the web UI once`;
+- `access suspended: sign in to the web UI to restore it`;
+- `sign in to the web UI to keep your tokens working` (the person's last sign-in is too old).
 
 ## Protocol versions at `/mcp`
 
