@@ -41,6 +41,8 @@ function errorsOf(error: unknown): Errors {
 interface Props {
   tools: AdminTool[];
   serverAccess: AccessInput;
+  /** Of an agent, where administrators are judged as everyone else. */
+  agent?: boolean;
   /** Gives the tools the rule; null removes theirs. */
   onSave: (access: AccessInput | null) => Promise<void>;
   onClose: () => void;
@@ -112,7 +114,7 @@ export function ToolAccessDialog(props: Props) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t.accessTitle(props.tools.length)}</DialogTitle>
-          <DialogDescription>{t.accessHint}</DialogDescription>
+          <DialogDescription>{props.agent ? t.accessHintAgent : t.accessHint}</DialogDescription>
         </DialogHeader>
         <AccessForm {...props} />
       </DialogContent>

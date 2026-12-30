@@ -52,12 +52,21 @@ export const ServerStatus = z.enum(['active', 'disabled']);
 export const NewTools = z.enum(['show', 'hide']);
 export type NewTools = z.infer<typeof NewTools>;
 
+/** An upstream MCP server, or an agent of the agents registry called over A2A. */
+export const ServerKind = z.enum(['mcp', 'a2a']);
+export type ServerKind = z.infer<typeof ServerKind>;
+
 /** The editable part of a server. */
 const ServerFields = z.object({
   name: z.string().min(1).max(100),
   description: z.string().max(500),
-  url: HttpUrl,
-  auth: AuthInput,
+  /** Absent: `mcp` for a new server, the stored kind for an edit. It cannot change. */
+  kind: ServerKind.optional(),
+  /** The agent of an `a2a` server. It cannot change. */
+  agentId: z.uuid().optional(),
+  /** An `a2a` server leaves `url` and `auth` out: its address comes from the agent card. */
+  url: HttpUrl.optional(),
+  auth: AuthInput.optional(),
   access: AccessInput,
   timeoutMs: z.number().int().min(1000).max(600_000).default(120_000),
   dailyLimit: z.number().int().min(1).max(100_000).nullable().default(null),
@@ -67,21 +76,40 @@ const ServerFields = z.object({
   openToEcosystem: z.boolean().optional(),
 });
 
+/** An MCP server has an address and auth settings, an `a2a` server names an agent. */
+function checkKind(
+  f: { kind?: string | undefined; agentId?: unknown; url?: unknown; auth?: unknown },
+  ctx: z.RefinementCtx,
+) {
+  const required = f.kind === 'a2a' ? (['agentId'] as const) : (['url', 'auth'] as const);
+  for (const key of required) {
+    if (f[key] === undefined) {
+      ctx.addIssue({ code: 'invalid_type', expected: 'string', input: undefined, path: [key] });
+    }
+  }
+}
+
+const NewServerFields = ServerFields.extend({ slug: z.string().min(1).max(64) });
+
 /** `POST /api/servers`; `slug` is the tool-name prefix and cannot change later. */
-export const ServerInput = ServerFields.extend({ slug: z.string().min(1).max(64) });
+export const ServerInput = NewServerFields.superRefine(checkKind);
 export type ServerInput = z.infer<typeof ServerInput>;
 
 /**
  * `POST /api/servers` body: the input plus the secret for a mode that holds one (shared key or
  * OAuth client secret). The secret is write-only.
  */
-export const CreateServerRequest = ServerInput.extend({
+export const CreateServerRequest = NewServerFields.extend({
   secret: z.string().min(1).max(4096).nullish(),
-});
+}).superRefine(checkKind);
 export type CreateServerRequest = z.infer<typeof CreateServerRequest>;
 
 /** `PUT /api/servers/:slug`: everything but the slug. */
-export const UpdateServerRequest = ServerFields;
+// An edit of an `a2a` server names `kind: 'a2a'` and may leave the agent out. A body without
+// `kind` is checked as MCP.
+export const UpdateServerRequest = ServerFields.superRefine((f, ctx) => {
+  if (f.kind !== 'a2a') checkKind(f, ctx);
+});
 export type UpdateServerRequest = z.infer<typeof UpdateServerRequest>;
 
 /** `PUT /api/servers/:slug/secret`; `null` clears. */
@@ -117,10 +145,19 @@ export const ServerView = z.object({
   toolCount: z.number().int(),
   /** The MCP version the upstream spoke at the last successful sync; absent until known. */
   protocolVersion: z.string().optional(),
+  /** `kind`, `agentId` and `reviewUrl` are sent for an `a2a` server only. */
+  kind: ServerKind.optional(),
+  agentId: z.uuid().optional(),
+  /** An address of the agent card that waits for an administrator; absent without one. */
+  reviewUrl: z.string().optional(),
 });
 export type ServerView = z.infer<typeof ServerView>;
 
 export const ServerList = z.array(ServerView);
+
+/** `POST /api/servers/:slug/agent-address/approve`: the waiting address the admin saw. */
+export const ApproveAgentAddressRequest = z.object({ url: z.string().min(1) });
+export type ApproveAgentAddressRequest = z.infer<typeof ApproveAgentAddressRequest>;
 
 /** `POST /api/servers/:slug/sync` */
 export const SyncResult = z.object({

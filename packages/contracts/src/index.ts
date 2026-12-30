@@ -1,5 +1,11 @@
 export { ErrorBody } from './errors.ts';
-export { EcosystemStatus, LinkEcosystemRequest } from './ecosystem.ts';
+export {
+  BridgeStatus,
+  EcosystemStatus,
+  LinkEcosystemRequest,
+  RegisterBridgeRequest,
+  RegistryAgentList,
+} from './ecosystem.ts';
 export {
   AuthMethods,
   CallbackQuery,
@@ -32,11 +38,13 @@ export {
 } from './connections.ts';
 export {
   AccessInput,
+  ApproveAgentAddressRequest,
   AuthInput,
   CreateServerRequest,
   NewTools,
   OAuthConfig,
   ServerInput,
+  ServerKind,
   ServerList,
   ServerStatus,
   ServerView,

@@ -11,6 +11,8 @@ const t = strings.accessField;
 
 export interface AccessFieldsetProps {
   legend: string;
+  /** Without the choice of everyone: groups and people only. */
+  groupsOnly?: boolean | undefined;
   /** The label of the first choice, kind `all`; "Everyone" unless given. */
   allLabel?: string | undefined;
   /** Prefix of the ids of the groups and people inputs, unique on the page. */
@@ -24,6 +26,7 @@ export interface AccessFieldsetProps {
 export function AccessFieldset({
   legend,
   allLabel = t.all,
+  groupsOnly = false,
   idPrefix,
   value,
   onChange,
@@ -39,19 +42,21 @@ export function AccessFieldset({
   return (
     <fieldset className="flex flex-col gap-3">
       <legend className="mb-1 text-sm font-medium">{legend}</legend>
-      <RadioGroup
-        value={value.kind}
-        onValueChange={(v) => (v === 'all' || v === 'groups') && change({ kind: v })}
-      >
-        <Label className="font-normal">
-          <RadioGroupItem value="all" />
-          {allLabel}
-        </Label>
-        <Label className="font-normal">
-          <RadioGroupItem value="groups" />
-          {t.groupsOnly}
-        </Label>
-      </RadioGroup>
+      {!groupsOnly && (
+        <RadioGroup
+          value={value.kind}
+          onValueChange={(v) => (v === 'all' || v === 'groups') && change({ kind: v })}
+        >
+          <Label className="font-normal">
+            <RadioGroupItem value="all" />
+            {allLabel}
+          </Label>
+          <Label className="font-normal">
+            <RadioGroupItem value="groups" />
+            {t.groupsOnly}
+          </Label>
+        </RadioGroup>
+      )}
       {value.kind === 'groups' && (
         <>
           <Field

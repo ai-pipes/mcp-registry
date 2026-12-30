@@ -459,6 +459,8 @@ export const strings = {
       link_code_refused:
         'The agents registry refused the link code. Ask for a new link string and try again.',
       registry_unreachable: 'The agents registry cannot be reached.',
+      bridge_not_ready:
+        'The bridge is not ready: register it on the Agents registry page and have it approved.',
     } as Record<string, string>,
   },
   login: {
@@ -679,6 +681,18 @@ export const strings = {
     connectFirst: 'Connect your own account, then come back and press "Sync now".',
     connectFirstLink: 'Open Connections',
     protocolLabel: 'MCP protocol',
+    agentProtocolLabel: 'A2A protocol',
+    kindAgent: 'Agent (A2A)',
+    bridgeCardPending: 'Waiting for the agents registry to approve the bridge card',
+    bridgeNotReady: 'The bridge is not ready',
+    bridgeCardNotListed: 'The bridge card does not list this server yet',
+    bridgeUnreadable: 'The bridge state could not be read',
+    heldAddressTitle: 'The agent’s card names a new address',
+    heldAddressHint:
+      'The server is not usable until the card returns to the address in use or you approve the new one. Calls to it carry a token of the person who calls.',
+    approveAddress: 'Approve address',
+    approveAddressTitle: 'Send calls to the new address?',
+    approvedAddressToast: 'Address approved',
     syncErrorFailed: 'Sync failed',
     enable: 'Enable',
     disable: 'Disable',
@@ -718,6 +732,8 @@ export const strings = {
     accessTitle: (n: number) => `Access to ${n} ${plural(n, { one: 'tool', other: 'tools' })}`,
     accessHint:
       'Narrows the access of the server: a person needs both. To anyone else these tools do not exist. Administrators may use them all.',
+    accessHintAgent:
+      'Narrows the access of the server: a person needs both. To anyone else these tools do not exist. This holds for administrators too.',
     accessLegend: 'Who may use them',
     accessInherit: 'Same as the server',
     accessMixed:
@@ -794,6 +810,15 @@ export const strings = {
     tooBig: 'Value is too large',
     invalid: 'Invalid value',
     slugTaken: 'A server with this slug already exists',
+    serverKind: 'Kind',
+    serverKinds: { mcp: 'MCP server', a2a: 'Agent (A2A)' },
+    agent: 'Agent',
+    agentHint:
+      'Agents of the agents registry. Only one that accepts delegated calls can be added; its skills become the tools.',
+    agentPlaceholder: 'Pick an agent',
+    agentRequired: 'Pick the agent the server calls.',
+    agentNotDelegated: (label: string) => `${label} (does not accept delegated calls)`,
+    agentAccessHint: 'An agent is open to groups and people you name, administrators included.',
   },
   users: {
     title: 'Users',
@@ -901,6 +926,38 @@ export const strings = {
     lastFeedSuccess: 'Last feed success',
     refused:
       'The agents registry refuses this gateway, so agents’ call tokens are refused until it accepts it again.',
+    bridgeTitle: 'Bridge',
+    bridgeHint:
+      'The bridge is the gateway’s own agent in the registry: with it people call other agents as tools.',
+    bridgeAgentLabel: 'Agent id',
+    bridgeAgentHint:
+      'First create an agent for the gateway in the agents registry, with this gateway’s host allowed. Then paste its id.',
+    bridgeAgentRequired: 'Paste the agent id.',
+    bridgeRegister: 'Register',
+    bridgeRegistering: 'Registering…',
+    bridgeRegisteredToast: 'Bridge registered',
+    bridgeRemove: 'Remove bridge',
+    bridgeRemoveTitle: 'Remove the bridge?',
+    bridgeRemoveDescription:
+      'Its key and what people allowed it are deleted: calls to agents stop until a new bridge is registered and approved.',
+    bridgeRemovedToast: 'Bridge removed',
+    bridgeWaiting: (thumbprint: string) =>
+      `Waiting for the agents registry: confirm the key ${thumbprint} and approve the agent`,
+    bridgeState: 'State',
+    bridgeStates: { pending: 'pending', active: 'active' },
+    bridgeThumbprint: 'Key thumbprint',
+    bridgeCard: 'Card',
+    bridgeCardStatuses: { published: 'published', pending: 'pending', rejected: 'rejected' },
+    bridgeCardNotSent: 'not sent',
+    bridgeNeeds: 'Needs',
+    bridgeNoNeeds: 'Nothing yet: add an agent server.',
+    bridgeNeedApproved: 'Approved',
+    bridgeNeedWaiting: 'Waiting for approval',
+    bridgeProblems: {
+      no_oidc: 'Calling agents needs sign-in through an identity provider (OIDC).',
+      no_link: 'Link the gateway to the agents registry with a link string first.',
+      link_changed: 'The bridge was registered over another link. Remove it and register it again.',
+    } as Record<string, string>,
   },
   serviceAccounts: {
     title: 'Service accounts',
@@ -970,6 +1027,10 @@ export const strings = {
     },
     ms: (n: number) => `${n} ms`,
     onBehalf: (agent: string) => `on behalf, by ${agent}`,
+    client: (name: string) => `client: ${name}`,
+    txn: (id: string) => `txn ${id}`,
+    parentTrace: (id: string) => `client trace ${id}`,
+    jti: (id: string) => `token ${id}`,
     outcome: {
       ok: 'Success',
       upstream_error: 'Server error',
@@ -980,6 +1041,9 @@ export const strings = {
       'denied:quota': 'Denied: quota',
       'denied:needs_connection': 'Denied: not connected',
       'denied:expired': 'Denied: connection expired',
+      'denied:needs_delegation': 'Denied: needs delegation',
+      'denied:needs_confirmation': 'Denied: needs confirmation',
+      'denied:agent_refused': 'Denied: agent refused',
       input_required: 'Waiting for input',
       task: 'Task started',
       cancelled: 'Task cancelled',

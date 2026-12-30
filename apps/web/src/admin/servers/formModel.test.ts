@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { build, initialState, serverErrorField } from './formModel.ts';
+import { build, initialState, serverErrorField, withServerKind } from './formModel.ts';
 
 describe('build', () => {
   it('sends the OAuth endpoints and client ID trimmed, like the URL', () => {
@@ -55,6 +55,40 @@ describe('build: access', () => {
   it('nobody and no group is an error under the groups field', () => {
     const built = build({ ...base, accessKind: 'groups' }, 'edit');
     expect(built.ok ? null : built.errors.groups).toBe('List at least one group or person');
+  });
+});
+
+describe('build: an agent (a2a)', () => {
+  const agentId = '0198f0a2-7b1c-7c3e-9a10-2f4b5c6d7e8f';
+  const base = {
+    ...withServerKind(initialState(), 'a2a'),
+    slug: 'agent',
+    name: 'Agent',
+    agentId,
+    groups: ['dev'],
+  };
+
+  it.each(['create', 'edit'] as const)(
+    'sends the agent and nothing about an address, auth or secret on %s',
+    (mode) => {
+      // What an MCP form would have sent stays out.
+      const built = build(
+        { ...base, url: 'https://left.example', secret: 'typed', openToEcosystem: true },
+        mode,
+      );
+      expect(built.ok).toBe(true);
+      if (!built.ok) return;
+      expect(built.body).toMatchObject({ kind: 'a2a', agentId });
+      for (const key of ['url', 'auth', 'secret', 'openToEcosystem']) {
+        expect(built.body).not.toHaveProperty(key);
+      }
+      expect(built.secret).toBeUndefined();
+    },
+  );
+
+  it('asks for the agent', () => {
+    const built = build({ ...base, agentId: '' }, 'create');
+    expect(built.ok ? null : built.errors.agentId).toBeTruthy();
   });
 });
 

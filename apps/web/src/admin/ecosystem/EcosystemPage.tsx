@@ -14,6 +14,7 @@ import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatDateTime } from '@/lib/format.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
+import { BridgeSection } from './BridgeSection.tsx';
 
 const t = strings.ecosystem;
 
@@ -173,6 +174,7 @@ function EcosystemLink({ status }: { status: Status }) {
       {state === 'refused' && <ErrorAlert message={t.refused} />}
       {standing && <LinkDetails status={status} state={state} />}
       {!byEnv && (standing ? <UnlinkButton /> : <LinkForm />)}
+      {source === 'link' && <BridgeSection linked={state === 'linked'} />}
     </>
   );
 }
