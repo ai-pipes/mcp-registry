@@ -1,15 +1,18 @@
 import { CreateFolderRequest, type FolderView } from '@mcp/contracts';
-import { useState, type FormEvent } from 'react';
-import { useCreateFolder, useUpdateFolder } from '@/api/artifactMutations.ts';
+import { FolderIcon } from 'lucide-react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
+import { Bar } from '@/components/Bar.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Field } from '@/components/Field.tsx';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { notify } from '@/lib/notify.ts';
 import { codePoints } from '@/lib/text.ts';
+import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.folders;
@@ -54,19 +57,22 @@ function fieldOf(error: unknown): { field: FieldName; text: string } | null {
 }
 
 /**
- * The folder's details: slug (only when creating), name and description. `folder` set edits it
- * (`PUT`), absent creates (`POST`); `onSaved` gets the folder the server answered with.
+ * The folder's details: slug (only when creating), name and description. With `folder` it edits that
+ * one; `onSaved` gets the folder the server answered with.
  */
 export function FolderDetailsForm({
   folder,
+  save,
   onSaved,
+  cancel,
 }: {
   folder?: FolderView;
+  save: (values: CreateFolderRequest) => Promise<FolderView>;
   onSaved: (folder: FolderView) => void;
+  /** The way out without saving, beside the button. */
+  cancel: ReactNode;
 }) {
   const creating = folder === undefined;
-  const create = useCreateFolder();
-  const update = useUpdateFolder(folder?.slug ?? '');
   const [slug, setSlug] = useState('');
   const [name, setName] = useState(folder?.name ?? '');
   const [description, setDescription] = useState(folder?.description ?? '');
@@ -76,6 +82,7 @@ export function FolderDetailsForm({
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (saving) return;
     const trimmed = { name: name.trim(), description: description.trim() };
     const found = check(creating ? slug : undefined, trimmed.name, trimmed.description);
     setErrors(found);
@@ -83,9 +90,7 @@ export function FolderDetailsForm({
     if (Object.keys(found).length > 0) return;
     setSaving(true);
     try {
-      const saved = creating
-        ? await create.mutateAsync({ slug, ...trimmed })
-        : await update.mutateAsync(trimmed);
+      const saved = await save({ slug: folder?.slug ?? slug, ...trimmed });
       notify.success(creating ? t.created : t.saved);
       onSaved(saved);
     } catch (error) {
@@ -99,21 +104,6 @@ export function FolderDetailsForm({
 
   return (
     <form className="flex flex-col gap-4" noValidate onSubmit={(e) => void submit(e)}>
-      {creating && (
-        <Field label={t.fields.slug} hint={t.slugHint} error={errors.slug}>
-          {({ id, invalid, describedBy }) => (
-            <Input
-              id={id}
-              aria-invalid={invalid}
-              aria-describedby={describedBy}
-              value={slug}
-              maxLength={64}
-              autoComplete="off"
-              onChange={(e) => setSlug(e.target.value)}
-            />
-          )}
-        </Field>
-      )}
       <Field label={t.fields.name} error={errors.name}>
         {({ id, invalid, describedBy }) => (
           <Input
@@ -126,6 +116,22 @@ export function FolderDetailsForm({
           />
         )}
       </Field>
+      {creating && (
+        <Field label={t.fields.slug} hint={t.slugHint} error={errors.slug}>
+          {({ id, invalid, describedBy }) => (
+            <Input
+              id={id}
+              aria-invalid={invalid}
+              aria-describedby={describedBy}
+              value={slug}
+              maxLength={64}
+              placeholder={t.slugPlaceholder}
+              autoComplete="off"
+              onChange={(e) => setSlug(e.target.value)}
+            />
+          )}
+        </Field>
+      )}
       <Field label={t.fields.description} error={errors.description}>
         {({ id, invalid, describedBy }) => (
           <Textarea
@@ -138,11 +144,21 @@ export function FolderDetailsForm({
           />
         )}
       </Field>
+      {creating ? (
+        <Bar tone="info" icon={FolderIcon}>
+          {t.createOpen}
+        </Bar>
+      ) : (
+        <p className="text-[0.8125rem] wrap-anywhere text-muted-foreground">
+          <VisibleText text={t.slugStays(folder.slug)} />
+        </p>
+      )}
       {formError !== null && <ErrorAlert message={artifactErrorText(formError)} />}
-      <div>
-        <Button type="submit" disabled={saving}>
+      <div className={cn('flex flex-wrap gap-2.5', !creating && 'flex-row-reverse')}>
+        <Button type="submit" disabled={saving} focusableWhenDisabled>
           {creating ? (saving ? t.creating : t.create) : saving ? t.saving : t.save}
         </Button>
+        {cancel}
       </div>
     </form>
   );

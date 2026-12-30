@@ -24,18 +24,15 @@ import { cn } from '@/lib/utils.ts';
 import { FollowButton } from '@/skillset/FollowButton.tsx';
 import { strings } from '@/strings.ts';
 import { ArchiveFolderDialog } from './ArchiveFolderDialog.tsx';
-import { filterFolders, folderAudience, folderUrl } from './folderList.ts';
+import { canSetArchived, filterFolders, folderAudience, folderUrl } from './folderList.ts';
 
 const t = strings.folders;
-
-/** The folder every artifact can fall back to; the server refuses to archive it. */
-const GENERAL = 'general';
 
 const FOLLOW = ['yes', 'no'] as const;
 
 /** Edit, and Archive or Restore. */
 function Manage({
-  folder: { slug, name, status },
+  folder,
   onArchive,
   heir,
 }: {
@@ -43,6 +40,7 @@ function Manage({
   onArchive: () => void;
   heir: RefObject<HTMLElement | null>;
 }) {
+  const { slug, name, status } = folder;
   const shown = visibleText(name);
   const archived = status === 'archived';
   return (
@@ -54,7 +52,7 @@ function Manage({
       >
         {t.edit}
       </Link>
-      {(archived || slug !== GENERAL) && (
+      {canSetArchived(folder) && (
         <HandOverButton
           heir={heir}
           variant={archived ? 'outline' : 'ghost'}

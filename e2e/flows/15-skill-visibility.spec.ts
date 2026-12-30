@@ -19,6 +19,7 @@ import {
 const t = strings.artifactAccess;
 const a = strings.accessField;
 const label = strings.folders.audience;
+const f = strings.folderRules;
 
 /** Whether `who` can open the skill's page; hidden, it answers like one that does not exist. */
 async function skillShows(who: Page, base: string, slug: string, shown: boolean) {
@@ -84,17 +85,22 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   await signInWith(page, admin.link);
   await prepare(page, names, member.name);
 
-  // The folder is narrowed: the form warns that its publishers are still everyone.
+  // The folder is narrowed: the panel warns that its publishers are still everyone.
   await openDocument(page, `${base}/admin/folders/${names.closed}`);
   await shellReady(page);
-  const visibility = page.getByRole('group', { name: strings.policy.visibility });
-  await visibility.getByRole('radio', { name: a.groupsOnly }).click();
-  await expect(page.getByText(strings.policy.openPublishers)).toBeVisible();
+  await page.getByRole('button', { name: f.set }).click();
+  const sheet = page.getByRole('dialog', { name: f.titleOf(names.closed) });
+  const visibility = sheet.getByRole('group', { name: t.rules.sees });
+  await visibility.getByRole('radio', { name: f.onlySome }).click();
+  await expect(sheet.getByText(f.openPublishers)).toBeVisible();
   await visibility.getByRole('combobox', { name: a.groups }).fill(names.group);
   await page.getByRole('option', { name: names.group, exact: true }).click();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: strings.policy.save }).click();
-  await expect(page.getByText(strings.policy.saved)).toBeVisible();
+  await sheet.getByRole('button', { name: f.save }).click();
+  await expect(page.getByText(f.saved)).toBeVisible();
+  await expect(sheet).toBeHidden();
+  const rules = page.getByRole('region', { name: f.title });
+  await expect(rules.getByText(t.rules.groupsOf([names.group]))).toBeVisible();
 
   const memberPage = await guard.newPage();
   await signInWith(memberPage, member.link);

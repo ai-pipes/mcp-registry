@@ -27,6 +27,18 @@ const didNotWork = (n: number) => `${formatCount(n)} did not work`;
 const folderCounts = (skills: number, subagents: number, and: string) =>
   `${formatCount(skills)} ${plural(skills, { one: 'skill', other: 'skills' })}${and}${formatCount(subagents)} ${plural(subagents, { one: 'subagent', other: 'subagents' })}`;
 
+/** What is in a folder, without what there is none of. */
+const folderContents = (skills: number, subagents: number, archived: number) =>
+  listed([
+    ...(skills > 0
+      ? [`${formatCount(skills)} ${plural(skills, { one: 'skill', other: 'skills' })}`]
+      : []),
+    ...(subagents > 0
+      ? [`${formatCount(subagents)} ${plural(subagents, { one: 'subagent', other: 'subagents' })}`]
+      : []),
+    ...(archived > 0 ? [`${formatCount(archived)} archived`] : []),
+  ]);
+
 /** Why a folder is not offered to move into. */
 const NOT_OFFERED = {
   notReviewer: 'you do not review there',
@@ -447,11 +459,53 @@ export const strings = {
     restoreDescription:
       'What was in it stays archived: restore each skill and subagent on its own page.',
     restored: 'Folder restored',
-    back: '← Folders',
     createTitle: 'New folder',
+    createDescription:
+      'Everything in a folder follows its rules: who sees it, who publishes, who approves.',
+    createOpen:
+      'A new folder is open to everyone. You set its rules on the next page, before you put anything in it.',
     notFound: 'Folder not found',
+    notFoundHint: 'No folder has this address.',
+    all: 'All folders',
+    failed: 'The folder could not be loaded',
+    stale: 'This page may be out of date',
+    isArchived:
+      'This folder is archived: agents do not get what is in it, and nothing in it can be changed.',
+    editTitle: (name: string) => `Edit ${name}`,
+    slugStays: (slug: string) => `The slug ${slug} cannot be changed.`,
+    contents: {
+      title: 'What is in it',
+      skills: 'Skills',
+      subagents: 'Subagents',
+      /** Drafts are not counted. */
+      nothing: 'Nothing published.',
+      nothingBefore: 'At the last check: nothing published.',
+      skillsAria: (n: number) =>
+        `${formatCount(n)} ${plural(n, { one: 'skill', other: 'skills' })}`,
+      subagentsAria: (n: number) =>
+        `${formatCount(n)} ${plural(n, { one: 'subagent', other: 'subagents' })}`,
+      archived: (n: number) => `${formatCount(n)} archived`,
+    },
+    use: {
+      title: 'In use',
+      given: 'Given out',
+      waiting: 'Waiting for review',
+      skills: (n: number) => `${formatCount(n)} ${plural(n, { one: 'skill', other: 'skills' })}`,
+      versions: (n: number) =>
+        `${formatCount(n)} ${plural(n, { one: 'version', other: 'versions' })}`,
+      none: 'None',
+      noneBefore: 'None at the last check',
+      unknown: 'Not known',
+      failed: 'This could not be loaded',
+      stale: 'This may be out of date',
+      /** Of those given out. */
+      unreached: (n: number) =>
+        `Nobody gets ${formatCount(n)} of them: archived, or nothing is published.`,
+    },
     fields: { slug: 'Slug', name: 'Name', description: 'Description' },
-    slugHint: 'Lower-case letters, digits and hyphens. It cannot be changed later.',
+    slugHint:
+      'Lower-case letters, digits and hyphens, for addresses and commands. It cannot be changed later.',
+    slugPlaceholder: 'data-science',
     slugInvalid: 'Use lower-case letters, digits and single hyphens, up to 64',
     slugTaken: 'A folder with this slug already exists',
     nameRequired: 'Enter a name',
@@ -459,14 +513,14 @@ export const strings = {
     descriptionRequired: 'Enter a description',
     descriptionTooLong: 'At most 1000 characters',
     noNul: 'Must not contain a NUL character',
-    create: 'Create folder',
+    create: 'Create the folder',
     creating: 'Creating…',
     save: 'Save',
     saving: 'Saving…',
     created: 'Folder created',
     saved: 'Folder saved',
   },
-  /** The shared access fieldset (`admin/access/AccessFieldset.tsx`): server access, folder policy. */
+  /** The shared access fieldset (`admin/access/AccessFieldset.tsx`): server access, the rules of a folder. */
   accessField: {
     all: 'Everyone',
     groupsOnly: 'Groups and people only',
@@ -477,28 +531,68 @@ export const strings = {
     peopleHint:
       'People and service accounts granted by name, whatever their groups. People managed by the identity provider through SCIM get access only from its groups.',
   },
-  policy: {
-    title: 'Policy',
-    defaultPolicy: 'Default policy (open)',
-    visibility: 'Visibility',
-    publishers: 'Publishers',
-    reviewers: 'Reviewers',
-    review: 'Review',
-    reviewNone: 'No review',
-    reviewRequired: 'Review required',
-    reviewHint:
-      'With review required, a new version is published only after one of the reviewers approves it. Choose who reviews.',
+  /** The rules of a folder: its page and the panel that changes them (`admin/folders`). */
+  folderRules: {
+    title: 'Rules',
+    change: 'Change the rules',
+    set: 'Set the rules',
+    none: 'This folder has no rules yet',
+    noneHint: 'Everyone who can sign in sees it and can publish into it, without a review.',
+    noneHintArchived:
+      'Everyone who can sign in sees it and, once it is restored, can publish into it, without a review.',
+    admins: 'Administrators see everything and may do all of this in every folder.',
     openPublishers:
-      'Everyone who sees this folder can publish into it, and archive and move the skills and subagents in it: Publishers is still “Everyone”.',
+      'Everyone who sees this folder can publish into it, and move and archive what is in it.',
+    openPublishersArchived:
+      'Once this folder is restored, everyone who sees it can publish into it, and move and archive what is in it.',
+    titleOf: (folder: string) => `Rules of ${folder}`,
+    onlySome: 'Only some groups and people',
+    seesHint: 'For anyone else but an administrator it does not exist.',
+    publishesHint: 'They also have to see the folder.',
+    approvesAllHint: 'Not their own versions.',
+    approvesSomeHint: 'Not their own versions. They also have to see the folder.',
+    whoRequired: 'Choose at least one group or person',
     groupNul: 'Group names must not contain a NUL character',
-    save: 'Save policy',
+    opensTitle: 'Everyone will see what is in it',
+    opensTitleEmpty: 'Everyone will see this folder',
+    opens: (skills: number, subagents: number, archived: number) =>
+      `${folderContents(skills, subagents, archived)} that only some groups and people see now.`,
+    opensEmpty: 'Nothing is published in it now. Everyone will see what is published in it later.',
+    confirm: 'I understand that everyone will see them',
+    confirmEmpty: 'I understand that everyone will see this folder',
+    /** `n` skills that agents can get; undefined when that is not known. */
+    given: (n: number | undefined) => {
+      if (n === undefined) {
+        return 'If skills of this folder are given out, those who do not see the folder do not get them.';
+      }
+      return `${formatCount(n)} ${plural(n, { one: 'skill of this folder is', other: 'skills of this folder are' })} given out. Those who do not see the folder do not get ${plural(n, { one: 'it', other: 'them' })}.`;
+    },
+    waiting: (n: number | undefined) => {
+      if (n === undefined) {
+        return 'If a version waits for review here, only an administrator can approve it without a review, and publishing a newer version makes that impossible.';
+      }
+      return `${formatCount(n)} ${plural(n, { one: 'version waits', other: 'versions wait' })} for review here. Without a review only an administrator can approve ${plural(n, { one: 'it', other: 'them' })}, and publishing a newer version makes that impossible.`;
+    },
+    changed: 'Somebody else changed these rules meanwhile. Saving replaces theirs with yours.',
+    changedShown: 'Somebody else changed these rules meanwhile. These are the new ones.',
+    stale: 'These rules may be out of date: the latest could not be loaded.',
+    notSaved: 'Not saved: the rules have just changed. Look at them before you save.',
+    notChecked: 'Not saved: the rules there are now could not be loaded.',
+    save: 'Save the rules',
     saving: 'Saving…',
-    saved: 'Policy saved',
-    useDefault: 'Use the default policy',
-    useDefaultTitle: 'Use the default policy?',
-    useDefaultDescription:
-      "The folder's own policy is removed: everyone sees the folder and can publish into it, without review.",
-    cleared: 'Default policy restored',
+    saved: 'Rules saved',
+    remove: 'Remove the rules',
+    removeTitle: (folder: string) => `Remove the rules of ${folder}?`,
+    removeHint:
+      'Everyone who can sign in then sees the folder and can publish into it, without a review.',
+    removeHintArchived:
+      'Everyone who can sign in then sees the folder and, once it is restored, can publish into it, without a review.',
+    onlySomeNow: 'Now only some groups and people see it.',
+    onlySomeNowWith: (skills: number, subagents: number, archived: number) =>
+      `Now only some groups and people see it, with ${folderContents(skills, subagents, archived)}.`,
+    notRemoved: 'Not removed: the rules have just changed. Read this again before you go on.',
+    notCheckedRemoved: 'Not removed: the rules there are now could not be loaded.',
+    removed: 'Rules removed',
   },
   /** Who may see a skill or subagent and why (`artifacts/AccessPage.tsx`), and what a move changes. */
   artifactAccess: {

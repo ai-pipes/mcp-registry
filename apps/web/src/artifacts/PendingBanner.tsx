@@ -3,6 +3,7 @@ import { useState, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { useReview } from '@/api/artifactMutations.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
+import { Bar } from '@/components/Bar.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { buttonVariants } from '@/components/ui/button';
@@ -13,7 +14,6 @@ import { strings } from '@/strings.ts';
 import { authorFirst } from './author.ts';
 import { artifactErrorText } from './errors.ts';
 import { artifactUrl, reviewUrl } from './kinds.ts';
-import { Bar } from './PageBars.tsx';
 import { useFolderRights, usePendingRights } from './rights.ts';
 import { versionMessage } from './versionMessage.ts';
 

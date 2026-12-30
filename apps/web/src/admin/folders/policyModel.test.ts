@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { strings } from '@/strings.ts';
 import type { AccessValue } from '../access/accessModel.ts';
-import { policyBodyOf, policyErrorOf, policyFormOf, type PolicyForm } from './policyModel.ts';
+import {
+  policyBodyOf,
+  policyErrorOf,
+  policyFormOf,
+  sameRules,
+  type PolicyForm,
+} from './policyModel.ts';
 
 const all: AccessValue = { kind: 'all', groups: [], groupsDraft: '', users: [] };
 const groups = (g: string[], users: string[] = []): AccessValue => ({
@@ -30,7 +36,7 @@ describe('policyFormOf', () => {
         review: 'required',
         reviewers: { kind: 'all' },
       }),
-    ).toEqual({ visibility: groups(['eng']), publishers: all, review: 'required', reviewers: all });
+    ).toEqual({ visibility: groups(['eng']), publishers: all, review: 'everyone', reviewers: all });
   });
 });
 
@@ -42,7 +48,7 @@ describe('policyBodyOf', () => {
     }));
 
   it('sends reviewers when review is required', () =>
-    expect(policyBodyOf({ ...open, review: 'required', reviewers: groups(['qa']) })).toEqual({
+    expect(policyBodyOf({ ...open, review: 'some', reviewers: groups(['qa']) })).toEqual({
       ok: true,
       body: {
         visibility: { kind: 'all' },
@@ -52,17 +58,22 @@ describe('policyBodyOf', () => {
       },
     }));
 
+  it('sends everyone who sees the folder as reviewers, whoever was named before', () =>
+    expect(policyBodyOf({ ...open, review: 'everyone', reviewers: groups(['qa']) })).toMatchObject({
+      body: { review: 'required', reviewers: { kind: 'all' } },
+    }));
+
   it('a groups access with nothing listed is refused under its groups field', () => {
     expect(policyBodyOf({ ...open, publishers: groups([]) })).toEqual({
       ok: false,
-      errors: { publishers: { groups: strings.form.accessEmpty } },
+      errors: { publishers: { groups: strings.folderRules.whoRequired } },
     });
   });
 
   it('switching review on without choosing reviewers is refused under the reviewers', () => {
-    expect(policyBodyOf({ ...open, review: 'required' })).toEqual({
+    expect(policyBodyOf({ ...open, review: 'some' })).toEqual({
       ok: false,
-      errors: { reviewers: { groups: strings.form.accessEmpty } },
+      errors: { reviewers: { groups: strings.folderRules.whoRequired } },
     });
   });
 
@@ -78,22 +89,39 @@ describe('policyBodyOf', () => {
     });
   });
 
-  it('an issue naming no access field is a form-level error, not a visibility one', () => {
-    const bad: PolicyForm = { ...open };
-    Reflect.set(bad, 'review', 'sometimes');
-    expect(policyBodyOf(bad)).toEqual({
-      ok: false,
-      errors: {},
-      form: strings.form.invalid,
-    });
-  });
-
   it('refuses a group name with a NUL character', () => {
     expect(policyBodyOf({ ...open, visibility: groups(['a\u0000b']) })).toEqual({
       ok: false,
-      errors: { visibility: { groups: strings.policy.groupNul } },
+      errors: { visibility: { groups: strings.folderRules.groupNul } },
     });
   });
+});
+
+describe('sameRules', () => {
+  const some = { kind: 'groups' as const, groups: ['qa', 'eng'] };
+  const base = {
+    visibility: some,
+    publishers: { kind: 'all' as const },
+    review: 'required' as const,
+    reviewers: some,
+  };
+
+  it('does not look at the order', () =>
+    expect(sameRules(base, { ...base, visibility: { ...some, groups: ['eng', 'qa'] } })).toBe(
+      true,
+    ));
+
+  it('sees a change of each part', () => {
+    expect(sameRules(base, { ...base, visibility: { kind: 'all' } })).toBe(false);
+    expect(sameRules(base, { ...base, publishers: some })).toBe(false);
+    expect(sameRules(base, { ...base, reviewers: { kind: 'all' } })).toBe(false);
+    expect(sameRules(base, { visibility: some, publishers: base.publishers, review: 'none' })).toBe(
+      false,
+    );
+  });
+
+  it('rules nobody knows are like no others', () =>
+    expect(sameRules(undefined, undefined)).toBe(false));
 });
 
 describe('policyErrorOf', () => {

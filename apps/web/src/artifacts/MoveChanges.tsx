@@ -1,15 +1,5 @@
-import type {
-  AccessInput,
-  ArtifactAccess,
-  ArtifactKind,
-  ArtifactView,
-  FolderView,
-} from '@mcp/contracts';
-import { TriangleAlertIcon } from 'lucide-react';
-import { useRef, type ReactNode, type RefObject } from 'react';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Label } from '@/components/ui/label';
+import type { AccessInput, ArtifactAccess, ArtifactView, FolderView } from '@mcp/contracts';
+import type { ReactNode, RefObject } from 'react';
 import {
   Table,
   TableBody,
@@ -19,9 +9,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { VisibleText } from '@/components/VisibleText.tsx';
-import { useHandOverFocus } from '@/lib/focus.ts';
 import { strings } from '@/strings.ts';
 import { addedTo, lostBy, sameAccess } from './accessText.ts';
+import { OpensAlert } from './OpensAlert.tsx';
 import { Who } from './RuleRows.tsx';
 import { UnreachedWarnings } from './UnreachedWarnings.tsx';
 
@@ -198,46 +188,6 @@ function waitingText({ artifact, from, to, access }: Move): string | undefined {
   return review === 'required' ? t.waitingReviewed(to.name) : t.waitingNotReviewed;
 }
 
-/** That everyone will see it, and the tick without which it is not moved. */
-function Opens({
-  kind,
-  to,
-  published,
-  closedNow,
-  confirmed,
-  onConfirmed,
-  heir,
-}: {
-  kind: ArtifactKind;
-  to: string;
-  published: boolean;
-  /** It is known that only some see it now. */
-  closedNow: boolean;
-  confirmed: boolean;
-  onConfirmed: (confirmed: boolean) => void;
-  heir: RefObject<HTMLElement | null>;
-}) {
-  const root = useRef<HTMLDivElement>(null);
-  useHandOverFocus(root, heir);
-  return (
-    <div ref={root}>
-      <Alert variant="destructive">
-        <TriangleAlertIcon aria-hidden />
-        <AlertTitle>{published ? t.opensTitle : t.opensTitleDraft}</AlertTitle>
-        <AlertDescription className="flex flex-col gap-3 wrap-anywhere">
-          <div>
-            <VisibleText text={`${closedNow ? `${t.onlySomeNow(kind)} ` : ''}${t.opens(to)}`} />
-          </div>
-          <Label className="items-start font-normal text-foreground">
-            <Checkbox checked={confirmed} onCheckedChange={(c) => onConfirmed(c)} />
-            {published ? t.confirm(kind) : t.confirmDraft(kind)}
-          </Label>
-        </AlertDescription>
-      </Alert>
-    </div>
-  );
-}
-
 /**
  * What the move changes. Somebody who is not an administrator learns only whether a folder is open
  * to everyone, never who sees it.
@@ -290,11 +240,10 @@ export function MoveChanges({
       )}
       {baseline && <UnreachedWarnings folder={to.name} unreached={baseline.unreached} />}
       {opensToEveryone(move) && (
-        <Opens
-          kind={kind}
-          to={to.name}
-          published={published}
-          closedNow={closedNow}
+        <OpensAlert
+          title={published ? t.opensTitle : t.opensTitleDraft}
+          text={`${closedNow ? `${t.onlySomeNow(kind)} ` : ''}${t.opens(to.name)}`}
+          label={published ? t.confirm(kind) : t.confirmDraft(kind)}
           confirmed={confirmed}
           onConfirmed={onConfirmed}
           heir={heir}

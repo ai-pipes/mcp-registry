@@ -20,6 +20,13 @@ export function folderAudience({ policy, audience }: FolderView): string | undef
   return audience === 'everyone' ? t.seenByEveryone : t.seenBySome;
 }
 
+/** The folder every artifact can fall back to; the server refuses to archive it. */
+const GENERAL = 'general';
+
+/** Whether there is an Archive or a Restore for the folder. */
+export const canSetArchived = ({ slug, status }: Pick<FolderView, 'slug' | 'status'>): boolean =>
+  status === 'archived' || slug !== GENERAL;
+
 /** The folders that match the search and the filter, in their order; an empty filter is any. */
 export function filterFolders(
   folders: FolderView[],

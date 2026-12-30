@@ -1,12 +1,33 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it, onTestFinished } from 'vite-plus/test';
 import { folderView } from '../../../test/fixtures.ts';
+import {
+  ANNA,
+  closedRules,
+  everyone,
+  folderWorld,
+  givenIn,
+  openFolder,
+  openRules,
+  ops as folderOps,
+  region,
+  skillIn,
+  some,
+  waitingIn,
+} from '../../../test/folderWorld.ts';
 import { errorResponse, foldersHandler, server, signIn } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
 import { routes } from '@/app/routes.tsx';
 
 const ops = folderView({ slug: 'ops', name: 'Ops', description: 'Operations skills' });
+
+/** What the page of a folder asks for besides the folders. */
+const quiet = () => [
+  http.get('/api/users', () => HttpResponse.json([])),
+  http.get('/api/baselines', () => HttpResponse.json([])),
+  http.get('/api/reviews', () => HttpResponse.json([])),
+];
 
 async function fillCreate(
   user: ReturnType<typeof renderWithApp>['user'],
@@ -35,6 +56,7 @@ describe('FolderPage', () => {
     signIn('admin');
     let body: unknown;
     server.use(
+      ...quiet(),
       foldersHandler([folderView()]),
       http.post('/api/folders', async ({ request }) => {
         body = await request.json();
@@ -44,7 +66,7 @@ describe('FolderPage', () => {
     );
     const { user, router } = renderWithApp(routes, { route: '/admin/folders/new' });
     await fillCreate(user, { slug: 'ops', name: ' Ops ', description: 'Operations skills' });
-    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    await user.click(screen.getByRole('button', { name: 'Create the folder' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/admin/folders/ops'));
     expect(body).toEqual({ slug: 'ops', name: 'Ops', description: 'Operations skills' });
     expect(await screen.findByRole('heading', { name: 'Ops' })).toBeTruthy();
@@ -55,9 +77,12 @@ describe('FolderPage', () => {
     signIn('admin');
     server.use(foldersHandler());
     renderWithApp(routes, { route: '/admin/folders/new' });
-    expect((await screen.findByRole('link', { name: '← Folders' })).getAttribute('href')).toBe(
+    expect((await screen.findByRole('link', { name: 'Cancel' })).getAttribute('href')).toBe(
       '/folders',
     );
+    const main = within(screen.getByRole('main'));
+    expect(main.getByRole('link', { name: 'Folders' }).getAttribute('href')).toBe('/folders');
+    expect(main.getByText(/^A new folder is open to everyone\./)).toBeTruthy();
   });
 
   it('"exists" shows under the slug field', async () => {
@@ -68,7 +93,7 @@ describe('FolderPage', () => {
     );
     const { user } = renderWithApp(routes, { route: '/admin/folders/new' });
     await fillCreate(user, { slug: 'ops', name: 'Ops', description: 'd' });
-    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    await user.click(screen.getByRole('button', { name: 'Create the folder' }));
     const slug = await screen.findByLabelText('Slug');
     await waitFor(() => expect(slug.getAttribute('aria-invalid')).toBe('true'));
     expect(screen.getByText('A folder with this slug already exists')).toBeTruthy();
@@ -84,7 +109,7 @@ describe('FolderPage', () => {
     );
     const { user } = renderWithApp(routes, { route: '/admin/folders/new' });
     await fillCreate(user, { slug: 'ops', name: 'Ops', description: 'd' });
-    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    await user.click(screen.getByRole('button', { name: 'Create the folder' }));
     const name = await screen.findByLabelText('Name');
     await waitFor(() => expect(name.getAttribute('aria-invalid')).toBe('true'));
     expect(screen.getByText('name: must not be empty')).toBeTruthy();
@@ -101,7 +126,7 @@ describe('FolderPage', () => {
     );
     const { user } = renderWithApp(routes, { route: '/admin/folders/new' });
     await fillCreate(user, { slug: 'ops', name: 'Ops', description: 'd' });
-    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    await user.click(screen.getByRole('button', { name: 'Create the folder' }));
     const description = await screen.findByLabelText('Description');
     await waitFor(() => expect(description.getAttribute('aria-invalid')).toBe('true'));
     expect(screen.getByText('folder description must be 1-1000 characters')).toBeTruthy();
@@ -118,7 +143,7 @@ describe('FolderPage', () => {
     );
     const { user } = renderWithApp(routes, { route: '/admin/folders/new' });
     await fillCreate(user, { slug: 'ops', name: 'Ops', description: 'd' });
-    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    await user.click(screen.getByRole('button', { name: 'Create the folder' }));
     const name = await screen.findByLabelText('Name');
     await waitFor(() => expect(name.getAttribute('aria-invalid')).toBe('true'));
     expect(screen.getByText('folder name must be 1-100 characters')).toBeTruthy();
@@ -129,7 +154,7 @@ describe('FolderPage', () => {
     server.use(foldersHandler()); // no POST handler: a request would fail the test
     const { user } = renderWithApp(routes, { route: '/admin/folders/new' });
     await fillCreate(user, { slug: 'ops', name: 'O\u0000ps', description: 'd\u0000' });
-    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    await user.click(screen.getByRole('button', { name: 'Create the folder' }));
     expect(await screen.findAllByText('Must not contain a NUL character')).toHaveLength(2);
   });
 
@@ -138,7 +163,7 @@ describe('FolderPage', () => {
     server.use(foldersHandler()); // no POST handler: a request would fail the test
     const { user } = renderWithApp(routes, { route: '/admin/folders/new' });
     await fillCreate(user, { slug: 'Bad Slug', name: '   ', description: 'd' });
-    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    await user.click(screen.getByRole('button', { name: 'Create the folder' }));
     expect(
       await screen.findByText('Use lower-case letters, digits and single hyphens, up to 64'),
     ).toBeTruthy();
@@ -150,60 +175,8 @@ describe('FolderPage', () => {
     server.use(foldersHandler());
     const { user } = renderWithApp(routes, { route: '/admin/folders/new' });
     await fillCreate(user, { slug: 'ops', name: '😀'.repeat(101), description: 'd' });
-    await user.click(screen.getByRole('button', { name: 'Create folder' }));
+    await user.click(screen.getByRole('button', { name: 'Create the folder' }));
     expect(await screen.findByText('At most 100 characters')).toBeTruthy();
-  });
-
-  it('editing saves name and description with PUT', async () => {
-    signIn('admin');
-    let body: unknown;
-    server.use(
-      foldersHandler([folderView(), ops]),
-      http.put('/api/folders/ops', async ({ request }) => {
-        body = await request.json();
-        return HttpResponse.json({ ...ops, name: 'Operations', description: 'Run books' });
-      }),
-    );
-    const { user, router } = renderWithApp(routes, { route: '/admin/folders/ops' });
-    const name = await screen.findByLabelText('Name');
-    expect(name).toHaveProperty('value', 'Ops');
-    expect(screen.queryByLabelText('Slug')).toBeNull();
-    await user.clear(name);
-    await user.type(name, 'Operations');
-    const description = screen.getByLabelText('Description');
-    await user.clear(description);
-    await user.type(description, 'Run books');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Folder saved')).toBeTruthy();
-    expect(body).toEqual({ name: 'Operations', description: 'Run books' });
-    expect(router.state.location.pathname).toBe('/admin/folders/ops');
-  });
-
-  it('a failed refetch of the folders keeps what was typed', async () => {
-    signIn('admin');
-    server.use(foldersHandler([folderView(), ops]));
-    const { user, queryClient } = renderWithApp(routes, { route: '/admin/folders/ops' });
-    const again = () => act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
-    const name = await screen.findByLabelText('Name');
-    await user.type(name, ' and more');
-    server.use(http.get('/api/folders', () => errorResponse(500, 'internal')));
-    await again();
-    expect(queryClient.getQueryState(['folders', 'all'])?.status).toBe('error');
-    server.use(foldersHandler([folderView(), ops]));
-    await again();
-    expect(name.isConnected).toBe(true);
-    expect(name).toHaveProperty('value', 'Ops and more');
-  });
-
-  it('a refetch that refuses the folders closes the form', async () => {
-    signIn('admin');
-    server.use(foldersHandler([folderView(), ops]));
-    const { queryClient } = renderWithApp(routes, { route: '/admin/folders/ops' });
-    await screen.findByLabelText('Name');
-    server.use(http.get('/api/folders', () => errorResponse(403, 'forbidden')));
-    await act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
-    expect(await screen.findByRole('alert')).toBeTruthy();
-    expect(screen.queryByLabelText('Name')).toBeNull();
   });
 
   it('a folder that is not there is "Folder not found"', async () => {
@@ -211,6 +184,7 @@ describe('FolderPage', () => {
     server.use(foldersHandler());
     renderWithApp(routes, { route: '/admin/folders/nope' });
     expect(await screen.findByText('Folder not found')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'All folders' }).getAttribute('href')).toBe('/folders');
   });
 
   it('a member opening /admin/folders/new sees Access denied', async () => {
@@ -224,5 +198,299 @@ describe('FolderPage', () => {
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     // Only what the shell asks for any member: nothing of the admin page.
     expect(asked.toSorted()).toEqual(['/api/auth/me', '/api/connections', '/api/folders']);
+  });
+});
+
+const rule = (label: string) => {
+  const row = region('Rules')
+    .getAllByRole('listitem')
+    .find((li) => within(li).queryByText(label));
+  return row?.textContent;
+};
+/** Nobody in the list of people. */
+const GONE = '22222222-2222-4222-8222-222222222222';
+const SEES = 'Who sees it';
+const PUBLISHES = 'Who publishes into it';
+const APPROVES = 'Who approves changes';
+
+async function edit() {
+  const app = await openFolder();
+  await app.user.click(screen.getByRole('button', { name: 'Edit' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Edit Ops' }));
+  return { ...app, dialog };
+}
+
+async function ask() {
+  const app = await openFolder();
+  await app.user.click(screen.getByRole('button', { name: 'Remove the rules' }));
+  const question = within(
+    await screen.findByRole('alertdialog', { name: 'Remove the rules of Ops?' }),
+  );
+  const remove = () => question.getByRole('button', { name: 'Remove the rules' });
+  return { ...app, question, remove };
+}
+
+describe('the page of a folder', () => {
+  it('says its rules in words', async () => {
+    folderWorld(
+      folderOps({ ...closedRules, publishers: { ...some('eng', 'qa'), users: [ANNA, GONE] } }),
+    );
+    await openFolder();
+    const main = within(screen.getByRole('main'));
+    expect(main.getByText('Operations skills')).toBeTruthy();
+    expect(main.getByText('ops')).toBeTruthy();
+    expect(rule(SEES)).toContain('Group eng');
+    expect(rule(SEES)).toContain('For anyone else but an administrator');
+    await waitFor(() => expect(rule(PUBLISHES)).toContain(`Anna Ivanova, ${GONE}`));
+    expect(rule(PUBLISHES)).toContain('Groups eng, qa');
+    expect(rule(APPROVES)).toContain('Group qa');
+    expect(rule(APPROVES)).toContain('A new version waits until one of them approves it.');
+    expect(screen.queryByText('This folder has no rules yet')).toBeNull();
+    expect(screen.queryByText(/^Everyone who sees this folder can publish/)).toBeNull();
+    expect(region('Rules').getByText(/^Administrators see everything/)).toBeTruthy();
+  });
+
+  it('without the names of the people it says how many', async () => {
+    folderWorld(folderOps({ ...closedRules, publishers: { ...some(), users: [ANNA, GONE] } }), {
+      users: null,
+    });
+    await openFolder();
+    expect(rule(PUBLISHES)).toContain('2 people');
+  });
+
+  it('a folder without rules says what that means', async () => {
+    folderWorld(folderOps());
+    await openFolder();
+    expect(screen.getByText('This folder has no rules yet')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Everyone who can sign in sees it and can publish into it, without a review.',
+      ),
+    ).toBeTruthy();
+    expect(rule(SEES)).toContain('Everyone who can sign in');
+    expect(rule(PUBLISHES)).toContain('Everyone who sees it');
+    expect(rule(APPROVES)).toContain('Nobody, they go live at once');
+    expect(screen.getByRole('button', { name: 'Set the rules' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Remove the rules' })).toBeNull();
+  });
+
+  it('warns when only some see it and all of them publish', async () => {
+    folderWorld(folderOps({ ...closedRules, publishers: everyone }));
+    await openFolder();
+    expect(region('Rules').getByText(/^Everyone who sees this folder can publish/)).toBeTruthy();
+  });
+
+  it('an archived folder can be restored, and says that nobody publishes into it now', async () => {
+    const none = { active: 0, archived: 2 };
+    const world = folderWorld(
+      folderOps(undefined, { status: 'archived', counts: { skill: none, subagent: none } }),
+    );
+    server.use(
+      http.post('/api/folders/ops/unarchive', () => {
+        world.folder = folderOps();
+        return HttpResponse.json(world.folder);
+      }),
+    );
+    const { user } = await openFolder();
+    expect(screen.getByText(/^This folder is archived: agents do not get/)).toBeTruthy();
+    expect(screen.getByText(/once it is restored, can publish into it/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Ops Archived' })).toBeTruthy();
+    const links = region('What is in it').getAllByRole('link');
+    expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['2 archived', '/skills?folder=ops&status=archived'],
+      ['2 archived', '/subagents?folder=ops&status=archived'],
+    ]);
+    await user.click(screen.getByRole('button', { name: 'Restore' }));
+    const question = within(await screen.findByRole('alertdialog', { name: 'Restore Ops?' }));
+    await user.click(question.getByRole('button', { name: 'Restore' }));
+    expect(await screen.findByText('Folder restored')).toBeTruthy();
+    expect(screen.queryByText(/^This folder is archived/)).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Archive' })),
+    );
+  });
+
+  it('General has no Archive', async () => {
+    folderWorld(folderOps());
+    server.use(foldersHandler([folderView({ policy: openRules, ownPolicy: false })]));
+    renderWithApp(routes, { route: '/admin/folders/general' });
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
+  });
+
+  it('counts what is in it and leads there', async () => {
+    folderWorld(folderOps(closedRules));
+    await openFolder();
+    const links = region('What is in it').getAllByRole('link');
+    expect(links.map((a) => [a.getAttribute('aria-label'), a.getAttribute('href')])).toEqual([
+      ['3 skills', '/skills?folder=ops'],
+      [null, '/skills?folder=ops&status=archived'],
+      ['1 subagent', '/subagents?folder=ops'],
+    ]);
+  });
+
+  it('with nothing in it says so', async () => {
+    const none = { active: 0, archived: 0 };
+    folderWorld(folderOps(undefined, { counts: { skill: none, subagent: none } }));
+    await openFolder();
+    expect(region('What is in it').getByText('Nothing published.')).toBeTruthy();
+  });
+
+  it('counts what is given out and what waits', async () => {
+    folderWorld(folderOps(closedRules), {
+      baselines: [givenIn('a'), givenIn('gone'), givenIn('c', 'general')],
+      skills: [skillIn('a')],
+      reviews: [waitingIn('a'), waitingIn('c', { slug: 'general', name: 'General' })],
+    });
+    await openFolder();
+    const use = region('In use');
+    expect((await use.findByRole('link', { name: '2 skills' })).getAttribute('href')).toBe(
+      '/admin/baselines?folder=ops',
+    );
+    expect((await use.findByRole('link', { name: '1 version' })).getAttribute('href')).toBe(
+      '/reviews',
+    );
+    expect(
+      await use.findByText('Nobody gets 1 of them: archived, or nothing is published.'),
+    ).toBeTruthy();
+  });
+
+  it('says "None" only when that is known', async () => {
+    const world = folderWorld(folderOps(closedRules), { baselines: null });
+    const { user } = await openFolder();
+    const use = region('In use');
+    expect(await use.findByText('This could not be loaded')).toBeTruthy();
+    expect(use.getByText('Not known')).toBeTruthy();
+    expect(use.getAllByText('None')).toHaveLength(1);
+    world.baselines = [];
+    await user.click(use.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(use.getAllByText('None')).toHaveLength(2));
+    expect(use.queryByText('This could not be loaded')).toBeNull();
+  });
+
+  it('after a failed refresh it stays, and denies nothing', async () => {
+    const world = folderWorld(folderOps());
+    const { queryClient } = await openFolder();
+    world.foldersFail = true;
+    await act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
+    expect(await screen.findByText('This page may be out of date')).toBeTruthy();
+    expect(screen.queryByText('This folder has no rules yet')).toBeNull();
+    expect(rule(APPROVES)).toContain('At the last check: nobody');
+  });
+
+  it('a refresh that refuses the folders closes it', async () => {
+    folderWorld(folderOps(closedRules));
+    const { queryClient } = await openFolder();
+    server.use(http.get('/api/folders', () => errorResponse(403, 'forbidden')));
+    await act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
+    expect(await screen.findByText('The folder could not be loaded')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Rules' })).toBeNull();
+  });
+
+  describe('Edit', () => {
+    it('saves the name and the description, and closes', async () => {
+      const world = folderWorld(folderOps(closedRules));
+      let body: unknown;
+      server.use(
+        http.put('/api/folders/ops', async ({ request }) => {
+          body = await request.json();
+          world.folder = { ...world.folder, name: 'Operations', description: 'Run books' };
+          return HttpResponse.json(world.folder);
+        }),
+      );
+      const { user, dialog } = await edit();
+      expect(dialog.queryByLabelText('Slug')).toBeNull();
+      expect(dialog.getByText('The slug ops cannot be changed.')).toBeTruthy();
+      const name = dialog.getByLabelText('Name');
+      expect(name).toHaveProperty('value', 'Ops');
+      await user.clear(name);
+      await user.type(name, 'Operations');
+      const description = dialog.getByLabelText('Description');
+      await user.clear(description);
+      await user.type(description, 'Run books');
+      await user.click(dialog.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText('Folder saved')).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Edit/ })).toBeNull());
+      expect(body).toEqual({ name: 'Operations', description: 'Run books' });
+      expect(screen.getByRole('heading', { name: 'Operations' })).toBeTruthy();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit' })),
+      );
+    });
+
+    it('a refusal stays under its field, with what was typed', async () => {
+      folderWorld(folderOps(closedRules));
+      server.use(
+        http.put('/api/folders/ops', () =>
+          errorResponse(422, 'invalid_folder', 'folder name must be 1-100 characters'),
+        ),
+      );
+      const { user, dialog } = await edit();
+      await user.type(dialog.getByLabelText('Name'), ' two');
+      await user.click(dialog.getByRole('button', { name: 'Save' }));
+      expect(await dialog.findByText('folder name must be 1-100 characters')).toBeTruthy();
+      expect(dialog.getByLabelText('Name')).toHaveProperty('value', 'Ops two');
+    });
+
+    it('a failed refresh keeps what was typed', async () => {
+      const world = folderWorld(folderOps(closedRules));
+      const { user, dialog, queryClient } = await edit();
+      const name = dialog.getByLabelText('Name');
+      await user.type(name, ' and more');
+      world.foldersFail = true;
+      await act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
+      world.foldersFail = false;
+      await act(() => queryClient.invalidateQueries({ queryKey: ['folders'] }));
+      expect(name.isConnected).toBe(true);
+      expect(name).toHaveProperty('value', 'Ops and more');
+    });
+  });
+
+  describe('Remove the rules', () => {
+    it('says what follows, asks, and removes them', async () => {
+      const world = folderWorld(folderOps(closedRules), { reviews: [waitingIn('a')] });
+      const { user, question, remove } = await ask();
+      expect(
+        question.getByText(
+          /^Everyone who can sign in then sees the folder and can publish into it, without a review\. Now only some groups and people see it, with 3 skills, 1 subagent and 2 archived\./,
+        ),
+      ).toBeTruthy();
+      expect(await question.findByText(/1 version waits for review here\./)).toBeTruthy();
+      expect(world.sent).toEqual([]);
+      await user.click(remove());
+      expect(await screen.findByText('Rules removed')).toBeTruthy();
+      expect(world.sent).toEqual([null]);
+      expect(await screen.findByText('This folder has no rules yet')).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      // The button went with the rules.
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Rules' })),
+      );
+    });
+
+    it('of a folder that is open and not reviewed speaks of neither', async () => {
+      folderWorld(folderOps({ ...openRules, publishers: some('eng') }), {
+        reviews: [waitingIn('a')],
+      });
+      const { question } = await ask();
+      expect(
+        question.getByText(
+          'Everyone who can sign in then sees the folder and can publish into it, without a review.',
+        ),
+      ).toBeTruthy();
+    });
+
+    it('does not remove rules that somebody has just changed', async () => {
+      const world = folderWorld(folderOps({ ...openRules, publishers: some('eng') }));
+      const { user, question, remove } = await ask();
+      await waitFor(() => expect(remove()).toBeTruthy());
+      world.folder = folderOps(closedRules);
+      await user.click(remove());
+      expect(await question.findByText(/^Not removed: the rules have just changed/)).toBeTruthy();
+      expect(question.getByText(/Now only some groups and people see it/)).toBeTruthy();
+      expect(world.sent).toEqual([]);
+      await user.click(remove());
+      expect(await screen.findByText('Rules removed')).toBeTruthy();
+    });
   });
 });

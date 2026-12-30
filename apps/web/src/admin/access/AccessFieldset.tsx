@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useId, useRef } from 'react';
 import { Field } from '@/components/Field.tsx';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -13,6 +13,13 @@ export interface AccessFieldsetProps {
   legend: string;
   /** The label of the first choice, kind `all`; "Everyone" unless given. */
   allLabel?: string | undefined;
+  /** Under the first choice. */
+  allHint?: string | undefined;
+  /** The label of the choice of groups and people, and what is said under it. */
+  groupsLabel?: string | undefined;
+  groupsHint?: string | undefined;
+  /** A choice before the others: nobody at all. While it is selected, `value` does not count. */
+  nobody?: { label: string; selected: boolean; onSelect: () => void } | undefined;
   /** Prefix of the ids of the groups and people inputs, unique on the page. */
   idPrefix: string;
   value: AccessValue;
@@ -20,10 +27,39 @@ export interface AccessFieldsetProps {
   errors?: { groups?: string | undefined; users?: string | undefined } | undefined;
 }
 
+function Choice({
+  value,
+  label,
+  hint,
+}: {
+  value: string;
+  label: string;
+  hint?: string | undefined;
+}) {
+  const id = useId();
+  return (
+    <div className="flex flex-col gap-0.5">
+      <Label className="font-normal">
+        <RadioGroupItem value={value} aria-describedby={hint === undefined ? undefined : id} />
+        {label}
+      </Label>
+      {hint !== undefined && (
+        <p id={id} className="pl-[25px] text-[0.8125rem] text-muted-foreground">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Who an access lets in: everyone, or the groups (`GroupsInput`) and people (`PeoplePicker`) named. */
 export function AccessFieldset({
   legend,
   allLabel = t.all,
+  allHint,
+  groupsLabel = t.groupsOnly,
+  groupsHint,
+  nobody,
   idPrefix,
   value,
   onChange,
@@ -40,19 +76,17 @@ export function AccessFieldset({
     <fieldset className="flex flex-col gap-3">
       <legend className="mb-1 text-sm font-medium">{legend}</legend>
       <RadioGroup
-        value={value.kind}
-        onValueChange={(v) => (v === 'all' || v === 'groups') && change({ kind: v })}
+        value={nobody?.selected ? 'nobody' : value.kind}
+        onValueChange={(v) => {
+          if (v === 'nobody') nobody?.onSelect();
+          else if (v === 'all' || v === 'groups') change({ kind: v });
+        }}
       >
-        <Label className="font-normal">
-          <RadioGroupItem value="all" />
-          {allLabel}
-        </Label>
-        <Label className="font-normal">
-          <RadioGroupItem value="groups" />
-          {t.groupsOnly}
-        </Label>
+        {nobody && <Choice value="nobody" label={nobody.label} />}
+        <Choice value="all" label={allLabel} hint={allHint} />
+        <Choice value="groups" label={groupsLabel} hint={groupsHint} />
       </RadioGroup>
-      {value.kind === 'groups' && (
+      {value.kind === 'groups' && !nobody?.selected && (
         <>
           <Field
             label={t.groups}

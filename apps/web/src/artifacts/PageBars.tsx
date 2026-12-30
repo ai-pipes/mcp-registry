@@ -1,13 +1,12 @@
 import type { ArtifactView } from '@mcp/contracts';
-import { FileIcon, TriangleAlertIcon } from 'lucide-react';
-import { useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { Bar } from '@/components/Bar.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { focusAfterDialog, useReturnFocus } from '@/lib/focus.ts';
-import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { artifactUrl } from './kinds.ts';
 import type { Numbered, Published } from './published.ts';
@@ -15,39 +14,6 @@ import { RestoreDialog } from './RestoreDialog.tsx';
 import { useFolderRights } from './rights.ts';
 
 const t = strings.artifacts.page;
-
-const TONES = {
-  warning: { icon: TriangleAlertIcon, ground: 'bg-warning-muted', color: 'text-warning' },
-  info: { icon: FileIcon, ground: 'bg-brand-muted', color: 'text-brand-text' },
-};
-
-/** Across the page, under its title: what to know about it, and what can be done about that. */
-export function Bar({
-  tone = 'warning',
-  title,
-  children,
-  actions,
-}: {
-  tone?: keyof typeof TONES;
-  title?: string;
-  children: ReactNode;
-  /** At the end; on a phone under the text. */
-  actions?: ReactNode;
-}) {
-  const { icon: Icon, ground, color } = TONES[tone];
-  return (
-    <div className={cn('flex gap-2.5 rounded-xl px-4.5 py-3.5', ground)}>
-      <Icon aria-hidden className={cn('mt-0.5 size-4.5 shrink-0', color)} />
-      <div className="flex min-w-0 flex-1 flex-col gap-2.5 md:flex-row md:items-start md:justify-between">
-        <div className="min-w-0 wrap-anywhere">
-          {title && <p className="font-semibold">{title}</p>}
-          <p>{children}</p>
-        </div>
-        {actions && <div className="flex shrink-0 flex-wrap items-center gap-2.5">{actions}</div>}
-      </div>
-    </div>
-  );
-}
 
 /** That the folder or the artifact itself is archived, the folder first: it holds the other. */
 export function ArchiveBar({ view }: { view: ArtifactView }) {

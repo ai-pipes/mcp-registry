@@ -412,10 +412,15 @@ describe('an old failure of a shared query', () => {
     },
   );
 
-  it('is never shown on the page of a folder that is known', async () => {
+  it('is not shown on the page of a folder while it asks again, and does not close it', async () => {
     signIn('admin');
     let answer: () => Response | Promise<Response> = oneFolder;
-    server.use(http.get('/api/folders', () => answer()));
+    server.use(
+      http.get('/api/folders', () => answer()),
+      ...['/api/users', '/api/baselines', '/api/reviews'].map((path) =>
+        http.get(path, () => HttpResponse.json([])),
+      ),
+    );
     const { router, queryClient } = renderWithApp(routes, { route: '/admin/folders/general' });
     const heading = await folderHeading();
     answer = broken;
@@ -428,9 +433,11 @@ describe('an old failure of a shared query', () => {
     answer = () => next.response;
     await act(() => router.navigate('/admin/folders/general'));
     const again = await folderHeading();
+    expect(screen.queryByRole('alert')).toBeNull();
     next.send(errorResponse(500, 'internal'));
     await waitFor(() => expect(queryClient.isFetching({ queryKey: ['folders'] })).toBe(0));
     expect(again.isConnected).toBe(true);
-    expect(screen.queryByRole('alert')).toBeNull();
+    // The failure of the request of the page itself.
+    expect(await screen.findByText('This page may be out of date')).toBeTruthy();
   });
 });
