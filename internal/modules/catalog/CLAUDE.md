@@ -25,6 +25,13 @@ Servers and the snapshots of their tools. Schema `catalog.*`.
 - **`GetToolFor` is the one place that judges a tool** for describe, call, input rounds and tasks; do not test `Visible()` beside it. Hidden is stronger than a rule, for administrators too, who otherwise pass every rule. An unreadable stored rule is an error, never "no rule". What the upstream claims (`readOnlyHint`) decides nothing.
 - Batch edits and syncs lock the server's row first, and `new_tools` is read under that lock.
 
+## Agents (`kind: a2a`)
+
+- A server of an agent of the agents registry: its tools are the agent's skills, its address comes from the agent card only. Open to groups only, never to the ecosystem, and an administrator is a member there: judge a tool with `Server.CanUseTool` (a stored rule alone with `AllowsToolRule`), never `Tool.CanBeUsedBy` or `ToolRuleAllows` with the raw actor.
+- The address gets a person's token (`Server.ApplyAgentCard`): one on another host than the card's or the one in effect waits for an administrator. While it waits the server is unusable, the tools stay, and `ServerCallTarget` keeps the address in effect.
+- `protocol_version` of an a2a server is written with its address (`Save`), never by the sync state.
+- `bridge_needs_changed` is added by the tool repository under the server's kind, so no path that changes tools can forget it.
+
 ## Sync
 
 - A server with personal credentials is synced with those of the **sync owner**: the admin who pressed the button, or for the scheduler the last admin whose sync succeeded, and only while that person is an active admin (`MayLend`).

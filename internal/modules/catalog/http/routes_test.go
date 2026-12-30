@@ -37,6 +37,7 @@ var adminRoutes = []struct {
 	{"PUT", "/api/servers/gitea/tools/hidden", "{bad"},
 	{"PUT", "/api/servers/gitea/tools/access", "{bad"},
 	// Paths and methods that no route serves: the guard still answers first.
+	{"POST", "/api/servers/gitea/agent-address/approve", map[string]any{"url": "x"}},
 	{"GET", "/api/servers/gitea/nothing", nil},
 	{"DELETE", "/api/servers/gitea", nil},
 	{"GET", "/api/servers/", nil},

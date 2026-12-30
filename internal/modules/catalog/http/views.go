@@ -33,6 +33,12 @@ type serverDTO struct {
 	ToolCount       int       `json:"toolCount"`
 	// ProtocolVersion is the MCP version the upstream spoke at the last successful sync; absent until known.
 	ProtocolVersion *string `json:"protocolVersion,omitempty"`
+	// Kind and AgentID are present for an a2a server only; an MCP server's view stays as it was.
+	Kind    string `json:"kind,omitempty"`
+	AgentID string `json:"agentId,omitempty"`
+	// ReviewURL is the address of the agent's card that waits for an administrator. Only this, the
+	// administrator's view, carries it.
+	ReviewURL string `json:"reviewUrl,omitempty"`
 }
 
 type authDTO struct {
@@ -117,6 +123,9 @@ func toServerDTO(v app.ServerView) serverDTO {
 	if v.ProtocolVersion != nil && *v.ProtocolVersion != "" {
 		p := *v.ProtocolVersion
 		d.ProtocolVersion = &p
+	}
+	if v.Kind == domain.KindA2A {
+		d.Kind, d.AgentID, d.ReviewURL = string(v.Kind), v.AgentID, v.ReviewURL
 	}
 	if v.LastSyncAt != nil {
 		s := iso(*v.LastSyncAt)
