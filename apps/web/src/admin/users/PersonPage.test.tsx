@@ -301,7 +301,9 @@ describe('PersonPage', () => {
     const confirm = within(dialog).getByRole('button', { name: 'Turn off' });
     const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
     await user.click(confirm);
-    await waitFor(() => expect(confirm).toHaveProperty('disabled', true));
+    // Off, it keeps the focus.
+    await waitFor(() => expect(confirm.getAttribute('aria-disabled')).toBe('true'));
+    expect(document.activeElement).toBe(confirm);
     expect(cancel).toHaveProperty('disabled', true);
     send();
     expect(await within(dialog).findByRole('alert')).toBeTruthy();

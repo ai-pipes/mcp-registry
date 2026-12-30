@@ -22,6 +22,7 @@ import { useReturnFocus } from '@/lib/focus.ts';
 import { notify } from '@/lib/notify.ts';
 import { useLeaveGuard } from '@/lib/useLeaveGuard.tsx';
 import { useLoaded } from '@/lib/useLoaded.ts';
+import { useStillHere } from '@/lib/useStillHere.ts';
 import { strings } from '@/strings.ts';
 import { AccessFieldset } from '../access/AccessFieldset.tsx';
 import type { AccessValue } from '../access/accessModel.ts';
@@ -82,7 +83,8 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
   const form = edited?.form ?? start;
   const [errors, setErrors] = useState<PolicyErrors>({});
   const [refusals, setRefusals] = useState(0);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<{ title?: string; text: string } | null>(null);
+  const stillHere = useStillHere();
   const guard = useLeaveGuard({ dirty: edited !== null, doneRef: useRef(false) });
 
   // Rules that are not known count as closed.
@@ -134,7 +136,6 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
     return latest.failure ? t.stale : undefined;
   }
   const note = noteOf();
-  const waits = waitingText({ status, counts }, waiting);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -143,15 +144,16 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
     const built = policyBodyOf(form);
     if (!built.ok) {
       refuse(built.errors);
-      if (built.form !== undefined) setFormError(built.form);
+      if (built.form !== undefined) setFormError({ text: built.form });
       return;
     }
     setErrors({});
     onBusy(true);
     try {
       const now = await check(opens);
+      if (!stillHere()) return;
       if (now !== 'same') {
-        setFormError(t.notSaved[now]);
+        setFormError({ title: t.notSaved.title, text: t.notSaved[now] });
         return;
       }
       setSent(folder);
@@ -162,7 +164,7 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
       setSent(null);
       const refused = refusalOf(error, form);
       if (refused) refuse(refused);
-      else setFormError(artifactErrorText(error));
+      else setFormError({ text: artifactErrorText(error) });
     } finally {
       onBusy(false);
     }
@@ -245,11 +247,13 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
         errors={errors.reviewers}
       />
       <Told>
-        {policy?.review === 'required' && form.review === 'none' && waits !== undefined && (
-          <Bar>{waits}</Bar>
+        {policy?.review === 'required' && form.review === 'none' && (
+          <Bar>{waitingText(waiting)}</Bar>
         )}
       </Told>
-      {formError !== null && <ErrorAlert message={<VisibleText text={formError} />} />}
+      {formError !== null && (
+        <ErrorAlert title={formError.title} message={<VisibleText text={formError.text} />} />
+      )}
       <div className="flex flex-wrap justify-end gap-2.5">
         <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
           {strings.confirm.cancel}

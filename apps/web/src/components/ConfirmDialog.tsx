@@ -36,6 +36,8 @@ export interface ConfirmDialogProps {
   onConfirm: () => Promise<unknown> | void;
   /** The text of a failed confirmation; `describeError` when omitted. */
   errorText?: (error: unknown) => string;
+  /** Its title; the usual one when omitted or undefined. */
+  errorTitle?: (error: unknown) => string | undefined;
   /** Controlled open state (e.g. a route blocker); uncontrolled when omitted. */
   open?: boolean;
   /** Called on every open/close, including the close after a successful confirmation. */
@@ -55,6 +57,7 @@ export function ConfirmDialog({
   destructive = false,
   onConfirm,
   errorText,
+  errorTitle,
   open: controlledOpen,
   onOpenChange: notifyOpenChange,
   finalFocus,
@@ -97,12 +100,16 @@ export function ConfirmDialog({
           {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
         </AlertDialogHeader>
         {children}
-        {error !== null && <ErrorAlert error={error} message={errorText?.(error)} />}
+        {error !== null && (
+          <ErrorAlert error={error} title={errorTitle?.(error)} message={errorText?.(error)} />
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>{strings.confirm.cancel}</AlertDialogCancel>
           <AlertDialogAction
             variant={destructive ? 'destructive' : 'default'}
+            // It may go off under the press, and come back.
             disabled={pending || disabled}
+            focusableWhenDisabled
             onClick={() => void confirm()}
           >
             {confirmLabel}

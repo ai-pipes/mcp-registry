@@ -9,6 +9,7 @@ import {
   everyone,
   folderWorld,
   givenIn,
+  holdFolders,
   isOff,
   openFolder,
   openRules,
@@ -215,6 +216,7 @@ const NONE = { active: 0, archived: 0 };
 const EMPTY = { skill: NONE, subagent: NONE };
 const ACTIVE = { skill: { active: 3, archived: 0 }, subagent: NONE };
 const SEES = 'Who sees it';
+const NONE_NOW = 'None that can be reviewed now';
 const PUBLISHES = 'Who publishes into it';
 const APPROVES = 'Who approves changes';
 
@@ -290,6 +292,16 @@ describe('the page of a folder', () => {
     await openFolder();
     expect(region('Rules').getByText(/^Everyone who sees this folder can publish/)).toBeTruthy();
     expect(rule(PUBLISHES)).toContain('They also move and archive what is in it.');
+  });
+
+  it('of an archived folder that is once more said in one place', async () => {
+    folderWorld(folderOps({ ...closedRules, publishers: everyone }, { status: 'archived' }));
+    await openFolder();
+    expect(region('Rules').getByText(/^Once this folder is restored, everyone who/)).toBeTruthy();
+    expect(rule(PUBLISHES)).toContain(
+      'Nothing can be published there until the folder is restored.',
+    );
+    expect(rule(PUBLISHES)).not.toContain('Then they also');
   });
 
   it('an archived folder says of a kind it has none of just that', async () => {
@@ -379,17 +391,22 @@ describe('the page of a folder', () => {
   });
 
   it.each<[string, Partial<FolderView>, boolean, string]>([
-    ['nothing archived', { counts: ACTIVE }, true, 'None'],
-    ['something archived', {}, true, 'NoneNot counting what is archived here.'],
-    ['something archived', {}, false, '1 versionNot counting what is archived here.'],
-    ['nothing published', { status: 'archived', counts: EMPTY }, true, 'NoneNot counting'],
+    ['none, nothing archived', { counts: ACTIVE }, true, NONE_NOW],
+    ['none, something archived', {}, true, NONE_NOW],
+    ['none, all archived', { status: 'archived', counts: EMPTY }, true, NONE_NOW],
+    ['some', {}, false, '1 versionNot counting what is archived here.'],
+    // One that was archived before it was published is in no number.
+    [
+      'some, nothing archived',
+      { counts: ACTIVE },
+      false,
+      '1 versionNot counting what is archived here.',
+    ],
   ])('what waits is counted without what is archived: %s', async (_, rest, none, says) => {
     folderWorld(folderOps(closedRules, rest), { reviews: none ? [] : [waitingIn('a')] });
     await openFolder();
     const label = await region('In use').findByText('Waiting for review');
-    const value = label.nextElementSibling;
-    if (says === 'None') expect(value?.textContent).toBe(says);
-    else expect(value?.textContent).toContain(says);
+    expect(label.nextElementSibling?.textContent).toBe(says);
   });
 
   it('says "None" only when that is known', async () => {
@@ -398,11 +415,23 @@ describe('the page of a folder', () => {
     const use = region('In use');
     expect(await use.findByText('This could not be loaded')).toBeTruthy();
     expect(use.getByText('Not known')).toBeTruthy();
-    expect(use.getAllByText('None')).toHaveLength(1);
+    expect(use.queryByText('None')).toBeNull();
+    expect(use.getByText(NONE_NOW)).toBeTruthy();
     world.baselines = [];
     await user.click(use.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(use.getAllByText('None')).toHaveLength(2));
+    expect(await use.findByText('None')).toBeTruthy();
     expect(use.queryByText('This could not be loaded')).toBeNull();
+  });
+
+  it('says that nothing waits of an earlier answer as of then', async () => {
+    const world = folderWorld(folderOps(closedRules));
+    const { queryClient } = await openFolder();
+    const use = region('In use');
+    expect(await use.findByText(NONE_NOW)).toBeTruthy();
+    world.reviews = null;
+    await act(() => queryClient.invalidateQueries());
+    expect(await use.findByText('None that could be reviewed at the last check')).toBeTruthy();
+    expect(use.queryByText(NONE_NOW)).toBeNull();
   });
 
   it('after a failed refresh it stays, and denies nothing', async () => {
@@ -529,20 +558,21 @@ describe('the page of a folder', () => {
       expect(isOff(remove())).toBe(false);
     });
 
-    it.each<[string, Partial<FolderView>, boolean, RegExp | null]>([
-      ['nothing archived', { counts: ACTIVE }, true, null],
+    it.each<[string, Partial<FolderView>, boolean, RegExp]>([
+      ['nothing archived', { counts: ACTIVE }, true, /If a version waits for review here, only/],
       ['something archived', {}, true, /If a version waits for review here, only an admin/],
       ['the folder archived', { status: 'archived' }, true, /If a version waits for review here/],
-      ['one that waits', {}, false, /^.*1 version waits .* What is archived here may have more\.$/],
-    ])('what waits is not denied of what is archived: %s', async (_, rest, none, says) => {
+      [
+        'one that waits',
+        {},
+        false,
+        /^.*1 version waits .* Archived items may have waiting versions too\.$/,
+      ],
+    ])('what waits is never denied: %s', async (_, rest, none, says) => {
       const rules = { ...closedRules, visibility: everyone };
       folderWorld(folderOps(rules, rest), { reviews: none ? [] : [waitingIn('a')] });
       const { question } = await ask();
-      await waitFor(() =>
-        says
-          ? expect(question.getByText(says)).toBeTruthy()
-          : expect(question.queryByText(/waits for review here/)).toBeNull(),
-      );
+      expect(await question.findByText(says)).toBeTruthy();
     });
 
     it('a tick is given for one opening of the question', async () => {
@@ -563,7 +593,9 @@ describe('the page of a folder', () => {
       await waitFor(() => expect(remove()).toBeTruthy());
       world.folder = folderOps(closedRules);
       await user.click(remove());
-      expect(await question.findByText(/^Not removed: the rules have just changed/)).toBeTruthy();
+      expect(await question.findByText(/^The rules have just changed\./)).toBeTruthy();
+      expect(question.getByText('Not removed')).toBeTruthy();
+      expect(question.queryByText('Error')).toBeNull();
       expect(question.getByText(/^Now only some groups and people see its/)).toBeTruthy();
       expect(world.sent).toEqual([]);
       expect(isOff(remove())).toBe(true);
@@ -582,15 +614,16 @@ describe('the page of a folder', () => {
       const counts = { skill: { active: 5, archived: 0 }, subagent: none };
       world.folder = folderOps(closedRules, { counts });
       await user.click(remove());
-      expect(
-        await question.findByText(/^Not removed: what is in this folder has just changed/),
-      ).toBeTruthy();
+      expect(await question.findByText(/^What is in this folder has just changed\./)).toBeTruthy();
       expect(world.sent).toEqual([]);
       expect(
         question.getByText('What is in this folder has changed meanwhile, so the tick is gone.'),
       ).toBeTruthy();
       expect(question.getByText(/only some groups and people see its 5 skills\./)).toBeTruthy();
       expect(isOff(remove())).toBe(true);
+      // Off, it keeps the focus.
+      expect(remove().hasAttribute('disabled')).toBe(false);
+      expect(document.activeElement).toBe(remove());
       await tick();
       await user.click(remove());
       await waitFor(() => expect(world.sent).toEqual([null]));
@@ -613,7 +646,7 @@ describe('the page of a folder', () => {
       world.foldersFail = true;
       await user.click(remove());
       expect(
-        await question.findByText(/^Not removed: the rules there are now could not be loaded/),
+        await question.findByText(/^The rules there are now could not be loaded/),
       ).toBeTruthy();
       expect(world.sent).toEqual([]);
       // What it says of now is no longer known.
@@ -621,6 +654,19 @@ describe('the page of a folder', () => {
         question.getByText(/^At the last check only some groups and people saw its 3 skills/),
       ).toBeTruthy();
       expect(question.queryByText(/Now only some/)).toBeNull();
+    });
+
+    it('removes nothing when the page was left meanwhile', async () => {
+      const world = folderWorld(folderOps(closedRules));
+      const { user, router, remove, tick } = await ask();
+      await tick();
+      const go = holdFolders(world);
+      await user.click(remove());
+      await act(() => router.navigate('/folders'));
+      go();
+      expect(await screen.findByRole('link', { name: 'Ops' })).toBeTruthy();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(world.sent).toEqual([]);
     });
 
     it('a refusal leaves the question open, with the text of the server', async () => {
@@ -632,6 +678,7 @@ describe('the page of a folder', () => {
       await tick();
       await user.click(remove());
       expect(await question.findByText(text)).toBeTruthy();
+      expect(question.getByText('Error')).toBeTruthy();
       expect(world.sent).toEqual([null]);
       expect(question.getByText(/^Everyone who can sign in then sees the folder/)).toBeTruthy();
       expect(screen.queryByText('Rules removed')).toBeNull();

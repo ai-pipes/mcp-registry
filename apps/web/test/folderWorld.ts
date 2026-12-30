@@ -124,6 +124,21 @@ export function folderWorld(folder: FolderView, more: Partial<World> = {}): Worl
   return world;
 }
 
+/** From now on the folders are answered only after the returned function was called. */
+export function holdFolders(world: World): () => void {
+  let go!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  server.use(
+    http.get('/api/folders', async () => {
+      await wait;
+      return HttpResponse.json([folderView(), world.folder]);
+    }),
+  );
+  return go;
+}
+
 export async function openFolder() {
   const app = renderWithApp(routes, { route: '/admin/folders/ops' });
   await screen.findByRole('heading', { name: /^Ops/, level: 1 });

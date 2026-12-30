@@ -352,12 +352,13 @@ export const strings = {
       },
       restored: (name: string) => `${name} restored`,
       move: 'Move',
+      moving: 'Moving…',
       moveTitle: (name: string) => `Move ${name}`,
       moveFolder: (from: string) => `From ${from} to`,
       noOtherFolders: 'There is no other folder you can move this into.',
       /** The folders one may publish into and not move to, each with its reason. */
       notOffered: (folders: { name: string; why: 'notReviewer' | 'ownVersion' }[]) =>
-        `Not offered: ${folders.map(({ name, why }) => `${name}, because its changes are reviewed and ${NOT_OFFERED[why]}`).join('; ')}. An administrator can move it ${plural(folders.length, { one: 'there', other: 'to any of them' })}.`,
+        `Not offered: ${folders.map(({ name, why }) => `${name}, because its changes are reviewed and ${NOT_OFFERED[why]}`).join('; ')}. An administrator can move it ${folders.length === 2 ? 'to either of them' : plural(folders.length, { one: 'there', other: 'to any of them' })}.`,
       foldersFailed: 'The folders could not be loaded, so it cannot be moved now',
       artifactFailed: (kind: 'skill' | 'subagent') =>
         `This ${kind} could not be loaded again, so it cannot be moved now`,
@@ -500,9 +501,13 @@ export const strings = {
         `${formatCount(n)} ${plural(n, { one: 'version', other: 'versions' })}`,
       none: 'None',
       noneBefore: 'None at the last check',
+      /** What waits in something archived is in no number. */
+      noneWaits: 'None that can be reviewed now',
+      noneWaitsBefore: 'None that could be reviewed at the last check',
       unknown: 'Not known',
       failed: 'This could not be loaded',
       stale: 'This may be out of date',
+      /** Under a number of versions. */
       waitingArchived: 'Not counting what is archived here.',
       /** Of those given out. */
       unreached: (n: number) =>
@@ -590,14 +595,15 @@ export const strings = {
       return `${formatCount(n)} ${plural(n, { one: 'version waits', other: 'versions wait' })} for review here. Without a review only an administrator can approve ${plural(n, { one: 'it', other: 'them' })}, and publishing a newer version makes that impossible.`;
     },
     /** After that number. */
-    waitingArchived: 'What is archived here may have more.',
+    waitingArchived: 'Archived items may have waiting versions too.',
     changed: 'Somebody else changed these rules meanwhile. Saving replaces theirs with yours.',
     changedShown: 'Somebody else changed these rules meanwhile. These are the new ones.',
     stale: 'These rules may be out of date: the latest could not be loaded.',
     notSaved: {
-      rules: 'Not saved: the rules have just changed. Look at them before you save.',
-      contents: 'Not saved: what is in this folder has just changed. Look at it before you save.',
-      unknown: 'Not saved: the rules there are now could not be loaded.',
+      title: 'Not saved',
+      rules: 'The rules have just changed. Look at them before you save.',
+      contents: 'What is in this folder has just changed. Look at it before you save.',
+      unknown: 'The rules there are now could not be loaded.',
     },
     save: 'Save the rules',
     saving: 'Saving…',
@@ -611,10 +617,10 @@ export const strings = {
     changedMeanwhile: 'Somebody else changed these rules meanwhile.',
     contentsMeanwhile: 'What is in this folder has changed meanwhile.',
     notRemoved: {
-      rules: 'Not removed: the rules have just changed. Read this again before you go on.',
-      contents:
-        'Not removed: what is in this folder has just changed. Read this again before you go on.',
-      unknown: 'Not removed: the rules there are now could not be loaded.',
+      title: 'Not removed',
+      rules: 'The rules have just changed. Read this again before you go on.',
+      contents: 'What is in this folder has just changed. Read this again before you go on.',
+      unknown: 'The rules there are now could not be loaded.',
     },
     removed: 'Rules removed',
   },
@@ -641,10 +647,13 @@ export const strings = {
       /** In place of what is done there, while it is archived. */
       archived: {
         publishes: {
-          folder:
-            'Nothing can be published there until the folder is restored. Then they also move and archive what is in it.',
-          artifact:
-            'Nothing can be published until it is restored. Then they also move and archive it.',
+          folder: 'Nothing can be published there until the folder is restored.',
+          artifact: 'Nothing can be published until it is restored.',
+        },
+        /** After that. */
+        alsoMove: {
+          folder: 'Then they also move and archive what is in it.',
+          artifact: 'Then they also move and archive it.',
         },
         approves: {
           folder: 'Nothing can be approved there until the folder is restored.',
@@ -816,9 +825,12 @@ export const strings = {
       /** To who would not be told of a waiting version. */
       mayWait: 'If a version waits for review, it moves too.',
       notMoved: {
-        changed:
-          'Not moved: what the move changes is not the same any more. Look at it before you go on.',
-        unknown: 'Not moved: what the move changes could not be loaded again.',
+        title: 'Not moved',
+        changed: 'What the move changes is not the same any more. Look at it before you go on.',
+        unknown: 'What the move changes could not be loaded again.',
+        /** `others`: there are folders left to choose from. */
+        gone: (folder: string, others: boolean) =>
+          `${folder} is not offered any more.${others ? ' Choose another.' : ''}`,
       },
       copies: {
         skill: 'Copies that people installed stay.',

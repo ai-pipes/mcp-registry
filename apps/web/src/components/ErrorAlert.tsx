@@ -32,7 +32,7 @@ export interface ErrorAlertProps {
   /** The failure; its text comes from `describeError` unless `message` is given. */
   error?: unknown;
   message?: ReactNode;
-  title?: string;
+  title?: string | undefined;
   /** Adds a "Try again" button. */
   onRetry?: () => void;
   /** An attempt is running: the button is off until it ends. */

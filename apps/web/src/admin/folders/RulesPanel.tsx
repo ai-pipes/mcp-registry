@@ -31,6 +31,7 @@ export function RulesPanel({
   const panel = useRef<HTMLElement>(null);
   const people = useLoaded(useUsers());
   const { policy, status } = folder;
+  const openPublishers = policy?.visibility.kind === 'groups' && policy.publishers.kind === 'all';
   return (
     <Panel
       title={t.title}
@@ -49,9 +50,10 @@ export function RulesPanel({
           people={people.data}
           known={known}
           archived={status === 'archived'}
+          moveSaid={openPublishers}
         />
       )}
-      {policy?.visibility.kind === 'groups' && policy.publishers.kind === 'all' && (
+      {openPublishers && (
         <div className="px-4 pb-5 md:px-6">
           <Bar>{status === 'archived' ? t.openPublishersArchived : t.openPublishers}</Bar>
         </div>

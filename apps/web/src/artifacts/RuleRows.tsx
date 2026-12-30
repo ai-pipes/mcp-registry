@@ -80,6 +80,7 @@ export function RuleRows({
   note,
   known = true,
   archived = false,
+  moveSaid = false,
 }: {
   policy: FolderPolicy;
   people: People;
@@ -90,6 +91,8 @@ export function RuleRows({
   known?: boolean;
   /** Nothing can be published, moved or approved there now. */
   archived?: boolean;
+  /** Another text beside these says who moves and archives after a restore. */
+  moveSaid?: boolean;
 }): ReactNode {
   const { visibility, publishers, review, reviewers } = policy;
   const what = of === 'folder' ? 'folder' : 'artifact';
@@ -101,7 +104,8 @@ export function RuleRows({
   if (archived) {
     // From an earlier answer it may be restored by now.
     const then = known ? t.archived : undefined;
-    publishesHint = then?.publishes[what];
+    publishesHint =
+      then && [then.publishes[what], ...(moveSaid ? [] : [then.alsoMove[what]])].join(' ');
     approvesHint = then?.[review === 'required' ? 'approves' : 'atOnce'][what];
   }
   if (review === 'required') {

@@ -21,6 +21,7 @@ import { VisibleText } from '@/components/VisibleText.tsx';
 import { focusAfterDialog } from '@/lib/focus.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { notify } from '@/lib/notify.ts';
+import { useStillHere } from '@/lib/useStillHere.ts';
 import { together, useLoaded, type Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { artifactErrorText } from './errors.ts';
@@ -38,8 +39,16 @@ import { moveTargets } from './moveTargets.ts';
 const t = strings.artifacts.actions;
 const changes = strings.artifactAccess.move;
 
-/** Its text is the whole message. */
-class NotMoved extends Error {}
+/** Its text says why. */
+class NotMoved extends Error {
+  constructor(
+    message: string,
+    /** What the tick was given for is no longer so. */
+    readonly untick = true,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * Where the artifact can go, and what going to the chosen folder changes. It rests only on answers
@@ -86,20 +95,21 @@ function useMove(artifact: ArtifactView, chosen: string | null) {
    * Asks the server whether the move still changes what is on the screen: another administrator may
    * have opened the folder since. What is on its way at the same moment is not seen.
    */
-  async function check(): Promise<'same' | 'changed' | 'unknown'> {
-    if (!move) return 'unknown';
+  async function check(): Promise<'same' | NotMoved> {
+    const { changed, unknown, gone } = changes.notMoved;
+    if (!move) return new NotMoved(unknown, false);
     const [view, all, was, will] = await Promise.all([
       itselfQuery.refetch(),
       foldersQuery.refetch(),
       isAdmin ? nowQuery.refetch() : undefined,
       isAdmin ? afterQuery.refetch() : undefined,
     ]);
-    if (!view.isSuccess || !all.isSuccess) return 'unknown';
-    if (isAdmin && !(was?.isSuccess && will?.isSuccess)) return 'unknown';
-    const target = moveTargets(view.data, all.data, mine).offered.find(
-      (f) => f.slug === move.to.slug,
-    );
-    if (view.data.status !== 'active' || !target) return 'changed';
+    if (!view.isSuccess || !all.isSuccess) return new NotMoved(unknown, false);
+    const left = moveTargets(view.data, all.data, mine).offered;
+    const target = left.find((f) => f.slug === move.to.slug);
+    if (!target) return new NotMoved(gone(move.to.name, left.length > 0));
+    if (isAdmin && !(was?.isSuccess && will?.isSuccess)) return new NotMoved(unknown, false);
+    if (view.data.status !== 'active') return new NotMoved(changed);
     const latest: Move = {
       artifact: view.data,
       from: all.data.find((f) => f.slug === view.data.folder.slug),
@@ -107,7 +117,7 @@ function useMove(artifact: ArtifactView, chosen: string | null) {
       access: was?.data && will?.data ? { now: was.data, after: will.data } : undefined,
       known: true,
     };
-    return readOf(latest) === readOf(move) ? 'same' : 'changed';
+    return readOf(latest) === readOf(move) ? 'same' : new NotMoved(changed);
   }
 
   let failed: string = move ? changes.stale : changes.failed;
@@ -155,6 +165,7 @@ function MoveForm({
   const [confirmedFor, setConfirmedFor] = useState<{ to: string; out: boolean } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const live = useMove(artifact, chosen);
+  const stillHere = useStillHere();
   // The artifact is in its new folder before the window closes: until then it shows what was asked.
   const [sent, setSent] = useState<typeof live | null>(null);
   const shown = sent ?? live;
@@ -178,10 +189,10 @@ function MoveForm({
     onBusy(true);
     try {
       const found = await live.check();
+      if (!stillHere()) return;
       if (found !== 'same') {
-        setError(new NotMoved(changes.notMoved[found]));
-        // It was given for what was there before.
-        if (found === 'changed') setConfirmedFor(null);
+        setError(found);
+        if (found.untick) setConfirmedFor(null);
         return;
       }
       setSent(live);
@@ -261,7 +272,14 @@ function MoveForm({
         )}
         {error !== null && (
           <ErrorAlert
-            message={error instanceof NotMoved ? error.message : artifactErrorText(error)}
+            title={error instanceof NotMoved ? changes.notMoved.title : undefined}
+            message={
+              error instanceof NotMoved ? (
+                <VisibleText text={error.message} />
+              ) : (
+                artifactErrorText(error)
+              )
+            }
           />
         )}
       </div>
@@ -272,7 +290,7 @@ function MoveForm({
         {!none && (
           // It may go off for a moment while it has the focus.
           <Button disabled={!ready} focusableWhenDisabled onClick={() => void confirm()}>
-            {t.move}
+            {busy ? t.moving : t.move}
           </Button>
         )}
       </DialogFooter>

@@ -6,6 +6,7 @@ import {
   everyone,
   folderWorld,
   givenIn,
+  holdFolders,
   isOff,
   openFolder,
   openRules,
@@ -206,10 +207,10 @@ describe('RulesSheet', () => {
       await user.click(sheet.getByRole('checkbox', { name: CONFIRM_EMPTY }));
       world.folder = ops(closedRules, { counts: FIVE });
       await user.click(save());
-      expect(
-        await sheet.findByText(/^Not saved: what is in this folder has just changed/),
-      ).toBeTruthy();
+      expect(await sheet.findByText(/^What is in this folder has just changed\./)).toBeTruthy();
       expect(world.sent).toEqual([]);
+      expect(sheet.getByText('Not saved')).toBeTruthy();
+      expect(sheet.queryByText('Error')).toBeNull();
       expect(sheet.getByText(TICK_GONE)).toBeTruthy();
       expect(sheet.getByText('Now only some groups and people see its 5 skills.')).toBeTruthy();
       expect(picked(SEES)).toEqual([ALL]);
@@ -218,7 +219,7 @@ describe('RulesSheet', () => {
       expect(isOff(save())).toBe(true);
       await user.click(box);
       expect(sheet.queryByText(TICK_GONE)).toBeNull();
-      expect(sheet.queryByText(/^Not saved/)).toBeNull();
+      expect(sheet.queryByText('Not saved')).toBeNull();
       await user.click(save());
       await closed();
       expect(world.sent).toHaveLength(1);
@@ -279,7 +280,7 @@ describe('RulesSheet', () => {
       await waitFor(() => expect(isOff(save())).toBe(false));
       world.folder = ops(closedRules);
       await user.click(save());
-      expect(await sheet.findByText(/^Not saved: the rules have just changed/)).toBeTruthy();
+      expect(await sheet.findByText(/^The rules have just changed\./)).toBeTruthy();
       expect(sheet.getByText(/^Somebody else changed these rules.*These are the new/)).toBeTruthy();
       expect(picked(SEES)).toEqual([SOME]);
       expect(world.sent).toEqual([]);
@@ -291,7 +292,7 @@ describe('RulesSheet', () => {
       await pick(APPROVES, ALL_WHO_SEE);
       world.folder = ops(closedRules);
       await user.click(save());
-      expect(await sheet.findByText(/^Not saved: the rules have just changed/)).toBeTruthy();
+      expect(await sheet.findByText(/^The rules have just changed\./)).toBeTruthy();
       expect(sheet.getByText(REPLACES)).toBeTruthy();
       expect(world.sent).toEqual([]);
       // What was chosen is still there.
@@ -348,7 +349,7 @@ describe('RulesSheet', () => {
     await pick(APPROVES, NOBODY);
     world.foldersFail = true;
     await user.click(save());
-    expect(await sheet.findByText(/^Not saved: the rules there are now could not/)).toBeTruthy();
+    expect(await sheet.findByText(/^The rules there are now could not/)).toBeTruthy();
     expect(sheet.getByText(/^These rules may be out of date/)).toBeTruthy();
     expect(picked(APPROVES)).toEqual([NOBODY]);
     expect(world.sent).toEqual([]);
@@ -356,6 +357,19 @@ describe('RulesSheet', () => {
     await user.click(save());
     await closed();
     expect(world.sent).toHaveLength(1);
+  });
+
+  it('nothing is saved when the page was left meanwhile', async () => {
+    const world = folderWorld(ops());
+    const { user, router, save } = await openSheet('Set the rules');
+    await waitFor(() => expect(isOff(save())).toBe(false));
+    const go = holdFolders(world);
+    await user.click(save());
+    await act(() => router.navigate('/folders'));
+    go();
+    expect(await screen.findByRole('link', { name: 'Ops' })).toBeTruthy();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(world.sent).toEqual([]);
   });
 
   describe('what is given out', () => {
@@ -400,7 +414,7 @@ describe('RulesSheet', () => {
     it.each([
       [
         [waitingIn('a')],
-        /^1 version waits for review here\. Without a review only an administrator can approve it,.* What is archived here may have more\.$/,
+        /^1 version waits for review here\. Without a review only an administrator can approve it,.* Archived items may have waiting versions too\.$/,
       ],
       [
         [waitingIn('a'), waitingIn('b'), waitingIn('c', { slug: 'general', name: 'General' })],
@@ -415,21 +429,15 @@ describe('RulesSheet', () => {
       expect(await sheet.findByText(text)).toBeTruthy();
     });
 
-    it.each([{}, { status: 'archived' as const, counts: EMPTY }])(
-      'what is archived may have one that is not counted',
-      async (rest) => {
-        folderWorld(ops(closedRules, rest));
-        const { sheet, pick } = await openSheet();
-        await pick(APPROVES, NOBODY);
-        expect(await sheet.findByText(/^If a version waits for review here/)).toBeTruthy();
-      },
-    );
-
-    it('with none', async () => {
-      folderWorld(ops(closedRules, { counts: { skill: { ...NONE, active: 1 }, subagent: NONE } }));
+    it.each([
+      {},
+      { status: 'archived' as const, counts: EMPTY },
+      { counts: { skill: { ...NONE, active: 1 }, subagent: NONE } },
+    ])('none that can be reviewed is not none', async (rest) => {
+      folderWorld(ops(closedRules, rest));
       const { sheet, pick } = await openSheet();
       await pick(APPROVES, NOBODY);
-      await waitFor(() => expect(sheet.queryByText(NOTE)).toBeNull());
+      expect(await sheet.findByText(/^If a version waits for review here/)).toBeTruthy();
     });
 
     it('where there was none, nothing is taken off', async () => {

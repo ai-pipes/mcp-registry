@@ -53,19 +53,29 @@ export function opensToEveryone({ from, to, access }: Move): boolean {
 export const isOut = ({ artifact, access }: Move): boolean =>
   access ? access.now.published : artifact.version !== null;
 
+/** The lists of names in an access. Their order says nothing, nor does an empty one. */
+const NAMES = new Set(['groups', 'users', 'people']);
+const inOrder = (key: string, value: unknown): unknown => {
+  if (!NAMES.has(key) || !Array.isArray(value)) return value;
+  return value.length === 0 ? undefined : value.map((v) => JSON.stringify(v)).toSorted();
+};
+
 /** What people read before they agree to a move. When it differs, they have to read it again. */
 export const readOf = ({ artifact, from, to, access }: Move): string =>
-  JSON.stringify([
-    artifact.folder.slug,
-    artifact.version !== null,
-    artifact.pending !== null && artifact.pending !== undefined,
-    [from?.audience, from?.review, from?.canReview],
-    [to.audience, to.review],
-    access && [
-      [access.now.published, access.now.folder.policy],
-      [access.after.published, access.after.folder.policy, access.after.baseline?.unreached],
+  JSON.stringify(
+    [
+      artifact.folder.slug,
+      artifact.version !== null,
+      artifact.pending !== null && artifact.pending !== undefined,
+      [from?.audience, from?.review, from?.canReview],
+      [to.audience, to.review],
+      access && [
+        [access.now.published, access.now.folder.policy],
+        [access.after.published, access.after.folder.policy, access.after.baseline?.unreached],
+      ],
     ],
-  ]);
+    inOrder,
+  );
 
 interface Row {
   label: string;

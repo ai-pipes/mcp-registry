@@ -10,7 +10,7 @@ import { formatCount } from '@/lib/count.ts';
 import { together } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
-import { hasArchived, isEmpty } from './folderContents.ts';
+import { isEmpty } from './folderContents.ts';
 import type { FolderUse } from './useFolderUse.ts';
 
 const { contents: c, use: u } = strings.folders;
@@ -60,14 +60,18 @@ function Used({
   known,
   to,
   text,
+  none = u.none,
+  noneBefore = u.noneBefore,
 }: {
   n: number | undefined;
   known: boolean;
   to: string;
   text: (n: number) => string;
+  none?: string;
+  noneBefore?: string;
 }): ReactNode {
   if (n === undefined) return u.unknown;
-  if (n === 0) return known ? u.none : u.noneBefore;
+  if (n === 0) return known ? none : noneBefore;
   return (
     <Link to={to} className={LINK}>
       {text(n)}
@@ -116,8 +120,10 @@ export function FolderAside({
           known={waiting.known !== undefined}
           to="/reviews"
           text={u.versions}
+          none={u.noneWaits}
+          noneBefore={u.noneWaitsBefore}
         />
-        {waiting.data !== undefined && hasArchived(folder) && (
+        {waiting.data !== undefined && waiting.data > 0 && (
           <span className={NOTE}>{u.waitingArchived}</span>
         )}
       </Fragment>,

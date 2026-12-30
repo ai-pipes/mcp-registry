@@ -8,6 +8,7 @@ import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { useReturnFocus } from '@/lib/focus.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { notify } from '@/lib/notify.ts';
+import { useStillHere } from '@/lib/useStillHere.ts';
 import { strings } from '@/strings.ts';
 import { contentsOf, isEmpty, sameContents, waitingText } from './folderContents.ts';
 import { sameRules } from './policyModel.ts';
@@ -16,7 +17,7 @@ import { useRulesNow } from './useRulesNow.ts';
 
 const t = strings.folderRules;
 
-/** Its text is the whole message. */
+/** Its text says why. */
 class NotRemoved extends Error {}
 
 const opensIt = ({ policy }: FolderView): boolean => policy?.visibility.kind !== 'all';
@@ -24,8 +25,7 @@ const opensIt = ({ policy }: FolderView): boolean => policy?.visibility.kind !==
 /** What the folder without rules is, and what becomes of the versions that wait. */
 function consequences(folder: FolderView, waiting: number | undefined): string {
   const says: string[] = [folder.status === 'archived' ? t.removeHintArchived : t.removeHint];
-  const waits = folder.policy?.review === 'required' ? waitingText(folder, waiting) : undefined;
-  if (waits !== undefined) says.push(waits);
+  if (folder.policy?.review === 'required') says.push(waitingText(waiting));
   return says.join(' ');
 }
 
@@ -55,6 +55,7 @@ export function RemoveRules({
 }) {
   const clear = useClearFolderPolicy(folder.slug);
   const check = useRulesNow(folder);
+  const stillHere = useStillHere();
   const [open, setOpen] = useState(false);
   // The folder as it was when the question was opened.
   const [asked, setAsked] = useState(folder);
@@ -103,10 +104,12 @@ export function RemoveRules({
         disabled={opens && !ticked}
         confirmLabel={t.remove}
         destructive
+        errorTitle={(e) => (e instanceof NotRemoved ? t.notRemoved.title : undefined)}
         errorText={(e) => (e instanceof NotRemoved ? e.message : artifactErrorText(e))}
         finalFocus={finalFocus}
         onConfirm={async () => {
           const now = await check(opens);
+          if (!stillHere()) return;
           if (now !== 'same') throw new NotRemoved(t.notRemoved[now]);
           setSent({ folder, known });
           try {
