@@ -170,7 +170,8 @@ const (
 	// CALL_TOKEN_ON_BEHALF=on, /mcp runs a call token on behalf of a person as that person within
 	// the token's scope, and the gateway declares contract 2 when it publishes its sections. Judged
 	// by TestIdentityOnBehalf.
-	DevCallTokensOnBehalf Deviation = "call-tokens-on-behalf" //nolint:gosec // a deviation id, not a credential
+	//nolint:gosec // a deviation id, not a credential (its own line: the registry test reads the constant's)
+	DevCallTokensOnBehalf Deviation = "call-tokens-on-behalf"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.
