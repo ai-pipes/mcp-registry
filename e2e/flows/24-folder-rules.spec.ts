@@ -4,6 +4,7 @@
 // is opened to everyone only after a separate tick, and somebody from outside sees the skill then.
 import type { Page } from '@playwright/test';
 import {
+  answersRead,
   createGroup,
   createSkill,
   expect,
@@ -135,4 +136,6 @@ test('an administrator closes a folder, has its changes reviewed, and opens it o
   await saved();
   await expect(panel.getByText(rules.canSignIn)).toBeVisible();
   await outsiderSees(outsiderPage, true);
+  // The page asks for more once its heading is there: those answers are scanned before the end.
+  await answersRead(outsiderPage);
 });

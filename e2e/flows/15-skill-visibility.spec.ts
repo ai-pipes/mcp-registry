@@ -3,6 +3,7 @@
 // confirming that everyone will see it. The people's own pages agree at every step.
 import type { Page } from '@playwright/test';
 import {
+  answersRead,
   createGroup,
   createSkill,
   expect,
@@ -176,4 +177,6 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   await expect(panel.getByText(t.fromDefault(names.open))).toBeVisible();
   await expect(checking.getByText(t.sees, { exact: true })).toBeVisible();
   await skillShows(outsiderPage, base, names.slug, true);
+  // The page asks for more once its heading is there: those answers are scanned before the end.
+  await answersRead(outsiderPage);
 });
