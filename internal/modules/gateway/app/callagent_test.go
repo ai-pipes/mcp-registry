@@ -308,7 +308,8 @@ func TestCallAgentRetriesOnce401(t *testing.T) {
 	t.Run("twice", func(t *testing.T) {
 		h := newAgentHarness()
 		h.agents.steps = []agentStep{unauthorized}
-		wantText(t, h.ask(t, `{"text":"hi"}`), domain.TextRejected("Extractor"))
+		// An agent has no server key: the credential is the person's token from the registry.
+		wantText(t, h.ask(t, `{"text":"hi"}`), "Extractor did not accept the token mcp-registry got for you from the agents registry. Try again later or ask your administrator.")
 		h.wantOneRow(t, domain.OutcomeTransportError)
 		if len(h.agents.calls) != 2 || len(h.bridge.requests) != 2 {
 			t.Fatalf("%d calls, %d tokens", len(h.agents.calls), len(h.bridge.requests))
@@ -336,12 +337,15 @@ func TestCallAgentFailures(t *testing.T) {
 		text    string
 	}{
 		{"403", agentStep{err: status(403)}, domain.OutcomeUpstreamError, "Extractor refused the call (HTTP 403)."},
+		{"rejected without a status", agentStep{err: kernel.NewUpstreamError(kernel.UpstreamRejected)}, domain.OutcomeTransportError, domain.TextTransport("Extractor")},
+		{"rejected with status zero", agentStep{err: status(0)}, domain.OutcomeTransportError, domain.TextTransport("Extractor")},
 		// The client reports 429 and 5xx, 503 among them, and a refused address as transport.
 		{"503", agentStep{err: kernel.NewUpstreamError(kernel.UpstreamTransport)}, domain.OutcomeTransportError, domain.TextTransport("Extractor")},
 		{"timeout", agentStep{err: kernel.NewUpstreamError(kernel.UpstreamTimeout)}, domain.OutcomeTimeout, domain.TextTimeout("Extractor", 30000)},
 		{"too large", agentStep{err: kernel.NewUpstreamError(kernel.UpstreamTooLarge)}, domain.OutcomeTransportError, domain.TextTooLarge("Extractor", 20<<20)},
 		{"JSON-RPC error", agentStep{body: `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"secret detail"}}`}, domain.OutcomeUpstreamError, "Extractor rejected the call (JSON-RPC -32602)."},
 		{"malformed", agentStep{body: `<html>`}, domain.OutcomeTransportError, domain.TextTransport("Extractor")},
+		{"unknown task state", agentStep{body: taskReply("TASK_STATE_PAUSED", "")}, domain.OutcomeTransportError, domain.TextTransport("Extractor")},
 		{"asks input", agentStep{body: taskReply("TASK_STATE_INPUT_REQUIRED", "")}, domain.OutcomeUpstreamError, domain.TextAgentAsksInput("Extractor")},
 		{"asks auth", agentStep{body: taskReply("TASK_STATE_AUTH_REQUIRED", "")}, domain.OutcomeUpstreamError, domain.TextAgentAsksInput("Extractor")},
 	}
@@ -443,6 +447,10 @@ func TestCallAgentSharesThePersonsLimits(t *testing.T) {
 		}
 		if len(h.agents.calls) != 1 || h.quota.requests[0].UserID != "u-alice" || h.log.entries[1].Outcome != domain.OutcomeDeniedQuota {
 			t.Fatalf("calls %d, quota %+v", len(h.agents.calls), h.quota.requests)
+		}
+		// A call over the limit costs no exchange and issues no token.
+		if len(h.bridge.requests) != 1 {
+			t.Fatalf("%d token requests, want only the first call's", len(h.bridge.requests))
 		}
 	})
 	t.Run("a store failure of the limit", func(t *testing.T) {

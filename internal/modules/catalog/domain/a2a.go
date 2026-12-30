@@ -59,8 +59,9 @@ func (s *Server) canBeUsedByA2A(a Actor) bool {
 	return s.s.URL != "" && !s.NeedsReview() && s.s.Access.Kind == AccessGroups && CanUse(s.s.Access, s.s.Status, s.ActorFor(a))
 }
 
-// agentIDPattern is a canonical UUID: the bridge card names the agent with these very bytes.
-var agentIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+// agentIDPattern is a canonical UUID, lower case: the bridge card names the agent with these very
+// bytes. The version and variant are checked as the web contract's z.uuid() checks them.
+var agentIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 // validateKind checks what only one kind of server may have. An a2a server has no address until
 // its first synchronisation.

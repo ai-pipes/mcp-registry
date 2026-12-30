@@ -54,6 +54,9 @@ func TestNewA2AServerValidation(t *testing.T) {
 		{"upper case agent id", func(p *domain.NewServerParams) { p.AgentID = strings.ToUpper(agentID) }, domain.CodeInvalidServer, "agent id must be a UUID"},
 		{"bad url", func(p *domain.NewServerParams) { p.URL = "ftp://x" }, domain.CodeInvalidServer, "upstream URL must be a valid http(s) URL"},
 		{"unknown kind", func(p *domain.NewServerParams) { p.Kind = "grpc" }, domain.CodeInvalidServer, "server kind must be mcp or a2a"},
+		// The web contract's z.uuid() checks the version and the variant: one server it refuses breaks the whole list.
+		{"agent id of no uuid version", func(p *domain.NewServerParams) { p.AgentID = "0198f0a2-7b1c-0c3e-9a10-2f4b5c6d7e8f" }, domain.CodeInvalidServer, "agent id must be a UUID"},
+		{"agent id of no uuid variant", func(p *domain.NewServerParams) { p.AgentID = "11111111-1111-1111-1111-111111111111" }, domain.CodeInvalidServer, "agent id must be a UUID"},
 		{"mcp with an agent", func(p *domain.NewServerParams) { p.Kind, p.URL = domain.KindMCP, "https://x.example.com" }, domain.CodeInvalidServer, "only an a2a server names an agent"},
 		{"mcp without url", func(p *domain.NewServerParams) { p.Kind, p.AgentID = "", "" }, domain.CodeInvalidServer, "upstream URL must be a valid http(s) URL"},
 	}

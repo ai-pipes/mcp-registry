@@ -206,6 +206,15 @@ func (q *fakeQuota) TryConsume(_ context.Context, r app.QuotaRequest) (bool, err
 	return true, nil
 }
 
+func (q *fakeQuota) Fits(_ context.Context, r app.QuotaRequest) (bool, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.err != nil {
+		return false, q.err
+	}
+	return q.counts[r.UserID+"|"+r.Server+"|"+r.Day] < r.Limit, nil
+}
+
 func (q *fakeQuota) DeleteDaysBefore(_ context.Context, day string) (int64, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

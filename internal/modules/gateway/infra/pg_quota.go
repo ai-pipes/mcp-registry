@@ -41,6 +41,18 @@ func (q *pgQuota) TryConsume(ctx context.Context, r app.QuotaRequest) (bool, err
 	return granted, nil
 }
 
+// Fits reads the counter TryConsume would test: no row, or a count under the limit. It is advisory
+// (concurrent calls may both be told yes); TryConsume decides.
+func (q *pgQuota) Fits(ctx context.Context, r app.QuotaRequest) (bool, error) {
+	var full bool
+	err := q.pool.QueryRow(ctx, `select exists(select 1 from gateway.quota
+    where user_id = $1 and server = $2 and day = $3::date and count >= $4)`, r.UserID, r.Server, r.Day, r.Limit).Scan(&full)
+	if err != nil {
+		return false, err
+	}
+	return !full, nil
+}
+
 // DeleteDaysBefore removes the counters of days before day (YYYY-MM-DD): in batches of q.batch
 // rows, one statement each, until a batch comes short; a cancelled context stops it between
 // batches. The table's key has three columns, so a batch is picked by ctid (stable within the

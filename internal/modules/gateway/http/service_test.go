@@ -70,6 +70,8 @@ type stubQuota struct{ day string }
 
 func (q *stubQuota) TryConsume(context.Context, gateway.QuotaRequest) (bool, error) { return true, nil }
 
+func (q *stubQuota) Fits(context.Context, gateway.QuotaRequest) (bool, error) { return true, nil }
+
 func (q *stubQuota) DeleteDaysBefore(_ context.Context, day string) (int64, error) {
 	q.day = day
 	return 2, nil

@@ -177,6 +177,11 @@ func round2(x float64) string {
 	return out
 }
 
+// TextAgentUnauthorized covers: the agent answered 401 again after a new token of the person.
+func TextAgentUnauthorized(name string) string {
+	return name + " did not accept the token mcp-registry got for you from the agents registry. Try again later or ask your administrator."
+}
+
 // TextAgentRefused covers: the agent answered the request with an HTTP status that refuses it.
 func TextAgentRefused(name string, status int) string {
 	return name + " refused the call (HTTP " + strconv.Itoa(status) + ")."

@@ -81,6 +81,11 @@ func callAgent(ctx context.Context, d Deps, c CallToolCommand, server *catalog.S
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(server.TimeoutMs)*time.Millisecond)
 	defer cancel()
+	// Over the limit the registry is not asked: no exchange, no token issued. The unit is counted
+	// only once there is a token, so a refusal of the registry spends nothing.
+	if end, err := quota(ctx, d, server, c.Principal.UserID, d.Quota.Fits); end != nil || err != nil {
+		return deniedOr(end), err
+	}
 	if end, err := a.exchange(ctx); end != nil || err != nil {
 		return deniedOr(end), err
 	}
@@ -204,8 +209,11 @@ func (a *agentCall) send(ctx context.Context, body []byte) (domain.AgentReply, *
 			}
 			continue
 		case ue.Kind == kernel.UpstreamUnauthorized:
-			end = failed(domain.OutcomeTransportError, domain.TextRejected(a.server.Name))
-		case ue.Kind == kernel.UpstreamRejected && ue.Rejection != nil:
+			end = failed(domain.OutcomeTransportError, domain.TextAgentUnauthorized(a.server.Name))
+		case ue.Kind == kernel.UpstreamRejected && (ue.Rejection == nil || ue.Rejection.Code == 0):
+			// Never a JSON-RPC text for what the client did not get from the agent.
+			end = failed(domain.OutcomeTransportError, domain.TextTransport(a.server.Name))
+		case ue.Kind == kernel.UpstreamRejected:
 			// An HTTP status, not a JSON-RPC code.
 			end = failed(domain.OutcomeUpstreamError, domain.TextAgentRefused(a.server.Name, ue.Rejection.Code))
 		default:
@@ -230,8 +238,8 @@ func (a *agentCall) parse(answer []byte) (domain.AgentReply, *ended, error) {
 	return domain.AgentReply{}, &end, nil
 }
 
-// await polls the task until it ends, asks for what nobody can give it here, or the call's time
-// is over. A token near its end is exchanged again under the same txn.
+// await polls the task until it ends, asks for what nobody can give it here, takes a state that
+// cannot be read, or the call's time is over. A token near its end is exchanged again under the same txn.
 func (a *agentCall) await(ctx context.Context, reply domain.AgentReply) (ended, error) {
 	taskID := reply.TaskID
 	sleep := a.d.Sleep
@@ -241,6 +249,10 @@ func (a *agentCall) await(ctx context.Context, reply domain.AgentReply) (ended, 
 	for poll := 0; !reply.State.Terminal(); poll++ {
 		if reply.State == domain.AgentTaskInputRequired || reply.State == domain.AgentTaskAuthRequired {
 			return failed(domain.OutcomeUpstreamError, domain.TextAgentAsksInput(a.server.Name)), nil
+		}
+		// A state nobody can read never turns terminal for sure: do not hold the person's slot for it.
+		if reply.State == domain.AgentTaskUnknown {
+			return failed(domain.OutcomeTransportError, domain.TextTransport(a.server.Name)), nil
 		}
 		wait := min(pollDelays[min(poll, len(pollDelays)-1)], a.deadline.Sub(a.d.Clock.Now()))
 		if err := sleep(ctx, wait); err != nil {

@@ -266,11 +266,17 @@ func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *st
 // spendQuota takes one unit of the person's daily limit for the server; a nil answer is that it
 // fits (or there is no limit).
 func spendQuota(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID string) (*ended, error) {
+	return quota(ctx, d, server, userID, d.Quota.TryConsume)
+}
+
+// quota is the refusal of a call that check says is over the limit; a nil answer is that it fits
+// (or there is no limit).
+func quota(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID string, check func(context.Context, QuotaRequest) (bool, error)) (*ended, error) {
 	if server.DailyLimit == nil {
 		return nil, nil
 	}
 	day, resetAt := domain.QuotaDayOf(d.Clock.Now())
-	fits, err := d.Quota.TryConsume(ctx, QuotaRequest{UserID: userID, Server: server.Slug, Day: day, Limit: *server.DailyLimit})
+	fits, err := check(ctx, QuotaRequest{UserID: userID, Server: server.Slug, Day: day, Limit: *server.DailyLimit})
 	if err != nil {
 		return nil, err
 	}
