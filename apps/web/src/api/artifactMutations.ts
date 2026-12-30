@@ -116,23 +116,30 @@ export const changeSubscription = ({ action, skill, folder }: SubscriptionChange
 export const changeHidden = ({ slug, hidden }: { slug: string; hidden: boolean }) =>
   api.put(`/api/skill-set/hidden/${seg(slug)}`, { hidden });
 
-function useBaselineMutation<V>(fn: (v: V) => Promise<void>) {
+function useBaselineMutation<V>(fn: (v: V) => Promise<void>, slugOf: (v: V) => string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: async () => {
+    onSuccess: async (_, v) => {
       await Promise.all([
         client.invalidateQueries({ queryKey: artifactKeys.baselines }),
         client.invalidateQueries({ queryKey: artifactKeys.skillSet }),
+        // They also say who gets the skill.
+        client.invalidateQueries({ queryKey: artifactKeys.accesses('skill', slugOf(v)) }),
       ]);
     },
   });
 }
 
 export const useSetBaseline = () =>
-  useBaselineMutation(({ slug, body }: { slug: string; body: SetBaselineRequest }) =>
-    api.put(`/api/baselines/${seg(slug)}`, body),
+  useBaselineMutation(
+    ({ slug, body }: { slug: string; body: SetBaselineRequest }) =>
+      api.put(`/api/baselines/${seg(slug)}`, body),
+    ({ slug }) => slug,
   );
 
 export const useRemoveBaseline = () =>
-  useBaselineMutation((slug: string) => api.delete(`/api/baselines/${seg(slug)}`));
+  useBaselineMutation(
+    (slug: string) => api.delete(`/api/baselines/${seg(slug)}`),
+    (slug) => slug,
+  );

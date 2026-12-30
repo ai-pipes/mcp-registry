@@ -7,7 +7,7 @@ import { BackLink } from '@/components/BackLink.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ListAlert } from '@/components/ListAlert.tsx';
 import { PageHeader } from '@/components/PageHeader.tsx';
-import { TabLinks } from '@/components/TabLinks.tsx';
+import { TabLinks, type TabLink } from '@/components/TabLinks.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
@@ -17,7 +17,6 @@ import { InMySet } from '@/skillset/InMySet.tsx';
 import { useMySet } from '@/skillset/useMySet.ts';
 import { strings } from '@/strings.ts';
 import { AboutPanel } from './AboutPanel.tsx';
-import { AccessPanel } from './AccessPanel.tsx';
 import { ArtifactActions } from './ArtifactActions.tsx';
 import { artifactErrorText } from './errors.ts';
 import { artifactUrl, kindText } from './kinds.ts';
@@ -74,7 +73,7 @@ export function RightsAlert({ view, heir }: { view: ArtifactView; heir: Heir }) 
   );
 }
 
-/** Everything around the content of a skill or subagent, which its page and its history share. */
+/** Everything around the content of a skill or subagent, which its pages share. */
 export function ArtifactFrame({
   view,
   shown,
@@ -87,13 +86,21 @@ export function ArtifactFrame({
   shown: VersionView | null;
   /** It is not the current one: it is only read. */
   old: boolean;
-  tab: 'contents' | 'history';
+  tab: 'contents' | 'history' | 'access';
   children: ReactNode;
 }): ReactNode {
   const page = useRef<HTMLDivElement>(null);
   const { kind, slug } = view;
   const mine = useMine(view, page);
-  const current = (name: typeof tab) => (name === tab ? 'page' : undefined);
+  const { isAdmin } = useFolderRights(view.folder.slug);
+  const link = (name: typeof tab, sub?: 'history' | 'access'): TabLink => ({
+    to: artifactUrl(kind, slug, sub),
+    label: t.tabs[name],
+    current: name === tab ? 'page' : undefined,
+  });
+  const tabs = [link('contents')];
+  if (shown) tabs.push(link('history', 'history'));
+  if (isAdmin) tabs.push(link('access', 'access'));
   return (
     <div ref={page} tabIndex={-1} className={PAGE}>
       <BackLink to={artifactUrl(kind)}>{kindText(kind).title}</BackLink>
@@ -128,28 +135,11 @@ export function ArtifactFrame({
       )}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_19.5rem]">
         <div className="flex min-w-0 flex-col gap-4">
-          {!old && shown && (
-            <TabLinks
-              label={t.tabs.label}
-              links={[
-                {
-                  to: artifactUrl(kind, slug),
-                  label: t.tabs.contents,
-                  current: current('contents'),
-                },
-                {
-                  to: artifactUrl(kind, slug, 'history'),
-                  label: t.tabs.history,
-                  current: current('history'),
-                },
-              ]}
-            />
-          )}
+          {!old && (shown || isAdmin) && <TabLinks label={t.tabs.label} links={tabs} />}
           {children}
         </div>
         <aside className="flex min-w-0 flex-col gap-4">
-          <AboutPanel view={view} shown={shown} />
-          {!old && <AccessPanel artifact={view} />}
+          <AboutPanel view={view} shown={shown} onAccess={tab === 'access'} />
         </aside>
       </div>
     </div>

@@ -282,7 +282,7 @@ describe('the bars and "About"', () => {
     signIn();
     setup();
     open();
-    const tabs = within(await screen.findByRole('navigation', { name: 'Contents and history' }));
+    const tabs = within(await screen.findByRole('navigation', { name: 'Parts of this page' }));
     expect(tabs.getByRole('link', { name: 'Contents' }).getAttribute('aria-current')).toBe('page');
     const history = tabs.getByRole('link', { name: 'History' });
     expect(history.getAttribute('aria-current')).toBeNull();

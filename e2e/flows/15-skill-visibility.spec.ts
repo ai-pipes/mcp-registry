@@ -125,18 +125,19 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   await skillShows(outsiderPage, base, names.slug, false);
 
   // The skill explains the same, person by person.
-  await openDocument(page, `${base}/skills/${names.slug}`);
+  await openDocument(page, `${base}/skills/${names.slug}/access`);
   await shellReady(page);
   const panel = page.getByRole('region', { name: t.title });
-  await expect(panel.getByText(t.groups(names.group))).toBeVisible();
-  const check = async (name: string, verdict: string) => {
-    await panel.getByRole('combobox', { name: t.check }).fill(name);
+  await expect(panel.getByText(t.rules.groupsOf([names.group]))).toBeVisible();
+  const checking = page.getByRole('region', { name: t.check });
+  const check = async (name: string, verdict: string, why: string) => {
+    await checking.getByRole('combobox', { name: t.checkField('skill') }).fill(name);
     await page.getByRole('option', { name: new RegExp(name) }).click();
-    await page.keyboard.press('Escape');
-    await expect(panel.getByText(verdict)).toBeVisible();
+    await expect(checking.getByText(verdict, { exact: true })).toBeVisible();
+    await expect(checking.getByText(why)).toBeVisible();
   };
-  await check(member.name, t.sees(member.name, t.reasons.group(names.group)));
-  await check(outsider.name, t.denied.folder(outsider.name, names.closed));
+  await check(member.name, t.sees, t.reasons.group(names.group));
+  await check(outsider.name, t.seesNot, t.denied.folder(names.closed));
 
   // The move opens it to everyone: not without the separate confirmation.
   await page.getByRole('button', { name: strings.artifacts.actions.move, exact: true }).click();

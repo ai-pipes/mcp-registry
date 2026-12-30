@@ -1,6 +1,7 @@
 import type { ArtifactView, VersionView } from '@mcp/contracts';
-import { useId } from 'react';
+import { Fragment, useId } from 'react';
 import { Link } from 'react-router';
+import { serverAudience } from '@/admin/servers/serverList.ts';
 import { Facts, type Fact } from '@/components/Facts.tsx';
 import { CARD, PANEL_TITLE } from '@/components/Panel.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
@@ -10,6 +11,7 @@ import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { authorOf } from './author.ts';
 import { ChecksClean } from './ChecksPanel.tsx';
+import { artifactUrl } from './kinds.ts';
 import { useFolderRights } from './rights.ts';
 
 const t = strings.artifacts.about;
@@ -48,13 +50,16 @@ function Source({
 export function AboutPanel({
   view,
   shown,
+  onAccess,
 }: {
   view: ArtifactView;
   /** null when nothing is published. */
   shown: VersionView | null;
+  /** On the page that says who sees it, which needs no link to itself. */
+  onAccess: boolean;
 }) {
   const id = useId();
-  const { folder } = useFolderRights(view.folder.slug);
+  const { folder, isAdmin } = useFolderRights(view.folder.slug);
   const facts: Fact[] = [
     [
       t.folder,
@@ -81,6 +86,28 @@ export function AboutPanel({
     facts.push([t.updated, <Day key="updated" iso={view.updatedAt} />]);
   }
   if (folder) facts.push([t.changes, folder.review === 'required' ? t.reviewed : t.atOnce]);
+  if (isAdmin && folder?.policy) {
+    facts.push([
+      t.seenBy,
+      <Fragment key="seenBy">
+        <VisibleText
+          text={
+            view.version === null
+              ? t.seenBeforePublished
+              : serverAudience(folder.policy.visibility).join(' ')
+          }
+        />
+        {!onAccess && (
+          <Link
+            to={artifactUrl(view.kind, view.slug, 'access')}
+            className="block w-fit font-medium text-brand-text underline-offset-4 hover:underline"
+          >
+            {strings.artifactAccess.title}
+          </Link>
+        )}
+      </Fragment>,
+    ]);
+  }
   if (view.source) {
     facts.push([
       t.source,

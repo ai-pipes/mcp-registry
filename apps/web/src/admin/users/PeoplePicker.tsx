@@ -1,5 +1,5 @@
 import type { LocalGroupMember } from '@mcp/contracts';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useUsers } from '@/api/queries.ts';
 import {
   Combobox,
@@ -22,8 +22,10 @@ const t = strings.people;
 interface Person {
   id: string;
   name: string;
-  /** The sub, and whether it is a service account or disabled. */
+  /** The email, or the sub without one, and whether it is a service account or disabled. */
   detail: string;
+  /** Found by it, too. */
+  sub: string;
 }
 
 export interface PeoplePickerProps {
@@ -40,10 +42,13 @@ export interface PeoplePickerProps {
   showHidden?: boolean;
   /** Says that nobody was found, when the list may lack somebody. */
   noMatch?: string | undefined;
+  placeholder?: string | undefined;
+  /** One person at a time: another one takes the place of the first, and the list closes. */
+  single?: boolean;
 }
 
 const matches = (p: Person, query: string) =>
-  `${p.name} ${p.detail}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+  `${p.name} ${p.detail} ${p.sub}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 
 /**
  * A multi-select of people and service accounts (`GET /api/users`, admin), as chips. A picked id
@@ -58,17 +63,25 @@ export function PeoplePicker({
   members = [],
   showHidden = false,
   noMatch = t.empty,
+  placeholder = t.placeholder,
+  single = false,
 }: PeoplePickerProps) {
   const users = useUsers();
   const anchor = useComboboxAnchor();
+  const [open, setOpen] = useState(false);
   const options = useMemo<Person[]>(
     () =>
       (users.data ?? []).map((u) => ({
         id: u.id,
         name: u.name,
-        detail: [u.sub, u.kind === 'service' ? t.serviceAccount : '', u.disabled ? t.disabled : '']
+        detail: [
+          u.email ?? u.sub,
+          u.kind === 'service' ? t.serviceAccount : '',
+          u.disabled ? t.disabled : '',
+        ]
           .filter((s) => s !== '')
           .join(' · '),
+        sub: u.sub,
       })),
     [users.data],
   );
@@ -78,16 +91,25 @@ export function PeoplePicker({
         id: uid,
         name: members.find((m) => m.id === uid)?.name ?? uid,
         detail: '',
+        sub: '',
       },
   );
   const shown = (text: string) => (showHidden ? visibleText(text) : text);
   return (
     <Combobox
       multiple
+      open={open}
+      onOpenChange={setOpen}
       items={options}
       value={selected}
       onValueChange={(next: Person[], details) => {
-        if (!keptOnEscape(details)) onChange(next.map((p) => p.id));
+        if (keptOnEscape(details)) return;
+        const ids = next.map((p) => p.id);
+        if (!single) return onChange(ids);
+        const picked = details.reason === 'item-press';
+        if (picked) setOpen(false);
+        // Picked once more, the person stays: the button of the chip takes them away.
+        if (!picked || ids.length > 0) onChange(ids.slice(-1));
       }}
       itemToStringLabel={(p: Person) => p.name}
       isItemEqualToValue={(a: Person, b: Person) => a.id === b.id}
@@ -104,7 +126,7 @@ export function PeoplePicker({
               ))}
               <ComboboxChipsInput
                 id={id}
-                placeholder={picked.length === 0 ? t.placeholder : ''}
+                placeholder={picked.length === 0 ? placeholder : ''}
                 aria-invalid={invalid}
                 aria-describedby={describedBy}
               />

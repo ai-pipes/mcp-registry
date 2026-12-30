@@ -13,6 +13,7 @@ import { PersonPage } from '@/admin/users/PersonPage.tsx';
 import { ServiceAccountPage } from '@/admin/users/ServiceAccountPage.tsx';
 import { ServiceAccountsPage } from '@/admin/users/ServiceAccountsPage.tsx';
 import { UsersPage } from '@/admin/users/UsersPage.tsx';
+import { AccessPage } from '@/artifacts/AccessPage.tsx';
 import { ArtifactPage } from '@/artifacts/ArtifactPage.tsx';
 import { DiffPage } from '@/artifacts/DiffPage.tsx';
 import { HistoryPage } from '@/artifacts/HistoryPage.tsx';
@@ -48,7 +49,7 @@ function Root() {
 /**
  * `/` is Home, the page after a sign-in. Everything sits behind `RequireAuth` (a signed-out visitor
  * sees the login page at the same URL, so `/?loginError=` from the OIDC callback lands on it);
- * `/admin/**` is additionally behind `RequireAdmin` (members get "Access denied" and no menu items).
+ * `/admin/**` and the access pages are additionally behind `RequireAdmin` (members get "Access denied" and no menu items).
  */
 export const routes: RouteObject[] = [
   {
@@ -79,6 +80,17 @@ export const routes: RouteObject[] = [
               { path: 'subagents/:slug/edit', element: <SubagentEditorPage /> },
               { path: 'subagents/:slug/history', element: <HistoryPage kind="subagent" /> },
               { path: 'subagents/:slug/diff', element: <DiffPage kind="subagent" /> },
+              {
+                element: (
+                  <RequireAdmin>
+                    <Outlet />
+                  </RequireAdmin>
+                ),
+                children: [
+                  { path: 'skills/:slug/access', element: <AccessPage kind="skill" /> },
+                  { path: 'subagents/:slug/access', element: <AccessPage kind="subagent" /> },
+                ],
+              },
               { path: 'folders', element: <FoldersPage /> },
               { path: 'my-skills', element: <MySkillsPage /> },
               { path: 'reviews', element: <ReviewsPage /> },

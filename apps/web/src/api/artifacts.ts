@@ -108,6 +108,8 @@ export const artifactKeys = {
   skillSet: ['skill-set'] as const,
   choices: ['skill-set', 'choices'] as const,
   baselines: ['baselines'] as const,
+  /** Every answer about who may see the artifact. */
+  accesses: (kind: ArtifactKind, slug: string) => ['artifacts', kind, slug, 'access'] as const,
   access: (kind: ArtifactKind, slug: string, q: AccessQuery) =>
     ['artifacts', kind, slug, 'access', q.folder ?? null, q.user ?? null] as const,
   baselineCheck: (skill: string | null, access: AccessInput) =>

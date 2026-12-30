@@ -359,7 +359,7 @@ describe('mutations', () => {
       `DELETE /api/baselines/${slug}`,
     ]);
     const artifactChange = [['artifacts'], ['baselines'], ['folders'], ['reviews'], ['skill-set']];
-    const baselineChange = [['baselines'], ['skill-set']];
+    const baselineChange = [['artifacts', 'skill', slug, 'access'], ['baselines'], ['skill-set']];
     expect(Object.fromEntries(invalidated)).toEqual({
       create: artifactChange,
       restore: artifactChange,

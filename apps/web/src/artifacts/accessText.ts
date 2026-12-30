@@ -29,12 +29,26 @@ export function addedTo(now: AccessInput, after: AccessInput): AccessInput | und
   return groups.length + users.length === 0 ? undefined : { kind: 'groups', groups, users };
 }
 
-/** The reasons the server gave, in its order. */
+/** The reasons the server gave, in its order, as a sentence; empty without any. */
 export function reasonsText(
   reasons: AccessReason[],
   texts: Record<'admin' | 'everyone' | 'named', string>,
 ): string {
-  return reasons
+  const text = reasons
     .map((r) => (r.kind === 'group' ? t.reasons.group(r.group ?? '') : texts[r.kind]))
     .join(', ');
+  return text === '' ? '' : `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+}
+
+type Kept = Pick<ArtifactAccess, 'status' | 'published'> & {
+  folder: Pick<ArtifactAccess['folder'], 'status'>;
+};
+
+/** What keeps a skill from everybody's agents, the folder first; undefined when nothing does. */
+export function keptFromAll(
+  access: Kept,
+): 'folderArchived' | 'archived' | 'unpublished' | undefined {
+  if (access.folder.status === 'archived') return 'folderArchived';
+  if (access.status === 'archived') return 'archived';
+  return access.published ? undefined : 'unpublished';
 }

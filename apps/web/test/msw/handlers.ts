@@ -28,8 +28,8 @@ export const server = setupServer(
   http.get('/api/artifacts/:kind/:slug/checks', () =>
     HttpResponse.json({ high: 0, warnings: 0, findings: [] }),
   ),
-  // What an administrator's artifact page adds: who sees it, and the people to check. A member's
-  // page must not ask (AccessPanel.test.tsx).
+  // Who sees an artifact, and the people to check: only the page for that asks, never a member's
+  // (AccessPage.test.tsx).
   http.get('/api/artifacts/:kind/:slug/access', () => HttpResponse.json(artifactAccess())),
   http.get('/api/users', () => HttpResponse.json([])),
   // The menu's numbers and who sees Reviews, asked on every page under the shell: nothing waits

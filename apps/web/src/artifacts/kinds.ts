@@ -11,11 +11,11 @@ export const ENTRY_FILE: Record<ArtifactKind, 'SKILL.md' | 'SUBAGENT.md'> = {
   subagent: 'SUBAGENT.md',
 };
 
-/** The page of an artifact (or of its `new`/`edit`/`history`/`diff` sub-page); the slug is encoded. */
+/** The page of an artifact (or of its `new`/`edit`/`history`/`diff`/`access` sub-page); the slug is encoded. */
 export function artifactUrl(
   kind: ArtifactKind,
   slug?: string,
-  sub?: 'new' | 'edit' | 'history' | 'diff',
+  sub?: 'new' | 'edit' | 'history' | 'diff' | 'access',
 ): string {
   const base = KIND_BASE[kind];
   if (sub === 'new') return `${base}/new`;
