@@ -60,6 +60,7 @@ var (
 	errDelegationState  = domain.Err(domain.CodeInvalidState, "this sign-in is unknown or expired; open the page again")
 	errDelegationIDP    = domain.Err(domain.CodeInvalidState, "the identity provider rejected the sign-in")
 	errDelegationOther  = domain.Err(domain.CodeNotAllowed, "you signed in as another person")
+	errDelegationGroup  = domain.Err(domain.CodeNotAllowed, "your account is not in an allowed group")
 	errDelegationStale  = domain.Err(domain.CodeNotAllowed, "the identity provider did not ask you to sign in again")
 )
 
@@ -70,6 +71,34 @@ func delegatingPerson(u *domain.User) *domain.User {
 		return nil
 	}
 	return u
+}
+
+// signedInPerson is user as this sign-in leaves them, judged by the group policy exactly as
+// CompleteOIDCLogin judges one: the claim's groups decide, unless the directory owns the person's
+// groups. A person who no longer qualifies is refused, and suspended as by a refused login. Nothing
+// else is stored: this is no sign-in to the gateway.
+func signedInPerson(ctx context.Context, d Deps, user domain.User, claims domain.OIDCClaims) (domain.User, error) {
+	claims = domain.ClaimGroups(claims)
+	role, ok := domain.SignInAccess(&user, claims.Groups, d.Policy, d.DirectoryMode.On())
+	if !ok {
+		if !d.ownsGroups(&user) {
+			if err := suspendAccess(ctx, d, user.ID); err != nil {
+				return domain.User{}, err
+			}
+		}
+		if err := d.Audit.Record(ctx, kernel.AuditEntry{
+			Action: "auth.login_failed",
+			Meta:   map[string]any{"reason": "not_allowed", "sub": claims.Sub},
+		}); err != nil {
+			return domain.User{}, err
+		}
+		return domain.User{}, errDelegationGroup
+	}
+	user.Role = role
+	if !d.ownsGroups(&user) {
+		user.Groups = claims.Groups
+	}
+	return user, nil
 }
 
 // StartDelegation begins a fresh sign-in of the person who wants the bridge to call the server's
@@ -156,8 +185,12 @@ func CompleteDelegation(ctx context.Context, d Deps, state, code kernel.Secret, 
 	if identity.AuthTime.IsZero() {
 		warnBridge(d, "auth_time_missing")
 	}
+	person, err := signedInPerson(ctx, d, *user, identity.Claims)
+	if err != nil {
+		return none, err
+	}
 	// Access may have changed since the start.
-	target, ok, err := d.BridgeTargets.TargetFor(ctx, d.principalOf(*user, domain.ViaSession, ""), login.Server)
+	target, ok, err := d.BridgeTargets.TargetFor(ctx, d.principalOf(person, domain.ViaSession, ""), login.Server)
 	if err != nil {
 		return none, err
 	}

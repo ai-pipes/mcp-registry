@@ -224,7 +224,7 @@ func newDlgEnv(t *testing.T) *dlgEnv {
 	d.BridgeRegistry, d.BridgeDelegations = e.sts, delegatingDelegations{e.delegations, e.consents}
 	d.BridgeConsents, d.BridgeLogins, d.BridgeTargets = e.consents, e.logins, e.targets
 	e.alice, _ = signIn(t, e.f, "alice", []string{"mcp-users"})
-	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice", Name: "alice"}
+	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice", Name: "alice", Groups: []string{"mcp-users"}}
 	e.f.OIDC.IDToken, e.f.OIDC.AuthTime = dlgIDToken, e.f.Clock.Now()
 	return e
 }
@@ -345,7 +345,7 @@ func TestCompleteDelegationRefusesAnotherPerson(t *testing.T) {
 	e := newDlgEnv(t)
 	_, _ = signIn(t, e.f, "bob", []string{"mcp-users"})
 	for _, sub := range []string{"bob", "nobody"} {
-		e.f.OIDC.Next = &domain.OIDCClaims{Sub: sub}
+		e.f.OIDC.Next = &domain.OIDCClaims{Sub: sub, Groups: []string{"mcp-users"}}
 		_, err := e.complete(t)
 		wantRefusal(t, err, domain.CodeNotAllowed, "you signed in as another person")
 	}
@@ -743,5 +743,55 @@ func TestAgentTokenWithoutBridge(t *testing.T) {
 	e.repo.row = nil
 	if res := e.token(t); res.Refusal != domain.RefusalAgentUnavailable {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// The fresh sign-in is judged by the group policy as any sign-in: a person removed from the group
+// at the provider gets no delegation, and their access is suspended as after a refused login.
+func TestCompleteDelegationRefusesPersonDroppedFromGroup(t *testing.T) {
+	e := newDlgEnv(t)
+	for _, groups := range [][]string{nil, {"other"}, {"local:mcp-users"}} {
+		u := e.f.Store.userByID(e.alice.UserID)
+		u.AccessSuspendedAt = nil
+		e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice", Groups: groups}
+		_, err := e.complete(t)
+		wantRefusal(t, err, domain.CodeNotAllowed, "your account is not in an allowed group")
+		if e.f.Store.userByID(e.alice.UserID).AccessSuspendedAt == nil {
+			t.Fatal("access not suspended")
+		}
+	}
+	if len(e.sts.calls) != 0 || len(e.delegations.byID) != 0 {
+		t.Fatal(e.sts.calls)
+	}
+}
+
+func TestCompleteDelegationJudgesTargetByFreshGroups(t *testing.T) {
+	e := newDlgEnv(t)
+	e.f.Store.userByID(e.alice.UserID).Groups = []string{"mcp-users", "old-team"}
+	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice", Groups: []string{"mcp-users", "new-team"}}
+	e.sts.idToken = []answer{issued("t1", dlgID)}
+	if _, err := e.complete(t); err != nil {
+		t.Fatal(err)
+	}
+	got := e.targets.asked[len(e.targets.asked)-1]
+	if !slices.Equal(got.Groups, []string{"mcp-users", "new-team"}) || got.Role != domain.RoleMember {
+		t.Fatalf("principal %+v", got)
+	}
+}
+
+// The groups of a person the directory owns follow the directory, not the claim.
+func TestCompleteDelegationKeepsDirectoryOwnedGroups(t *testing.T) {
+	e := newDlgEnv(t)
+	e.f.directoryModeOn()
+	u := e.f.Store.userByID(e.alice.UserID)
+	u.DirectoryManaged, u.DirectoryGroupsSet, u.Groups = true, true, []string{"mcp-users", "directory-team"}
+	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice", Groups: []string{"claimed-team"}}
+	e.sts.idToken = []answer{issued("t1", dlgID)}
+	out, err := e.complete(t)
+	if err != nil || !out.Done {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if got := e.targets.asked[len(e.targets.asked)-1]; !slices.Equal(got.Groups, []string{"mcp-users", "directory-team"}) {
+		t.Fatalf("principal %+v", got)
 	}
 }

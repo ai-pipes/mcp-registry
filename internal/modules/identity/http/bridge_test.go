@@ -370,7 +370,7 @@ func noSession(t *testing.T, r *http.Response) {
 func TestCallbackDelegationStateNeedsNoSession(t *testing.T) {
 	e := bridgeHTTPEnv(t)
 	state, cookie := e.start(t)
-	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice"}
+	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice", Groups: []string{"mcp-users"}}
 	e.reg.answer = app.ExchangeAnswer{Token: kernel.NewSecret("t"), DelegationID: "d1", ExpiresAt: time.Unix(1, 0)}
 	sessions := len(e.f.Store.sessions)
 	r := e.callback(state, withCookie(cookie))
@@ -390,7 +390,7 @@ func TestCallbackDelegationStateNeedsNoSession(t *testing.T) {
 func TestCallbackDelegationRedirectsToConsent(t *testing.T) {
 	e := bridgeHTTPEnv(t)
 	state, cookie := e.start(t)
-	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice"}
+	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice", Groups: []string{"mcp-users"}}
 	e.reg.answer = app.ExchangeAnswer{Refusal: &app.STSRefusal{
 		Code: "consent_required", Reason: "consent_pending", ConsentRequestID: "c1", ConsentURI: brRegIss + "/consent/c1", ExpiresIn: 600,
 	}}
@@ -405,7 +405,7 @@ func TestCallbackDelegationRedirectsToConsent(t *testing.T) {
 func TestCallbackDelegationStateWithoutBindingRefused(t *testing.T) {
 	e := bridgeHTTPEnv(t)
 	state, _ := e.start(t)
-	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice"}
+	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice", Groups: []string{"mcp-users"}}
 	for _, opts := range [][]reqOpt{nil, {withCookie(reqCookie(loginName, "dlg.another"))}} {
 		r := e.callback(state, opts...)
 		status(t, r, 400)
@@ -423,7 +423,7 @@ func TestDelegatePagesHaveNoInlineScriptOrStyle(t *testing.T) {
 	e := bridgeHTTPEnv(t)
 	e.targets.name = `<script>alert(1)</script>`
 	state, cookie := e.start(t)
-	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice"}
+	e.f.OIDC.Next = &domain.OIDCClaims{Sub: "alice", Groups: []string{"mcp-users"}}
 	e.reg.answer = app.ExchangeAnswer{DelegationID: "d1"}
 	for _, page := range []string{
 		status(t, e.callback(state, withCookie(cookie)), 200),
