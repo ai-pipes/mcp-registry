@@ -131,7 +131,7 @@ test('rules that open a folder to everyone', async ({ page, visual }) => {
   await visual.open(ENGINEERING, { ...LIGHT, height: 1500, api });
   const sheet = await openRules(page);
   await sheet.getByRole('radio', { name: 'Everyone who can sign in' }).click();
-  await expect(sheet.getByText('Everyone will see what is in it')).toBeVisible();
+  await expect(sheet.getByText('Everyone will see what is in it', { exact: true })).toBeVisible();
   await page.mouse.move(0, 0);
   await visual.expectPicture('folder-rules-open-light-1280');
   await expectNoOverflow(page, WINDOW);
