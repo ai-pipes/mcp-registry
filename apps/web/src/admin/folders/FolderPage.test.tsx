@@ -693,6 +693,29 @@ describe('the page of a folder', () => {
       await waitFor(() => expect(world.asked).toEqual(['?revision=4']));
     });
 
+    it.each([4, undefined])(
+      'a folder that was restored meanwhile is read again first (revision %s)',
+      async (revision) => {
+        const world = folderWorld(folderOps(closedRules, { status: 'archived', revision }));
+        const { user, question, remove, tick } = await ask();
+        expect(question.getByText(/once it is restored, can publish into it/)).toBeTruthy();
+        await tick();
+        world.folder = folderOps(closedRules, { revision: revision && revision + 1 });
+        await user.click(remove());
+        expect(
+          await question.findByText(
+            'This folder has just changed. Read this again before you go on.',
+          ),
+        ).toBeTruthy();
+        expect(world.sent).toEqual([]);
+        expect(question.queryByText(/once it is restored/)).toBeNull();
+        expect(question.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
+        await tick();
+        await user.click(remove());
+        await waitFor(() => expect(world.asked).toEqual([revision ? '?revision=5' : '']));
+      },
+    );
+
     it('when the folder changes at that very moment nothing is removed, and the tick goes', async () => {
       folderWorld(folderOps(closedRules, { revision: 4 }), { refuse: stale() });
       const { user, question, remove, tick } = await ask();

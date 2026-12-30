@@ -2,7 +2,7 @@ import type { ArtifactView, MoveArtifactRequest } from '@mcp/contracts';
 import { useId, useRef, useState, type RefObject } from 'react';
 import { useMoveArtifact } from '@/api/artifactMutations.ts';
 import { useArtifact, useArtifactAccess, useFolders } from '@/api/artifacts.ts';
-import { isOutdated } from '@/api/errors.ts';
+import { isApiError, isOutdated } from '@/api/errors.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { ListAlert } from '@/components/ListAlert.tsx';
@@ -36,11 +36,12 @@ import {
   type Move,
 } from './MoveChanges.tsx';
 import { moveTargets } from './moveTargets.ts';
+import { sameState } from './sameState.ts';
 
 const t = strings.artifacts.actions;
 const changes = strings.artifactAccess.move;
 
-/** What the answers were read at, when the server tells it of all three. */
+/** What is on the screen was read at these, when the server tells it of all three. */
 function seenOf({ artifact, from, to }: Move): MoveArtifactRequest['seen'] {
   return artifact.revision !== undefined &&
     from?.revision !== undefined &&
@@ -48,6 +49,12 @@ function seenOf({ artifact, from, to }: Move): MoveArtifactRequest['seen'] {
     ? { artifact: artifact.revision, from: from.revision, to: to.revision }
     : undefined;
 }
+
+/** Whether the artifact and both folders are as they were, also in what `readOf` leaves out. */
+const sameStates = (a: Move, b: Move): boolean =>
+  sameState(a.artifact, b.artifact) &&
+  sameState(a.to, b.to) &&
+  (a.from && b.from ? sameState(a.from, b.from) : a.from === b.from);
 
 /** Its text says why. */
 class NotMoved extends Error {
@@ -103,11 +110,11 @@ function useMove(artifact: ArtifactView, chosen: string | null) {
 
   /**
    * Asks the server whether the move still changes what is on the screen: another administrator may
-   * have opened the folder since. What changes after these answers the server finds by `seen`; who
-   * gets the skill by a baseline or a group is not in it.
+   * have opened the folder since. What changes after these answers the server finds by the
+   * revisions that were on the screen; who gets the skill by a baseline or a group is not in them.
    */
   async function check(): Promise<{ seen: MoveArtifactRequest['seen'] } | NotMoved> {
-    const { changed, unknown, gone } = changes.notMoved;
+    const { changed, outdated, unknown, gone } = changes.notMoved;
     if (!move) return new NotMoved(unknown, false);
     const [view, all] = await Promise.all([itselfQuery.refetch(), foldersQuery.refetch()]);
     if (!view.isSuccess || !all.isSuccess) return new NotMoved(unknown, false);
@@ -127,7 +134,8 @@ function useMove(artifact: ArtifactView, chosen: string | null) {
       access: was?.data && will?.data ? { now: was.data, after: will.data } : undefined,
       known: true,
     };
-    return readOf(latest) === readOf(move) ? { seen: seenOf(latest) } : new NotMoved(changed);
+    if (readOf(latest) !== readOf(move)) return new NotMoved(changed);
+    return sameStates(latest, move) ? { seen: seenOf(move) } : new NotMoved(outdated);
   }
 
   let failed: string = move ? changes.stale : changes.failed;
@@ -210,9 +218,12 @@ function MoveForm({
       notify.success(t.moved(visibleText(to.name)));
       onMoved();
     } catch (e) {
-      if (isOutdated(e)) {
-        const found = await live.check();
-        setError(found instanceof NotMoved ? found : new NotMoved(changes.notMoved.outdated));
+      // Archived at that very moment, a folder is no longer what was on the screen either.
+      const archived = isApiError(e) && e.code === 'archived';
+      if (archived || isOutdated(e)) {
+        const now = await live.check();
+        if (now instanceof NotMoved) setError(now);
+        else setError(archived ? e : new NotMoved(changes.notMoved.outdated));
         setConfirmedFor(null);
       } else {
         setError(e);

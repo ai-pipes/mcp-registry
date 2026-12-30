@@ -38,7 +38,7 @@ import {
   type PolicyForm,
 } from './policyModel.ts';
 import { useOpeningTick } from './useOpeningTick.ts';
-import { useRulesNow, whyOutdated } from './useRulesNow.ts';
+import { useRulesNow } from './useRulesNow.ts';
 
 const t = strings.folderRules;
 const rules = strings.artifactAccess.rules;
@@ -153,20 +153,24 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
     try {
       const now = await check(opens);
       if (!stillHere()) return;
-      if (now.found !== 'same') {
-        setFormError({ title: t.notSaved.title, text: t.notSaved[now.found] });
+      if (now !== 'same') {
+        if (now === 'rules' || now === 'folder') tick(false);
+        setFormError({ title: t.notSaved.title, text: t.notSaved[now] });
         return;
       }
       setSent(folder);
-      await save.mutateAsync({ policy: built.body, revision: now.revision });
+      await save.mutateAsync({ policy: built.body, revision: folder.revision });
       notify.success(t.saved);
       onClose();
     } catch (error) {
       if (isOutdated(error)) {
-        const why = whyOutdated(await check(opens));
+        const why = await check(opens);
         setSent(null);
         tick(false);
-        setFormError({ title: t.notSaved.title, text: t.notSaved[why] });
+        setFormError({
+          title: t.notSaved.title,
+          text: t.notSaved[why === 'same' ? 'folder' : why],
+        });
         return;
       }
       setSent(null);

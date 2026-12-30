@@ -2,7 +2,7 @@ import type { ArtifactAccess, ArtifactView, FolderView } from '@mcp/contracts';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
 import { artifactAccess, artifactView, folderView, versionView } from '../../test/fixtures.ts';
 import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
@@ -921,24 +921,24 @@ describe('MoveDialog', () => {
       const { user, choose, move, ready } = await openMove();
       await choose(/^Docs/);
       await ready();
-      server.events.on('request:start', ({ request }) => {
+      const note = ({ request }: { request: Request }) => {
         asked.push(new URL(request.url).pathname);
+      };
+      server.events.on('request:start', note);
+      onTestFinished(() => {
+        server.events.removeListener('request:start', note);
       });
-      const { wait, go } = hold();
       server.use(
-        http.get('/api/folders', async () => {
-          await wait;
+        http.get('/api/folders', () => {
+          asked.push('the folders are answered');
           return HttpResponse.json(folders);
         }),
       );
       await user.click(move());
-      await waitFor(() => expect(asked).toContain('/api/folders'));
-      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-      expect(asked.filter((path) => path.endsWith('/access'))).toEqual([]);
-      go();
       expect(await screen.findByText('Moved to Docs')).toBeTruthy();
-      server.events.removeAllListeners();
-      expect(asked.filter((path) => path.endsWith('/access'))).not.toEqual([]);
+      const first = asked.findIndex((path) => path.endsWith('/access'));
+      expect(first).toBeGreaterThan(asked.indexOf('the folders are answered'));
+      expect(asked.indexOf('the folders are answered')).toBeGreaterThan(-1);
       expect(posts).toHaveLength(1);
     });
 
@@ -993,6 +993,90 @@ describe('MoveDialog', () => {
         ]);
       },
     );
+
+    const OUTDATED =
+      'It or one of the two folders has just changed. Look at this before you go on.';
+
+    it.each<[string, ArtifactView, FolderView[]]>([
+      ['the skill', artifactView({ revision: 8, name: 'Other' }), at().folders],
+      [
+        'the folder it is in',
+        at().view,
+        [{ ...restricted, name: 'Other', revision: 4 }, at().folders[1]!],
+      ],
+      ['the folder it goes to', at().view, at({ name: 'Other', revision: 6 }).folders],
+    ])('what was not on the screen is not vouched for: another name of %s', async (...row) => {
+      const [, laterView, laterFolders] = row;
+      signIn();
+      let now: { view: ArtifactView; folders: FolderView[] } = at();
+      const posts = setup(now.view);
+      refresh(
+        () => now.folders,
+        () => now.view,
+      );
+      const { user, dialog, choose, move, ready } = await openMove();
+      await choose(/^Docs/);
+      await ready();
+      now = { view: laterView, folders: laterFolders };
+      await user.click(move());
+      expect(await dialog.findByText(OUTDATED)).toBeTruthy();
+      expect(posts).toEqual([]);
+      await ready();
+      await user.click(move());
+      expect(await screen.findByText(/^Moved to/)).toBeTruthy();
+      expect(posts).toHaveLength(1);
+    });
+
+    describe('a folder archived between the check and the move', () => {
+      const text = 'folder "docs" is archived';
+      /** The server has `after` from the refused move on. */
+      async function refused(after: { view: ArtifactView; folders: FolderView[] }) {
+        signIn();
+        const before = at({ audience: 'everyone' });
+        setup(before.view);
+        let sent = false;
+        refresh(
+          () => (sent ? after : before).folders,
+          () => (sent ? after : before).view,
+        );
+        server.use(
+          http.post('/api/artifacts/skill/deploy-docker/move', () => {
+            sent = true;
+            return errorResponse(409, 'archived', text);
+          }),
+        );
+        const window = await openMove();
+        await window.choose(/^Docs/);
+        await window.user.click(await window.dialog.findByRole('checkbox', { name: CONFIRM }));
+        await window.ready();
+        await window.user.click(window.move());
+        return window;
+      }
+
+      it('the one it goes to is not offered any more', async () => {
+        const { dialog } = await refused(at({ status: 'archived', revision: 6 }));
+        expect(await dialog.findByText(/^Docs is not offered any more/)).toBeTruthy();
+        expect(dialog.getByText('Not moved')).toBeTruthy();
+        expect(dialog.queryByText('Error')).toBeNull();
+        expect(dialog.queryByRole('checkbox')).toBeNull();
+      });
+
+      it('the one it is in: the window goes, and the page says it', async () => {
+        await refused({
+          view: artifactView({ status: 'archived', revision: 8 }),
+          folders: [{ ...restricted, status: 'archived', revision: 4 }, at().folders[1]!],
+        });
+        expect(await screen.findByText(/^The folder General is archived/)).toBeTruthy();
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      });
+
+      it('what the server says is shown when nothing else has changed, and the tick goes', async () => {
+        const { dialog, off } = await refused(at({ audience: 'everyone' }));
+        expect(await dialog.findByText(text)).toBeTruthy();
+        expect(dialog.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
+        expect(off()).toBe(true);
+      });
+    });
 
     it('a folder that was opened to everyone meanwhile asks for the tick', async () => {
       signIn();

@@ -24,6 +24,8 @@ func TestMoveReadsWhatWasSeen(t *testing.T) {
 	}
 	e.svc.calls = nil
 	for body, want := range map[string]string{
+		`null`:                              "seen: invalid type",
+		`[]`:                                "seen: invalid type",
 		`{}`:                                "seen.artifact: is required",
 		`{"artifact":7,"to":5}`:             "seen.from: is required",
 		`{"artifact":7,"from":3}`:           "seen.to: is required",

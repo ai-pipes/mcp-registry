@@ -59,7 +59,7 @@ A log has no total and is read by a cursor: `useLogPages`, `LogResults` and `Tim
 - The artifact list is paged: `useArtifactPages` shows a page at a time; only `useAllActiveArtifacts` may be treated as the whole list.
 - Approving needs the diff on screen and sends the version id it shows; rejecting does not need the diff. The content of pending files is not readable over REST.
 - Every artifact mutation ends in `invalidateArtifacts`.
-- The revisions a move or a change of rules sends come from the answers that were just compared with the screen, and who gets the skill is read after them: taken from elsewhere they vouch for what nobody saw.
+- A move or a change of rules sends the revisions of what is on the screen, never newer ones: those would vouch for what nobody read. Who sees the skill is read again after the revisions are.
 - Without `audience` in a folder's answer show nothing about who sees it: the server left it out on purpose.
 - What agents get is told by the skill set and the choices together: they are read and written as a pair (`skillset/useMySkill.ts`), or a row shows a reason that is no longer true. A chip field's Escape goes through `lib/keptOnEscape.ts`: Base UI clears every chip on it.
 - Drafts live in `sessionStorage`, tagged with the user, and are cleared at sign-out. The create page uses a key no slug can produce.

@@ -14,7 +14,7 @@ import { strings } from '@/strings.ts';
 import { contentsOf, isEmpty, sameContents, waitingText } from './folderContents.ts';
 import { sameRules } from './policyModel.ts';
 import { useOpeningTick } from './useOpeningTick.ts';
-import { useRulesNow, whyOutdated } from './useRulesNow.ts';
+import { useRulesNow } from './useRulesNow.ts';
 
 const t = strings.folderRules;
 
@@ -111,16 +111,17 @@ export function RemoveRules({
         onConfirm={async () => {
           const now = await check(opens);
           if (!stillHere()) return;
-          if (now.found !== 'same') throw new NotRemoved(t.notRemoved[now.found]);
+          if (now === 'rules' || now === 'folder') tick(false);
+          if (now !== 'same') throw new NotRemoved(t.notRemoved[now]);
           setSent({ folder, known });
           try {
-            await clear.mutateAsync({ revision: now.revision });
+            await clear.mutateAsync({ revision: folder.revision });
           } catch (e) {
-            const why = isOutdated(e) ? whyOutdated(await check(opens)) : undefined;
+            const why = isOutdated(e) ? await check(opens) : undefined;
             setSent(null);
             if (why === undefined) throw e;
             tick(false);
-            throw new NotRemoved(t.notRemoved[why]);
+            throw new NotRemoved(t.notRemoved[why === 'same' ? 'folder' : why]);
           }
           notify.success(t.removed);
         }}

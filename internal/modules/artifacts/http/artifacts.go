@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"math"
 	"net/http"
@@ -548,7 +550,18 @@ func (h *handlers) unarchive(w http.ResponseWriter, r *http.Request) {
 
 type moveBody struct {
 	Folder *string   `json:"folder"`
-	Seen   *seenBody `json:"seen"`
+	Seen   seenField `json:"seen"`
+}
+
+// seenField tells an absent seen from a null: who sends one means to have the move compared.
+type seenField struct {
+	given bool
+	body  *seenBody
+}
+
+func (s *seenField) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	s.given = true
+	return jsonv2.UnmarshalDecode(dec, &s.body)
 }
 
 type seenBody struct {
@@ -558,8 +571,13 @@ type seenBody struct {
 }
 
 // readSeen reads the three revisions of a move, all or none.
-func readSeen(f *httpx.Fields, b *seenBody) *artifacts.MoveSeen {
+func readSeen(f *httpx.Fields, seen seenField) *artifacts.MoveSeen {
+	if !seen.given {
+		return nil
+	}
+	b := seen.body
 	if b == nil {
+		f.Check(false, "seen", "invalid type")
 		return nil
 	}
 	revision := func(path string, value *float64) int {

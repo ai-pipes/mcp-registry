@@ -1,3 +1,4 @@
+import type { FolderView } from '@mcp/contracts';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vite-plus/test';
 import {
@@ -361,15 +362,40 @@ describe('RulesSheet', () => {
   });
 
   describe('the revision of the folder', () => {
-    it('goes with the rules, as the answer they were compared with had it', async () => {
+    it('goes with the rules', async () => {
       const world = folderWorld(ops(closedRules, { revision: 4 }));
       const { user, pick, save } = await openSheet();
       await pick(APPROVES, NOBODY);
-      // Another name: the rules are the same.
-      world.folder = ops(closedRules, { revision: 5 });
       await user.click(save());
       await closed();
-      expect(world.asked).toEqual(['?revision=5']);
+      expect(world.asked).toEqual(['?revision=4']);
+    });
+
+    it.each<[string, Partial<FolderView>, Partial<FolderView>, string]>([
+      [
+        'restored it',
+        { status: 'archived', revision: 4 },
+        { status: 'active', revision: 5 },
+        '?revision=5',
+      ],
+      ['renamed it', { revision: 4 }, { name: 'Operations', revision: 5 }, '?revision=5'],
+      ['restored it, and the server tells no revision', { status: 'archived' }, {}, ''],
+    ])('nothing is saved over a folder nobody has read: somebody %s', async (_, was, is, asked) => {
+      const world = folderWorld(ops(closedRules, was));
+      const { user, sheet, pick, save } = await openSheet();
+      await pick(SEES, ALL);
+      await user.click(sheet.getByRole('checkbox', { name: CONFIRM }));
+      world.folder = ops(closedRules, is);
+      await user.click(save());
+      expect(
+        await sheet.findByText('This folder has just changed. Look at it before you save.'),
+      ).toBeTruthy();
+      expect(world.sent).toEqual([]);
+      expect(sheet.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
+      await user.click(sheet.getByRole('checkbox', { name: CONFIRM }));
+      await user.click(save());
+      await closed();
+      expect(world.asked).toEqual([asked]);
     });
 
     it('is left out when the server gives none', async () => {
