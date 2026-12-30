@@ -66,9 +66,23 @@ func TestExchangeIdentityWithoutAuthTimeIsZeroTime(t *testing.T) {
 	}
 }
 
-func TestExchangeIdentityRefusesUnreadableAuthTime(t *testing.T) {
+// An auth_time that is not a number breaks no sign-in: only the delegation flow, which needs it,
+// is told that it cannot be read.
+func TestUnreadableAuthTimeDoesNotBreakSignIn(t *testing.T) {
 	r := newRig(t, nil)
 	r.idp.SetClaims(oidctest.Claims{Sub: "alice", Groups: strs("g"), IDTokenExtra: map[string]any{"auth_time": "yesterday"}})
-	_, err := r.identity(t)
-	wantRejected(t, err)
+	got, err := r.identity(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.AuthTimeUnreadable || !got.AuthTime.IsZero() || got.Claims.Sub != "alice" {
+		t.Errorf("identity: unreadable %v, auth time %v", got.AuthTimeUnreadable, got.AuthTime)
+	}
+	iss := r.idp.Issuer
+	claims, err := r.prov.Exchange(context.Background(), app.OIDCExchangeInput{
+		Code: kernel.NewSecret(r.code()), CodeVerifier: kernel.NewSecret(verifier), Nonce: kernel.NewSecret(nonce), Iss: &iss,
+	})
+	if err != nil || claims.Sub != "alice" {
+		t.Fatalf("Exchange: %v %v", claims, err)
+	}
 }

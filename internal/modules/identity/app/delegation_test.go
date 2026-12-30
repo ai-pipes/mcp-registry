@@ -816,3 +816,15 @@ func TestCompleteDelegationKeepsDirectoryOwnedGroups(t *testing.T) {
 		t.Fatalf("principal %+v", got)
 	}
 }
+
+// An auth_time that cannot be read is not a missing one: iat never stands in for it.
+func TestCompleteDelegationRefusesUnreadableAuthTime(t *testing.T) {
+	e := newDlgEnv(t)
+	e.f.Deps.BridgePresenceFromIAT = true
+	e.f.OIDC.AuthTime, e.f.OIDC.AuthTimeUnreadable, e.f.OIDC.IssuedAt = time.Time{}, true, e.f.Clock.Now()
+	_, err := e.complete(t)
+	wantRefusal(t, err, domain.CodeNotAllowed, "the identity provider did not ask you to sign in again")
+	if len(e.sts.calls) != 0 {
+		t.Fatalf("calls %v", e.sts.calls)
+	}
+}

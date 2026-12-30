@@ -182,7 +182,10 @@ func CompleteDelegation(ctx context.Context, d Deps, state, code kernel.Secret, 
 	// Only auth_time proves that the person signed in for this flow. A token without it proves
 	// nothing, unless the operator lets its iat stand in.
 	signedInAt := identity.AuthTime
-	if signedInAt.IsZero() {
+	switch {
+	case identity.AuthTimeUnreadable:
+		warnBridge(d, "auth_time_unreadable")
+	case signedInAt.IsZero():
 		if d.BridgePresenceFromIAT {
 			signedInAt = identity.IssuedAt
 			warnBridge(d, "presence_from_iat")

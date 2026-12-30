@@ -25,12 +25,14 @@ type OIDCAuthorizationInput struct {
 
 // OIDCIdentity is a finished sign-in with what the bridge needs of it. IDToken is exchanged once and
 // never kept. AuthTime is the ID token's auth_time: the zero time when it has none (never Unix 0).
-// IssuedAt is its iat.
+// IssuedAt is its iat. AuthTimeUnreadable is that the token has an auth_time that is not a number
+// (AuthTime is zero then).
 type OIDCIdentity struct {
-	Claims   domain.OIDCClaims
-	IDToken  kernel.Secret
-	AuthTime time.Time
-	IssuedAt time.Time
+	Claims             domain.OIDCClaims
+	IDToken            kernel.Secret
+	AuthTime           time.Time
+	AuthTimeUnreadable bool
+	IssuedAt           time.Time
 }
 
 // OIDCExchangeInput is a callback's code with the secrets of the attempt it belongs to, each a

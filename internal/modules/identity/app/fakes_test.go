@@ -29,6 +29,7 @@ type fakeOIDC struct {
 	// last request built.
 	IDToken            string
 	AuthTime, IssuedAt time.Time
+	AuthTimeUnreadable bool
 	LastAuthorization  *app.OIDCAuthorizationInput
 }
 
@@ -37,7 +38,7 @@ func (o *fakeOIDC) ExchangeIdentity(ctx context.Context, in app.OIDCExchangeInpu
 	if err != nil {
 		return app.OIDCIdentity{}, err
 	}
-	return app.OIDCIdentity{Claims: claims, IDToken: kernel.NewSecret(o.IDToken), AuthTime: o.AuthTime, IssuedAt: o.IssuedAt}, nil
+	return app.OIDCIdentity{Claims: claims, IDToken: kernel.NewSecret(o.IDToken), AuthTime: o.AuthTime, AuthTimeUnreadable: o.AuthTimeUnreadable, IssuedAt: o.IssuedAt}, nil
 }
 
 func (o *fakeOIDC) AuthorizationURL(_ context.Context, in app.OIDCAuthorizationInput) (*url.URL, error) {

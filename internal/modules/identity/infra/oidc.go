@@ -370,13 +370,11 @@ func (p *OIDCProvider) ExchangeIdentity(ctx context.Context, in app.OIDCExchange
 	case email != nil:
 		name = *email
 	}
-	authTime, err := authTimeOf(id["auth_time"])
-	if err != nil {
-		return app.OIDCIdentity{}, err
-	}
+	// An unreadable auth_time is told beside the identity: a normal sign-in does not need it.
+	authTime, authTimeErr := authTimeOf(id["auth_time"])
 	return app.OIDCIdentity{
 		Claims:  domain.OIDCClaims{Sub: subject, Name: name, Email: email, Groups: groups},
-		IDToken: kernel.NewSecret(rawID), AuthTime: authTime, IssuedAt: idt.IssuedAt,
+		IDToken: kernel.NewSecret(rawID), AuthTime: authTime, AuthTimeUnreadable: authTimeErr != nil, IssuedAt: idt.IssuedAt,
 	}, nil
 }
 
