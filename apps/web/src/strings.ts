@@ -500,7 +500,7 @@ export const strings = {
       stale: 'This may be out of date',
       /** Of those given out. */
       unreached: (n: number) =>
-        `Nobody gets ${formatCount(n)} of them: archived, or nothing is published.`,
+        `${formatCount(n)} of them ${plural(n, { one: 'reaches', other: 'reach' })} nobody: archived, or nothing is published.`,
     },
     fields: { slug: 'Slug', name: 'Name', description: 'Description' },
     slugHint:
@@ -547,7 +547,7 @@ export const strings = {
       'Once this folder is restored, everyone who sees it can publish into it, and move and archive what is in it.',
     titleOf: (folder: string) => `Rules of ${folder}`,
     onlySome: 'Only some groups and people',
-    seesHint: 'For anyone else but an administrator it does not exist.',
+    seesHint: 'For everyone else except administrators it does not exist.',
     publishesHint: 'They also have to see the folder.',
     approvesAllHint: 'Not their own versions.',
     approvesSomeHint: 'Not their own versions. They also have to see the folder.',
@@ -635,7 +635,7 @@ export const strings = {
       canSignIn: 'Everyone who can sign in',
       whoSees: 'Everyone who sees it',
       open: 'It is in the list of folders for everyone.',
-      closed: 'For anyone else but an administrator the folder and what is in it do not exist.',
+      closed: 'For everyone else except administrators the folder and what is in it do not exist.',
       publishes: { folder: 'Who publishes into it', artifact: 'Who publishes new versions' },
       alsoMove: {
         folder: 'They also move and archive what is in it.',
@@ -778,7 +778,7 @@ export const strings = {
       confirm: (kind: 'skill' | 'subagent') => `I understand that everyone will see this ${kind}`,
       confirmDraft: (kind: 'skill' | 'subagent') =>
         `I understand that everyone will see this ${kind} once it is published`,
-      othersLose: 'Everyone else but administrators stops seeing it.',
+      othersLose: 'Everyone else except administrators stops seeing it.',
       groupsLose: (groups: string[], to: string) =>
         `${membersOf(groups)} stop seeing it, unless they see ${to} for another reason.`,
       peopleLose: (names: string[], to: string) =>

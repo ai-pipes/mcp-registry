@@ -78,7 +78,8 @@ export function RemoveRules({
         <HandOverButton
           heir={heir}
           variant="ghost"
-          className="text-destructive hover:text-destructive"
+          // On a phone it stands under the text, and its own text begins where that does.
+          className="text-destructive hover:text-destructive max-sm:-ml-3.5"
           onClick={() => {
             setAsked(folder);
             setSent(null);

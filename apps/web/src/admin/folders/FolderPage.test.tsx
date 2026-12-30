@@ -240,7 +240,7 @@ describe('the page of a folder', () => {
     expect(main.getByText('Operations skills')).toBeTruthy();
     expect(main.getByText('ops')).toBeTruthy();
     expect(rule(SEES)).toContain('Group eng');
-    expect(rule(SEES)).toContain('For anyone else but an administrator');
+    expect(rule(SEES)).toContain('For everyone else except administrators');
     await waitFor(() => expect(rule(PUBLISHES)).toContain(`Anna Ivanova, ${GONE}`));
     expect(rule(PUBLISHES)).toContain('Groups eng, qa');
     expect(rule(APPROVES)).toContain('Group qa');
@@ -278,6 +278,15 @@ describe('the page of a folder', () => {
     folderWorld(folderOps({ ...closedRules, publishers: everyone }));
     await openFolder();
     expect(region('Rules').getByText(/^Everyone who sees this folder can publish/)).toBeTruthy();
+  });
+
+  it('an archived folder says of a kind it has none of just that', async () => {
+    const counts = { skill: { active: 0, archived: 2 }, subagent: { active: 0, archived: 0 } };
+    folderWorld(folderOps(undefined, { status: 'archived', counts }));
+    await openFolder();
+    const content = region('What is in it');
+    expect(content.getAllByRole('link').map((link) => link.textContent)).toEqual(['2 archived']);
+    expect(content.getByText('None')).toBeTruthy();
   });
 
   it('an archived folder can be restored, and says that nobody publishes into it now', async () => {
@@ -351,7 +360,7 @@ describe('the page of a folder', () => {
       '/reviews',
     );
     expect(
-      await use.findByText('Nobody gets 1 of them: archived, or nothing is published.'),
+      await use.findByText('1 of them reaches nobody: archived, or nothing is published.'),
     ).toBeTruthy();
   });
 

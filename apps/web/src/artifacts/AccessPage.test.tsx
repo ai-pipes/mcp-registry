@@ -399,7 +399,7 @@ describe('the rules in words', () => {
       review: 'required',
       reviewers: all,
     });
-    expect(row(rows, 'Who sees it')).toMatch(/^Who sees itAnna, goneFor anyone else/);
+    expect(row(rows, 'Who sees it')).toMatch(/^Who sees itAnna, goneFor everyone else/);
     expect(row(rows, 'Who approves changes')).toMatch(
       /^Who approves changesEveryone who sees itA new version waits until one of them approves it\./,
     );

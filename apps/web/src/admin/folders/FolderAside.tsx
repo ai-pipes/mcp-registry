@@ -28,9 +28,10 @@ function Counted({
   aria: (n: number) => string;
 }) {
   const { active, archived } = counts[kind];
+  // In an archived folder everything is archived.
+  if (status === 'archived' && archived === 0) return u.none;
   return (
     <span className="flex flex-wrap gap-x-2.5">
-      {/* In an archived folder everything is archived. */}
       {status === 'active' && (
         <Link
           to={folderUrl({ slug, kind, status: 'active' })}
@@ -40,7 +41,7 @@ function Counted({
           {formatCount(active)}
         </Link>
       )}
-      {(archived > 0 || status === 'archived') && (
+      {archived > 0 && (
         <Link to={folderUrl({ slug, kind, status: 'archived' })} className={LINK}>
           {c.archived(archived)}
         </Link>

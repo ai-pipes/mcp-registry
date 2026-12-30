@@ -496,7 +496,7 @@ describe('MoveDialog', () => {
     expect(await row('Seen by')).toEqual(['Everyone who can sign in', 'Group dev']);
     // Not the same people: they are those who see each folder.
     expect(await row('Published by')).toEqual(['Everyone who sees it', 'Everyone who sees it']);
-    expect(says()[0]).toBe('Everyone else but administrators stops seeing it.');
+    expect(says()[0]).toBe('Everyone else except administrators stops seeing it.');
   });
 
   it('what opens to everyone is told an administrator by the answers about access', async () => {
