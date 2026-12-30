@@ -34,10 +34,12 @@ function sightOf(
   { sees, denied, managed, reasons }: PersonAccess,
   { published, folder }: ArtifactAccess,
 ): Statement {
-  if (sees && !published && !reasons.some((reason) => reason.kind === 'admin')) {
-    return { tone: 'success', says: t.sees, why: t.seesDraft };
+  if (sees) {
+    // The folder shows a draft to nobody: its reasons are not why.
+    const admin = reasons.filter((reason) => reason.kind === 'admin');
+    const because = reasonsText(published ? reasons : admin, t.reasons);
+    return { tone: 'success', says: t.sees, why: because || (published ? '' : t.seesDraft) };
   }
-  if (sees) return { tone: 'success', says: t.sees, why: reasonsText(reasons, t.reasons) };
   let why = '';
   if (denied === 'folder') why = t.denied.folder(folder.name);
   else if (denied === 'suspended' && managed) why = t.denied.suspendedManaged;
@@ -52,7 +54,9 @@ function giftOf({ baseline, sees, kind }: PersonAccess, access: ArtifactAccess):
     const canAdd = sees && kept === undefined && kind === 'person';
     return { tone: 'muted', says: t.notGiven, why: canAdd ? t.canAdd : '' };
   }
-  const why = reasonsText(baseline.reasons, t.givenReasons);
+  // An administrator gets whatever is given out: that is the reason only when there is no other.
+  const others = baseline.reasons.filter((reason) => reason.kind !== 'admin');
+  const why = reasonsText(others.length > 0 ? others : baseline.reasons, t.givenReasons);
   if (!baseline.gets) {
     const because = joined(sees ? '' : t.getsNotWhy.notSeen, kept ? t.getsNotWhy[kept] : '');
     return { tone: 'warning', says: t.getsNot, why: because };

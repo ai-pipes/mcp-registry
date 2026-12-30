@@ -30,6 +30,7 @@ function Rules({
   if (folder.status === 'archived') notes.push(t.folderArchived);
   else if (status === 'archived') notes.push(t.archived);
   if (!published) notes.push(t.unpublished);
+  const note = notes.length > 0 ? notes.join(' ') : undefined;
   let from = '';
   if (folder.ownPolicy) from = `${t.fromPolicy(folder.name)} `;
   else if (known) from = `${t.fromDefault(folder.name)} `;
@@ -40,11 +41,7 @@ function Rules({
         policy={folder.policy}
         people={people}
         known={known}
-        note={
-          notes.length > 0
-            ? notes.map((note) => (known ? note : t.before(note))).join(' ')
-            : undefined
-        }
+        note={note === undefined || known ? note : t.before(note)}
       />
       <p className="border-t px-4 py-3.5 text-[0.8125rem] wrap-anywhere text-muted-foreground md:px-6">
         <VisibleText text={`${from}${t.admins}`} />

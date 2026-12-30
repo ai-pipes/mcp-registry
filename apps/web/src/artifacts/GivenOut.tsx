@@ -30,7 +30,6 @@ export function GivenOut({
 }): ReactNode {
   const panel = useRef<HTMLElement>(null);
   const { baseline, folder, people } = access;
-  const denied = (text: string) => (known ? text : strings.artifactAccess.before(text));
   const kept = keptFromAll(access);
   const given = useLoaded(useBaselines({ enabled: kept === undefined }));
   // `n` counts the openings: each begins anew.
@@ -44,7 +43,7 @@ export function GivenOut({
           <Who access={baseline.access} people={people} everyone={t.everyone} />
         </div>
         <p className="text-[0.8125rem] text-muted-foreground">
-          {kept ? `${denied(t.keptFromAll[kept])} ${t[`${mode}Then`]}` : t[mode]}
+          {kept ? `${(known ? t.keptFromAll : t.keptBefore)[kept]} ${t[`${mode}Then`]}` : t[mode]}
         </p>
         <UnreachedWarnings folder={folder.name} unreached={baseline.unreached} />
       </>
@@ -52,7 +51,7 @@ export function GivenOut({
   } else {
     body = (
       <p className="text-muted-foreground">
-        {denied(t.nobody)}
+        {known ? t.nobody : strings.artifactAccess.before(t.nobody)}
         {known && !kept && ` ${t.addThemselves}`}
       </p>
     );

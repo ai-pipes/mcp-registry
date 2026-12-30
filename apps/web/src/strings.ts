@@ -548,6 +548,12 @@ export const strings = {
         archived: 'Nobody gets it now: it is archived.',
         unpublished: 'Nobody gets it yet: nothing is published.',
       },
+      /** The same from an earlier answer. */
+      keptBefore: {
+        folderArchived: 'At the last check nobody got it, because its folder was archived.',
+        archived: 'At the last check nobody got it, because it was archived.',
+        unpublished: 'At the last check nobody got it, because nothing was published.',
+      },
       requiredThen: 'When they get it, they cannot remove it.',
       defaultThen: 'When they get it, they may remove it.',
       failed: 'It cannot be changed here now',
@@ -586,7 +592,8 @@ export const strings = {
       suspendedManaged:
         'The identity provider last gave them no access. Their tokens and sessions do not work until the login group is restored there. If the provider does not send groups, they also have to sign in again.',
       folder: (folder: string) => `The folder ${folder} is not open to them.`,
-      unpublished: 'Nothing is published yet, and they are neither its author nor a reviewer.',
+      unpublished:
+        'Nothing is published yet: they did not write it, and no version of it waits for their review.',
     },
     gets: 'An administrator gives it to them',
     getsNot: 'Given to them, but they do not get it',

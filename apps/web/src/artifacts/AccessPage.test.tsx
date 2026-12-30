@@ -333,20 +333,26 @@ describe('an earlier answer about what nobody gets', () => {
     [
       'an archived skill',
       { ...platform, status: 'archived' },
-      'At the last check: nobody gets it now: it is archived.',
+      'At the last check nobody got it, because it was archived.',
       'At the last check: it is archived: agents do not get it.',
     ],
     [
       'an archived folder',
       archivedFolder,
-      'At the last check: nobody gets it now: its folder is archived.',
+      'At the last check nobody got it, because its folder was archived.',
       'At the last check: the folder is archived: agents do not get what is in it.',
     ],
     [
       'a draft',
       { ...platform, published: false },
-      'At the last check: nobody gets it yet: nothing is published.',
+      'At the last check nobody got it, because nothing was published.',
       'At the last check: nothing is published yet: only its authors,',
+    ],
+    [
+      'a draft in an archived folder',
+      { ...archivedFolder, published: false },
+      'At the last check nobody got it, because its folder was archived.',
+      'At the last check: the folder is archived: agents do not get what is in it. Nothing is published yet:',
     ],
   ])('%s', async (_name, access, gift, note) => {
     signIn('admin');
@@ -485,7 +491,13 @@ describe('the check of a person', () => {
       { denied: 'folder', reasons: [], lastLoginAt: null },
       [/^The folder Platform is not open to them\.$/, /never signed in/],
     ],
-    ['who knows nothing of a draft', { denied: 'unpublished' }, [/neither its author nor/]],
+    [
+      'who knows nothing of a draft',
+      { denied: 'unpublished' },
+      [
+        /^Nothing is published yet: they did not write it, and no version of it waits for their review\.$/,
+      ],
+    ],
   ])('a person %s does not see it', async (_name, change, texts) => {
     const { part } = await checked({ ...anna, ...change, sees: false, baseline: null });
     expect(part.getByText('Does not see it')).toBeTruthy();
@@ -515,8 +527,8 @@ describe('the check of a person', () => {
     expect(part.queryByText(/open to everyone/)).toBeNull();
   });
 
-  it('an administrator sees a draft as one', async () => {
-    const reasons: PersonAccess['reasons'] = [{ kind: 'admin' }];
+  it('an administrator sees a draft as one, whatever its folder', async () => {
+    const reasons: PersonAccess['reasons'] = [{ kind: 'admin' }, { kind: 'everyone' }];
     const { part } = await checked(
       { ...anna, reasons, baseline: null },
       { ...platform, published: false },
@@ -534,6 +546,20 @@ describe('the check of a person', () => {
     expect(
       part.getByText('Because they are an administrator. They cannot remove it.'),
     ).toBeTruthy();
+  });
+
+  it.each<[PersonAccess['reasons'], string]>([
+    [[{ kind: 'admin' }, { kind: 'everyone' }], 'To everyone. They cannot remove it.'],
+    [
+      [{ kind: 'admin' }, { kind: 'group', group: 'platform' }],
+      'Through the group platform. They cannot remove it.',
+    ],
+  ])('given to an administrator who is meant anyway, it says only that', async (reasons, says) => {
+    const { part } = await checked({
+      ...anna,
+      baseline: { mode: 'required', reasons, gets: true },
+    });
+    expect(part.getByText(says)).toBeTruthy();
   });
 
   it('a person with an email is found by the sub too', async () => {
