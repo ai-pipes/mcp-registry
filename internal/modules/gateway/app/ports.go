@@ -189,10 +189,12 @@ type AgentCall struct {
 	MaxResponseBytes int64
 }
 
-// AgentCaller sends requests to agents and returns the body of a 2xx answer. A failure is a
-// *kernel.UpstreamError: unauthorized (401), timeout, too_large, rejected (any other 4xx but 429;
-// Rejection holds the HTTP status, not a JSON-RPC code, and no message, so do not print it with
-// domain.TextUpstreamRejected) or transport (a redirect, 429 and 5xx included).
+// AgentCaller sends requests to agents and returns the body of a 2xx answer. Nothing is sent (a
+// transport failure) to an address with userinfo, or over http or to a private address unless its
+// host is in A2A_ALLOWED_HOSTS. A failure is a *kernel.UpstreamError: unauthorized (401), timeout,
+// too_large, rejected (any other 4xx but 429; Rejection holds the HTTP status, not a JSON-RPC code,
+// and no message, so do not print it with domain.TextUpstreamRejected) or transport (a redirect,
+// 429 and 5xx included).
 type AgentCaller interface {
 	Call(ctx context.Context, c AgentCall) ([]byte, error)
 }

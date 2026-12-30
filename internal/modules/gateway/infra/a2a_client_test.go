@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,6 +37,23 @@ func agentServer(t *testing.T, h http.HandlerFunc) (string, *atomic.Int32) {
 	return srv.URL, &hits
 }
 
+// agentClient allows the hosts of the test servers, which are loopback ones over http.
+func agentClient(t *testing.T, urls ...string) *infra.A2AClient {
+	t.Helper()
+	list := ""
+	for _, u := range urls {
+		e, ok := kernel.ParseAgentEndpoint(u)
+		if ok {
+			list += e.Host + ","
+		}
+	}
+	allowed, err := kernel.ParseAgentHosts(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return infra.NewA2AClient(infra.A2AClientConfig{AllowedHosts: allowed})
+}
+
 func upstreamKind(t *testing.T, err error) kernel.UpstreamErrorKind {
 	t.Helper()
 	var ue *kernel.UpstreamError
@@ -53,7 +72,7 @@ func TestA2AClientSendsHeaders(t *testing.T) {
 		body = string(b)
 		_, _ = io.WriteString(w, `{"result":{}}`)
 	})
-	got, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), agentCall(url))
+	got, err := agentClient(t, url).Call(context.Background(), agentCall(url))
 	if err != nil || string(got) != `{"result":{}}` {
 		t.Fatalf("got %q %v", got, err)
 	}
@@ -75,7 +94,7 @@ func TestA2AClientV03HasNoVersionHeader(t *testing.T) {
 	url, _ := agentServer(t, func(_ http.ResponseWriter, r *http.Request) { version = r.Header.Values("A2A-Version") })
 	c := agentCall(url)
 	c.Dialect = domain.A2AV03
-	if _, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), c); err != nil {
+	if _, err := agentClient(t, url).Call(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
 	if len(version) != 0 {
@@ -85,7 +104,7 @@ func TestA2AClientV03HasNoVersionHeader(t *testing.T) {
 
 func TestA2AClientUnauthorized(t *testing.T) {
 	url, _ := agentServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
-	_, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), agentCall(url))
+	_, err := agentClient(t, url).Call(context.Background(), agentCall(url))
 	if k := upstreamKind(t, err); k != kernel.UpstreamUnauthorized {
 		t.Fatal(k)
 	}
@@ -95,7 +114,7 @@ func TestA2AClientNoRedirects(t *testing.T) {
 	other, hits := agentServer(t, func(http.ResponseWriter, *http.Request) {})
 	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
 		url, _ := agentServer(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other, status) })
-		_, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), agentCall(url))
+		_, err := agentClient(t, url, other).Call(context.Background(), agentCall(url))
 		if k := upstreamKind(t, err); k != kernel.UpstreamTransport {
 			t.Fatal(k)
 		}
@@ -109,12 +128,12 @@ func TestA2AClientTooLarge(t *testing.T) {
 	url, _ := agentServer(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, strings.Repeat("x", 11)) })
 	c := agentCall(url)
 	c.MaxResponseBytes = 10
-	_, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), c)
+	_, err := agentClient(t, url).Call(context.Background(), c)
 	if k := upstreamKind(t, err); k != kernel.UpstreamTooLarge {
 		t.Fatal(k)
 	}
 	c.MaxResponseBytes = 11
-	if got, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), c); err != nil || len(got) != 11 {
+	if got, err := agentClient(t, url).Call(context.Background(), c); err != nil || len(got) != 11 {
 		t.Fatalf("at the limit: %q %v", got, err)
 	}
 }
@@ -132,7 +151,7 @@ func TestA2AClientTimeout(t *testing.T) {
 		})
 		c := agentCall(url)
 		c.Timeout = 50 * time.Millisecond
-		_, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), c)
+		_, err := agentClient(t, url).Call(context.Background(), c)
 		close(release)
 		if k := upstreamKind(t, err); k != kernel.UpstreamTimeout {
 			t.Fatal(headers, k)
@@ -140,14 +159,54 @@ func TestA2AClientTimeout(t *testing.T) {
 	}
 }
 
-func TestA2AClientDenyPrivate(t *testing.T) {
-	url, hits := agentServer(t, func(http.ResponseWriter, *http.Request) {})
-	_, err := infra.NewA2AClient(infra.A2AClientConfig{DenyPrivate: true}).Call(context.Background(), agentCall(url))
-	if k := upstreamKind(t, err); k != kernel.UpstreamTransport {
-		t.Fatal(k)
+// A card gives the address: unless the administrator named the host, it goes over https to a
+// public address or nothing is sent.
+func TestA2AClientGuardsWhatIsNotAllowed(t *testing.T) {
+	var conns atomic.Int32
+	server := func(tls bool) string {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+			if s == http.StateNew {
+				conns.Add(1)
+			}
+		}
+		srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+		if tls {
+			srv.StartTLS()
+		} else {
+			srv.Start()
+		}
+		t.Cleanup(srv.Close)
+		return srv.URL
 	}
-	if hits.Load() != 0 {
-		t.Fatal("the loopback server got the request")
+	plain, secure := server(false), server(true)
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(secure, "https://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := agentClient(t, "https://agent.example.com")
+	for _, url := range []string{plain, secure, "https://localhost:" + port} {
+		_, err := other.Call(context.Background(), agentCall(url))
+		if k := upstreamKind(t, err); k != kernel.UpstreamTransport {
+			t.Fatal(url, k)
+		}
+	}
+	if conns.Load() != 0 {
+		t.Fatalf("%d connections to what was not allowed", conns.Load())
+	}
+	// Named by the administrator: the connection is opened (the test certificate is then refused).
+	_, _ = agentClient(t, secure).Call(context.Background(), agentCall(secure))
+	if conns.Load() == 0 {
+		t.Fatal("an allowed host was not dialled")
+	}
+}
+
+// Userinfo is refused even on an allowed host.
+func TestA2AClientRefusesUserinfo(t *testing.T) {
+	url, hits := agentServer(t, func(http.ResponseWriter, *http.Request) {})
+	_, err := agentClient(t, url).Call(context.Background(), agentCall(strings.Replace(url, "://", "://user:pw@", 1)))
+	if k := upstreamKind(t, err); k != kernel.UpstreamTransport || hits.Load() != 0 {
+		t.Fatal(k, hits.Load())
 	}
 }
 
@@ -157,7 +216,7 @@ func TestA2AClientErrorKeepsNoBody(t *testing.T) {
 			w.WriteHeader(status)
 			_, _ = io.WriteString(w, `{"error":{"code":1,"message":"internal-host-name"}}`)
 		})
-		body, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), agentCall(url))
+		body, err := agentClient(t, url).Call(context.Background(), agentCall(url))
 		var ue *kernel.UpstreamError
 		if !errors.As(err, &ue) || body != nil {
 			t.Fatalf("%q %v", body, err)
@@ -173,7 +232,7 @@ func TestA2AClientErrorKeepsNoBody(t *testing.T) {
 
 func TestA2AClientUnreachable(t *testing.T) {
 	for _, url := range []string{"http://" + "localhost:1", "://bad"} {
-		_, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), agentCall(url))
+		_, err := agentClient(t, url).Call(context.Background(), agentCall(url))
 		if k := upstreamKind(t, err); k != kernel.UpstreamTransport {
 			t.Fatal(k)
 		}
@@ -187,7 +246,7 @@ func TestA2AClientUnreachable(t *testing.T) {
 func TestA2AClientTransientStatus(t *testing.T) {
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable} {
 		url, _ := agentServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
-		_, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), agentCall(url))
+		_, err := agentClient(t, url).Call(context.Background(), agentCall(url))
 		var ue *kernel.UpstreamError
 		if !errors.As(err, &ue) || ue.Kind != kernel.UpstreamTransport || ue.Rejection != nil {
 			t.Errorf("%d: %+v", status, err)
@@ -204,7 +263,7 @@ func TestA2AClientRefusesWhatItCannotSend(t *testing.T) {
 	} {
 		c := agentCall(url)
 		mutate(&c)
-		_, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), c)
+		_, err := agentClient(t, url).Call(context.Background(), c)
 		if k := upstreamKind(t, err); k != kernel.UpstreamTransport {
 			t.Errorf("%s: %s", name, k)
 		}
@@ -219,7 +278,7 @@ func TestA2AClientNoEmptyTraceparent(t *testing.T) {
 	url, _ := agentServer(t, func(_ http.ResponseWriter, r *http.Request) { sent = r.Header.Values("Traceparent") })
 	c := agentCall(url)
 	c.Traceparent = ""
-	if _, err := infra.NewA2AClient(infra.A2AClientConfig{}).Call(context.Background(), c); err != nil {
+	if _, err := agentClient(t, url).Call(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
 	if len(sent) != 0 {

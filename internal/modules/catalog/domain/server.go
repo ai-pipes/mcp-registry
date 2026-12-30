@@ -143,16 +143,20 @@ type ServerState struct {
 	// Kind is empty for an MCP server stored before kinds.
 	Kind ServerKind
 	// AgentID is the agent of the agents registry an a2a server calls.
-	AgentID      string
-	Name         string
-	Description  string
-	URL          string
-	Auth         AuthMode
-	SealedSecret kernel.SecretBytes // the zero value: no secret (ciphertext is not printed either)
-	Access       Access
-	TimeoutMs    int
-	DailyLimit   *int
-	NewTools     NewTools // empty: ShowNewTools
+	AgentID string
+	// ReviewURL and ReviewProtocol are what the agent's card asks for and an administrator has
+	// not approved; empty when nothing waits.
+	ReviewURL      string
+	ReviewProtocol string
+	Name           string
+	Description    string
+	URL            string
+	Auth           AuthMode
+	SealedSecret   kernel.SecretBytes // the zero value: no secret (ciphertext is not printed either)
+	Access         Access
+	TimeoutMs      int
+	DailyLimit     *int
+	NewTools       NewTools // empty: ShowNewTools
 	// OpenToEcosystem publishes the server to the agents of the agents registry.
 	OpenToEcosystem bool
 	Status          ServerStatus

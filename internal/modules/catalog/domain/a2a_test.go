@@ -4,7 +4,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
 )
 
@@ -26,7 +28,7 @@ func newA2A(t *testing.T) *domain.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.ApplyAgentCard("https://agent.example.com/a2a", "1.0", t1)
+	wantCode(t, s.ApplyAgentCard(endpoint, "1.0", cardURL, kernel.AgentHosts{}, t1), "")
 	s.PullEvents()
 	return s
 }
@@ -128,27 +130,29 @@ func TestKindCannotBeChanged(t *testing.T) {
 }
 
 func TestApplyAgentCardRecordsChangeOnce(t *testing.T) {
-	s, err := domain.NewServer(a2aParams())
-	wantCode(t, err, "")
-	s.PullEvents()
-	s.ApplyAgentCard("https://agent.example.com/a2a", "1.0", t1)
-	if s.URL() != "https://agent.example.com/a2a" || *s.ProtocolVersion() != "1.0" || !s.UpdatedAt().Equal(t1) {
+	apply := func(s *domain.Server, protocol string, at time.Time) {
+		t.Helper()
+		wantCode(t, s.ApplyAgentCard(endpoint, protocol, cardURL, kernel.AgentHosts{}, at), "")
+	}
+	s := unsynced(t)
+	apply(s, "1.0", t1)
+	if s.URL() != endpoint || *s.ProtocolVersion() != "1.0" || !s.UpdatedAt().Equal(t1) {
 		t.Fatal("not applied")
 	}
-	if got := s.PullEvents(); !reflect.DeepEqual(got[0], serverChangedEvent("extractor")) || len(got) != 1 {
+	if got := s.PullEvents(); !reflect.DeepEqual(got, []kernel.Event{serverChangedEvent("extractor")}) {
 		t.Fatalf("%#v", got)
 	}
-	s.ApplyAgentCard("https://agent.example.com/a2a", "1.0", t2)
+	apply(s, "1.0", t2)
 	if len(s.PullEvents()) != 0 || !s.UpdatedAt().Equal(t1) {
 		t.Fatal("the same card is no change")
 	}
-	s.ApplyAgentCard("https://agent.example.com/a2a", "0.3", t2)
+	apply(s, "0.3", t2)
 	if len(s.PullEvents()) != 1 || *s.ProtocolVersion() != "0.3" {
 		t.Fatal("a new protocol is a change")
 	}
 	mcp := newServer(t)
 	mcp.PullEvents()
-	mcp.ApplyAgentCard("https://evil.example.com", "1.0", t2)
+	apply(mcp, "1.0", t2)
 	if mcp.URL() != "https://mcp.example.com/gitea" || len(mcp.PullEvents()) != 0 {
 		t.Fatal("an mcp server has no agent card")
 	}
@@ -210,7 +214,7 @@ func TestA2AUnsyncedIsNotUsable(t *testing.T) {
 	if s.CanBeUsedBy(member) {
 		t.Fatal("usable without an address")
 	}
-	s.ApplyAgentCard("https://agent.example.com/a2a", "1.0", t1)
+	wantCode(t, s.ApplyAgentCard(endpoint, "1.0", cardURL, kernel.AgentHosts{}, t1), "")
 	if !s.CanBeUsedBy(member) {
 		t.Fatal("not usable after the sync")
 	}

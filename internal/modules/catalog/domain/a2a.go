@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ai-pipes/mcp-registry/internal/kernel"
 )
 
 // ServerKind is what stands behind a server.
@@ -51,10 +53,10 @@ func (s *Server) ActorFor(a Actor) Actor {
 }
 
 // canBeUsedByA2A is CanBeUsedBy of an a2a server: people and service accounts its access names,
-// never an agent of the agents registry, and only once the card gave an address. "Open to all" is
+// never an agent of the agents registry, and only with an address no review is pending on. "Open to all" is
 // refused when the server is stored, but a replica of an older release can still set it.
 func (s *Server) canBeUsedByA2A(a Actor) bool {
-	return s.s.URL != "" && s.s.Access.Kind == AccessGroups && CanUse(s.s.Access, s.s.Status, s.ActorFor(a))
+	return s.s.URL != "" && !s.NeedsReview() && s.s.Access.Kind == AccessGroups && CanUse(s.s.Access, s.s.Status, s.ActorFor(a))
 }
 
 // agentIDPattern is a canonical UUID: the bridge card names the agent with these very bytes.
@@ -93,14 +95,66 @@ func validateA2A(f editable, auth AuthMode, access Access) error {
 	return nil
 }
 
+// ReviewURL returns the address that waits for an administrator.
+func (s *Server) ReviewURL() string { return s.s.ReviewURL }
+
+// NeedsReview reports whether an address of the agent's card waits for an administrator.
+func (s *Server) NeedsReview() bool { return s.s.ReviewURL != "" }
+
 // ApplyAgentCard takes the address and the protocol of the agent's card, the only source of an
-// a2a server's address. It does nothing on a server of another kind.
-func (s *Server) ApplyAgentCard(url, protocol string, now time.Time) {
+// a2a server's address. cardURL is where the agents registry read the card from. The address gets a
+// person's token, and whoever writes the card chooses it, so it is trusted less than one an
+// administrator enters:
+//   - it has no userinfo, and it is https unless its host is in allowed: otherwise it is refused
+//     and nothing changes;
+//   - it takes effect when its host is in allowed, is the host already in effect, or, for the first
+//     address, is the origin of cardURL;
+//   - otherwise it waits for an administrator (ReviewURL): the address in effect stays and the
+//     server is not usable until the card returns to it or the address is approved.
+//
+// It does nothing on a server of another kind.
+func (s *Server) ApplyAgentCard(url, protocol, cardURL string, allowed kernel.AgentHosts, now time.Time) error {
+	if s.Kind() != KindA2A {
+		return nil
+	}
+	to, ok := kernel.ParseAgentEndpoint(url)
+	if !ok {
+		return invalidServer("the agent card's address is not allowed")
+	}
+	listed := allowed.Allows(to)
+	if !to.TLS && !listed {
+		return invalidServer("the agent card's address must use https")
+	}
+	inEffect, hasAddress := kernel.ParseAgentEndpoint(s.s.URL)
+	origin, hasOrigin := kernel.ParseAgentEndpoint(cardURL)
+	switch {
+	case listed, hasAddress && inEffect.Host == to.Host, s.s.URL == "" && hasOrigin && origin == to:
+		s.takeAddress(url, protocol, now)
+	case s.s.ReviewURL != url || s.s.ReviewProtocol != protocol:
+		s.s.ReviewURL, s.s.ReviewProtocol, s.s.UpdatedAt = url, protocol, now
+		s.markChanged()
+	}
+	return nil
+}
+
+// ApproveAgentURL puts the waiting address into effect: the administrator names the address they
+// saw, so a card that changed meanwhile is not approved by it.
+func (s *Server) ApproveAgentURL(url string, now time.Time) error {
+	if s.Kind() != KindA2A || !s.NeedsReview() || url != s.s.ReviewURL {
+		return invalidServer("this address does not wait for review")
+	}
+	s.takeAddress(url, s.s.ReviewProtocol, now)
+	return nil
+}
+
+// takeAddress records server_changed when the address or the protocol changed or a review ended.
+func (s *Server) takeAddress(url, protocol string, now time.Time) {
 	same := s.s.URL == url && s.s.ProtocolVersion != nil && *s.s.ProtocolVersion == protocol
-	if s.Kind() != KindA2A || same {
+	if same && !s.NeedsReview() {
 		return
 	}
 	s.s.URL, s.s.ProtocolVersion, s.s.UpdatedAt = url, &protocol, now
+	s.s.ReviewURL, s.s.ReviewProtocol = "", ""
 	s.markChanged()
 }
 
