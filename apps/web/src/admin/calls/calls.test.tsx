@@ -77,7 +77,7 @@ describe('CallsPage and AuditPage', () => {
             outcome: 'denied:needs_delegation',
             txn: '0123456789abcdef0123456789abcdef',
             parentTraceId: '4bf92f3577b34da6a3ce929d0e0e4736',
-            jti: 'jti-1',
+            jti: 'jti-1\u202E',
             mcpClientId: 'https://client.example/app.json',
             mcpClientName: 'Claude\u200B Code',
           },
@@ -93,7 +93,11 @@ describe('CallsPage and AuditPage', () => {
     expect(screen.getByText(/0123456789abcdef0123456789abcdef/)).toBeTruthy();
     expect(screen.getByText(/4bf92f3577b34da6a3ce929d0e0e4736/)).toBeTruthy();
     expect(screen.getByText(/jti-1/)).toBeTruthy();
-    expect(screen.getByTitle(strings.checks.hiddenCharacter)).toBeTruthy();
+    const marks = screen.getAllByTitle(strings.checks.hiddenCharacter);
+    expect(marks.map((m) => m.textContent)).toEqual([
+      expect.stringContaining('200B'),
+      expect.stringContaining('202E'),
+    ]);
     expect(screen.getByText(/client-without-name/)).toBeTruthy();
   });
 

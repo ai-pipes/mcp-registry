@@ -103,13 +103,25 @@ export const useKnownGroups = () =>
     queryKey: queryKeys.knownGroups,
     queryFn: () => api.get('/api/groups/known', KnownGroups),
   });
-/** The gateway as an agent of the agents registry (admin); read again while it is set up. */
+/**
+ * How often the bridge is read again: often while the registry has something to answer, slowly
+ * afterwards (a server added later gets its need by an event), never without a bridge.
+ */
+export function bridgePollInterval(bridge: BridgeStatus | undefined): number | false {
+  if (!bridge?.configured) return false;
+  const waiting =
+    bridge.state === 'pending' ||
+    bridge.cardStatus === 'pending' ||
+    bridge.needs.some((n) => !n.approved);
+  return waiting ? 5000 : 60_000;
+}
+/** The gateway as an agent of the agents registry (admin). */
 export const useBridge = () =>
   useQuery({
     queryKey: queryKeys.bridge,
     queryFn: () => api.get('/api/ecosystem/bridge', BridgeStatus),
     // The registry's approval arrives on its own.
-    refetchInterval: (query) => (query.state.data?.configured ? 5000 : false),
+    refetchInterval: (query) => bridgePollInterval(query.state.data),
   });
 /** The agents of the agents registry, for an `a2a` server (admin). */
 export const useRegistryAgents = () =>

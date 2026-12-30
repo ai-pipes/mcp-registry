@@ -684,6 +684,9 @@ export const strings = {
     agentProtocolLabel: 'A2A protocol',
     kindAgent: 'Agent (A2A)',
     bridgeCardPending: 'Waiting for the agents registry to approve the bridge card',
+    bridgeNotReady: 'The bridge is not ready',
+    bridgeCardNotListed: 'The bridge card does not list this server yet',
+    bridgeUnreadable: 'The bridge state could not be read',
     heldAddressTitle: 'The agent’s card names a new address',
     heldAddressHint:
       'The server is not usable until the card returns to the address in use or you approve the new one. Calls to it carry a token of the person who calls.',

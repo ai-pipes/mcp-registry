@@ -87,7 +87,7 @@ function Trace({ call }: { call: CallEntry }) {
   ].filter((line) => line !== null);
   return lines.map((line) => (
     <div key={line} className="break-all text-muted-foreground">
-      {line}
+      <VisibleText text={line} />
     </div>
   ));
 }

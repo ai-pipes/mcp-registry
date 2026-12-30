@@ -105,7 +105,8 @@ export const CreateServerRequest = NewServerFields.extend({
 export type CreateServerRequest = z.infer<typeof CreateServerRequest>;
 
 /** `PUT /api/servers/:slug`: everything but the slug. */
-// An edit of an `a2a` server may leave `kind` and the agent out, so only an MCP body is checked.
+// An edit of an `a2a` server names `kind: 'a2a'` and may leave the agent out. A body without
+// `kind` is checked as MCP.
 export const UpdateServerRequest = ServerFields.superRefine((f, ctx) => {
   if (f.kind !== 'a2a') checkKind(f, ctx);
 });

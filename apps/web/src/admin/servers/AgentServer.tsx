@@ -1,4 +1,4 @@
-import { ServerView } from '@mcp/contracts';
+import { ServerView, type BridgeStatus } from '@mcp/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client.ts';
 import { queryKeys, useBridge } from '@/api/queries.ts';
@@ -11,11 +11,20 @@ import { strings } from '@/strings.ts';
 
 const t = strings.servers;
 
-/** Says that the registry has not yet approved what the bridge card needs of this server. */
+/** Why calls of this server cannot go through the bridge; `null` when nothing is in the way. */
+function bridgeObstacle(bridge: BridgeStatus, slug: string): string | null {
+  const needs = bridge.needs.filter((n) => n.server === slug);
+  if (needs.some((n) => !n.approved)) return t.bridgeCardPending;
+  if (!bridge.configured || !bridge.usable) return t.bridgeNotReady;
+  return needs.length === 0 ? t.bridgeCardNotListed : null;
+}
+
+/** Says what stands between this server and its agent; nothing while the bridge is being read. */
 export function BridgeCardBadge({ slug }: { slug: string }) {
-  const bridge = useBridge();
-  const waiting = bridge.data?.needs.some((n) => n.server === slug && !n.approved);
-  return waiting ? <Badge variant="secondary">{t.bridgeCardPending}</Badge> : null;
+  const { data, isError } = useBridge();
+  // A failed re-read keeps what was read before.
+  const text = data ? bridgeObstacle(data, slug) : isError ? t.bridgeUnreadable : null;
+  return text === null ? null : <Badge variant="secondary">{text}</Badge>;
 }
 
 /** An address the agent's card names that only an administrator may put into effect. */

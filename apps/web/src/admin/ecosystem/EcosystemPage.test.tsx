@@ -197,6 +197,15 @@ describe('EcosystemPage', () => {
     expect(unlinks).toBe(1);
   });
 
+  it('offers no bridge while there is neither a bridge nor a link', async () => {
+    serveStatus(none);
+    const { queryClient } = renderWithApp(<EcosystemPage />);
+    await field();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(screen.queryByText(t.bridgeTitle)).toBeNull();
+    expect(screen.queryByLabelText('Agent id')).toBeNull();
+  });
+
   it('registers the bridge with an agent id', async () => {
     serveStatus(linked);
     let body: unknown;
