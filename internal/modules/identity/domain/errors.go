@@ -37,6 +37,9 @@ const (
 	CodeLinkCodeRefused         = "link_code_refused"
 	CodeRegistryUnreachable     = "registry_unreachable"
 
+	// CodeBridgeNotReady: the gateway's agent in the agents registry is not registered and approved.
+	CodeBridgeNotReady = "bridge_not_ready"
+
 	// OAuth error codes of RFC 6749 / 7591 / 8707, spelled as the RFCs do.
 	CodeInvalidRedirectURI      = "invalid_redirect_uri"
 	CodeInvalidClientMetadata   = "invalid_client_metadata"

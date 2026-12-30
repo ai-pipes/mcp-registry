@@ -70,7 +70,7 @@ type identityWiring struct {
 	service        *identity.Service // built once; identity's routes and the platform's routes share it
 }
 
-// unconfiguredOIDC is the provider of a server without OIDC_*: both methods fail with a plain
+// unconfiguredOIDC is the provider of a server without OIDC_*: all methods fail with a plain
 // error (v1.0.1:apps/server/src/platform/container.ts unconfiguredOidc), which is not the module's idp_unavailable.
 type unconfiguredOIDC struct{}
 
@@ -82,6 +82,10 @@ func (unconfiguredOIDC) AuthorizationURL(context.Context, idapp.OIDCAuthorizatio
 
 func (unconfiguredOIDC) Exchange(context.Context, idapp.OIDCExchangeInput) (domain.OIDCClaims, error) {
 	return domain.OIDCClaims{}, errOIDCNotConfigured
+}
+
+func (unconfiguredOIDC) ExchangeIdentity(context.Context, idapp.OIDCExchangeInput) (idapp.OIDCIdentity, error) {
+	return idapp.OIDCIdentity{}, errOIDCNotConfigured
 }
 
 // oidcConfigFor is what the provider adapter gets from the configuration: the client, the redirect

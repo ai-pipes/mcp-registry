@@ -25,12 +25,25 @@ type fakeOIDC struct {
 	Next         *domain.OIDCClaims
 	LastExchange *app.OIDCExchangeInput
 	Unavailable  bool
+	// Fresh is what ExchangeIdentity adds to Next; LastAuthorization the last request built.
+	IDToken           string
+	AuthTime          time.Time
+	LastAuthorization *app.OIDCAuthorizationInput
+}
+
+func (o *fakeOIDC) ExchangeIdentity(ctx context.Context, in app.OIDCExchangeInput) (app.OIDCIdentity, error) {
+	claims, err := o.Exchange(ctx, in)
+	if err != nil {
+		return app.OIDCIdentity{}, err
+	}
+	return app.OIDCIdentity{Claims: claims, IDToken: kernel.NewSecret(o.IDToken), AuthTime: o.AuthTime}, nil
 }
 
 func (o *fakeOIDC) AuthorizationURL(_ context.Context, in app.OIDCAuthorizationInput) (*url.URL, error) {
 	if o.Unavailable {
 		return nil, domain.Err(domain.CodeIDPUnavailable, "provider unreachable")
 	}
+	o.LastAuthorization = &in
 	u, _ := url.Parse("https://id.example/authorize")
 	q := u.Query()
 	q.Set("state", in.State.Reveal())

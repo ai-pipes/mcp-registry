@@ -19,6 +19,16 @@ type OIDCAuthorizationInput struct {
 	State         kernel.Secret
 	CodeChallenge string
 	Nonce         kernel.Secret
+	// FreshLogin asks the provider to sign the person in again (max_age=0 and prompt=login).
+	FreshLogin bool
+}
+
+// OIDCIdentity is a finished sign-in with what the bridge needs of it. IDToken is exchanged once and
+// never kept. AuthTime is the ID token's auth_time: the zero time when it has none (never Unix 0).
+type OIDCIdentity struct {
+	Claims   domain.OIDCClaims
+	IDToken  kernel.Secret
+	AuthTime time.Time
 }
 
 // OIDCExchangeInput is a callback's code with the secrets of the attempt it belongs to, each a
@@ -31,13 +41,15 @@ type OIDCExchangeInput struct {
 	Iss *string
 }
 
-// OIDCProvider talks to the identity provider: Authorization Code + PKCE. Both methods return a
+// OIDCProvider talks to the identity provider: Authorization Code + PKCE. All methods return a
 // *domain.Error with code idp_unavailable while the provider cannot be reached; the server itself,
 // /mcp and token auth never wait for it. Any other error means the exchange was rejected.
 type OIDCProvider interface {
 	AuthorizationURL(ctx context.Context, in OIDCAuthorizationInput) (*url.URL, error)
 	// Exchange trades the code for tokens, checks the ID token (signature, nonce) and returns the claims.
 	Exchange(ctx context.Context, in OIDCExchangeInput) (domain.OIDCClaims, error)
+	// ExchangeIdentity is Exchange that also hands out the ID token and when the person signed in.
+	ExchangeIdentity(ctx context.Context, in OIDCExchangeInput) (OIDCIdentity, error)
 }
 
 // RateLimiter counts failures per key (a client IP) by domain.LimiterRule.

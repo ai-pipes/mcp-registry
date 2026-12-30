@@ -26,6 +26,11 @@ type fakeOIDC struct {
 	Unavailable  bool
 }
 
+func (o *fakeOIDC) ExchangeIdentity(ctx context.Context, in app.OIDCExchangeInput) (app.OIDCIdentity, error) {
+	claims, err := o.Exchange(ctx, in)
+	return app.OIDCIdentity{Claims: claims, IDToken: kernel.NewSecret("id-token")}, err
+}
+
 func (o *fakeOIDC) AuthorizationURL(_ context.Context, in app.OIDCAuthorizationInput) (*url.URL, error) {
 	if o.Unavailable {
 		return nil, domain.Err(domain.CodeIDPUnavailable, "provider unreachable")
