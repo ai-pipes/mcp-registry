@@ -31,11 +31,11 @@ package compat_test
 //     same (a digest of the 2.x columns of every row, the embedding included; 0027_search_sources.sql
 //     adds columns the reference does not have): nothing was reindexed;
 //   - the call log, the quota counters and the audit rows of before are unchanged (a digest of every
-//     row; of gateway.calls the columns before 0034, whose new ones stay empty), the quota counter goes on counting;
+//     row; of gateway.calls the columns before 0034, whose newer ones stay empty), the quota counter goes on counting;
 //   - the pending link still signs in, a NEW sign-in works, and the web sessions of before the swap go
 //     on working (the compatibility requirements would allow them to be lost; the images keep them,
 //     which is pinned); schema_migrations and the key check are unchanged (decided migrations-2-6: the
-//     migrations of this tree the old database lacks, 0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql, 0031_identity_ecosystem.sql, 0032_catalog_ecosystem.sql, 0033_identity_ecosystem_link.sql and 0034_gateway_call_actor.sql, are added, nothing else),
+//     migrations of this tree the old database lacks, 0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql, 0031_identity_ecosystem.sql, 0032_catalog_ecosystem.sql, 0033_identity_ecosystem_link.sql, 0034_gateway_call_actor.sql, 0035_identity_bridge.sql, 0036_catalog_a2a.sql and 0037_gateway_call_bridge.sql, are added, nothing else),
 //     and the old image's tokens keep working
 //     (the enterprise image, COMPAT_EDITION=ee, applies the first migration of its own set and
 //     nothing else);
@@ -312,12 +312,14 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 
 	after := upgradeTake(t, s, member.token)
 	upgradeExpectSame(t, before, after, wantMigrations)
-	// The rows written before the swap say nothing of an agent acting for a person (0034).
+	// The rows written before the swap say nothing of an agent acting for a person (0034) or of a call
+	// through the bridge (0037).
 	if s.Fixed(harness.DevMigrations26) {
 		ids := slices.Collect(maps.Keys(before.calls))
 		var empty int
 		if err := s.DB.QueryRow(t.Context(), `select count(*) from gateway.calls where id::text = any($1)
-			and actor_id is null and delegation_id is null and txn is null and actor_chain = '{}'`, ids).Scan(&empty); err != nil {
+			and actor_id is null and delegation_id is null and txn is null and actor_chain = '{}'
+			and parent_trace_id is null and jti is null and mcp_client_id is null and mcp_client_name is null`, ids).Scan(&empty); err != nil {
 			t.Fatal(err)
 		}
 		if empty != len(ids) {

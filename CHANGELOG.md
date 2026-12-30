@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file. The format foll
 3. **With several replicas, open servers to agents after every replica runs this version.** A 3.1.0 replica does not accept call tokens.
 4. **The migration `0033_identity_ecosystem_link.sql` ends the cheap rollback too.** It adds the link to an agents registry and the agents' state (two tables and the sequence `identity.ecosystem_link_generation`); once this version has started on a database, 3.1.0 refuses it. The way back is the dump taken before upgrading (#152).
 5. **The migration `0034_gateway_call_actor.sql` ends the cheap rollback as well.** It adds four columns to the call log (`actor_id`, `delegation_id`, `txn`, `actor_chain`); once this version has started on a database, 3.1.0 refuses it. Take a dump before upgrading and restore it to go back.
+6. **The migrations `0035_identity_bridge.sql`, `0036_catalog_a2a.sql` and `0037_gateway_call_bridge.sql` end the cheap rollback too.** They add the tables of the bridge to agents, the kind of a server and four columns of the call log; to go back, restore the dump taken before upgrading.
 
 ### Added
 
