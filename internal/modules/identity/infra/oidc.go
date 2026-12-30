@@ -376,7 +376,7 @@ func (p *OIDCProvider) ExchangeIdentity(ctx context.Context, in app.OIDCExchange
 	}
 	return app.OIDCIdentity{
 		Claims:  domain.OIDCClaims{Sub: subject, Name: name, Email: email, Groups: groups},
-		IDToken: kernel.NewSecret(rawID), AuthTime: authTime,
+		IDToken: kernel.NewSecret(rawID), AuthTime: authTime, IssuedAt: idt.IssuedAt,
 	}, nil
 }
 

@@ -28,7 +28,7 @@ type fakeOIDC struct {
 
 func (o *fakeOIDC) ExchangeIdentity(ctx context.Context, in app.OIDCExchangeInput) (app.OIDCIdentity, error) {
 	claims, err := o.Exchange(ctx, in)
-	return app.OIDCIdentity{Claims: claims, IDToken: kernel.NewSecret("id-token")}, err
+	return app.OIDCIdentity{Claims: claims, IDToken: kernel.NewSecret("id-token"), AuthTime: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, err
 }
 
 func (o *fakeOIDC) AuthorizationURL(_ context.Context, in app.OIDCAuthorizationInput) (*url.URL, error) {

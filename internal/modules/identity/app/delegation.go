@@ -179,11 +179,19 @@ func CompleteDelegation(ctx context.Context, d Deps, state, code kernel.Secret, 
 	if delegatingPerson(user) == nil || user.ID != login.UserID {
 		return none, errDelegationOther
 	}
-	if !domain.FreshSignIn(identity.AuthTime, login.StartedAt) {
-		return none, errDelegationStale
+	// Only auth_time proves that the person signed in for this flow. A token without it proves
+	// nothing, unless the operator lets its iat stand in.
+	signedInAt := identity.AuthTime
+	if signedInAt.IsZero() {
+		if d.BridgePresenceFromIAT {
+			signedInAt = identity.IssuedAt
+			warnBridge(d, "presence_from_iat")
+		} else {
+			warnBridge(d, "auth_time_missing")
+		}
 	}
-	if identity.AuthTime.IsZero() {
-		warnBridge(d, "auth_time_missing")
+	if !domain.FreshSignIn(signedInAt, login.StartedAt) {
+		return none, errDelegationStale
 	}
 	person, err := signedInPerson(ctx, d, *user, identity.Claims)
 	if err != nil {

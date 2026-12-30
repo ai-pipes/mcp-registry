@@ -8,7 +8,6 @@ import (
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
-	"github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity/infra/oidctest"
 )
 
@@ -52,7 +51,7 @@ func TestExchangeIdentityReturnsIDTokenAndAuthTime(t *testing.T) {
 	}
 }
 
-// Dex sends no auth_time: that is the zero time, which passes as fresh, not Unix 0, which would not.
+// Dex sends no auth_time: that is the zero time, not Unix 0, and the token's iat is told beside it.
 func TestExchangeIdentityWithoutAuthTimeIsZeroTime(t *testing.T) {
 	for name, extra := range map[string]map[string]any{"absent": nil, "null": {"auth_time": nil}} {
 		r := newRig(t, nil)
@@ -61,7 +60,7 @@ func TestExchangeIdentityWithoutAuthTimeIsZeroTime(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !got.AuthTime.IsZero() || !domain.FreshSignIn(got.AuthTime, time.Now()) {
+		if !got.AuthTime.IsZero() || time.Since(got.IssuedAt).Abs() > time.Minute {
 			t.Errorf("%s: auth time %v", name, got.AuthTime)
 		}
 	}

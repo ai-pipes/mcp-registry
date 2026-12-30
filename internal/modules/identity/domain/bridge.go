@@ -107,12 +107,11 @@ func isScopeToken(s string) bool {
 // freshSignInSkew is how much earlier than the start of the flow auth_time may be.
 const freshSignInSkew = time.Minute
 
-// FreshSignIn says whether a sign-in with this auth_time was made for the flow that started at
-// startedAt. A zero authTime passes: some providers send no auth_time, and the registry then counts
-// no presence from the ID token. A missing claim must therefore be passed as time.Time{}, not as
-// time.Unix(0, 0).
-func FreshSignIn(authTime, startedAt time.Time) bool {
-	return authTime.IsZero() || !authTime.Before(startedAt.Add(-freshSignInSkew))
+// FreshSignIn says whether a sign-in at signedInAt was made for the flow that started at
+// startedAt. The zero time, a sign-in nothing is known about, is not fresh. A token without
+// auth_time must be told as time.Time{}, not as time.Unix(0, 0), so that the caller can tell it.
+func FreshSignIn(signedInAt, startedAt time.Time) bool {
+	return !signedInAt.IsZero() && !signedInAt.Before(startedAt.Add(-freshSignInSkew))
 }
 
 // SameOrigin says whether candidate is an absolute http(s) URL without userinfo on the scheme and

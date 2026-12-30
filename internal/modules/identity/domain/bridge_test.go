@@ -111,7 +111,7 @@ func TestFreshSignIn(t *testing.T) {
 		authTime time.Time
 		want     bool
 	}{
-		{"no auth_time", time.Time{}, true},
+		{"no auth_time", time.Time{}, false},
 		{"after the start", start.Add(10 * time.Second), true},
 		{"59 s before", start.Add(-59 * time.Second), true},
 		{"60 s before", start.Add(-time.Minute), true},

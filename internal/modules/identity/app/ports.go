@@ -25,10 +25,12 @@ type OIDCAuthorizationInput struct {
 
 // OIDCIdentity is a finished sign-in with what the bridge needs of it. IDToken is exchanged once and
 // never kept. AuthTime is the ID token's auth_time: the zero time when it has none (never Unix 0).
+// IssuedAt is its iat.
 type OIDCIdentity struct {
 	Claims   domain.OIDCClaims
 	IDToken  kernel.Secret
 	AuthTime time.Time
+	IssuedAt time.Time
 }
 
 // OIDCExchangeInput is a callback's code with the secrets of the attempt it belongs to, each a
@@ -766,6 +768,10 @@ type Deps struct {
 	BridgeDelegations BridgeDelegations
 	BridgeConsents    BridgeConsents
 	BridgeLogins      BridgeLogins
+	// BridgePresenceFromIAT (BRIDGE_PRESENCE_FROM_IAT=on, off by default) takes the iat of a
+	// delegation sign-in's ID token without auth_time as the time the person signed in, for a
+	// provider that sends none (Dex); the meaning of the registry's DELEGATION_PRESENCE_FROM_IAT.
+	BridgePresenceFromIAT bool
 	// BridgeTargets tells which agent a person may delegate to the bridge for.
 	BridgeTargets DelegationTargets
 	// OpenKey opens a sealed key of a link or of the bridge.

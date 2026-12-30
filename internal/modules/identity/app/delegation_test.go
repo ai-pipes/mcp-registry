@@ -366,18 +366,39 @@ func TestCompleteDelegationRefusesStaleAuthTime(t *testing.T) {
 	}
 }
 
-// Dex sends no auth_time: the sign-in is accepted and the gap is logged.
-func TestCompleteDelegationAcceptsMissingAuthTime(t *testing.T) {
+// A sign-in without auth_time (Dex sends none) proves no presence: refused unless the operator lets
+// the token's iat stand in for it.
+func TestCompleteDelegationMissingAuthTime(t *testing.T) {
 	e := newDlgEnv(t)
-	e.f.OIDC.AuthTime = time.Time{}
+	now := e.f.Clock.Now()
+	e.f.OIDC.AuthTime, e.f.OIDC.IssuedAt = time.Time{}, now
+	_, err := e.complete(t)
+	wantRefusal(t, err, domain.CodeNotAllowed, "the identity provider did not ask you to sign in again")
+	if len(e.sts.calls) != 0 || !strings.Contains(e.log.String(), "auth_time_missing") {
+		t.Fatalf("calls %v log %q", e.sts.calls, e.log.String())
+	}
+
+	e.f.Deps.BridgePresenceFromIAT = true
 	e.sts.idToken = []answer{issued("t1", dlgID)}
-	out, err := e.complete(t)
-	if err != nil || !out.Done {
+	if out, err := e.complete(t); err != nil || !out.Done {
 		t.Fatalf("%+v %v", out, err)
 	}
-	if !strings.Contains(e.log.String(), "auth_time_missing") {
-		t.Fatalf("log %q", e.log.String())
+	for name, iat := range map[string]time.Time{"no iat": {}, "old iat": now.Add(-61 * time.Second)} {
+		e.f.OIDC.IssuedAt = iat
+		_, err := e.complete(t)
+		if de, ok := domain.AsError(err); !ok || de.Code != domain.CodeNotAllowed {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
+}
+
+// The setting stands in for a missing auth_time only: an old one is old.
+func TestCompleteDelegationIATDoesNotReplaceAStaleAuthTime(t *testing.T) {
+	e := newDlgEnv(t)
+	e.f.Deps.BridgePresenceFromIAT = true
+	e.f.OIDC.AuthTime, e.f.OIDC.IssuedAt = e.f.Clock.Now().Add(-time.Hour), e.f.Clock.Now()
+	_, err := e.complete(t)
+	wantRefusal(t, err, domain.CodeNotAllowed, "the identity provider did not ask you to sign in again")
 }
 
 func TestCompleteDelegationStoresCoveringDelegation(t *testing.T) {
