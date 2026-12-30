@@ -308,7 +308,8 @@ func TestCallAgentRetriesOnce401(t *testing.T) {
 	t.Run("twice", func(t *testing.T) {
 		h := newAgentHarness()
 		h.agents.steps = []agentStep{unauthorized}
-		wantText(t, h.ask(t, `{"text":"hi"}`), domain.TextRejected("Extractor"))
+		// An agent has no server key: the credential is the person's token from the registry.
+		wantText(t, h.ask(t, `{"text":"hi"}`), "Extractor did not accept the token mcp-registry got for you from the agents registry. Try again later or ask your administrator.")
 		h.wantOneRow(t, domain.OutcomeTransportError)
 		if len(h.agents.calls) != 2 || len(h.bridge.requests) != 2 {
 			t.Fatalf("%d calls, %d tokens", len(h.agents.calls), len(h.bridge.requests))
