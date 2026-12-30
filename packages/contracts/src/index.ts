@@ -1,4 +1,5 @@
 export { ErrorBody } from './errors.ts';
+export { EcosystemStatus, LinkEcosystemRequest } from './ecosystem.ts';
 export {
   AuthMethods,
   CallbackQuery,

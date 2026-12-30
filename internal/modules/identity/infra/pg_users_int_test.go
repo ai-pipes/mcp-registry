@@ -4,8 +4,10 @@ package infra
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -277,5 +279,176 @@ func TestTouchLastLoginKeepsTheDirectorysSuspension(t *testing.T) {
 	}
 	if u := must(f.a.Users.FindByID(ctx, f.u.ID)); u.AccessSuspendedAt != nil {
 		t.Fatalf("mode off %+v", u)
+	}
+}
+
+const agentSub = "svc-agent-0b6f3c1a-5d0e-4c55-9b57-2f1a9d3c7e10"
+
+// Two first call tokens of one agent at once store one account, with one audit record.
+func TestCreateManagedAgentInsertsOnce(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	in := app.NewManagedAgent{Sub: agentSub, Name: "agent", Groups: []string{"ar:ops"}, At: t0}
+
+	var wg sync.WaitGroup
+	var users [2]domain.User
+	var created [2]bool
+	var errs [2]error
+	for i := range 2 {
+		wg.Go(func() { users[i], created[i], errs[i] = a.Users.CreateManagedAgent(ctx, in, userRecord("user.create")) })
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil || created[0] == created[1] {
+		t.Fatalf("created %v, errors %v", created, errs)
+	}
+	u := users[0]
+	if created[1] {
+		u = users[1]
+	}
+	if u.OIDCSub != agentSub || u.Name != "agent" || u.Kind != domain.KindService || u.Role != domain.RoleMember ||
+		!u.EcosystemManaged || !slices.Equal(u.EcosystemGroups, []string{"ar:ops"}) || u.Groups == nil || len(u.Groups) != 0 ||
+		u.OwnerID != nil || u.LastLoginAt != nil || !u.CreatedAt.Equal(t0) {
+		t.Fatalf("user = %+v", u)
+	}
+	if n := countRows(t, pool, `select count(*) from identity.users`); n != 1 {
+		t.Fatalf("%d rows", n)
+	}
+	if got := auditActions(t, pool); !slices.Equal(got, []string{"user.create"}) {
+		t.Fatalf("audit = %v", got)
+	}
+}
+
+func TestCreateManagedAgentLeavesAnExistingAccount(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	manual, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: agentSub, Name: "manual", Groups: []string{"ct-ops"}, At: t0}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manual.EcosystemManaged || manual.EcosystemGroups == nil || len(manual.EcosystemGroups) != 0 {
+		t.Fatalf("manual = %+v", manual)
+	}
+	_, created, err := a.Users.CreateManagedAgent(ctx, app.NewManagedAgent{Sub: agentSub, Name: "agent", Groups: []string{"ar:ops"}, At: t0}, userRecord("user.create"))
+	if err != nil || created {
+		t.Fatalf("created = %v, err = %v", created, err)
+	}
+	if got := must(a.Users.FindBySub(ctx, agentSub)); !reflect.DeepEqual(*got, manual) {
+		t.Fatalf("the account changed: %+v", got)
+	}
+	if got := auditActions(t, pool); len(got) != 0 {
+		t.Fatalf("audit = %v", got)
+	}
+}
+
+func TestSetEcosystemGroupsSkipsADisabledAccount(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	svc, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: agentSub, Name: "manual", Groups: []string{"ct-ops"}, At: t0}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	person := newUser(t, a, "ann")
+	record := records(auditEntry(nil, "user.ecosystem", svc.ID))
+	set := func(id string) *domain.User {
+		t.Helper()
+		u, err := a.Users.SetEcosystemGroups(ctx, id, []string{"ar:dev", "ar:ops"}, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+
+	sqlExec(t, pool, `update identity.users set disabled = true where id = $1`, svc.ID)
+	for _, id := range []string{svc.ID, person.ID, noSuchID, "not-a-uuid"} {
+		if u := set(id); u != nil {
+			t.Fatalf("%s: %+v", id, u)
+		}
+	}
+	for _, id := range []string{svc.ID, person.ID} {
+		if u := must(a.Users.FindByID(ctx, id)); u.EcosystemManaged || len(u.EcosystemGroups) != 0 {
+			t.Fatalf("written: %+v", u)
+		}
+	}
+	if got := auditActions(t, pool); len(got) != 0 {
+		t.Fatalf("audit = %v", got)
+	}
+
+	sqlExec(t, pool, `update identity.users set disabled = false where id = $1`, svc.ID)
+	u := set(svc.ID)
+	if u == nil || !u.EcosystemManaged || !slices.Equal(u.EcosystemGroups, []string{"ar:dev", "ar:ops"}) || !slices.Equal(u.Groups, []string{"ct-ops"}) {
+		t.Fatalf("user = %+v", u)
+	}
+	if got := must(a.Users.FindByID(ctx, svc.ID)); !reflect.DeepEqual(got, u) {
+		t.Fatalf("stored %+v, returned %+v", got, u)
+	}
+	if got := auditActions(t, pool); !slices.Equal(got, []string{"user.ecosystem"}) {
+		t.Fatalf("audit = %v", got)
+	}
+}
+
+func TestSetEcosystemGroupsWritesOnlyAChange(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	svc, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: agentSub, Name: "manual", At: t0}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := records(auditEntry(nil, "user.ecosystem", svc.ID))
+	set := func(groups ...string) *domain.User {
+		t.Helper()
+		u, err := a.Users.SetEcosystemGroups(ctx, svc.ID, groups, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	// Adoption writes even with no groups; the same again writes nothing; new groups write.
+	if u := set(); u == nil || !u.EcosystemManaged {
+		t.Fatalf("adopt = %+v", u)
+	}
+	if u := set(); u != nil {
+		t.Fatalf("unchanged = %+v", u)
+	}
+	if u := set("ar:ops"); u == nil || !slices.Equal(u.EcosystemGroups, []string{"ar:ops"}) {
+		t.Fatalf("regroup = %+v", u)
+	}
+	if u := set("ar:ops"); u != nil {
+		t.Fatalf("unchanged = %+v", u)
+	}
+	if got := auditActions(t, pool); !slices.Equal(got, []string{"user.ecosystem", "user.ecosystem"}) {
+		t.Fatalf("audit = %v", got)
+	}
+}
+
+// The list carries the feed's state of the agent a service account is named after, joined by the
+// domain's sub prefix; a person, another account and a single read carry none.
+func TestListJoinsTheAgentsState(t *testing.T) {
+	ctx := context.Background()
+	pool, a := setup(t)
+	const agentID = "0b6f3c1a-5d0e-4c55-9b57-2f1a9d3c7e10"
+	agent, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: domain.CallTokenSubPrefix + agentID, Name: "agent", At: t0}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.Users.CreateServiceAccount(ctx, app.NewServiceAccount{Sub: "svc-bot", Name: "bot", At: t0.Add(time.Second)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	states := func() []domain.AgentState {
+		rows, err := a.Users.List(ctx)
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("%+v %v", rows, err)
+		}
+		return []domain.AgentState{rows[0].EcosystemState, rows[1].EcosystemState}
+	}
+	if got := states(); !slices.Equal(got, []domain.AgentState{"", ""}) {
+		t.Fatalf("before the feed: %v", got)
+	}
+	exec(t, pool, `insert into identity.ecosystem_agents (agent_id, state) values ($1, 'suspended')`, agentID)
+	if got := states(); !slices.Equal(got, []domain.AgentState{domain.AgentSuspended, ""}) {
+		t.Fatalf("after the feed: %v", got)
+	}
+	u, err := a.Users.FindByID(ctx, agent.ID)
+	if err != nil || u == nil || u.EcosystemState != "" {
+		t.Fatalf("single read: %+v %v", u, err)
 	}
 }

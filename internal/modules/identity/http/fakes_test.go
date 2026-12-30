@@ -290,6 +290,14 @@ func (r fakeUsers) SuspendAccess(_ context.Context, id string, at time.Time, aud
 	return true, nil
 }
 
+func (r fakeUsers) CreateManagedAgent(context.Context, app.NewManagedAgent, app.AuditFor[domain.User]) (domain.User, bool, error) {
+	return domain.User{}, false, nil
+}
+
+func (r fakeUsers) SetEcosystemGroups(context.Context, string, []string, []kernel.AuditEntry) (*domain.User, error) {
+	return nil, nil
+}
+
 // CreateServiceAccount inserts unless the sub is taken.
 func (r fakeUsers) CreateServiceAccount(_ context.Context, in app.NewServiceAccount, audit app.AuditFor[domain.User]) (domain.User, bool, error) {
 	for _, u := range r.s.users {

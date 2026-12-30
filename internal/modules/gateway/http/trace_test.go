@@ -93,6 +93,52 @@ func TestClassicCallCarriesTheHeaderTrace(t *testing.T) {
 	}
 }
 
+// classicMetaBody is a classic tools/call of gw.echo whose params carry meta as _meta.
+func classicMetaBody(id int, meta map[string]any) string {
+	return rpcBody(id, "tools/call", map[string]any{"name": "call_tool", "arguments": map[string]any{"tool": "gw.echo", "arguments": map[string]any{}}, "_meta": meta})
+}
+
+// A classic request's _meta trace context is read like a modern one's: before the headers, an
+// invalid one leaving the headers' pair, each source a pair; in a batch, message by message.
+func TestClassicCallCarriesTheMetaTrace(t *testing.T) {
+	e := newEnvWrapped(t, nil, func(l *slog.Logger, h http.Handler) http.Handler { return httpx.RequestID(l)(h) })
+	seen := traces(e)
+	post := func(body string, hdr ...string) {
+		t.Helper()
+		if r := e.post(t, aliceToken, body, hdr...); r.status != 200 {
+			t.Fatalf("%d %s", r.status, r.body)
+		}
+	}
+	post(classicMetaBody(1, map[string]any{"traceparent": metaParent, "tracestate": "m=1", "baggage": "k=v"}))
+	post(classicMetaBody(1, map[string]any{"traceparent": "00-bad", "tracestate": "m=1"}), "traceparent: "+headerParent)
+	post(classicMetaBody(1, map[string]any{"traceparent": metaParent}), "traceparent: "+headerParent, "tracestate: h=1")
+	post("["+classicMetaBody(1, map[string]any{"traceparent": metaParent, "tracestate": "m=1"})+","+rpcBody(2, "tools/call", map[string]any{"name": "call_tool", "arguments": map[string]any{"tool": "gw.echo", "arguments": map[string]any{}}})+"]", "traceparent: "+headerParent, "tracestate: h=1")
+	want := []kernel.TraceContext{
+		{Traceparent: metaParent, Tracestate: "m=1"},
+		{Traceparent: headerParent},
+		{Traceparent: metaParent},
+		{Traceparent: metaParent, Tracestate: "m=1"},
+		{Traceparent: headerParent, Tracestate: "h=1"},
+	}
+	got := seen()
+	if len(got) != len(want) {
+		t.Fatalf("%d calls", len(got))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("call %d: %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	for _, r := range logRecordsOf(t, e.logText()) {
+		if r["msg"] == "request" {
+			if r["traceId"] != "0af7651916cd43dd8448eb211c80319c" {
+				t.Errorf("first access record: %v", r)
+			}
+			break
+		}
+	}
+}
+
 func logRecordsOf(t *testing.T, text string) []map[string]any {
 	t.Helper()
 	var out []map[string]any

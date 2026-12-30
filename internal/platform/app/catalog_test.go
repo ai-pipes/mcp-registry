@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -17,8 +20,12 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
+	idapp "github.com/ai-pipes/mcp-registry/internal/modules/identity/app"
+	iddomain "github.com/ai-pipes/mcp-registry/internal/modules/identity/domain"
+	idinfra "github.com/ai-pipes/mcp-registry/internal/modules/identity/infra"
 	"github.com/ai-pipes/mcp-registry/internal/platform/config"
 	"github.com/ai-pipes/mcp-registry/internal/platform/httpx"
+	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 	"github.com/ai-pipes/mcp-registry/internal/platform/upstream"
 )
 
@@ -171,7 +178,7 @@ func TestCatalogWiringFacts(t *testing.T) {
 		t.Errorf("interval = %v, want SYNC_INTERVAL_HOURS", e.c.interval)
 	}
 	jobs := e.c.module().Jobs
-	if len(jobs) != 1 || jobs[0].Name != "catalog-sync" || jobs[0].Every != 6*time.Hour {
+	if len(jobs) != 2 || jobs[0].Name != "catalog-sync" || jobs[0].Every != 6*time.Hour || jobs[1].Name != "ecosystem-sections" {
 		t.Errorf("jobs = %+v", jobs)
 	}
 	if d.Watcher != nil {
@@ -291,7 +298,7 @@ func sortedCopy(in []string) []string {
 func TestTheWatchJobFollowsTheSetting(t *testing.T) {
 	e := newWiringEnvWith(t, func(c *config.Config) { c.UpstreamWatch = true }, "")
 	jobs := e.c.module().Jobs
-	if len(jobs) != 2 || jobs[0].Name != "catalog-sync" || jobs[1].Name != "catalog-watch" || jobs[1].Every != time.Minute {
+	if len(jobs) != 3 || jobs[0].Name != "catalog-sync" || jobs[1].Name != "catalog-watch" || jobs[1].Every != time.Minute || jobs[2].Name != "ecosystem-sections" {
 		t.Fatalf("jobs = %+v", jobs)
 	}
 	rt := Runtime{Config: e.c.rt.Config, Logger: e.c.rt.Logger, Clock: kernel.SystemClock{}, Audit: e.c.rt.Audit}
@@ -311,5 +318,113 @@ func TestTheWatchJobFollowsTheSetting(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the watch job did not return")
+	}
+}
+
+// ecosystemTrust is a configuration whose gateway publishes its sections to registryURL.
+func ecosystemTrust(t *testing.T, registryURL string) *config.CallTokenTrust {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &config.CallTokenTrust{
+		Issuer: "https://registry.example", Audience: "urn:uuid:0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01",
+		JWKSURL: registryURL + "/.well-known/jwks.json", ResourceName: "mcp", RegistryURL: registryURL,
+		ResourceKey: config.NewSecret(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))),
+	}
+}
+
+func ecosystemJob(m Module) *scheduler.Job {
+	for _, j := range m.Jobs {
+		if j.Name == "ecosystem-sections" {
+			return &j
+		}
+	}
+	return nil
+}
+
+func TestEcosystemPublicationIsWiredByTheResourceKey(t *testing.T) {
+	t.Run("with a key: the handler and the job publish, and a failure is returned", func(t *testing.T) {
+		registry := httptest.NewServer(http.NotFoundHandler())
+		defer registry.Close()
+		e := newWiringEnvWith(t, func(c *config.Config) { c.CallTokens = ecosystemTrust(t, registry.URL) }, "")
+		m := e.c.module()
+		handle := m.Handlers[catalog.EventEcosystemChanged]
+		if handle == nil {
+			t.Fatal("no handler")
+		}
+		job := ecosystemJob(m)
+		if job == nil || job.Every != 10*time.Minute {
+			t.Fatalf("jobs = %+v", m.Jobs)
+		}
+		if err := handle(context.Background(), map[string]any{"server": "gitea"}); err == nil {
+			t.Error("the handler lost a failed publication: the outbox will not retry it")
+		}
+		if err := job.Run(context.Background()); err == nil {
+			t.Error("the job hid a failed publication")
+		}
+	})
+	t.Run("without a key: the handler and the job do nothing", func(t *testing.T) {
+		e := newWiringEnv(t)
+		w := catalogWiringOver(e.c.rt, e.w, catinfraRepos(failingServers{}), noUpstream{})
+		m := w.module()
+		handle := m.Handlers[catalog.EventEcosystemChanged]
+		if handle == nil {
+			t.Fatal("no handler")
+		}
+		if err := handle(context.Background(), map[string]any{"server": "gitea"}); err != nil {
+			t.Fatal(err)
+		}
+		job := ecosystemJob(m)
+		if job == nil {
+			t.Fatalf("jobs = %+v", m.Jobs)
+		}
+		// failingServers: nothing of the catalog is read.
+		if err := job.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A link made a moment ago is published at once: the handler reads the link again, whatever the
+// replica has cached (the clock of the test never lets the cache age).
+func TestEcosystemLinkedEventPublishesAtOnce(t *testing.T) {
+	registry := httptest.NewServer(http.NotFoundHandler())
+	defer registry.Close()
+	e := newWiringEnv(t)
+	rt := e.c.rt
+	links := &memEcosystemLinks{}
+	pg := idinfra.NewPg(nil, rt.Clock)
+	pg.EcosystemLinks = links
+	id := identityWiringOver(rt, pg, rejectingOIDC{})
+	handle := catalogWiringOver(rt, id, catinfraRepos(memServers{}), noUpstream{}).module().Handlers[identity.EventEcosystemLinked]
+	if handle == nil {
+		t.Fatal("no handler")
+	}
+	ctx := context.Background()
+	if on, err := id.service.PublishesSections(ctx); on || err != nil {
+		t.Fatalf("publishes before the link: %t, %v", on, err)
+	}
+	key, err := idinfra.GenerateResourceKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := rt.Box.Seal(string(key.PEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	links.row = &idapp.EcosystemLink{
+		Source: idapp.EcosystemSourceLink, State: iddomain.LinkLinked, Generation: 1, Issuer: registry.URL,
+		ResourceID: "0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01", ResourceName: "mcp",
+		Endpoints: iddomain.RegistryEndpoints{Issuer: registry.URL, Token: registry.URL + "/t", Sections: registry.URL + "/s"},
+		KeySealed: kernel.NewSecretBytes(sealed),
+	}
+	if err := handle(ctx, map[string]any{"resourceId": links.row.ResourceID}); err == nil {
+		t.Error("nothing was published to a registry that refuses everything")
 	}
 }

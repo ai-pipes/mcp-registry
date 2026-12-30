@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -53,6 +56,22 @@ type memPending struct{ idapp.PendingLoginRepository }
 
 func (memPending) Consume(_ context.Context, state string) (*idapp.PendingLogin, error) {
 	return &idapp.PendingLogin{State: kernel.NewSecret(state), ReturnTo: "/", ExpiresAt: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}, nil
+}
+
+// memEcosystemLinks holds no link; SyncEnv remembers what it was given and answers conflict and err.
+type memEcosystemLinks struct {
+	idapp.EcosystemLinkRepository
+	row      *idapp.EcosystemLink
+	synced   []idapp.EcosystemLink
+	conflict bool
+	err      error
+}
+
+func (l *memEcosystemLinks) Get(context.Context) (*idapp.EcosystemLink, error) { return l.row, nil }
+
+func (l *memEcosystemLinks) SyncEnv(_ context.Context, link idapp.EcosystemLink, _ bool) (bool, error) {
+	l.synced = append(l.synced, link)
+	return l.conflict, l.err
 }
 
 // memOAuth registers every client under one id; the other methods are not reached.
@@ -143,6 +162,7 @@ func newWiringEnvWith(t *testing.T, edit func(*config.Config), webRoot string) *
 	}}
 	pg.Sessions, pg.Tokens, pg.PendingLogins, pg.LoginLinks = sessions, memTokens{}, memPending{}, memLinks{}
 	pg.OAuth = memOAuth{}
+	pg.EcosystemLinks = &memEcosystemLinks{}
 
 	w := identityWiringOver(rt, pg, rejectingOIDC{})
 	cw := catalogWiringOver(rt, w, catinfra.Repos{Servers: memServers{}, Tools: memTools{}}, noUpstream{})
@@ -348,4 +368,101 @@ func TestRateLimitRetentionJobRunsEveryMinute(t *testing.T) {
 		}
 	}
 	t.Fatal("no rate-limit-retention job")
+}
+
+// Off, call tokens leave no trace, the start log included; on, one record names what is trusted.
+func TestCallTokensWiredOnlyWhenConfigured(t *testing.T) {
+	const said = "call tokens: accepting tokens of"
+	snapshot := func(e *wiringEnv) idapp.EcosystemSnapshot {
+		s, err := e.w.deps.Trust.Current(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	off := newWiringEnv(t)
+	if s := snapshot(off); s.Configured || strings.Contains(off.logs.String(), said) {
+		t.Fatalf("without configuration: %+v, log %q", s, off.logs.String())
+	}
+	on := newWiringEnvWith(t, func(c *config.Config) {
+		c.CallTokens = &config.CallTokenTrust{Issuer: "https://reg.example", Audience: "urn:uuid:gw", JWKSURL: "https://reg.example/.well-known/jwks.json", ResourceName: "gw-name"}
+	}, t.TempDir())
+	if s := snapshot(on); !s.Configured || s.Verifier == nil || s.ResourceName != "gw-name" || s.Resource != nil {
+		t.Fatalf("snapshot = %+v", s)
+	}
+	if on.w.deps.EcosystemAgents == nil || on.w.deps.Sections == nil {
+		t.Fatal("EcosystemAgents or Sections is not wired")
+	}
+	var found []map[string]any
+	for _, r := range on.logs.records(t) {
+		if msg, _ := r["msg"].(string); strings.Contains(msg, said) {
+			found = append(found, r)
+		}
+	}
+	const want = "call tokens: accepting tokens of https://reg.example for audience urn:uuid:gw"
+	if len(found) != 1 || found[0]["msg"] != want || found[0]["level"] != float64(30) {
+		t.Fatalf("records = %v, want one info %q", found, want)
+	}
+}
+
+func TestCallTokenOnBehalfWiring(t *testing.T) {
+	const warning = "call tokens: on behalf of a person needs OIDC; such tokens are refused and contract 2 is not declared"
+	for _, tc := range []struct {
+		name           string
+		onBehalf, oidc bool
+		issuer         string
+		warned         bool
+		declared       bool // contract 2 goes with the published sections
+	}{
+		{name: "off by default"},
+		{name: "off with OIDC", oidc: true, issuer: "https://id.example.com"},
+		{name: "on with OIDC", onBehalf: true, oidc: true, issuer: "https://id.example.com", declared: true},
+		{name: "on without OIDC", onBehalf: true, warned: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newWiringEnvWith(t, func(c *config.Config) {
+				c.CallTokenOnBehalf = tc.onBehalf
+				if tc.oidc {
+					c.OIDC = &config.OIDCClient{Issuer: tc.issuer, ClientID: "gateway"}
+				}
+			}, t.TempDir())
+			if e.w.deps.OnBehalf != tc.onBehalf || e.w.deps.PersonIssuer != tc.issuer {
+				t.Fatalf("OnBehalf = %v, PersonIssuer = %q", e.w.deps.OnBehalf, e.w.deps.PersonIssuer)
+			}
+			if got := strings.Contains(e.logs.String(), warning); got != tc.warned {
+				t.Fatalf("warned = %v, log %q", got, e.logs.String())
+			}
+			doc := publishedSections(t, e.w.deps.Sections)
+			if got := strings.Contains(doc, `"contract":2`); got != tc.declared {
+				t.Fatalf("declared = %v, published %s", got, doc)
+			}
+		})
+	}
+}
+
+// publishedSections publishes through p to a fake agents registry and returns the document it got.
+func publishedSections(t *testing.T, p idapp.SectionPublisher) string {
+	t.Helper()
+	var doc []byte
+	reg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oauth/token" {
+			_, _ = io.WriteString(w, `{"access_token":"t","token_type":"Bearer","expires_in":60}`)
+			return
+		}
+		doc, _ = io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, `{"id":"x","name":"gw"}`)
+	}))
+	defer reg.Close()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = p.PublishSections(context.Background(), idapp.ResourceCredentials{
+		ID: "0d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f01", Name: "gw", Issuer: "https://reg.example", Key: idinfra.NewResourceKey(key),
+		Endpoints: domain.RegistryEndpoints{Issuer: "https://reg.example", Token: reg.URL + "/oauth/token", Sections: reg.URL + "/api/v1/resource/sections"},
+	}, []idapp.Section{{Name: "git", Title: "Git"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(doc)
 }

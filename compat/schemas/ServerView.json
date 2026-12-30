@@ -233,6 +233,9 @@
       ],
       "type": "string"
     },
+    "openToEcosystem": {
+      "type": "boolean"
+    },
     "protocolVersion": {
       "type": "string"
     },

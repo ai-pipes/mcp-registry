@@ -40,7 +40,7 @@ type handlers struct {
 // Routes is everything identity serves under /api: auth, tokens, users, local groups; with OAuth on
 // (Deps.OAuthEnabled) also the authorization server under /oauth and /.well-known and the consent
 // API under /api/oauth (session). The prefixes
-// guard every path under /api/tokens (session) and /api/users and /api/groups (session, then admin), so an unknown path there
+// guard every path under /api/tokens (session) and /api/users, /api/groups and /api/ecosystem (session, then admin), so an unknown path there
 // is answered by the guard, not by a 404. /api/auth has no prefix guard. The guards are the identity
 // root package's (this layer may import its own root).
 func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []httpx.Prefix) {
@@ -73,12 +73,16 @@ func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []http
 		{Method: "GET", Path: "/api/groups/known", Handler: fn(h.knownGroups)},
 		{Method: "DELETE", Path: "/api/groups/{id}", Handler: fn(h.deleteGroup)},
 		{Method: "PUT", Path: "/api/groups/{id}/members", Handler: fn(h.setGroupMembers)},
+		{Method: "GET", Path: "/api/ecosystem", Handler: fn(h.ecosystemStatus)},
+		{Method: "POST", Path: "/api/ecosystem/link", Handler: fn(h.linkEcosystem)},
+		{Method: "POST", Path: "/api/ecosystem/unlink", Handler: fn(h.unlinkEcosystem)},
 	}
 	session := svc.RequireSession()
 	prefixes := []httpx.Prefix{
 		{Path: "/api/tokens", Middleware: []httpx.Middleware{session}},
 		{Path: "/api/users", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
 		{Path: "/api/groups", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
+		{Path: "/api/ecosystem", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
 	}
 	if d.OAuthEnabled {
 		r, p := h.oauthRoutes()

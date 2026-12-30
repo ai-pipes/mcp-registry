@@ -187,3 +187,6 @@ func TestNoMetricsIsTheDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func (m *fakeMetrics) EcosystemFeedPolled(string)       {}
+func (m *fakeMetrics) EcosystemFeedSucceeded(time.Time) {}

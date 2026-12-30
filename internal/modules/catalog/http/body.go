@@ -34,6 +34,11 @@ const (
 	kindObject
 )
 
+// zodName is how zod names the type of a value in "expected x, received y".
+func (k nodeKind) zodName() string {
+	return [...]string{"null", "boolean", "number", "string", "array", "object"}[k]
+}
+
 // node is one JSON value. For a number, str is its source text.
 type node struct {
 	kind  nodeKind
@@ -408,13 +413,21 @@ func (s *shape) fields(root *node) app.ServerFields {
 			f.NewTools = &newTools
 		}
 	}
+	if n := root.member("openToEcosystem"); n != nil {
+		if n.kind != kindBool {
+			s.add("openToEcosystem", httpx.InvalidType("boolean", n.kind.zodName()))
+		} else {
+			open := n.str == "true"
+			f.OpenToEcosystem = &open
+		}
+	}
 	return f
 }
 
 // Where a path stands in the schema, for ordering issues the way zod reports them (object
 // members in schema order, array elements before the array's own check).
 var (
-	rootOrder   = []string{"name", "description", "url", "auth", "access", "timeoutMs", "dailyLimit", "newTools", "slug", "secret"}
+	rootOrder   = []string{"name", "description", "url", "auth", "access", "timeoutMs", "dailyLimit", "newTools", "openToEcosystem", "slug", "secret"}
 	authOrder   = []string{"kind", "oauth", "header", "template"}
 	oauthOrder  = []string{"authorizeUrl", "tokenUrl", "revokeUrl", "clientId", "scopes", "extraAuthorizeParams"}
 	accessOrder = []string{"kind", "groups", "users"}

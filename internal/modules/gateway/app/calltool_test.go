@@ -63,7 +63,7 @@ func TestSuccessPassesTheUpstreamResultAndLogsOK(t *testing.T) {
 	}
 	e := h.wantOneRow(t, domain.OutcomeOK)
 	want := app.CallLogEntry{UserID: "u-alice", TokenID: "t-1", Server: "gitea", Tool: "create_issue", StartedAt: epoch, DurationMs: 1500, Outcome: domain.OutcomeOK}
-	if e != want {
+	if !reflect.DeepEqual(e, want) {
 		t.Fatalf("entry %+v, want %+v", e, want)
 	}
 	c := h.up.calls[0]
@@ -108,6 +108,37 @@ func TestOAuthCallLogsNoToken(t *testing.T) {
 	}
 	if h.log.entries[0].TokenID != "" || h.log.entries[0].UserID != "u-alice" {
 		t.Fatalf("entry %+v", h.log.entries[0])
+	}
+}
+
+func onBehalf(p app.Principal) app.Principal {
+	p.Via, p.TokenID, p.Sections, p.Txn = identity.ViaCallToken, "jkt-1", []string{}, "0123456789abcdef0123456789abcdef"
+	p.OnBehalf = &identity.OnBehalf{AgentAccountID: "acc-agent", AgentID: "agent-1", Delegation: "dlg-1", Chain: []string{"agent-0"}}
+	return p
+}
+
+func TestCallToolLogsTheAgentForThePerson(t *testing.T) {
+	h := newHarness()
+	h.alice = onBehalf(h.alice)
+	if _, err := h.call(context.Background(), "gitea.create_issue", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	e := h.wantOneRow(t, domain.OutcomeOK)
+	if e.UserID != "u-alice" || e.ActorID != "acc-agent" || e.DelegationID != "dlg-1" ||
+		e.Txn != "0123456789abcdef0123456789abcdef" || !slices.Equal(e.ActorChain, []string{"agent-0"}) || e.TokenID != "" {
+		t.Fatalf("entry %+v", e)
+	}
+}
+
+func TestCallToolLogsTxnOfAnAutonomousAgent(t *testing.T) {
+	h := newHarness()
+	h.alice.Via, h.alice.TokenID, h.alice.Txn = identity.ViaCallToken, "jkt-1", "0123456789abcdef0123456789abcdef"
+	if _, err := h.call(context.Background(), "gitea.create_issue", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	e := h.wantOneRow(t, domain.OutcomeOK)
+	if e.Txn != "0123456789abcdef0123456789abcdef" || e.ActorID != "" || e.DelegationID != "" || len(e.ActorChain) != 0 {
+		t.Fatalf("entry %+v", e)
 	}
 }
 

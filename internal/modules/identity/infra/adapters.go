@@ -17,6 +17,8 @@ type Adapters struct {
 	PendingLogins   app.PendingLoginRepository
 	LoginLinks      app.LoginLinkRepository
 	OAuth           app.OAuthStore
+	EcosystemLinks  app.EcosystemLinkRepository
+	EcosystemAgents app.EcosystemAgents
 	Hasher          app.Hasher
 	Random          app.Random
 	TokenLimiter    app.RateLimiter
@@ -50,6 +52,8 @@ func NewPg(pool *pgxpool.Pool, clock kernel.Clock) Adapters {
 		PendingLogins:   &pgPendingLoginRepository{pool},
 		LoginLinks:      &pgLoginLinkRepository{pool: pool, batch: kernel.RetentionBatch},
 		OAuth:           &pgOAuthStore{pool: pool, batch: kernel.RetentionBatch},
+		EcosystemLinks:  &pgEcosystemLinkRepository{pool},
+		EcosystemAgents: &pgEcosystemAgents{pool: pool, batch: kernel.RetentionBatch},
 		Hasher:          NewSHA256Hasher(),
 		Random:          NewCryptoRandom(),
 		TokenLimiter:    NewPgLimiter(pool, kernel.LimiterTokenAuth, tokenAuthRule, clock),

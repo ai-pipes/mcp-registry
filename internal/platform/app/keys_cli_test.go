@@ -38,6 +38,9 @@ func fakeKeys(oldSet bool) (keysWiring, *recordingAudit, []byte, []byte) {
 		resealConns: func(context.Context, kernel.SecretBox, kernel.SecretBox) (connections.ResealSummary, error) {
 			return connections.ResealSummary{Failed: []string{}}, nil
 		},
+		resealEcosystem: func(context.Context, kernel.SecretBox, kernel.SecretBox) (kernel.ResealOutcome, error) {
+			return kernel.ResealOutcome{}, nil
+		},
 		resealCheck: func(context.Context, crypto.Keys) (string, error) { return crypto.KeyCheckAbsent, nil },
 		removeCheck: func(context.Context) (bool, error) { return false, nil },
 		audit:       a,

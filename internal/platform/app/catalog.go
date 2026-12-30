@@ -11,6 +11,7 @@ import (
 	catinfra "github.com/ai-pipes/mcp-registry/internal/modules/catalog/infra"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/logging"
+	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
 	"github.com/ai-pipes/mcp-registry/internal/platform/scheduler"
 	"github.com/ai-pipes/mcp-registry/internal/platform/upstream"
 )
@@ -69,6 +70,8 @@ func catalogWiringOver(rt Runtime, id identityWiring, repos catinfra.Repos, clie
 		deps.Watcher = wt
 		deps.PanicFrames = logging.PanicFrames
 	}
+	// Whether anything is published is told at each publication: a link may come at any time.
+	deps.Ecosystem = catalogEcosystem{id.service}
 	return catalogWiring{
 		rt: rt, id: id, deps: deps, service: catalog.New(deps), creds: creds, upstream: client,
 		interval: time.Duration(rt.Config.SyncIntervalHours) * time.Hour,
@@ -103,10 +106,24 @@ func (p catalogPeople) Existing(ctx context.Context, ids []string) ([]string, er
 	return p.svc.ExistingUsers(ctx, ids)
 }
 
-// module is what the catalog adds to the server: its routes with identity's guards, and the
-// synchronisation job. Its events (catalog.tools_changed, tools_removed, server_changed) go to
-// platform.outbox in the aggregate's transaction; the search module's handlers (registered in
-// search.go) deliver them, and the outbox worker starts because the handler table is not empty.
+// catalogEcosystem is the catalog's EcosystemPublisher port over identity's root, which holds the
+// key of the gateway's resource in the agents registry.
+type catalogEcosystem struct{ svc *identity.Service }
+
+func (e catalogEcosystem) PublishSections(ctx context.Context, sections []catalog.EcosystemSection) error {
+	out := make([]identity.Section, len(sections))
+	for i, s := range sections {
+		out[i] = identity.Section{Name: s.Name, Title: s.Title}
+	}
+	return e.svc.PublishSections(ctx, out)
+}
+
+// module is what the catalog adds to the server: its routes with identity's guards, the jobs and
+// the handlers of ecosystem_changed and identity.ecosystem_linked, which publish the list of the
+// open servers (a failure is retried by the outbox and later made good by the job). Its events
+// tools_changed, tools_removed and server_changed go to platform.outbox in the aggregate's transaction; the search module's
+// handlers (registered in search.go) deliver those, and the outbox worker starts because the
+// handler table is not empty.
 func (w catalogWiring) module() Module {
 	routes, prefixes := cathttp.Routes(w.id.service, w.deps)
 	m := Module{
@@ -114,6 +131,17 @@ func (w catalogWiring) module() Module {
 		Prefixes: prefixes,
 		Jobs:     w.jobs(),
 		Emits:    catalog.EventTypes(),
+		Handlers: map[string]outbox.Handler{
+			catalog.EventEcosystemChanged: func(ctx context.Context, _ map[string]any) error {
+				return w.publishSections(ctx)
+			},
+			// A new link: its registry has no sections of this gateway yet. The link may have been
+			// made by the CLI or another replica, so it is read again.
+			identity.EventEcosystemLinked: func(ctx context.Context, _ map[string]any) error {
+				w.id.service.ForgetTrust()
+				return w.publishSections(ctx)
+			},
+		},
 		Commands: w.commands(),
 	}
 	// The upstream client's idle connections close at the very end of the shutdown, after the
@@ -128,14 +156,29 @@ func (w catalogWiring) module() Module {
 // lasted (it returns only when its context ends, so in practice never).
 const watchRestart = time.Minute
 
-// jobs are the synchronisation and, with UPSTREAM_WATCH=on, the watcher: leader-only like every
-// job, so one replica holds the change streams and the end of the lead closes them.
+// ecosystemEvery is how often the list of open servers is published anew.
+const ecosystemEvery = 10 * time.Minute
+
+// publishSections publishes the open servers to the agents registry; without a resource key there
+// it does nothing and reads nothing of the catalog.
+func (w catalogWiring) publishSections(ctx context.Context) error {
+	on, err := w.id.service.PublishesSections(ctx)
+	if err != nil || !on {
+		return err
+	}
+	return w.service.PublishEcosystemSections(ctx)
+}
+
+// jobs are the synchronisation, with UPSTREAM_WATCH=on the watcher, and the publication of the
+// open servers: leader-only like every job, so one replica holds the change
+// streams and the end of the lead closes them. The publication also runs at start: it is what
+// makes good a change whose event was lost (a replica of an older release marks it processed).
 func (w catalogWiring) jobs() []scheduler.Job {
 	jobs := []scheduler.Job{{Name: "catalog-sync", Every: w.interval, Run: w.syncAll}}
 	if w.rt.Config.UpstreamWatch {
 		jobs = append(jobs, scheduler.Job{Name: "catalog-watch", Every: watchRestart, Run: w.service.Watch})
 	}
-	return jobs
+	return append(jobs, scheduler.Job{Name: "ecosystem-sections", Every: ecosystemEvery, Run: w.publishSections})
 }
 
 // syncAll is the job of v1.0.1:apps/server/src/platform/scheduler.ts syncAll: every active server, at start and then every

@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ai-pipes/mcp-registry/internal/modules/catalog"
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	idhttp "github.com/ai-pipes/mcp-registry/internal/modules/identity/http"
 	"github.com/ai-pipes/mcp-registry/internal/platform/outbox"
@@ -18,7 +17,7 @@ import (
 
 // catalogEventsDiscarded stands in for the search module in a test composition that leaves it out:
 // connections registers an outbox handler, so the table must also cover what the catalog emits.
-func catalogEventsDiscarded() Module { return eventsDiscarded(catalog.EventTypes()) }
+func catalogEventsDiscarded() Module { return eventsDiscarded(searchedCatalogEvents()) }
 
 // eventsDiscarded handles the given outbox event types by doing nothing: it stands in for the
 // subscriber of a test composition that leaves it out (search for the catalog's events,

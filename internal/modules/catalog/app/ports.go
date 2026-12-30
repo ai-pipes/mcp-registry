@@ -118,6 +118,12 @@ type People interface {
 	Existing(ctx context.Context, ids []string) ([]string, error)
 }
 
+// EcosystemPublisher makes the given sections the whole of what the agents registry knows of this
+// gateway's resource. The composition implements it over identity's root.
+type EcosystemPublisher interface {
+	PublishSections(ctx context.Context, sections []EcosystemSection) error
+}
+
 // Logger receives the unexpected errors the module absorbs instead of returning, and one info
 // record per scheduled synchronisation that changed something, one info per protocol change and one
 // warn per tool dropped. Fields carry no secrets and no
@@ -142,6 +148,8 @@ type Deps struct {
 	Clock   kernel.Clock
 	// People checks the people an access names (create and update).
 	People People
+	// Ecosystem receives the servers open to the ecosystem. Nil: publishing is off.
+	Ecosystem EcosystemPublisher
 
 	// Synchronisation only.
 	Upstream    kernel.UpstreamClient
@@ -169,19 +177,20 @@ type Deps struct {
 // ServerView is the admin's view of a server. It holds SecretSet only: never the sealed bytes,
 // never the opened secret, and no version.
 type ServerView struct {
-	Slug          string
-	Name          string
-	Description   string
-	URL           string
-	Auth          domain.AuthMode
-	SecretSet     bool
-	Access        domain.Access
-	TimeoutMs     int
-	DailyLimit    *int
-	NewTools      domain.NewTools
-	Status        domain.ServerStatus
-	LastSyncAt    *time.Time
-	LastSyncError *string
+	Slug            string
+	Name            string
+	Description     string
+	URL             string
+	Auth            domain.AuthMode
+	SecretSet       bool
+	Access          domain.Access
+	TimeoutMs       int
+	DailyLimit      *int
+	NewTools        domain.NewTools
+	OpenToEcosystem bool
+	Status          domain.ServerStatus
+	LastSyncAt      *time.Time
+	LastSyncError   *string
 	// ProtocolVersion is the MCP version of the upstream, nil until a synchronisation learned it.
 	ProtocolVersion *string
 	ToolCount       int

@@ -20,6 +20,8 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 		"it is validated, never kept or printed",
 	"modules/identity/http.linkLoginRequest.Code": "the wire DTO the sign-in code body is decoded into; wrapped into a kernel.Secret " +
 		"as soon as it is validated, never kept or printed",
+	"modules/identity/http.linkEcosystemRequest.Link": "the wire DTO the link string body is decoded into; wrapped into a " +
+		"kernel.Secret as soon as it is checked, never kept or printed",
 	"modules/identity/http.createTokenResponse.Token": "the wire DTO of the one response that shows a created token, filled by an " +
 		"explicit Reveal and written at once",
 	"modules/identity/http.tokenResponseBody.AccessToken": "the wire DTO of the OAuth token endpoint's one answer that hands " +
@@ -38,7 +40,15 @@ var plainSecretAllowlist = map[string]string{ //nolint:gosec // G101: the keys n
 		"and marshalled into the request at once, never kept or printed",
 	"modules/artifacts/domain.VersionState": "the review state of an artifact version (draft/pending/published/rejected), not a " +
 		"request or OAuth state",
+	"modules/identity/domain.LinkState": "the state of the link to the agents registry (linking/linked/refused/unlinked), not " +
+		"an OAuth state",
+	"modules/identity/domain.AgentState": "an agent's lifecycle state in the events feed (active/suspended/retired), not an " +
+		"OAuth state",
 	"archtest.FieldViolation.Key": "this check's own allowlist key (a field path)",
+	"modules/identity/domain.RegistryEndpoints.Token": "the URL of the agents registry's token endpoint, from its public " +
+		"discovery document, not a token",
+	"modules/identity/domain.RegistryEndpoints.Link": "the URL of the agents registry's link endpoint; a link string, which " +
+		"holds a code, is parsed into domain.LinkString with the code as a kernel.Secret",
 }
 
 func TestPlainSecretFieldIsReported(t *testing.T) {

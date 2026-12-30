@@ -91,6 +91,7 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (CallToolAnswer, e
 		outcome = res.outcome
 	}
 	elapsed := max(0, d.Clock.Now().Truncate(time.Millisecond).Sub(startedAt))
+	actorID, delegationID, txn, chain := callActor(c.Principal)
 	entry := CallLogEntry{
 		UserID:     c.Principal.UserID,
 		TokenID:    loggedTokenID(c.Principal),
@@ -100,6 +101,11 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (CallToolAnswer, e
 		DurationMs: elapsed.Milliseconds(),
 		Outcome:    outcome,
 		RequestID:  kernel.AuditContextOf(ctx).RequestID,
+
+		ActorID:      actorID,
+		DelegationID: delegationID,
+		Txn:          txn,
+		ActorChain:   chain,
 	}
 	kernel.MetricsOr(d.Metrics).CallFinished(reached, string(outcome), elapsed)
 	record(call, d, entry)
@@ -124,6 +130,15 @@ func loggedTokenID(p Principal) string {
 		return ""
 	}
 	return p.TokenID
+}
+
+// callActor is what the call log keeps about who acted: the agent, the delegation and the earlier
+// agents of a call on behalf of a person (all empty otherwise), and the call token's txn.
+func callActor(p Principal) (actorID, delegationID, txn string, chain []string) {
+	if o := p.OnBehalf; o != nil {
+		actorID, delegationID, chain = o.AgentAccountID, o.Delegation, o.Chain
+	}
+	return actorID, delegationID, p.Txn, chain
 }
 
 // detach is a context that outlives the request's but ends with base.

@@ -634,6 +634,11 @@ func TestGatewayCall(t *testing.T) {
 		if len(ids) != 3 {
 			t.Errorf("three calls carry %d distinct request ids", len(ids))
 		}
+		// Decided migrations-2-6: 0034_gateway_call_actor.sql adds the agent acting for a person.
+		if s.Fixed(harness.DevMigrations26) {
+			want = append(want, "actor_chain", "actor_id", "delegation_id", "txn")
+			slices.Sort(want)
+		}
 		if !slices.Equal(cols, want) {
 			t.Fatalf("gateway.calls has the columns %v, want %v", cols, want)
 		}

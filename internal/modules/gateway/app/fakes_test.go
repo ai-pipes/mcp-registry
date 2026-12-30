@@ -31,9 +31,11 @@ type fakeCatalog struct {
 	// onSecret runs before the secret is read (an admin editing the server between the reads).
 	onSecret   func()
 	toolCtxErr error // ctx.Err() as ToolFor saw it on its last call
+	// refuses, when set, hides a tool from a principal (the catalog's access rules).
+	refuses func(p app.Principal, ref string) bool
 }
 
-func (c *fakeCatalog) ToolFor(ctx context.Context, _ app.Principal, ref string) (catalog.ToolView, bool, error) {
+func (c *fakeCatalog) ToolFor(ctx context.Context, p app.Principal, ref string) (catalog.ToolView, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.toolCtxErr = ctx.Err()
@@ -41,6 +43,9 @@ func (c *fakeCatalog) ToolFor(ctx context.Context, _ app.Principal, ref string) 
 		return catalog.ToolView{}, false, c.toolErr
 	}
 	t, ok := c.tools[ref]
+	if ok && c.refuses != nil && c.refuses(p, ref) {
+		return catalog.ToolView{}, false, nil
+	}
 	return t, ok, nil
 }
 

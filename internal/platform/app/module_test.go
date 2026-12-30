@@ -47,7 +47,7 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 	if p := paths(got[2]); !slices.Contains(p, "GET /api/catalog") || !slices.Contains(p, "POST /api/servers/{slug}/sync") {
 		t.Errorf("catalog routes: %v", p)
 	}
-	if len(got[2].Jobs) != 1 || got[2].Jobs[0].Name != "catalog-sync" {
+	if len(got[2].Jobs) != 2 || got[2].Jobs[0].Name != "catalog-sync" || got[2].Jobs[1].Name != "ecosystem-sections" {
 		t.Errorf("catalog job: %+v", got[2].Jobs)
 	}
 	// The catalog owns the process's one upstream client and closes its pooled connections last.
@@ -56,7 +56,7 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 	} else if err := got[2].Closers[0](context.Background()); err != nil {
 		t.Errorf("closing the upstream client: %v", err)
 	}
-	if s := got[3]; len(s.Routes) != 0 || len(s.Handlers) != len(catalog.EventTypes())+len(artifacts.EventTypes()) || len(s.Sweeps) != 1 ||
+	if s := got[3]; len(s.Routes) != 0 || len(s.Handlers) != len(searchedCatalogEvents())+len(artifacts.EventTypes()) || len(s.Sweeps) != 1 ||
 		s.Sweeps[0].Every != 5*time.Minute || len(s.Commands) != 1 || s.Commands[0].Name != "reindex" ||
 		s.BeforeServing == nil || len(s.Closers) != 1 {
 		t.Errorf("search module: %+v", s)
@@ -82,7 +82,9 @@ func TestTheDefaultModuleListIsIdentityThenThePlatformRoutesThenTheCatalogThenSe
 		!slices.Equal(a.Emits, artifacts.EventTypes()) {
 		t.Errorf("artifacts module: %+v", a)
 	}
-	if len(got[0].Jobs) != 2 || got[0].Jobs[0].Every != 24*time.Hour || got[0].Jobs[1].Every != time.Minute || got[0].FirstStart == nil {
+	if j := got[0].Jobs; len(j) != 4 || j[0].Every != 24*time.Hour || j[1].Every != time.Minute ||
+		j[2].Name != "ecosystem-feed" || j[2].Every != 5*time.Second ||
+		j[3].Name != "ecosystem-agents-retention" || j[3].Every != time.Hour || got[0].FirstStart == nil {
 		t.Errorf("identity job or first start: %+v", got[0])
 	}
 }
@@ -277,10 +279,13 @@ func TestArtifactsEmitsItsEventsAndSearchHandlesThem(t *testing.T) {
 	if !slices.Equal(got[7].Emits, artifacts.EventTypes()) {
 		t.Fatalf("artifacts Emits = %v, want %v", got[7].Emits, artifacts.EventTypes())
 	}
-	for _, typ := range append(catalog.EventTypes(), artifacts.EventTypes()...) {
+	for _, typ := range append(searchedCatalogEvents(), artifacts.EventTypes()...) {
 		if got[3].Handlers[typ] == nil {
 			t.Errorf("search has no handler for %s", typ)
 		}
+	}
+	if got[2].Handlers[catalog.EventEcosystemChanged] == nil {
+		t.Errorf("the catalog has no handler for %s", catalog.EventEcosystemChanged)
 	}
 	if _, err := assemble(got); err != nil {
 		t.Fatal(err)
@@ -309,7 +314,7 @@ func TestArtifactsServesItsAPIWithTokenAndUploadPrefixes(t *testing.T) {
 // Identity emits identity.user_disabled; connections (module 4) handles it and only it.
 func TestIdentityEmitsUserDisabledAndConnectionsHandlesIt(t *testing.T) {
 	got := modules(bareRuntime(t))
-	if !slices.Equal(got[0].Emits, []string{"identity.user_disabled"}) {
+	if !slices.Equal(got[0].Emits, []string{"identity.user_disabled", "identity.ecosystem_linked"}) {
 		t.Fatalf("identity Emits = %v", got[0].Emits)
 	}
 	if h := got[4].Handlers; len(h) != 1 || h["identity.user_disabled"] == nil {
@@ -500,4 +505,10 @@ func TestAssembleKeysAnEventByTheModuleThatHandlesIt(t *testing.T) {
 	if got := a.eventKey("z.unknown", p); got != "" {
 		t.Errorf("an unhandled type: %q, want the empty key", got)
 	}
+}
+
+// searchedCatalogEvents are the catalog events search handles: all but ecosystem_changed, which
+// changes no searchable row.
+func searchedCatalogEvents() []string {
+	return slices.DeleteFunc(catalog.EventTypes(), func(typ string) bool { return typ == catalog.EventEcosystemChanged })
 }

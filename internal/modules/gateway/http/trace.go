@@ -9,7 +9,7 @@ import (
 )
 
 // traceOf is the W3C trace context of a request (design Part F): a valid traceparent of the
-// 2026-07-28 _meta (nil for a classic message) with that _meta's tracestate, else the traceparent
+// message's _meta (either era) with that _meta's tracestate, else the traceparent
 // and tracestate headers (the first value of each, both eras). Each source is a pair: a _meta
 // traceparent never takes a header's tracestate. baggage is never read (spec "_meta >
 // OpenTelemetry trace context" names it; the gateway does not forward it).
@@ -24,8 +24,8 @@ func traceOf(meta map[string]json.RawMessage, h http.Header) (kernel.TraceContex
 	return kernel.ParseTraceContext(h.Get("traceparent"), h.Get("tracestate"))
 }
 
-// useTrace judges the trace context of the message being served (meta: its 2026-07-28 _meta, nil
-// for a classic one) and names its trace id in the access record.
+// useTrace judges the trace context of the message being served (meta: its params._meta, nil when
+// it has none) and names its trace id in the access record.
 func (x *exchange) useTrace(meta map[string]json.RawMessage) {
 	tc, ok := traceOf(meta, x.r.Header)
 	x.trace = tc

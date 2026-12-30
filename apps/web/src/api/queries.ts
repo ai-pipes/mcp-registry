@@ -27,6 +27,7 @@ export const queryKeys = {
   userConnections: (id: string) => ['users', id, 'connections'] as const,
   groups: ['groups'] as const,
   knownGroups: ['groups', 'known'] as const,
+  ecosystem: ['ecosystem'] as const,
 };
 
 /**

@@ -229,3 +229,10 @@ func TestRejectTextOfALoginTooOld(t *testing.T) {
 		t.Fatalf("text = %q", got)
 	}
 }
+
+func TestRejectTextUnknownPerson(t *testing.T) {
+	want := "the person this token acts for has not signed in to this gateway yet: they sign in to the web UI once"
+	if got := domain.RejectText(domain.RejectUnknownPerson, ""); got != want {
+		t.Fatalf("text = %q", got)
+	}
+}

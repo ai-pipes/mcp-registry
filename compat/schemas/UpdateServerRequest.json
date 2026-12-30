@@ -225,6 +225,9 @@
       ],
       "type": "string"
     },
+    "openToEcosystem": {
+      "type": "boolean"
+    },
     "timeoutMs": {
       "default": 120000,
       "maximum": 600000,

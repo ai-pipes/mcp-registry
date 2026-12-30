@@ -143,7 +143,14 @@ export function CallsPage() {
                 <TableCell>
                   <time dateTime={c.startedAt}>{formatDateTime(c.startedAt)}</time>
                 </TableCell>
-                <TableCell>{names.get(c.userId) ?? c.userId}</TableCell>
+                <TableCell>
+                  <div>{names.get(c.userId) ?? c.userId}</div>
+                  {c.actorId && (
+                    <div className="text-xs text-muted-foreground">
+                      {t.onBehalf(names.get(c.actorId) ?? c.actorId)}
+                    </div>
+                  )}
+                </TableCell>
                 <TableCell className="font-mono text-xs">{c.server}</TableCell>
                 <TableCell className="font-mono text-xs">{c.tool}</TableCell>
                 <TableCell>{t.ms(c.durationMs)}</TableCell>

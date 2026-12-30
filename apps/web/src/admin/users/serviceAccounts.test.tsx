@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { redirectTo } from '@/lib/navigate.ts';
+import { strings } from '@/strings.ts';
 import { server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
 import { parseGroups } from './groups.ts';
@@ -34,6 +35,15 @@ const bot: UserSummary = {
   groups: ['ops'],
   kind: 'service',
   sub: 'svc-ci-bot',
+};
+
+const agent: UserSummary = {
+  ...bot,
+  id: 's2',
+  name: 'agent-7',
+  sub: 'svc-agent-7',
+  ecosystemManaged: true,
+  ecosystemGroups: ['ar:ops'],
 };
 
 vi.mock('@/lib/navigate.ts', () => ({ redirectTo: vi.fn() }));
@@ -542,5 +552,75 @@ describe('service account forms and pages', () => {
         'The server is not available to this service account, or the account was disabled.',
       ),
     ).toBeTruthy();
+  });
+});
+
+describe('Accounts managed by the agents registry', () => {
+  it('marks them in the list of service accounts', async () => {
+    server.use(http.get('/api/users', () => HttpResponse.json([bot, agent])));
+    renderWithApp(<UsersPage />, { route: '/admin/users' });
+    const section = await screen.findByRole('region', { name: 'Service accounts' });
+    const managed = within(section).getByText('agent-7').closest('tr')!;
+    expect(within(managed).getByText(strings.serviceAccounts.ecosystemManagedBadge)).toBeTruthy();
+    const manual = within(section).getByText('CI Bot').closest('tr')!;
+    expect(within(manual).queryByText(strings.serviceAccounts.ecosystemManagedBadge)).toBeNull();
+  });
+
+  it('shows their ar: groups read-only next to the editable own groups', async () => {
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([{ ...agent, id: 's1' }])),
+      http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
+      http.get('/api/users/s1/connections', () => HttpResponse.json([])),
+    );
+    const { user } = renderAccountPage();
+    expect(await screen.findByText(strings.serviceAccounts.ecosystemManagedBadge)).toBeTruthy();
+    const term = screen.getByText(strings.serviceAccounts.ecosystemGroupsLabel);
+    expect(term.nextElementSibling?.textContent).toBe('ar:ops');
+    const own = screen.getByLabelText<HTMLInputElement>('Groups');
+    expect(own.value).toBe('ops');
+    await user.type(own, ', deploy');
+    expect(own.value).toBe('ops, deploy');
+  });
+
+  it('shows nothing of the registry for an account made by hand', async () => {
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([bot])),
+      http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
+      http.get('/api/users/s1/connections', () => HttpResponse.json([])),
+    );
+    renderAccountPage();
+    expect(await screen.findByRole('heading', { name: 'CI Bot' })).toBeTruthy();
+    expect(screen.queryByText(strings.serviceAccounts.ecosystemManagedBadge)).toBeNull();
+    expect(screen.queryByText(strings.serviceAccounts.ecosystemGroupsLabel)).toBeNull();
+  });
+});
+
+describe("the agent's state from the agents registry", () => {
+  const suspended: UserSummary = { ...agent, ecosystemState: 'suspended' };
+  const retired: UserSummary = { ...agent, id: 's3', name: 'agent-8', ecosystemState: 'retired' };
+  const active: UserSummary = { ...agent, id: 's4', name: 'agent-9', ecosystemState: 'active' };
+  const { ecosystemSuspendedBadge, ecosystemRetiredBadge } = strings.ecosystem;
+
+  it('marks suspended and retired agents in the list', async () => {
+    server.use(http.get('/api/users', () => HttpResponse.json([suspended, retired, active])));
+    renderWithApp(<UsersPage />, { route: '/admin/users' });
+    const row = (await screen.findByText('agent-7')).closest('tr')!;
+    expect(within(row).getByText(ecosystemSuspendedBadge)).toBeTruthy();
+    const gone = screen.getByText('agent-8').closest('tr')!;
+    expect(within(gone).getByText(ecosystemRetiredBadge)).toBeTruthy();
+    const fine = screen.getByText('agent-9').closest('tr')!;
+    expect(within(fine).queryByText(ecosystemSuspendedBadge)).toBeNull();
+    expect(within(fine).queryByText(ecosystemRetiredBadge)).toBeNull();
+  });
+
+  it("marks a suspended agent on the account's page", async () => {
+    server.use(
+      http.get('/api/users', () => HttpResponse.json([{ ...suspended, id: 's1' }])),
+      http.get('/api/users/s1/tokens', () => HttpResponse.json([])),
+      http.get('/api/users/s1/connections', () => HttpResponse.json([])),
+      http.get('/api/groups/known', () => HttpResponse.json([])),
+    );
+    renderAccountPage();
+    expect(await screen.findByText(ecosystemSuspendedBadge)).toBeTruthy();
   });
 });

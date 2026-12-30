@@ -274,13 +274,17 @@ func RunCLI(ctx context.Context, o CLIOptions) int {
 		return 2
 	}
 
-	if command.Guard != GuardNone {
+	guard := command.Guard
+	if command.GuardFor != nil {
+		guard = command.GuardFor(args)
+	}
+	if guard != GuardNone {
 		verdict, err := inspectKey(ctx, cfg, pool)
 		if err != nil {
 			return fail("secrets key check failed")
 		}
 		if verdict == crypto.KeyCheckMismatch {
-			if command.Guard == GuardRefuse {
+			if guard == GuardRefuse {
 				_, _ = fmt.Fprintln(o.Stderr, msgKeyMismatchRefusal)
 				return 1
 			}

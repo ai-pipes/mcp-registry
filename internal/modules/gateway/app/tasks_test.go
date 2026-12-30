@@ -179,6 +179,20 @@ func TestTaskGetCompletedIsProjected(t *testing.T) {
 	}
 }
 
+func TestTaskFetchLogsTheActor(t *testing.T) {
+	h, _, id := startTask(t)
+	h.up.taskSteps = []upstreamStep{taskState("completed", `,"result":{"content":[]}`)}
+	_ = h.task(t, app.TaskGet, app.TaskCommand{TaskID: id, Principal: onBehalf(h.alice)})
+	if len(h.log.entries) != 2 {
+		t.Fatalf("rows %+v", h.log.entries)
+	}
+	e := h.log.entries[1]
+	if e.UserID != "u-alice" || e.ActorID != "acc-agent" || e.DelegationID != "dlg-1" ||
+		e.Txn != "0123456789abcdef0123456789abcdef" || !slices.Equal(e.ActorChain, []string{"agent-0"}) {
+		t.Fatalf("row %+v", e)
+	}
+}
+
 func TestTaskGetFailedAndCancelled(t *testing.T) {
 	h, _, id := startTask(t)
 	h.up.taskSteps = []upstreamStep{taskState("failed", `,"error":{"code":-32000,"message":"disk full","data":{"secret":1}}`)}
@@ -239,6 +253,27 @@ func TestTaskOfAToolNoLongerUsableIsNotFound(t *testing.T) {
 	wantNotFound(t, h.task(t, app.TaskCancel, app.TaskCommand{TaskID: id}))
 	if len(h.up.tasks) != 0 {
 		t.Fatalf("upstream asked %d times", len(h.up.tasks))
+	}
+}
+
+// tasks/* asks the catalog about the caller of this request, so an agent's task of a server outside
+// its token's scope is not found, though the task is its account's.
+func TestTaskOfAServerOutsideTheCallTokensScopeIsNotFound(t *testing.T) {
+	h, _, id := startTask(t)
+	h.cat.refuses = func(p app.Principal, ref string) bool {
+		server, _, _ := strings.Cut(ref, ".")
+		return p.Via == identity.ViaCallToken && !slices.Contains(p.Sections, server)
+	}
+	agent := identity.Principal{UserID: "u-alice", Role: identity.RoleMember, Via: identity.ViaCallToken, TokenID: "jkt", Sections: []string{"jira"}}
+	for _, fn := range []func(context.Context, app.Deps, app.TaskCommand) (app.TaskReply, error){app.TaskGet, app.TaskUpdate, app.TaskCancel} {
+		wantNotFound(t, h.task(t, fn, app.TaskCommand{Principal: agent, TaskID: id}))
+	}
+	if len(h.up.tasks) != 0 {
+		t.Fatalf("upstream asked %d times", len(h.up.tasks))
+	}
+	agent.Sections = []string{"gitea"}
+	if r := h.task(t, app.TaskCancel, app.TaskCommand{Principal: agent, TaskID: id}); r.Failure != nil {
+		t.Fatalf("in scope: %+v", r.Failure)
 	}
 }
 

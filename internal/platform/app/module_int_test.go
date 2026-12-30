@@ -237,6 +237,8 @@ func TestBacklogOfAllCatalogEventTypesIsDeliveredAtTheFirstStartWithHandlers(t *
 					catalog.EventServerChanged: handler("server"),
 					catalog.EventToolsChanged:  handler("changed"),
 					catalog.EventToolsRemoved:  handler("removed"),
+
+					catalog.EventEcosystemChanged: handler("ecosystem"),
 				},
 				Sweeps: []outbox.Sweep{{Every: time.Hour, Run: func(context.Context) error {
 					sweeps <- struct{}{}

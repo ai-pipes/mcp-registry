@@ -12,7 +12,7 @@ Composition and cross-cutting infrastructure. `app` wires every module (one file
 
 ## Lifecycle
 
-Start: downgrade guard -> migrations -> key check -> first try for the leader lease -> `FirstStart` (if leading) -> `BeforeServing` -> outbox worker -> listeners -> scheduled jobs.
+Start: downgrade guard -> migrations -> key check -> `BeforeServingCheck` (a module may refuse the start; every replica) -> first try for the leader lease -> `FirstStart` (if leading) -> `BeforeServing` -> outbox worker -> listeners -> scheduled jobs.
 
 - **Leader lease** (`leader`): a row with an expiry judged by the database's clock, no advisory lock and no held connection, so a transaction-mode pooler works. A holder trusts its lease for less time than it lasts, so a replica cut off from the database steps down before another can take over. The leader alone runs the jobs, the sweeps and `FirstStart`; every lead starts the schedule afresh, at-start runs included.
 - `FirstStart` runs once per process, on its first lead, which may come after the listener opened: a killed holder's lease must lapse first (about 20 s). Tests that read first-start records after a restart must poll.
@@ -49,6 +49,8 @@ Start: downgrade guard -> migrations -> key check -> first try for the leader le
 - Exit codes: 0 done, 1 operation failed, 2 bad invocation (with that command's own usage). `RunCLI` maps errors in one place; an unexpected error's text is never printed.
 - Stdout carries only the result (a token, a link, a sub), warnings go to stderr, so scripts can capture it. Secrets come from stdin or a variable named by `--secret-env`, never from an argument, and are never printed.
 - `CLICommand.Guard` says what a key mismatch does: warn (default), refuse (a command that seals a new secret), none (the key commands).
+- `ecosystem link|unlink|status` calls the same use cases as REST. `link` reads the string from stdin only and no message quotes it; it alone is refused on a key mismatch (it seals a key). `rotate-secrets-key` re-seals the link's key and prints an `ecosystem link:` line only when there is one.
+- `resource-public-key` is run by `cmd/internal/entry` before `config.Load`, the database and the migrations (`app.ResourcePublicKey`): it needs the key file only, because it runs before the resource it configures exists.
 - On a signal: nothing half-done is reported as done; once the state change is complete its audit record is still written, on a detached context.
 - `import-skills-registry` reads another product's database whose schema names collide with ours. That is why its SQL lives in the composition, in one read-only transaction. A re-run is the verification: what exists is compared, never overwritten; repeat the same `--map-author` flags.
 

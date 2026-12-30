@@ -41,6 +41,8 @@ export interface FormState {
   dailyLimit: string;
   /** Keep a tool the server adds later hidden until an admin shows it. */
   hideNewTools: boolean;
+  /** Kept while the auth kind has personal credentials, but not sent (see `hasPersonalCredentials`). */
+  openToEcosystem: boolean;
 }
 
 export type FieldName =
@@ -89,6 +91,10 @@ export const AUTH_KINDS: AuthKind[] = ['none', 'shared_secret', 'oauth_user', 'p
 export const isAuthKind = (v: unknown): v is AuthKind => AUTH_KINDS.some((k) => k === v);
 const DEFAULT_HEADER = { header: 'Authorization', template: 'Bearer {secret}' };
 
+/** Each person's own credentials: such a server cannot be opened to the agents ecosystem. */
+export const hasPersonalCredentials = (kind: AuthKind) =>
+  kind === 'pat_user' || kind === 'oauth_user';
+
 export function initialState(server?: ServerView): FormState {
   const a = server?.auth;
   const access = accessValueOf(server?.access);
@@ -118,6 +124,7 @@ export function initialState(server?: ServerView): FormState {
     timeoutMs: String(server?.timeoutMs ?? 120_000),
     dailyLimit: server?.dailyLimit === null || !server ? '' : String(server.dailyLimit),
     hideNewTools: server?.newTools === 'hide',
+    openToEcosystem: server?.openToEcosystem ?? false,
   };
 }
 
@@ -213,6 +220,7 @@ export function build(f: FormState, mode: 'create' | 'edit'): Built {
     timeoutMs: f.timeoutMs.trim() === '' ? undefined : Number(f.timeoutMs),
     dailyLimit: f.dailyLimit.trim() === '' ? null : Number(f.dailyLimit),
     newTools: f.hideNewTools ? 'hide' : 'show',
+    openToEcosystem: f.openToEcosystem && !hasPersonalCredentials(f.kind),
   };
   const secret = f.secret === '' ? undefined : f.secret;
   const schema = mode === 'create' ? CreateServerRequest : UpdateServerRequest;

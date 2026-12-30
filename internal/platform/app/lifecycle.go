@@ -46,6 +46,17 @@ func editionOf(o Options) string {
 
 func newStdoutLogger(level string) *slog.Logger { return logging.New(level, os.Stdout) }
 
+// startError is a BeforeServingCheck failure with a fixed text over a cause whose own text is not
+// logged.
+type startError struct {
+	text  string
+	cause error
+}
+
+func (e *startError) Error() string { return e.text }
+
+func (e *startError) Unwrap() error { return e.cause }
+
 // Run starts the server and blocks until it has stopped. ctx is cancelled to stop it (the entry
 // point cancels it with an app.Signal cause on SIGTERM or SIGINT). The result is the process exit
 // code: 0 after a clean stop, 1 when the start failed or the shutdown did not finish in time.
@@ -117,6 +128,23 @@ func Run(ctx context.Context, o Options) int {
 		logging.Fatal(logger, err.Error())
 		pool.Close()
 		return 1
+	}
+	for _, check := range asm.checks {
+		if err := check(ctx); err != nil && ctx.Err() == nil {
+			if cause := errors.Unwrap(err); cause != nil {
+				logging.Fatal(logger, err.Error(), logging.ErrAttr(cause))
+			} else {
+				logging.Fatal(logger, err.Error())
+			}
+			limit, cancel := context.WithTimeout(context.Background(), shutdownLimitOf(o))
+			defer cancel()
+			_ = stopAllThenClose(limit, nil, asm.closers)
+			pool.Close()
+			return 1
+		}
+	}
+	if ctx.Err() != nil {
+		return stopBeforeServing(ctx, logger, pool, nil, asm.closers)
 	}
 	// One replica leads: it runs the scheduled jobs, the outbox sweeps and, on this process's
 	// first lead, FirstStart. Every replica serves, delivers the outbox and prepares.

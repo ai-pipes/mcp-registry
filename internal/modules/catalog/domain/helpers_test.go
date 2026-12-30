@@ -1,10 +1,12 @@
 package domain_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
+	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
 )
 
 var (
@@ -40,4 +42,33 @@ func wantMsg(t *testing.T, err error, wantCode, wantMessage string) {
 	if !ok || de.Code != wantCode || de.Message != wantMessage {
 		t.Fatalf("error = %v, want %s: %q", err, wantCode, wantMessage)
 	}
+}
+
+var now = t1
+
+// newServer is a server without authentication.
+func newServer(t *testing.T) *domain.Server {
+	t.Helper()
+	return make1(t)
+}
+
+// newPATServer is a server each person connects to with their own token.
+func newPATServer(t *testing.T) *domain.Server {
+	t.Helper()
+	return make1(t, func(p *domain.NewServerParams) {
+		p.Auth = domain.AuthMode{Kind: domain.AuthPATUser, Header: "Authorization", Template: "Bearer {secret}"}
+	})
+}
+
+func hasEvent(events []kernel.Event, typ string) bool {
+	return slices.ContainsFunc(events, func(e kernel.Event) bool { return e.Type == typ })
+}
+
+// errParts are the code and the message of a DomainError.
+func errParts(err error) (string, string) {
+	de, ok := kernel.AsDomainError(err)
+	if !ok {
+		return code(err), ""
+	}
+	return de.Code, de.Message
 }

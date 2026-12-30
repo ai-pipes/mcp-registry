@@ -23,6 +23,8 @@ func TestMetricNamesAreStable(t *testing.T) {
 	m.CallLogWriteFailed()
 	m.LeaseHeld("leader", true)
 	m.EmbedWait(kernel.EmbedLaneQuery, 3*time.Millisecond)
+	m.EcosystemFeedPolled("ok")
+	m.EcosystemFeedSucceeded(time.Unix(1_800_000_000, 0))
 
 	families, err := r.reg.Gather()
 	if err != nil {
@@ -46,14 +48,16 @@ func TestMetricNamesAreStable(t *testing.T) {
 		got[name] = labels
 	}
 	want := map[string][]string{
-		"mcp_registry_calls_total":                   {"outcome", "server"},
-		"mcp_registry_call_duration_seconds":         {"outcome", "server"},
-		"mcp_registry_upstream_errors_total":         {"kind", "server"},
-		"mcp_registry_limiter_hits_total":            {"limiter"},
-		"mcp_registry_call_log_write_failures_total": nil,
-		"mcp_registry_build_info":                    {"version"},
-		"mcp_registry_lease_held":                    {"name"},
-		"mcp_registry_embed_wait_seconds":            {"lane"},
+		"mcp_registry_calls_total":                                   {"outcome", "server"},
+		"mcp_registry_call_duration_seconds":                         {"outcome", "server"},
+		"mcp_registry_upstream_errors_total":                         {"kind", "server"},
+		"mcp_registry_limiter_hits_total":                            {"limiter"},
+		"mcp_registry_call_log_write_failures_total":                 nil,
+		"mcp_registry_build_info":                                    {"version"},
+		"mcp_registry_lease_held":                                    {"name"},
+		"mcp_registry_embed_wait_seconds":                            {"lane"},
+		"mcp_registry_ecosystem_feed_polls_total":                    {"outcome"},
+		"mcp_registry_ecosystem_feed_last_success_timestamp_seconds": nil,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("metrics = %v, want %v", got, want)

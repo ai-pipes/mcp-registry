@@ -135,10 +135,12 @@ func UpdateDirectoryProfile(ctx context.Context, deps Deps, userID, name string,
 // the role follows the group policy, losing access suspends and regaining it lifts the suspension
 // (domain.PlanDirectoryGroups). The whole batch is refused, nothing written, when a person is not
 // a linked one (not_found), a name is a local: one (invalid_input), a person is named twice
-// (invalid_input) or the batch would leave no active admin (domain.CodeLastAdmin).
+// (invalid_input) or the batch would leave no active admin (domain.CodeLastAdmin). An ar: name is
+// left out, with one warn record for the batch, and refuses nothing (domain.DirectoryGroupNames).
 func ApplyDirectoryGroups(ctx context.Context, deps Deps, batch []DirectoryGroups) error {
 	sets := make(map[string][]string, len(batch))
 	ids := make([]string, 0, len(batch))
+	ignored := 0
 	for _, b := range batch {
 		if _, twice := sets[b.UserID]; twice {
 			return domain.Err(domain.CodeInvalidInput, "a person is named twice in one batch")
@@ -147,11 +149,17 @@ func ApplyDirectoryGroups(ctx context.Context, deps Deps, batch []DirectoryGroup
 		if bad != nil {
 			return bad
 		}
+		if slices.ContainsFunc(b.Groups, domain.IsEcosystemGroup) {
+			ignored++
+		}
 		sets[b.UserID] = groups
 		ids = append(ids, b.UserID)
 	}
 	if len(ids) == 0 {
 		return nil
+	}
+	if ignored > 0 && deps.Logger != nil {
+		deps.Logger.Warn("directory: groups with the reserved ar: prefix ignored", "people", ignored)
 	}
 	now := deps.Clock.Now()
 	return deps.Directory.Change(ctx, ids, true, now, func(locked []domain.User) ([]DirectoryWrite, []kernel.AuditEntry, error) {

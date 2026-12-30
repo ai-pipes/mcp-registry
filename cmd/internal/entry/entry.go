@@ -45,6 +45,11 @@ func Run(ctx context.Context, ed Edition, args []string, env map[string]string, 
 	if len(args) > 0 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
 		return help(ed, stdout, stderr)
 	}
+	// Before the configuration too: the key is needed to create the resource whose id the
+	// configuration then names (see app.CmdResourcePublicKey).
+	if len(args) > 0 && args[0] == app.CmdResourcePublicKey {
+		return app.ResourcePublicKey(ctx, args[1:], env, stdout, stderr)
+	}
 	// Like the TypeScript CLI, the configuration is read before the command is looked at.
 	cfg, err := config.Load(env, readTextFile)
 	if err != nil {
