@@ -28,6 +28,15 @@ const folderCounts = (skills: number, subagents: number, and: string) =>
   `${formatCount(skills)} ${plural(skills, { one: 'skill', other: 'skills' })}${and}${formatCount(subagents)} ${plural(subagents, { one: 'subagent', other: 'subagents' })}`;
 
 /** Every user-facing string of the web UI (the UI is English-only). */
+/** Why a folder is not offered to move into. */
+const NOT_OFFERED = {
+  notReviewer: 'you do not review there',
+  ownVersion: 'you wrote the current version',
+};
+
+const membersOf = (groups: string[]) =>
+  `Members of the ${plural(groups.length, { one: 'group', other: 'groups' })} ${groups.join(', ')}`;
+
 export const strings = {
   app: {
     title: 'MCP Registry',
@@ -326,10 +335,14 @@ export const strings = {
       },
       restored: (name: string) => `${name} restored`,
       move: 'Move',
-      moveTitle: (kind: 'skill' | 'subagent') => `Move this ${kind} to another folder`,
-      moveFolder: 'Folder',
+      moveTitle: (name: string) => `Move ${name}`,
+      moveFolder: (from: string) => `From ${from} to`,
       noOtherFolders: 'There is no other folder you can move this into.',
-      moveNeedsReview: 'This folder requires review; you can move here because you review it.',
+      /** The folders one may publish into and not move to, each with its reason. */
+      notOffered: (folders: { name: string; why: 'notReviewer' | 'ownVersion' }[]) =>
+        `Not offered: ${folders.map(({ name, why }) => `${name}, because its changes are reviewed and ${NOT_OFFERED[why]}`).join('; ')}. An administrator can move it there.`,
+      foldersFailed: 'The folders could not be loaded, so it cannot be moved now',
+      foldersStale: 'The folders may be out of date, so it cannot be moved now',
       moved: (folder: string) => `Moved to ${folder}`,
     },
     pending: {
@@ -392,6 +405,7 @@ export const strings = {
     title: 'Folders',
     /** Who sees a folder, as far as somebody who may publish into it is told. */
     audience: { everyone: 'Visible to everyone', restricted: 'Restricted' },
+    choose: 'Choose a folder…',
     list: {
       description:
         'A folder decides who sees what is in it. Follow one, and your agents get every skill in it, new ones too.',
@@ -493,16 +507,6 @@ export const strings = {
     /** A denial from an earlier answer. Not for a text that begins with a name: it loses the capital. */
     before: (text: string) => `At the last check: ${text.charAt(0).toLowerCase()}${text.slice(1)}`,
     openRules: 'Rules of the folder',
-    visibleTo: 'Visible to',
-    publishers: 'Can publish',
-    review: 'Review',
-    everyone: 'Everyone',
-    everyoneInFolder: 'Everyone who sees the folder',
-    restricted: 'Only some groups and people',
-    groups: (names: string) => `Groups: ${names}`,
-    people: (names: string) => `People: ${names}`,
-    reviewRequired: 'Required',
-    reviewNone: 'Not required',
     /** The rows of the rules, on this page and on the one of the folder. */
     rules: {
       sees: 'Who sees it',
@@ -623,16 +627,47 @@ export const strings = {
       change: 'What changes',
       now: 'Now',
       after: 'After the move',
+      same: 'The same',
+      seenBy: 'Seen by',
+      seenOncePublished: 'Seen by, once published',
+      publishedBy: 'Published by',
+      approvedBy: 'Changes approved by',
+      /** To who is not told their names. */
+      some: 'Some groups and people',
+      reviewer: 'A reviewer',
+      failed: 'What the move changes could not be loaded, so it cannot be moved now',
+      stale: 'What the move changes may be out of date, so it cannot be moved now',
       opensTitle: 'Everyone will see it',
-      opens: (kind: 'skill' | 'subagent', from: string, to: string) =>
-        `Now only some groups and people see this ${kind}, in the folder “${from}”. The folder “${to}” is open to everyone who can sign in.`,
+      opensTitleDraft: 'Everyone will see it once it is published',
+      onlySomeNow: (kind: 'skill' | 'subagent') =>
+        `Now only some groups and people see this ${kind}.`,
+      opens: (to: string) => `${to} is open to everyone who can sign in.`,
       confirm: (kind: 'skill' | 'subagent') => `I understand that everyone will see this ${kind}`,
-      widens: (who: string) => `The move also makes it visible to new groups or people. ${who}`,
+      confirmDraft: (kind: 'skill' | 'subagent') =>
+        `I understand that everyone will see this ${kind} once it is published`,
+      othersLose: 'Everyone else but administrators stops seeing it.',
+      groupsLose: (groups: string[], to: string) =>
+        `${membersOf(groups)} stop seeing it, unless they see ${to} for another reason.`,
+      peopleLose: (names: string[], to: string) =>
+        `${names.join(', ')} ${plural(names.length, { one: 'stops', other: 'stop' })} seeing it, unless they see ${to} for another reason.`,
+      groupsGain: (groups: string[]) =>
+        `${membersOf(groups)} start seeing it, if they did not before.`,
+      peopleGain: (names: string[]) =>
+        `${names.join(', ')} ${plural(names.length, { one: 'starts', other: 'start' })} seeing it, if they did not before.`,
       otherAudience:
-        'Both folders are open only to some groups and people, not necessarily the same ones. An administrator can tell who sees them.',
-      subscribers: (from: string, to: string) =>
-        `People subscribed to the folder “${from}” will no longer get this skill from it; those subscribed to “${to}” will.`,
-      installed: 'Copies already installed on computers stay there.',
+        'Both folders are open only to some, not necessarily the same ones. An administrator can tell who sees them.',
+      followers: (from: string, to: string) =>
+        `Agents of people who follow ${from} stop getting it from there, agents of those who follow ${to} start.`,
+      waitingReviewed: (to: string) =>
+        `The version that waits for review goes with it, and the reviewers of ${to} decide on it.`,
+      waitingNotReviewed:
+        'The version that waits for review goes with it, and only an administrator can approve it there.',
+      /** To who would not be told of a waiting version. */
+      mayWait: 'If a version waits for review, it goes with it.',
+      copies: {
+        skill: 'Copies that people installed stay.',
+        subagent: 'Copies already on computers stay.',
+      },
     },
   },
   history: {

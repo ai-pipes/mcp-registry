@@ -75,7 +75,10 @@ describe('the audience of a folder', () => {
   it('labels the folders of the move dialog', async () => {
     const user = setup('/skills/deploy-docker', [open, closed, silent]);
     await user.click(await screen.findByRole('button', { name: 'Move' }));
-    const folder = await picker();
+    const folder = await screen.findByRole('combobox', { name: 'From General to' });
+    expect(shown(folder)).toBe('Choose a folder…');
+    await user.click(folder);
+    await user.click(await screen.findByRole('option', { name: 'Ops — Restricted' }));
     expect(shown(folder)).toBe('Ops — Restricted');
     await user.click(folder);
     await user.click(await screen.findByRole('option', { name: 'Silent' }));

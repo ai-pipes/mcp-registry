@@ -6,17 +6,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
 
 const t = strings.folders;
 
 /** The folder's name with its audience as text; the name alone where the server does not tell it. */
 const labelOf = (f: FolderView): string =>
-  f.audience === undefined ? f.name : `${f.name} — ${t.audience[f.audience]}`;
+  visibleText(f.audience === undefined ? f.name : `${f.name} — ${t.audience[f.audience]}`);
 
 interface FolderSelectProps {
   folders: FolderView[];
-  value: string;
+  /** null while none is chosen. */
+  value: string | null;
   onChange: (slug: string) => void;
   id?: string | undefined;
   labelledBy?: string | undefined;
@@ -50,7 +52,7 @@ export function FolderSelect({
         aria-describedby={describedBy}
         className="w-full"
       >
-        <SelectValue />
+        <SelectValue placeholder={t.choose} />
       </SelectTrigger>
       <SelectContent>
         {items.map((i) => (

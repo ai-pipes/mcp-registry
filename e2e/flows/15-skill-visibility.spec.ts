@@ -144,7 +144,9 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   // The move opens it to everyone: not without the separate confirmation.
   await page.getByRole('button', { name: strings.artifacts.actions.move, exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox', { name: strings.artifacts.actions.moveFolder }).click();
+  await dialog
+    .getByRole('combobox', { name: strings.artifacts.actions.moveFolder(names.closed) })
+    .click();
   await page
     .getByRole('option', { name: `${names.open} — ${label.everyone}`, exact: true })
     .click();

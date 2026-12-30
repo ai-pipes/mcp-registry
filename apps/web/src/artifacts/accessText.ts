@@ -3,31 +3,27 @@ import { strings } from '@/strings.ts';
 
 const t = strings.artifactAccess;
 
-type People = ArtifactAccess['people'];
-
-/** Who an access lists, by name; an unknown person shows as the id. */
-export function whoText(
-  access: AccessInput,
-  people: People,
-  everyone: string = t.everyone,
-): string {
-  if (access.kind === 'all') return everyone;
-  const names = (access.users ?? []).map((id) => people.find((p) => p.id === id)?.name ?? id);
-  return [
-    access.groups.length > 0 ? t.groups(access.groups.join(', ')) : '',
-    names.length > 0 ? t.people(names.join(', ')) : '',
-  ]
-    .filter((s) => s !== '')
-    .join('. ');
+/** The groups and people `of` lists and `others` does not; undefined when there are none. */
+function without(of: AccessInput, others: AccessInput): AccessInput | undefined {
+  if (of.kind === 'all' || others.kind === 'all') return undefined;
+  const groups = of.groups.filter((g) => !others.groups.includes(g));
+  const users = (of.users ?? []).filter((u) => !(others.users ?? []).includes(u));
+  return groups.length + users.length === 0 ? undefined : { kind: 'groups', groups, users };
 }
 
 /** The groups and people `after` lists and `now` does not; undefined when there are none. */
-export function addedTo(now: AccessInput, after: AccessInput): AccessInput | undefined {
-  if (now.kind === 'all' || after.kind === 'all') return undefined;
-  const groups = after.groups.filter((g) => !now.groups.includes(g));
-  const users = (after.users ?? []).filter((u) => !(now.users ?? []).includes(u));
-  return groups.length + users.length === 0 ? undefined : { kind: 'groups', groups, users };
+export const addedTo = (now: AccessInput, after: AccessInput): AccessInput | undefined =>
+  without(after, now);
+
+/** Whom `after` loses of `now`: 'others' when that was everyone; undefined when nobody. */
+export function lostBy(now: AccessInput, after: AccessInput): AccessInput | 'others' | undefined {
+  if (after.kind === 'all') return undefined;
+  return now.kind === 'all' ? 'others' : without(now, after);
 }
+
+/** Whether both let in the same groups and people, in any order. */
+export const sameAccess = (a: AccessInput, b: AccessInput): boolean =>
+  a.kind === b.kind && without(a, b) === undefined && without(b, a) === undefined;
 
 /** The reasons the server gave, in its order, as a sentence; empty without any. */
 export function reasonsText(
