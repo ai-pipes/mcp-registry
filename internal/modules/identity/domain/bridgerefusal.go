@@ -37,9 +37,10 @@ var refusalsByReason = map[string]BridgeRefusalKind{
 	"chain_expired":          RefusalTemporary,
 }
 
-// RefusalOf maps a refusal of the token service (`error` and `reason`) to what the bridge does. The
-// reason decides; the code decides only for a transient refusal with a reason not listed. Anything
-// else means the agent cannot be called.
+// RefusalOf maps a refusal of an exchange of the token service (`error` and `reason`) to what the
+// bridge does; it is not the mapping of a consent poll, where several reasons mean something else
+// (consent_pending: ask again later). The reason decides; the code decides only for a transient
+// refusal with a reason not listed. Anything else means the agent cannot be called.
 func RefusalOf(code, reason string) BridgeRefusalKind {
 	if kind, ok := refusalsByReason[reason]; ok {
 		return kind

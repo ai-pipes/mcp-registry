@@ -48,17 +48,27 @@ const (
 func IsAgentID(s string) bool { return isCanonicalUUID(s) }
 
 // NormalizeNeeds returns the needs in the order the card lists them (by agent, then server), with
-// sorted skills without duplicates, and refuses what the registry would not accept. The result is
-// never nil and shares nothing with in.
+// sorted skills without duplicates, and refuses what the registry would not accept: it drops the
+// whole manifest for one bad entry, and every person's delegation to the bridge with it. A server
+// may appear once, so that the order, and with it the card, is always the same. The result is never
+// nil and shares nothing with in.
 func NormalizeNeeds(in []BridgeNeed) ([]BridgeNeed, *Error) {
 	if len(in) > maxNeedEntries {
 		return nil, Err(CodeInvalidInput, fmt.Sprintf("at most %d servers can be agents", maxNeedEntries))
 	}
 	out := make([]BridgeNeed, 0, len(in))
 	pairs := map[[2]string]bool{}
+	servers := map[string]bool{}
 	for _, n := range in {
 		if !isCanonicalUUID(n.AgentID) {
 			return nil, Err(CodeInvalidInput, "agentId must be a UUID")
+		}
+		if servers[n.Server] {
+			return nil, Err(CodeInvalidInput, "a server can be listed once")
+		}
+		servers[n.Server] = true
+		if len(n.Skills) == 0 {
+			return nil, Err(CodeInvalidInput, "a server that is an agent needs at least one skill")
 		}
 		n.Skills = slices.Clone(n.Skills)
 		slices.Sort(n.Skills)
@@ -66,6 +76,9 @@ func NormalizeNeeds(in []BridgeNeed) ([]BridgeNeed, *Error) {
 		for _, skill := range n.Skills {
 			if len(skill) > maxSkillIDBytes {
 				return nil, Err(CodeInvalidInput, fmt.Sprintf("a skill id has at most %d bytes", maxSkillIDBytes))
+			}
+			if !isScopeToken(skill) {
+				return nil, Err(CodeInvalidInput, "a skill id is printable ASCII without spaces, quotes and backslashes")
 			}
 			pairs[[2]string{n.AgentID, skill}] = true
 		}
@@ -80,12 +93,24 @@ func NormalizeNeeds(in []BridgeNeed) ([]BridgeNeed, *Error) {
 	return out, nil
 }
 
+// isScopeToken is the registry's rule for a skill id, which goes into the space-separated scope of
+// a token: not empty, bytes 0x21 to 0x7e without '"' and '\' (RFC 6749, 3.3).
+func isScopeToken(s string) bool {
+	for i := range len(s) {
+		if c := s[i]; c < 0x21 || c > 0x7e || c == '"' || c == '\\' {
+			return false
+		}
+	}
+	return s != ""
+}
+
 // freshSignInSkew is how much earlier than the start of the flow auth_time may be.
 const freshSignInSkew = time.Minute
 
 // FreshSignIn says whether a sign-in with this auth_time was made for the flow that started at
 // startedAt. A zero authTime passes: some providers send no auth_time, and the registry then counts
-// no presence from the ID token.
+// no presence from the ID token. A missing claim must therefore be passed as time.Time{}, not as
+// time.Unix(0, 0).
 func FreshSignIn(authTime, startedAt time.Time) bool {
 	return authTime.IsZero() || !authTime.Before(startedAt.Add(-freshSignInSkew))
 }

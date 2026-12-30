@@ -77,6 +77,19 @@ func TestNormalizeNeedsLimits(t *testing.T) {
 		{"129 byte skill", one(agentA, strings.Repeat("x", 129)), false},
 		{"not a uuid", one("extractor", "x"), false},
 		{"no agent", one("", "x"), false},
+		// The registry drops the whole manifest for any of these.
+		{"no skills", []domain.BridgeNeed{{Server: "s", AgentID: agentA}}, false},
+		{"empty list of skills", []domain.BridgeNeed{{Server: "s", AgentID: agentA, Skills: []string{}}}, false},
+		{"empty skill", one(agentA, ""), false},
+		{"space in a skill", one(agentA, "extract content"), false},
+		{"padded skill", one(agentA, " x"), false},
+		{"non-ASCII skill", one(agentA, "\u00e9"), false},
+		{"quote in a skill", one(agentA, `a"b`), false},
+		{"backslash in a skill", one(agentA, `a\b`), false},
+		{"control byte in a skill", one(agentA, "a\x7f"), false},
+		{"the ends of the printable range", one(agentA, "!~"), true},
+		// Two entries of one server would have no order of their own.
+		{"a server twice", append(one(agentA, "x"), one(agentA, "y")...), false},
 	} {
 		got, err := domain.NormalizeNeeds(c.in)
 		if c.ok {
@@ -118,6 +131,8 @@ func TestSameOrigin(t *testing.T) {
 		"https://other.example/consent/x":    false,
 		"https://reg.example.evil/consent/x": false,
 		"https://reg.example:8443/consent/x": false,
+		// Decided: the default port is not normalised away.
+		"https://reg.example:443/consent/x":  false,
 		"http://reg.example/consent/x":       false,
 		"https://user:" + "pw@reg.example/x": false,
 		"/consent/x":                         false,
