@@ -84,6 +84,13 @@ type CallLogEntry struct {
 	Txn string
 	// ActorChain is the registry ids of earlier agents, most recent first. Not comparable with ==.
 	ActorChain []string
+	// The four below are set for a call to an agent only. ParentTraceID is the trace id the MCP
+	// client sent (never the call's Txn), JTI the id of the call's first token, MCPClientID and
+	// MCPClientName the client the person authorized.
+	ParentTraceID string
+	JTI           string
+	MCPClientID   string
+	MCPClientName string
 }
 
 // CallRecord is a stored entry with its id (a decimal string; the log orders by its number).
@@ -161,6 +168,14 @@ type Deps struct {
 	// Envelopes seals the state the agent carries between requests (input exchanges, tasks). Nil
 	// means none can be issued: an upstream's input request or task is answered as unsupported.
 	Envelopes Envelopes
+	// Bridge, Agents and Tracing serve calls to agents (a2a servers). Without all three such a
+	// call is answered as unavailable and nothing is sent.
+	Bridge  BridgeTokens
+	Agents  AgentCaller
+	Tracing Tracing
+	// Sleep waits between the polls of an agent's task; it returns ctx's error when ctx ends
+	// first. Nil means a timer.
+	Sleep func(ctx context.Context, d time.Duration) error
 	// Metrics counts the calls, upstream errors, limiter refusals and failed call-log writes. Nil
 	// means kernel.NoMetrics.
 	Metrics kernel.Metrics
@@ -173,6 +188,12 @@ type Deps struct {
 	// a transport_error row). A call is detached from its request's context, not from this one.
 	// Nil means never.
 	BaseContext context.Context
+}
+
+// BridgeTokens issues the token of one call to an agent on behalf of a person, or says why there
+// is none. *identity.Service implements it.
+type BridgeTokens interface {
+	AgentToken(ctx context.Context, r identity.AgentTokenRequest) (identity.AgentTokenResult, error)
 }
 
 // AgentCall is one JSON-RPC request to an agent (A2A).

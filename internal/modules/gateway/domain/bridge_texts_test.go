@@ -23,3 +23,9 @@ func TestBridgeTexts(t *testing.T) {
 		}
 	}
 }
+
+func TestTextAgentRefused(t *testing.T) {
+	if got, want := domain.TextAgentRefused("Extractor", 403), "Extractor refused the call (HTTP 403)."; got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+}

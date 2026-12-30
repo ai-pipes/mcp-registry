@@ -161,7 +161,8 @@ func runTask(ctx context.Context, d Deps, c TaskCommand, h domain.TaskHandle, me
 	if err != nil {
 		return ended{}, err
 	}
-	if server == nil {
+	// No task of an agent is ever issued, and nothing of MCP is sent to one.
+	if server == nil || server.Kind == catalog.KindA2A {
 		return ended{notFound: true}, nil
 	}
 	*reached = server.Slug

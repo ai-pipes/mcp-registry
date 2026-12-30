@@ -37,6 +37,12 @@ type (
 	ArgsCheck = app.ArgsCheck
 	// SecretComparer compares two secrets in constant time.
 	SecretComparer = app.SecretComparer
+	// BridgeTokens issues the token of a call to an agent (*identity.Service).
+	BridgeTokens = app.BridgeTokens
+	// AgentCaller sends requests to agents.
+	AgentCaller = app.AgentCaller
+	// Tracing draws the trace of a call to an agent.
+	Tracing = app.Tracing
 	// Envelopes is app.Envelopes.
 	Envelopes = app.Envelopes
 	// ConcurrencyLimiter caps a person's calls in flight (nil in Deps: no cap).

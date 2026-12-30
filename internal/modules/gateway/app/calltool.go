@@ -86,7 +86,8 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (CallToolAnswer, e
 	// reached is the slug of the catalog server the call got to: the metrics' server label is never
 	// a name the agent typed (an unknown server would add a series per name).
 	var reached string
-	res, err := guarded(call, d, c, x, &reached)
+	var agent bridgeLog
+	res, err := guarded(call, d, c, x, &reached, &agent)
 	if err == nil {
 		outcome = res.outcome
 	}
@@ -107,6 +108,7 @@ func CallTool(ctx context.Context, d Deps, c CallToolCommand) (CallToolAnswer, e
 		Txn:          txn,
 		ActorChain:   chain,
 	}
+	agent.into(&entry)
 	kernel.MetricsOr(d.Metrics).CallFinished(reached, string(outcome), elapsed)
 	record(call, d, entry)
 	if err != nil {
@@ -178,17 +180,18 @@ func (errCallPanicked) Error() string { return "gateway: call_tool panicked" }
 
 // guarded is run with a panic turned into errCallPanicked, so that the row is written as the
 // reference's finally writes it (transport_error) and the caller answers Internal error.
-func guarded(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *string) (res ended, err error) {
+func guarded(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *string, agent *bridgeLog) (res ended, err error) {
 	defer func() {
 		if recover() != nil {
 			res, err = ended{}, errCallPanicked{}
 		}
 	}()
-	return run(ctx, d, c, x, reached)
+	return run(ctx, d, c, x, reached, agent)
 }
 
-// run sets *reached to the slug of the catalog server once the tool and its server are found.
-func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *string) (ended, error) {
+// run sets *reached to the slug of the catalog server once the tool and its server are found, and
+// fills agent for a call to an agent.
+func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *string, agent *bridgeLog) (ended, error) {
 	tool, ok, err := d.Catalog.ToolFor(ctx, c.Principal, c.Ref)
 	if err != nil {
 		return ended{}, err
@@ -220,20 +223,16 @@ func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *st
 		}
 		defer release()
 	}
+	// An agent is no MCP upstream: nothing below this line may reach it.
+	if server.Kind == catalog.KindA2A {
+		return callAgent(ctx, d, c, server, tool, args, x.now, agent)
+	}
 	secret, denied, err := secretFor(ctx, d, server, c.Principal.UserID, false)
 	if err != nil || denied != nil {
 		return deniedOr(denied), err
 	}
-	if server.DailyLimit != nil {
-		day, resetAt := domain.QuotaDayOf(d.Clock.Now())
-		fits, err := d.Quota.TryConsume(ctx, QuotaRequest{UserID: c.Principal.UserID, Server: server.Slug, Day: day, Limit: *server.DailyLimit})
-		if err != nil {
-			return ended{}, err
-		}
-		if !fits {
-			kernel.MetricsOr(d.Metrics).LimiterHit(kernel.LimiterQuota)
-			return failed(domain.OutcomeDeniedQuota, domain.TextQuota(server.Name, resetAt)), nil
-		}
+	if end, err := spendQuota(ctx, d, server, c.Principal.UserID); end != nil || err != nil {
+		return deniedOr(end), err
 	}
 	up := upstreamOptions(c, x)
 	up.Name, up.InputSchema, up.Arguments = tool.Name, tool.InputSchema, args
@@ -262,6 +261,25 @@ func run(ctx context.Context, d Deps, c CallToolCommand, x exchange, reached *st
 		return ended{outcome: domain.OutcomeOfResult(projected.IsError), result: projected}, false, nil
 	}
 	return send(ctx, d, server, c.Principal.UserID, op, secret)
+}
+
+// spendQuota takes one unit of the person's daily limit for the server; a nil answer is that it
+// fits (or there is no limit).
+func spendQuota(ctx context.Context, d Deps, server *catalog.ServerCallTarget, userID string) (*ended, error) {
+	if server.DailyLimit == nil {
+		return nil, nil
+	}
+	day, resetAt := domain.QuotaDayOf(d.Clock.Now())
+	fits, err := d.Quota.TryConsume(ctx, QuotaRequest{UserID: userID, Server: server.Slug, Day: day, Limit: *server.DailyLimit})
+	if err != nil {
+		return nil, err
+	}
+	if !fits {
+		kernel.MetricsOr(d.Metrics).LimiterHit(kernel.LimiterQuota)
+		e := failed(domain.OutcomeDeniedQuota, domain.TextQuota(server.Name, resetAt))
+		return &e, nil
+	}
+	return nil, nil
 }
 
 // upstreamOp is one request to the upstream with the target given (its headers carry the secret

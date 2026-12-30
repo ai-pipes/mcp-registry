@@ -176,3 +176,8 @@ func round2(x float64) string {
 	}
 	return out
 }
+
+// TextAgentRefused covers: the agent answered the request with an HTTP status that refuses it.
+func TextAgentRefused(name string, status int) string {
+	return name + " refused the call (HTTP " + strconv.Itoa(status) + ")."
+}

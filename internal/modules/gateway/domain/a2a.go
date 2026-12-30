@@ -16,6 +16,14 @@ const (
 	A2AV03 A2ADialect = "0.3"
 )
 
+// A2ADialectOf is the dialect of the protocol version a server was synced with.
+func A2ADialectOf(protocol string) A2ADialect {
+	if protocol == string(A2AV03) {
+		return A2AV03
+	}
+	return A2AV1
+}
+
 // AgentTaskState is the state of an agent's task, the same for both dialects.
 type AgentTaskState string
 

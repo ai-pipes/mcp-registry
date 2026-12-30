@@ -231,3 +231,11 @@ func TestA2ASendBodyWithoutData(t *testing.T) {
 		}
 	}
 }
+
+func TestA2ADialectOf(t *testing.T) {
+	for protocol, want := range map[string]domain.A2ADialect{"0.3": domain.A2AV03, "1.0": domain.A2AV1, "": domain.A2AV1} {
+		if got := domain.A2ADialectOf(protocol); got != want {
+			t.Fatalf("%q: %q, want %q", protocol, got, want)
+		}
+	}
+}
