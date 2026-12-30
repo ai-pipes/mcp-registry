@@ -30,10 +30,16 @@ interface Statement {
 
 const joined = (...parts: string[]) => parts.filter((part) => part !== '').join(' ');
 
-function sightOf({ sees, denied, managed, reasons }: PersonAccess, folder: string): Statement {
+function sightOf(
+  { sees, denied, managed, reasons }: PersonAccess,
+  { published, folder }: ArtifactAccess,
+): Statement {
+  if (sees && !published && !reasons.some((reason) => reason.kind === 'admin')) {
+    return { tone: 'success', says: t.sees, why: t.seesDraft };
+  }
   if (sees) return { tone: 'success', says: t.sees, why: reasonsText(reasons, t.reasons) };
   let why = '';
-  if (denied === 'folder') why = t.denied.folder(folder);
+  if (denied === 'folder') why = t.denied.folder(folder.name);
   else if (denied === 'suspended' && managed) why = t.denied.suspendedManaged;
   else if (denied !== null) why = t.denied[denied];
   return { tone: 'destructive', says: t.seesNot, why };
@@ -158,7 +164,7 @@ export function PersonCheck({
                 {t.asOf(formatDateTime(new Date(answer.updatedAt).toISOString()))}
               </p>
             )}
-            <Says {...sightOf(person, access.folder.name)} />
+            <Says {...sightOf(person, access)} />
             {access.baseline !== null && <Says {...giftOf(person, access)} />}
             <p className="text-[0.8125rem] text-muted-foreground">{groupsNote(person)}</p>
           </>

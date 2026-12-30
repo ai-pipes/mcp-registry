@@ -26,7 +26,7 @@ function Rules({
   access: ArtifactAccess;
   known: boolean;
 }) {
-  const notes = [];
+  const notes: string[] = [];
   if (folder.status === 'archived') notes.push(t.folderArchived);
   else if (status === 'archived') notes.push(t.archived);
   if (!published) notes.push(t.unpublished);
@@ -40,7 +40,11 @@ function Rules({
         policy={folder.policy}
         people={people}
         known={known}
-        note={notes.length > 0 ? notes.join(' ') : undefined}
+        note={
+          notes.length > 0
+            ? notes.map((note) => (known ? note : t.before(note))).join(' ')
+            : undefined
+        }
       />
       <p className="border-t px-4 py-3.5 text-[0.8125rem] wrap-anywhere text-muted-foreground md:px-6">
         <VisibleText text={`${from}${t.admins}`} />

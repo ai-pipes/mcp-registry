@@ -99,7 +99,9 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   const memberPage = await guard.newPage();
   await signInWith(memberPage, member.link);
   await skillShows(memberPage, base, names.slug, true);
-  await expect(memberPage.getByRole('region', { name: t.title })).toHaveCount(0);
+  const tabs = memberPage.getByRole('navigation', { name: strings.artifacts.page.tabs.label });
+  await expect(tabs.getByRole('link', { name: strings.artifacts.page.tabs.history })).toBeVisible();
+  await expect(tabs.getByRole('link', { name: strings.artifacts.page.tabs.access })).toHaveCount(0);
 
   // The member may publish there: the list and the form of a new skill say who will see it. The
   // open folder says the opposite, and the choice is what the form shows.

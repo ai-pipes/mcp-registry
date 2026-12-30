@@ -217,7 +217,9 @@ describe('"Seen by" in About', () => {
       ...artifactPageHandlers([folderView({ policy: { ...policy, visibility: { kind: 'all' } } })]),
     );
     open();
-    expect(await seenBy()).toBe('Only its authors and the reviewers until it is published');
+    expect(await seenBy()).toBe(
+      'Only its authors, the reviewers and administrators until it is published',
+    );
   });
 });
 
@@ -325,6 +327,47 @@ describe('the rules', () => {
 
 const show = (policy: FolderPolicy) =>
   within(render(<RuleRows of="folder" policy={policy} people={PEOPLE} />).container);
+
+describe('an earlier answer about what nobody gets', () => {
+  it.each<[string, ArtifactAccess, string, string]>([
+    [
+      'an archived skill',
+      { ...platform, status: 'archived' },
+      'At the last check: nobody gets it now: it is archived.',
+      'At the last check: it is archived: agents do not get it.',
+    ],
+    [
+      'an archived folder',
+      archivedFolder,
+      'At the last check: nobody gets it now: its folder is archived.',
+      'At the last check: the folder is archived: agents do not get what is in it.',
+    ],
+    [
+      'a draft',
+      { ...platform, published: false },
+      'At the last check: nobody gets it yet: nothing is published.',
+      'At the last check: nothing is published yet: only its authors,',
+    ],
+  ])('%s', async (_name, access, gift, note) => {
+    signIn('admin');
+    setup(access);
+    const { queryClient } = open();
+    const part = await rules();
+    await part.findByText('Who sees it');
+    expect(screen.queryByText(/At the last check/)).toBeNull();
+    server.use(failAccess('rules'));
+    await act(() =>
+      queryClient.invalidateQueries({
+        queryKey: artifactKeys.access('skill', 'deploy-docker', {}),
+      }),
+    );
+    expect(await part.findByText('Who can see this may be out of date')).toBeTruthy();
+    expect(row(part, 'Who sees it')).toContain(note);
+    const giving = await screen.findByRole('region', { name: 'Given out' });
+    expect(giving.textContent).toContain(gift);
+    expect(giving.textContent).not.toContain('Nobody gets it');
+  });
+});
 
 describe('the rules in words', () => {
   const all: AccessInput = { kind: 'all' };
@@ -457,6 +500,57 @@ describe('the check of a person', () => {
   ])('%s sees it for a reason of their own', async (_name, change, why) => {
     const { part } = await checked({ ...anna, ...change });
     expect(part.getByText(why)).toBeTruthy();
+  });
+
+  it('a draft is seen for another reason than its folder', async () => {
+    const reasons: PersonAccess['reasons'] = [{ kind: 'everyone' }];
+    const { part } = await checked(
+      { ...anna, reasons, baseline: null },
+      { ...platform, published: false },
+    );
+    expect(part.getByText('Sees it')).toBeTruthy();
+    expect(
+      part.getByText('Nothing is published yet: they wrote a version of it or may review it.'),
+    ).toBeTruthy();
+    expect(part.queryByText(/open to everyone/)).toBeNull();
+  });
+
+  it('an administrator sees a draft as one', async () => {
+    const reasons: PersonAccess['reasons'] = [{ kind: 'admin' }];
+    const { part } = await checked(
+      { ...anna, reasons, baseline: null },
+      { ...platform, published: false },
+    );
+    expect(part.getByText('Administrator.')).toBeTruthy();
+    expect(part.queryByText(/wrote a version/)).toBeNull();
+  });
+
+  it('given to an administrator, it says that this is why', async () => {
+    const reasons: PersonAccess['reasons'] = [{ kind: 'admin' }];
+    const { part } = await checked({
+      ...anna,
+      baseline: { mode: 'required', reasons, gets: true },
+    });
+    expect(
+      part.getByText('Because they are an administrator. They cannot remove it.'),
+    ).toBeTruthy();
+  });
+
+  it('a person with an email is found by the sub too', async () => {
+    signIn('admin');
+    setup(platform);
+    server.use(
+      http.get('/api/users', () =>
+        HttpResponse.json([
+          userSummary({ id: ANNA, name: 'Anna', email: 'anna@example.com', sub: 'idp|77' }),
+          userSummary({ id: BOB, name: 'Bob', sub: 'bob' }),
+        ]),
+      ),
+    );
+    const { user } = open();
+    await user.type(await field(), 'idp|77');
+    const found = await screen.findAllByRole('option');
+    expect(found.map((o) => o.textContent)).toEqual(['Annaanna@example.com']);
   });
 
   it('given by default, they may have removed it', async () => {

@@ -300,7 +300,8 @@ export const strings = {
       reviewed: 'Are reviewed first',
       atOnce: 'Go live at once',
       seenBy: 'Seen by',
-      seenBeforePublished: 'Only its authors and the reviewers until it is published',
+      seenBeforePublished:
+        'Only its authors, the reviewers and administrators until it is published',
       source: 'Imported from',
       commit: 'commit',
     },
@@ -489,6 +490,8 @@ export const strings = {
     title: 'Who can see this',
     failed: 'Who can see this could not be loaded',
     stale: 'Who can see this may be out of date',
+    /** A denial from an earlier answer. Not for a text that begins with a name: it loses the capital. */
+    before: (text: string) => `At the last check: ${text.charAt(0).toLowerCase()}${text.slice(1)}`,
     openRules: 'Rules of the folder',
     visibleTo: 'Visible to',
     publishers: 'Can publish',
@@ -536,7 +539,6 @@ export const strings = {
       change: 'Change',
       everyone: 'Everyone',
       nobody: 'To nobody.',
-      nobodyBefore: 'At the last check: to nobody.',
       addThemselves: 'People who see it can add it themselves.',
       required: 'Those of them who see it get it without asking, and they cannot remove it.',
       default: 'Those of them who see it get it without asking, and they may remove it.',
@@ -567,6 +569,8 @@ export const strings = {
     asOf: (date: string) => `At the last check, ${date}:`,
     sees: 'Sees it',
     seesNot: 'Does not see it',
+    /** In place of the reasons of the folder, which do not show a draft to anybody. */
+    seesDraft: 'Nothing is published yet: they wrote a version of it or may review it.',
     reasons: {
       admin: 'administrator',
       everyone: 'the folder is open to everyone',
@@ -587,7 +591,11 @@ export const strings = {
     gets: 'An administrator gives it to them',
     getsNot: 'Given to them, but they do not get it',
     notGiven: 'No administrator gives it to them',
-    givenReasons: { everyone: 'to everyone', named: 'to them by name', admin: 'administrator' },
+    givenReasons: {
+      everyone: 'to everyone',
+      named: 'to them by name',
+      admin: 'because they are an administrator',
+    },
     cannotRemove: 'They cannot remove it.',
     mayHaveRemoved: 'They may have removed it: that is their own choice and is not shown.',
     canAdd: 'They can still add it themselves.',
