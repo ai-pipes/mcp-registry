@@ -1,6 +1,6 @@
-// Scenario 15: an admin narrows a folder to one group, reads on a skill who sees it and why, checks
-// two people, is warned about a baseline that misses a group, and moves the skill to an open folder
-// only after confirming that everyone will see it. The people's own pages agree at every step.
+// Scenario 15: an admin narrows a folder to one group, reads on the Access page of a skill who sees it
+// and why, checks two people, and moves the skill to an open folder only after choosing it and
+// confirming that everyone will see it. The people's own pages agree at every step.
 import type { Page } from '@playwright/test';
 import {
   createGroup,
@@ -14,6 +14,7 @@ import {
   strings,
   test,
   openDocument,
+  reloadDocument,
 } from './fixtures.ts';
 
 const t = strings.artifactAccess;
@@ -95,7 +96,6 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   await expect(sheet.getByText(f.openPublishers)).toBeVisible();
   await visibility.getByRole('combobox', { name: a.groups }).fill(names.group);
   await page.getByRole('option', { name: names.group, exact: true }).click();
-  await page.keyboard.press('Escape');
   await sheet.getByRole('button', { name: f.save }).click();
   await expect(page.getByText(f.saved)).toBeVisible();
   await expect(sheet).toBeHidden();
@@ -108,6 +108,10 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   const tabs = memberPage.getByRole('navigation', { name: strings.artifacts.page.tabs.label });
   await expect(tabs.getByRole('link', { name: strings.artifacts.page.tabs.history })).toBeVisible();
   await expect(tabs.getByRole('link', { name: strings.artifacts.page.tabs.access })).toHaveCount(0);
+
+  // The address of that page is no way in, and nothing is asked for on the way.
+  await openDocument(memberPage, `${base}/skills/${names.slug}/access`);
+  await expect(memberPage.getByText(strings.access.forbidden)).toBeVisible();
 
   // The member may publish there: the list and the form of a new skill say who will see it. The
   // open folder says the opposite, and the choice is what the form shows.
@@ -132,9 +136,12 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   await signInWith(outsiderPage, outsider.link);
   await skillShows(outsiderPage, base, names.slug, false);
 
-  // The skill explains the same, person by person.
-  await openDocument(page, `${base}/skills/${names.slug}/access`);
-  await shellReady(page);
+  // The skill explains the same, person by person, and the address keeps who was asked about.
+  await skillShows(page, base, names.slug, true);
+  await page
+    .getByRole('navigation', { name: strings.artifacts.page.tabs.label })
+    .getByRole('link', { name: strings.artifacts.page.tabs.access })
+    .click();
   const panel = page.getByRole('region', { name: t.title });
   await expect(panel.getByText(t.rules.groupsOf([names.group]))).toBeVisible();
   const checking = page.getByRole('region', { name: t.check });
@@ -146,10 +153,15 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
   };
   await check(member.name, t.sees, t.reasons.group(names.group));
   await check(outsider.name, t.seesNot, t.denied.folder(names.closed));
+  await expect(page).toHaveURL(/\/access\?user=[0-9a-f-]{36}$/);
+  await reloadDocument(page);
+  await expect(checking.getByText(t.denied.folder(names.closed))).toBeVisible();
 
   // The move opens it to everyone: not without the separate confirmation.
   await page.getByRole('button', { name: strings.artifacts.actions.move, exact: true }).click();
   const dialog = page.getByRole('dialog');
+  const move = dialog.getByRole('button', { name: strings.artifacts.actions.move, exact: true });
+  await expect(move).toBeDisabled();
   await dialog
     .getByRole('combobox', { name: strings.artifacts.actions.moveFolder(names.closed) })
     .click();
@@ -157,11 +169,11 @@ test('an admin sees who can see a skill and confirms a move that opens it to eve
     .getByRole('option', { name: `${names.open} — ${label.everyone}`, exact: true })
     .click();
   await expect(dialog.getByText(t.move.opensTitle)).toBeVisible();
-  const move = dialog.getByRole('button', { name: strings.artifacts.actions.move, exact: true });
   await expect(move).toBeDisabled();
   await dialog.getByRole('checkbox', { name: t.move.confirm('skill') }).click();
   await move.click();
   await expect(dialog).toBeHidden();
   await expect(panel.getByText(t.fromDefault(names.open))).toBeVisible();
+  await expect(checking.getByText(t.sees, { exact: true })).toBeVisible();
   await skillShows(outsiderPage, base, names.slug, true);
 });

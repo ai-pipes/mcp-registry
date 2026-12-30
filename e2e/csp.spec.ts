@@ -459,6 +459,18 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/skills', 'Library', 'Skills', 'Deploy with Docker'],
   ['/skills/deploy-docker', 'Library', 'deploy-docker', 'A new version waits for review'],
   ['/skills/deploy-docker?file=scripts%2Frun.sh', 'Library', 'deploy-docker', 'echo deploy'],
+  [
+    '/skills/deploy-docker/access',
+    'Library',
+    'deploy-docker',
+    'These are the rules of the folder General.',
+  ],
+  [
+    '/skills/deploy-docker/access?user=s1',
+    'Library',
+    'deploy-docker',
+    'Through the group local:ops.',
+  ],
   ['/skills/deploy-docker/history', 'Library', 'deploy-docker', 'Tick two versions'],
   [
     '/skills/deploy-docker/diff?from=1&to=pending',
@@ -471,7 +483,8 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/subagents/reviewer', 'Library', 'reviewer', 'Review the diff.'],
   ['/subagents/new', 'Library', 'New subagent', 'Inherit all tools'],
   ['/folders', 'Library', 'Folders', 'Changes are reviewed'],
-  ['/admin/folders/general', 'Library', 'General', 'local:ops'],
+  ['/admin/folders/general', 'Library', 'General', 'Group local:ops'],
+  ['/admin/folders/new', 'Library', 'New folder', 'A new folder is open to everyone.'],
   ['/reviews', 'Reviews', 'Reviews', 'Add the rollback step'],
   ['/reviews/skill/deploy-docker', 'Reviews', 'Review: deploy-docker', 'Rollback'],
   ['/my-skills', 'Library', 'My skills', 'Required by an administrator'],
@@ -640,9 +653,9 @@ test('the group and people pickers open under the strict CSP', async ({ page }) 
   await checkCsp();
 });
 
-// Who sees a skill, the check of a person, the move that opens it to everyone and who is
-// given it: a popup and dialogs over the panels, all under the policy.
-test('the access panel, the move dialog and the panel of a given skill work under the strict CSP', async ({
+// Who sees a skill, the check of a person, the move that opens it to everyone, the rules of a folder
+// and who is given a skill: a popup and dialogs over the panels, all under the policy.
+test('the access page, the move dialog, the rules of a folder and the panel of a given skill work under the strict CSP', async ({
   page,
 }) => {
   const checkCsp = await watchCsp(page);
@@ -659,21 +672,40 @@ test('the access panel, the move dialog and the panel of a given skill work unde
       ],
     }),
   );
-  await page.goto('/skills/deploy-docker');
-  const panel = page.getByRole('region', { name: 'Who can see this' });
-  await expect(panel.getByText(/is not visible to the group backend/)).toBeVisible();
-  await panel.getByRole('combobox', { name: 'Check a person' }).fill('CI');
+  // The preview of the move: in Docs everyone sees it.
+  await page.route(/\/api\/artifacts\/skill\/deploy-docker\/access\?folder=docs$/, (route) =>
+    route.fulfill({
+      json: {
+        ...artifactAccess,
+        folder: { ...artifactAccess.folder, slug: 'docs', name: 'Docs', policy: folder.policy },
+      },
+    }),
+  );
+  await page.goto('/skills/deploy-docker/access');
+  const given = page.getByRole('region', { name: 'Given out' });
+  await expect(given.getByText(/is not visible to the group backend/)).toBeVisible();
+  const checking = page.getByRole('region', { name: 'Check a person' });
+  await checking.getByRole('combobox').fill('CI');
   await page.getByRole('option', { name: /CI Bot/ }).click();
-  await expect(panel.getByText('CI Bot sees it: group local:ops.')).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(checking.getByText('Through the group local:ops.')).toBeVisible();
 
   await page.getByRole('button', { name: 'Move', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const move = dialog.getByRole('button', { name: 'Move', exact: true });
+  await dialog.getByRole('combobox', { name: 'From General to' }).click();
+  await page.getByRole('option', { name: /^Docs/ }).click();
   await expect(dialog.getByText('Everyone will see it')).toBeVisible();
   await expect(move).toBeDisabled();
   await dialog.getByRole('checkbox').click();
   await expect(move).toBeEnabled();
+  await checkCsp();
+
+  await page.goto('/admin/folders/general');
+  await page.getByRole('button', { name: 'Change the rules' }).click();
+  const rules = page.getByRole('dialog', { name: 'Rules of General' });
+  await rules.getByRole('radio', { name: 'Everyone who can sign in' }).click();
+  await rules.getByRole('checkbox').click();
+  await expect(rules.getByRole('button', { name: 'Save the rules' })).toBeEnabled();
   await checkCsp();
 
   await page.goto('/folders');
