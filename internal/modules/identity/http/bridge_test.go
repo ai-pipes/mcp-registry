@@ -273,7 +273,7 @@ func TestBridgeCardServesNeeds(t *testing.T) {
 	}
 	e.repo.row.Needs = []domain.BridgeNeed{{Server: "ext", ServerName: "Extractor", AgentID: brTarget, Skills: []string{"a", "b"}}}
 	c, _ = e.card(t)
-	want := `{"requires":[{"agent":"` + brTarget + `","skills":["a","b"],"modes":["on_behalf"],"reason":"Extractor for people of mcp-registry"}]}`
+	want := `{"requires":[{"agent":"` + brTarget + `","skills":["a","b"],"modes":["on_behalf"],"reason":"on behalf of people of mcp-registry"}]}`
 	if got := string(c.Capabilities.Extensions[0].Params); got != want {
 		t.Fatalf("%s, want %s", got, want)
 	}
@@ -431,6 +431,18 @@ func TestDelegatePagesHaveNoInlineScriptOrStyle(t *testing.T) {
 	} {
 		if strings.Contains(page, "<script") || strings.Contains(page, "<style") || strings.Contains(page, "style=") {
 			t.Fatal(page)
+		}
+	}
+}
+
+// The card is public: it names agents by id and no server of the gateway.
+func TestBridgeCardNamesNoServer(t *testing.T) {
+	e := bridgeHTTPEnv(t)
+	e.repo.row.Needs = []domain.BridgeNeed{{Server: "secret-slug", ServerName: "Secret Project", AgentID: brTarget, Skills: []string{"a"}}}
+	body := status(t, e.do("GET", "/bridge/agent-card.json", ""), 200)
+	for _, name := range []string{"secret-slug", "Secret Project"} {
+		if strings.Contains(body, name) {
+			t.Errorf("the card names %q: %s", name, body)
 		}
 	}
 }

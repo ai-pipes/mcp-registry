@@ -150,6 +150,10 @@ func (h *handlers) registryAgents(w http.ResponseWriter, r *http.Request) {
 // manifestURI is the agents registry's card extension that says what an agent calls.
 const manifestURI = "https://tech-pioneer.info/a2a/ext/agents-registry/requires/v1"
 
+// needReason is what the manifest says of every requirement. The card is public, so it names no
+// server of the gateway.
+const needReason = "on behalf of people of mcp-registry"
+
 type cardRequirement struct {
 	Agent  string   `json:"agent"`
 	Skills []string `json:"skills"`
@@ -172,7 +176,7 @@ func (h *handlers) bridgeCard(w http.ResponseWriter, r *http.Request) {
 	requires := []cardRequirement{}
 	for _, n := range needs {
 		requires = append(requires, cardRequirement{
-			Agent: n.AgentID, Skills: n.Skills, Modes: []string{"on_behalf"}, Reason: n.ServerName + " for people of mcp-registry",
+			Agent: n.AgentID, Skills: n.Skills, Modes: []string{"on_behalf"}, Reason: needReason,
 		})
 	}
 	version := h.o.Version
