@@ -86,7 +86,16 @@ func listTools(ctx context.Context, q queryer, sql string, args ...any) ([]*doma
 	return out, rows.Err()
 }
 
-func (r *pgTools) appendEvents(ctx context.Context, tx pgx.Tx, events []kernel.Event) error {
+// appendEvents writes the events of a change of a server's tools; for an a2a server the bridge is
+// told in the same transaction.
+func (r *pgTools) appendEvents(ctx context.Context, tx pgx.Tx, server string, events []kernel.Event) error {
+	if len(events) > 0 {
+		var kind string
+		if err := tx.QueryRow(ctx, `select kind from catalog.servers where slug = $1`, server).Scan(&kind); err != nil {
+			return err
+		}
+		events = domain.WithBridgeNeeds(domain.ServerKind(kind), server, events)
+	}
 	if err := checkEventTypes(events); err != nil {
 		return err
 	}
@@ -113,7 +122,7 @@ func (r *pgTools) Save(ctx context.Context, t *domain.Tool, eff kernel.Effects) 
 		if err := auditlog.Append(ctx, tx, eff.Audit); err != nil {
 			return err
 		}
-		return r.appendEvents(ctx, tx, eff.Events)
+		return r.appendEvents(ctx, tx, t.Server(), eff.Events)
 	})
 }
 
@@ -202,7 +211,7 @@ func (r *pgTools) EditTools(ctx context.Context, server string, names []string, 
 		if err := auditlog.Append(ctx, tx, eff.Audit); err != nil {
 			return err
 		}
-		return r.appendEvents(ctx, tx, eff.Events)
+		return r.appendEvents(ctx, tx, server, eff.Events)
 	})
 }
 
@@ -273,7 +282,7 @@ func (r *pgTools) ApplySnapshot(ctx context.Context, server string, snapshot []d
 				return err
 			}
 		}
-		if err := r.appendEvents(ctx, tx, rec.Events); err != nil {
+		if err := r.appendEvents(ctx, tx, server, rec.Events); err != nil {
 			return err
 		}
 		res = app.SnapshotResult{ChangedRefs: rec.ChangedRefs, AddedRefs: rec.AddedRefs, RemovedRefs: rec.RemovedRefs}
