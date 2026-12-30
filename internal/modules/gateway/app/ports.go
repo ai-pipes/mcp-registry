@@ -175,6 +175,33 @@ type Deps struct {
 	BaseContext context.Context
 }
 
+// AgentCall is one JSON-RPC request to an agent (A2A).
+type AgentCall struct {
+	// URL comes from the agent's card only.
+	URL     string
+	Dialect domain.A2ADialect
+	// Token is sent as the bearer token of this request.
+	Token       kernel.Secret
+	Traceparent string
+	Body        []byte
+	// Timeout bounds this request; 0 leaves only the context's deadline.
+	Timeout          time.Duration
+	MaxResponseBytes int64
+}
+
+// AgentCaller sends requests to agents and returns the body of a 2xx answer. A failure is a
+// *kernel.UpstreamError: unauthorized (401), timeout, too_large, rejected (any other 4xx or 5xx;
+// Rejection holds the HTTP status as its code and no message) or transport (a redirect included).
+type AgentCaller interface {
+	Call(ctx context.Context, c AgentCall) ([]byte, error)
+}
+
+// Tracing draws the trace of a bridge call: a new trace id and a traceparent
+// "00-<trace id>-<span id>-01" that carries it.
+type Tracing interface {
+	NewTrace() (traceID, traceparent string)
+}
+
 // Envelopes seals and opens the gateway's envelopes (domain.EnvelopePurpose) and digests what an
 // envelope binds. Open reports false for anything this process did not seal for that purpose with
 // a key it holds; the reason is never told apart.
