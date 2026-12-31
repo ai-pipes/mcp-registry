@@ -63,6 +63,8 @@ type CallTokenIssuer struct {
 	contracts  []int
 	failing    bool
 	failures   int
+
+	bridge bridgeState // the registry's side of the gateway's bridge agent (bridge_registry.go)
 }
 
 // CallTokenClaimsInput is what a test chooses about a call token.
@@ -131,6 +133,7 @@ func StartCallTokenIssuer(t *testing.T, resourceID string) *CallTokenIssuer {
 	mux.HandleFunc("POST /api/v1/resource-links", i.exchangeLinkCode)
 	mux.HandleFunc("GET /api/v1/resource/events", i.feed)
 	mux.HandleFunc("DELETE /api/v1/resource/link", i.unlinkSelf)
+	i.bridgeRoutes(mux)
 	port := serveTLS(t, mux,
 		&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
 		&tls.Config{RootCAs: roots, ServerName: containerHost, MinVersion: tls.VersionTLS12})
@@ -188,6 +191,9 @@ func (i *CallTokenIssuer) FailedPublications() int {
 // resource's key, one use per assertion.
 func (i *CallTokenIssuer) token(w http.ResponseWriter, r *http.Request) {
 	form, err := url.ParseQuery(readBody(r))
+	if err == nil && i.bridgeToken(w, r, form) {
+		return
+	}
 	clientID, ok := "", false
 	if err == nil && form.Get("grant_type") == "client_credentials" && form.Get("resource") == i.url &&
 		form.Get("client_assertion_type") == "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" {
