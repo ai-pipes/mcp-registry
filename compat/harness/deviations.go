@@ -104,6 +104,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevCallTokensOnBehalf,
 		Description: "a call token of an agents registry on behalf of a person (sub_profile=user) at /mcp: the reference answers 401 invalid token -> with CALL_TOKEN_ON_BEHALF=on the call runs as the person who signed in to the gateway, limited to their servers within the token's scope, the call log names the agent, the delegation and txn, and published sections declare contract 2; off (default) refuses it",
 	},
+	{
+		ID:          DevA2ABridge,
+		Description: "the reference has no bridge (404 on /api/ecosystem/bridge, no kind a2a) -> the image under test registers itself as an agent, adds a2a servers and calls agents on behalf of a person",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -172,6 +176,10 @@ const (
 	// by TestIdentityOnBehalf.
 	//nolint:gosec // a deviation id, not a credential (its own line: the registry test reads the constant's)
 	DevCallTokensOnBehalf Deviation = "call-tokens-on-behalf"
+	// DevA2ABridge: owner task of 2026-12-30 (agents as tools): an a2a server is an agent of the
+	// agents registry, which a person calls through the gateway's bridge agent. Judged by
+	// TestBridgeA2A.
+	DevA2ABridge Deviation = "a2a-bridge"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.
