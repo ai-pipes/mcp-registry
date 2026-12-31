@@ -1221,6 +1221,29 @@ describe('MoveDialog', () => {
       expect(posts).toEqual([]);
     });
 
+    it('somebody else has moved it to the chosen folder: there is nothing left to confirm', async () => {
+      signIn();
+      const hidden = { slug: 'docs', name: 'Do\u202Ecs' };
+      let view = artifactView();
+      const posts = setup(view);
+      refresh(
+        () => [folderView({ audience: 'restricted' }), folderView({ ...everyone, ...hidden })],
+        () => view,
+      );
+      const { user, dialog, choose, move, ready, off } = await openMove();
+      await choose(/^Do/);
+      await user.click(await dialog.findByRole('checkbox', { name: CONFIRM }));
+      await ready();
+      view = artifactView({ folder: hidden });
+      await user.click(move());
+      await waitFor(() =>
+        expect(dialog.getByRole('alert').textContent).toBe('Not movedIt is in DoU+202Ecs already.'),
+      );
+      expect(dialog.queryByRole('checkbox')).toBeNull();
+      expect(off()).toBe(true);
+      expect(posts).toEqual([]);
+    });
+
     it('it is not moved when the page was left meanwhile', async () => {
       signIn();
       const posts = setup(artifactView());

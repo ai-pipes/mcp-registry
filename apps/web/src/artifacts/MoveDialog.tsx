@@ -114,10 +114,11 @@ function useMove(artifact: ArtifactView, chosen: string | null) {
    * revisions that were on the screen; who gets the skill by a baseline or a group is not in them.
    */
   async function check(): Promise<{ seen: MoveArtifactRequest['seen'] } | NotMoved> {
-    const { changed, outdated, unknown, gone } = changes.notMoved;
+    const { changed, outdated, unknown, already, gone } = changes.notMoved;
     if (!move) return new NotMoved(unknown, false);
     const [view, all] = await Promise.all([itselfQuery.refetch(), foldersQuery.refetch()]);
     if (!view.isSuccess || !all.isSuccess) return new NotMoved(unknown, false);
+    if (view.data.folder.slug === move.to.slug) return new NotMoved(already(move.to.name));
     const left = moveTargets(view.data, all.data, mine).offered;
     const target = left.find((f) => f.slug === move.to.slug);
     if (!target) return new NotMoved(gone(move.to.name, left.length > 0));

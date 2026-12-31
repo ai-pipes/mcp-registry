@@ -937,6 +937,8 @@ export const strings = {
         /** What the move changes is the same. */
         outdated: 'It or one of the two folders has just changed. Look at this before you go on.',
         unknown: 'What the move changes could not be loaded again.',
+        /** Somebody else has moved it there. */
+        already: (folder: string) => `It is in ${folder} already.`,
         /** `others`: there are folders left to choose from. */
         gone: (folder: string, others: boolean) =>
           `${folder} is not offered any more.${others ? ' Choose another.' : ''}`,
