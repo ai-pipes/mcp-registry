@@ -1,7 +1,6 @@
-import { act, screen } from '@testing-library/react';
+import { act } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { strings } from '@/strings.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { draftKey, loadDraft, unfreezeDrafts, type Draft } from './draft.ts';
 import { useEditorDraft, type EditorDraft } from './useEditorDraft.ts';
@@ -24,7 +23,7 @@ function Harness({ restored, out }: { restored: boolean; out: Out }) {
   return d.leaveDialog;
 }
 
-/** Mounted after the first commit, as an editor opens after its data: the toaster listens by then. */
+/** Mounted after the first commit, as an editor opens after its data. */
 function Later(props: { restored: boolean; out: Out }) {
   const [shown, setShown] = useState(false);
   useEffect(() => setShown(true), []);
@@ -85,9 +84,19 @@ describe('useEditorDraft', () => {
     expect(loadDraft(KEY, 'u1')).toEqual(draft);
   });
 
-  it('a restored draft is announced once and starts dirty', async () => {
+  it('a restored draft starts dirty', () => {
     const { hook } = mount(true);
-    expect(await screen.findByText(strings.editor.draftRestored)).toBeTruthy();
     expect(hook().dirty).toBe(true);
+  });
+
+  it('drop() removes the stored draft, and neither the timer nor the unmount brings it back', () => {
+    const { hook, unmount } = mount(true);
+    act(() => hook().store(draft));
+    act(() => hook().changed());
+    act(() => hook().drop());
+    expect(loadDraft(KEY, 'u1')).toBeNull();
+    act(() => void vi.advanceTimersByTime(500));
+    unmount();
+    expect(loadDraft(KEY, 'u1')).toBeNull();
   });
 });

@@ -23,15 +23,13 @@ const theme = EditorView.theme({
   '&': {
     color: 'var(--foreground)',
     backgroundColor: 'var(--background)',
-    border: '1px solid var(--input)',
-    borderRadius: 'min(var(--radius), 14px)',
     fontSize: '0.875rem',
     height: '100%',
     minHeight: '20rem',
   },
   '&.cm-focused': {
     outline: '2px solid var(--ring)',
-    outlineOffset: '1px',
+    outlineOffset: '-2px',
   },
   '.cm-scroller': {
     fontFamily:
@@ -53,12 +51,16 @@ const theme = EditorView.theme({
     backgroundColor: 'var(--muted)',
     color: 'var(--muted-foreground)',
     borderRight: '1px solid var(--border)',
-    borderTopLeftRadius: 'min(var(--radius), 14px)',
-    borderBottomLeftRadius: 'min(var(--radius), 14px)',
   },
   '.cm-activeLine': { backgroundColor: 'color-mix(in oklab, var(--muted) 60%, transparent)' },
   '.cm-activeLineGutter': { backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' },
 });
+
+/** Every line of the text ends in CRLF; the last one may have no end. */
+const isCrlf = (text: string) => text.includes('\r\n') && !/(?<!\r)\n|\r(?!\n)/.test(text);
+
+/** The text as CodeMirror holds it: it knows one kind of line end only. */
+const asHeld = (text: string) => text.replace(/\r\n?/g, '\n');
 
 /** A hidden character in the text is drawn as its code point; the document keeps the character. */
 function hiddenMark(code: number): HTMLElement {
@@ -83,6 +85,7 @@ export interface CodeEditorProps {
  * there CodeMirror injects its styles as constructable stylesheets (`adoptedStyleSheets`), not
  * `<style>` elements in the document. (An older jsdom had no `adoptedStyleSheets`: style-mod fell
  * back to a `<style>` inside the shadow root, still outside the document.)
+ * It has no border: a card or `className` gives one. A text whose lines all end in CRLF keeps that.
  * Uncontrolled inside, synced with `value` when it changes from outside. `language` and `label`
  * are read on mount: give the component a `key` per opened file.
  */
@@ -93,6 +96,7 @@ export function CodeEditor({ value, onChange, language, label, className }: Code
   const initialRef = useRef({ value, language, label });
   // The texts reported through onChange that have not come back as `value` yet, oldest first.
   const reportedRef = useRef<string[]>([]);
+  const crlfRef = useRef(isCrlf(value));
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -117,7 +121,8 @@ export function CodeEditor({ value, onChange, language, label, className }: Code
       theme,
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;
-        const text = update.state.doc.toString();
+        const held = update.state.doc.toString();
+        const text = crlfRef.current ? held.replaceAll('\n', '\r\n') : held;
         reportedRef.current.push(text);
         onChangeRef.current(text);
       }),
@@ -145,8 +150,10 @@ export function CodeEditor({ value, onChange, language, label, className }: Code
       reportedRef.current.splice(0, echo + 1);
       return;
     }
+    crlfRef.current = isCrlf(value);
     const current = view.state.doc.toString();
-    if (current !== value) {
+    // Line ends alone are no change: applying them would report the text as edited.
+    if (current !== asHeld(value)) {
       view.dispatch({ changes: { from: 0, to: current.length, insert: value } });
       reportedRef.current = []; // `value` is already the parent's: no echo will follow
     }

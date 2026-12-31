@@ -28,8 +28,17 @@ export interface Draft {
   baseVersion?: number;
   message: string;
   files: DraftFile[];
-  /** Uploaded files a stored draft cannot hold: their paths, to be uploaded again. */
+  /** Files whose content is not here (uploads of a stored draft among them), to be uploaded again. */
   reupload: string[];
+  /** The version whose text the edit began with, when that is not the published one. */
+  from?: DraftFrom;
+}
+
+export interface DraftFrom {
+  kind: 'waiting' | 'rejected';
+  versionId: string;
+  /** The published version that its author, or the person who edits it, has put it over. */
+  baseVersion: number;
 }
 
 /** An edited text file; its size in UTF-8 bytes. */
@@ -120,6 +129,14 @@ const StoredDraft = z.object({
   message: z.string(),
   files: z.array(StoredFile),
   reupload: z.array(z.string()),
+  // A draft of an earlier version of this page has none.
+  from: z
+    .object({
+      kind: z.enum(['waiting', 'rejected']),
+      versionId: z.string(),
+      baseVersion: z.number().int().min(0),
+    })
+    .optional(),
 });
 
 /**
@@ -147,6 +164,7 @@ export function saveDraft(key: string, d: Draft): boolean {
     message: d.message,
     files,
     reupload: [...reupload],
+    ...(d.from === undefined ? {} : { from: d.from }),
   };
   try {
     sessionStorage.setItem(key, JSON.stringify(stored));
@@ -181,11 +199,12 @@ export function loadDraft(key: string, user: string): Draft | null {
     clearDraft(key);
     return null;
   }
-  const { baseVersion, folder, ...rest } = parsed.data;
+  const { baseVersion, folder, from, ...rest } = parsed.data;
   return {
     ...rest,
     ...(folder === undefined ? {} : { folder }),
     ...(baseVersion === undefined ? {} : { baseVersion }),
+    ...(from === undefined ? {} : { from }),
   };
 }
 

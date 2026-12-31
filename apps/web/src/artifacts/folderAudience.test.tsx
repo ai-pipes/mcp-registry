@@ -43,10 +43,8 @@ describe('the audience of a folder', () => {
   it.each(['skill', 'subagent'])('follows the choice when creating a %s', async (kind) => {
     const user = setup(`/${kind}s/new`, [open, closed, silent, reviewed]);
     const folder = await picker();
-    expect(shown(folder)).toBe('General — Visible to everyone');
-    expect(described(folder)).toBe(
-      `After publishing, everyone who can sign in will see this ${kind}.`,
-    );
+    expect(shown(folder)).toBe('Choose a folder…');
+    expect(described(folder)).toBe('');
 
     await user.click(folder);
     const options = await screen.findAllByRole('option');
@@ -56,20 +54,25 @@ describe('the audience of a folder', () => {
       'Reviewed — Restricted',
       'Silent',
     ]);
-    await user.click(screen.getByRole('option', { name: 'Ops — Restricted' }));
+    await user.click(screen.getByRole('option', { name: 'General — Visible to everyone' }));
+    expect(described(folder)).toContain('Everyone who can sign in will see it.');
+
+    await user.click(folder);
+    await user.click(await screen.findByRole('option', { name: 'Ops — Restricted' }));
     expect(shown(folder)).toBe('Ops — Restricted');
-    const some = `After publishing, only some groups and people will see this ${kind}.`;
-    expect(described(folder)).toBe(some);
+    const some = 'Only some groups and people will see it.';
+    expect(described(folder)).toContain(some);
+    expect(described(folder)).not.toContain('A reviewer approves it first.');
 
     await user.click(folder);
     await user.click(await screen.findByRole('option', { name: 'Reviewed — Restricted' }));
-    expect(described(folder)).toBe(`${some} A reviewer has to approve it first.`);
+    expect(described(folder)).toContain(some);
+    expect(described(folder)).toContain('A reviewer approves it first.');
 
     await user.click(folder);
     await user.click(await screen.findByRole('option', { name: 'Silent' }));
     expect(shown(folder)).toBe('Silent');
-    expect(described(folder)).toBe('');
-    expect(screen.queryByText(/After publishing/)).toBeNull();
+    expect(screen.queryByText(/will see it/)).toBeNull();
   });
 
   it('labels the folders of the move dialog', async () => {

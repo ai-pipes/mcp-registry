@@ -9,6 +9,9 @@ const MAX_TOTAL = 10_485_760;
 const MAX_FILES = 500;
 export const MAX_SUBAGENT_MD_BYTES = 65_536;
 
+/** Whether the server refuses a file of this size. */
+export const isTooLarge = (bytes: number): boolean => bytes > MAX_FILE;
+
 /** Bytes the file will take on the server: UTF-8 bytes of an edited text, else its size. */
 function bytesOf(f: DraftFile): number {
   if (f.kind === 'text') return utf8Size(f.text ?? '');
@@ -22,7 +25,7 @@ export function checkLimits(files: DraftFile[], kind: ArtifactKind): string | nu
   let total = 0;
   for (const f of files) {
     const bytes = bytesOf(f);
-    if (bytes > MAX_FILE) return t.file(f.path);
+    if (isTooLarge(bytes)) return t.file(f.path);
     if (kind === 'subagent' && f.path === 'SUBAGENT.md' && bytes > MAX_SUBAGENT_MD_BYTES) {
       return t.subagent;
     }

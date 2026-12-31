@@ -478,6 +478,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
     'What the waiting version changes',
     '1 file changed',
   ],
+  ['/skills/new', 'Library', 'New skill', 'It cannot be changed later.'],
   ['/skills/deploy-docker/edit', 'Library', 'Edit deploy-docker', 'scripts/run.sh'],
   ['/subagents', 'Library', 'Subagents', 'Reviews changes'],
   ['/subagents/reviewer', 'Library', 'reviewer', 'Review the diff.'],
@@ -714,7 +715,7 @@ test('the access page, the move dialog, the rules of a folder and the panel of a
   const folderField = page.getByRole('combobox', { name: 'Folder' });
   await folderField.click();
   await page.getByRole('option', { name: 'Docs — Visible to everyone' }).click();
-  await expect(page.getByText(/^After publishing, everyone who can sign in/)).toBeVisible();
+  await expect(page.getByText('Everyone who can sign in will see it.')).toBeVisible();
   await checkCsp();
 
   await page.goto('/admin/baselines');

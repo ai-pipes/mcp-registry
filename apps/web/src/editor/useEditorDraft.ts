@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
-import { notify } from '@/lib/notify.ts';
 import { useLeaveGuard } from '@/lib/useLeaveGuard.tsx';
-import { strings } from '@/strings.ts';
 import { clearDraft, saveDraft, type Draft } from './draft.ts';
 
 const DRAFT_DEBOUNCE_MS = 500;
@@ -21,14 +19,19 @@ export interface EditorDraft {
   store: (d: Draft) => void;
   /** The edit is saved: the draft is removed and leaving no longer asks. */
   finish: () => void;
+  /**
+   * The edit is given up: the draft is removed, and neither a timer nor the unmount brings it back.
+   * The editor has to go after it; another one starts from another text.
+   */
+  drop: () => void;
   /** The leave confirmation to render. */
   leaveDialog: ReactNode;
 }
 
 /**
  * The draft side of an editor page: the draft follows every change (debounced) and is flushed on
- * unmount, e.g. when a 401 shows the sign-in page in place of the editor; a restored draft is
- * announced once; leaving with unsaved changes asks first and confirming removes the draft.
+ * unmount, e.g. when a 401 shows the sign-in page in place of the editor; leaving with unsaved
+ * changes asks first and confirming removes the draft.
  */
 export function useEditorDraft(key: string, draft: Draft, restored: boolean): EditorDraft {
   const [dirty, setDirty] = useState(restored);
@@ -43,14 +46,6 @@ export function useEditorDraft(key: string, draft: Draft, restored: boolean): Ed
     dirtyRef.current = dirty;
   });
   const doneRef = useRef(false);
-
-  // Said once, on open (StrictMode runs effects twice; the ref survives that).
-  const toldRef = useRef(false);
-  useEffect(() => {
-    if (!restored || toldRef.current) return;
-    toldRef.current = true;
-    notify.success(strings.editor.draftRestored);
-  }, [restored]);
 
   useEffect(() => {
     if (!dirty) return undefined;
@@ -67,7 +62,11 @@ export function useEditorDraft(key: string, draft: Draft, restored: boolean): Ed
     [key],
   );
 
-  const leaveDialog = useLeaveGuard({ dirty, doneRef, onLeave: () => clearDraft(key) });
+  const drop = () => {
+    doneRef.current = true;
+    clearDraft(key);
+  };
+  const leaveDialog = useLeaveGuard({ dirty, doneRef, onLeave: drop });
 
   return {
     dirty,
@@ -84,6 +83,7 @@ export function useEditorDraft(key: string, draft: Draft, restored: boolean): Ed
       clearDraft(key);
       setDirty(false);
     },
+    drop,
     leaveDialog,
   };
 }

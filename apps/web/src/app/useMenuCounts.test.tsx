@@ -346,7 +346,7 @@ describe('an old failure of a shared query', () => {
       url: '/api/folders',
       key: ['folders', 'all'],
       data: () => [folderView()],
-      shown: () => screen.findByLabelText('Slug'),
+      shown: () => screen.findByLabelText('Name'),
     },
     {
       page: 'the editor of a skill',
@@ -354,7 +354,7 @@ describe('an old failure of a shared query', () => {
       url: '/api/folders',
       key: ['folders', 'all'],
       data: () => [folderView()],
-      shown: () => screen.findByRole('button', { name: 'Save' }),
+      shown: () => screen.findByLabelText('What changed'),
     },
   ];
 

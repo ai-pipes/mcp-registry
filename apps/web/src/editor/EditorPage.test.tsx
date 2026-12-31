@@ -10,12 +10,13 @@ import { readMultipart } from '../../test/multipart.ts';
 import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
 import { frontMatterName } from '@/lib/frontMatter.ts';
-import { draftKey, unfreezeDrafts } from './draft.ts';
+import { draftKey, saveDraft, textFile, unfreezeDrafts } from './draft.ts';
 
 const SLUG = 'deploy-docker';
 const VIEW_URL = `/api/artifacts/skill/${SLUG}`;
 const EDIT = `/skills/${SLUG}/edit`;
 
+type User = ReturnType<typeof renderWithApp>['user'];
 type Sent = { fields: Record<string, string>; files: Record<string, string> };
 
 const published = (n: number, over: Partial<VersionView> = {}) =>
@@ -62,7 +63,12 @@ const addedSkill = (text: string): FileDiff[] => [
   },
 ];
 
-const save = () => screen.getByRole('button', { name: 'Save' });
+const save = () => screen.getByRole('button', { name: 'Publish' });
+/** Chooses `name` in the folder list of a new skill. */
+async function chooseFolder(user: User, name: string) {
+  await user.click(await screen.findByRole('combobox', { name: 'Folder' }));
+  await user.click(await screen.findByRole('option', { name: new RegExp(`^${name}`) }));
+}
 
 beforeEach(() => {
   sessionStorage.clear(); // unmounting a dirty editor (cleanup) flushes its draft
@@ -86,20 +92,21 @@ describe('EditorPage: new skill', () => {
       http.get(VIEW_URL, () => HttpResponse.json(artifactView())),
     );
     const { user, router } = renderWithApp(routes, { route: '/skills/new' });
-    // `general` is the default folder when the caller may publish there.
+    // Which folder it goes to is for the person to say.
     expect((await screen.findByRole('combobox', { name: 'Folder' })).textContent).toContain(
-      'General',
+      strings.folders.choose,
     );
-    await user.type(screen.getByLabelText('Slug'), SLUG);
+    await chooseFolder(user, 'DevOps');
+    await user.type(screen.getByLabelText('Name'), SLUG);
     // The untouched template follows the slug.
     expect((await findEditor()).state.doc.toString()).toBe(strings.editor.template(SLUG));
-    await user.type(screen.getByLabelText('Change message'), 'first');
+    await user.type(screen.getByLabelText('What changed'), 'first');
     await user.click(save());
 
     expect(await screen.findByText('Skill created')).toBeTruthy();
     await waitFor(() => expect(router.state.location.pathname).toBe(`/skills/${SLUG}`));
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.fields).toEqual({ slug: SLUG, folder: 'general', message: 'first' });
+    expect(sent[0]!.fields).toEqual({ slug: SLUG, folder: 'devops', message: 'first' });
     expect(sent[0]!.files).toEqual({ 'SKILL.md': strings.editor.template(SLUG) });
     expect(sessionStorage.getItem(draftKey('skill'))).toBeNull();
   });
@@ -114,9 +121,10 @@ describe('EditorPage: new skill', () => {
     signIn();
     server.use(...artifactPageHandlers());
     const { user } = renderWithApp(routes, { route: '/skills/new' });
-    await user.type(await screen.findByLabelText('Slug'), 'Bad Slug');
+    await user.type(await screen.findByLabelText('Name'), 'Bad Slug');
     await user.click(save());
-    expect(await screen.findByText(strings.editor.slugInvalid)).toBeTruthy();
+    const refusal = await screen.findByText(strings.editor.slugInvalid);
+    expect(screen.getByLabelText('Name').getAttribute('aria-describedby')).toContain(refusal.id);
   });
 
   it('"exists" on create shows under the slug field', async () => {
@@ -128,10 +136,10 @@ describe('EditorPage: new skill', () => {
       ),
     );
     const { user } = renderWithApp(routes, { route: '/skills/new' });
-    const slug = await screen.findByLabelText('Slug');
+    const slug = await screen.findByLabelText('Name');
     await user.type(slug, SLUG);
     await user.click(save());
-    const error = await screen.findByText('A skill with this slug already exists');
+    const error = await screen.findByText('A skill with this name already exists');
     expect(slug.getAttribute('aria-describedby')).toContain(error.id);
   });
 
@@ -144,7 +152,7 @@ describe('EditorPage: new skill', () => {
       ),
     );
     const { user } = renderWithApp(routes, { route: '/skills/new' });
-    await user.type(await screen.findByLabelText('Slug'), SLUG);
+    await user.type(await screen.findByLabelText('Name'), SLUG);
     await user.click(save());
     const error = await screen.findByText('folder: folder "general" is archived');
     expect(
@@ -152,12 +160,84 @@ describe('EditorPage: new skill', () => {
     ).toContain(error.id);
   });
 
+  it('asks for a name and a folder at once, and sends nothing without them', async () => {
+    signIn();
+    server.use(
+      ...artifactPageHandlers([folderView({ slug: 'devops', name: 'DevOps' }), folderView()]),
+    );
+    const { user } = renderWithApp(routes, { route: '/skills/new' });
+    // Its rules are those of no folder yet: nothing is promised.
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
+    const folder = await screen.findByText('Choose a folder');
+    expect(
+      screen.getByRole('combobox', { name: 'Folder' }).getAttribute('aria-describedby'),
+    ).toContain(folder.id);
+    const name = screen.getByText('Enter a name');
+    expect(screen.getByLabelText('Name').getAttribute('aria-describedby')).toContain(name.id);
+  });
+
+  it('a single folder is chosen by itself', async () => {
+    signIn();
+    server.use(
+      ...artifactPageHandlers([
+        folderView({ slug: 'devops', name: 'DevOps' }),
+        folderView({ canPublish: false }),
+      ]),
+    );
+    renderWithApp(routes, { route: '/skills/new' });
+    expect((await screen.findByRole('combobox', { name: 'Folder' })).textContent).toContain(
+      'DevOps',
+    );
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeTruthy();
+  });
+
+  it('says what a folder means as it is chosen', async () => {
+    signIn();
+    server.use(
+      ...artifactPageHandlers([
+        folderView({ slug: 'devops', name: 'DevOps', review: 'required', audience: 'restricted' }),
+        folderView({ audience: 'everyone' }),
+      ]),
+    );
+    const { user } = renderWithApp(routes, { route: '/skills/new' });
+    await chooseFolder(user, 'DevOps');
+    expect(await screen.findByRole('button', { name: 'Send for review' })).toBeTruthy();
+    expect(screen.getByText('Only some groups and people will see it.')).toBeTruthy();
+    expect(screen.getByText('A reviewer approves it first.')).toBeTruthy();
+    await chooseFolder(user, 'General');
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy();
+    expect(screen.getByText('Everyone who can sign in will see it.')).toBeTruthy();
+    expect(screen.getByText('Agents can get it at once.')).toBeTruthy();
+  });
+
+  it('"Drop them" asks, and starts again from the template', async () => {
+    signIn();
+    server.use(...artifactPageHandlers());
+    saveDraft(draftKey('skill'), {
+      user: 'u1',
+      slug: 'mine',
+      message: 'm',
+      files: [textFile('SKILL.md', '# Mine\n')],
+      reupload: [],
+    });
+    const { user } = renderWithApp(routes, { route: '/skills/new' });
+    expect((await findEditor()).state.doc.toString()).toBe('# Mine\n');
+    await user.click(screen.getByRole('button', { name: 'Drop them' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Drop your changes?' });
+    expect(within(dialog).getByText('You start again from the template.')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Drop them' }));
+    await waitFor(() => expect(screen.queryByText('Your unsent changes are back.')).toBeNull());
+    expect((await findEditor()).state.doc.toString()).toBe(strings.editor.template(''));
+    expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('');
+    expect(sessionStorage.getItem(draftKey('skill'))).toBeNull();
+  });
+
   it('without a folder to publish into says so and shows no form', async () => {
     signIn();
     server.use(...artifactPageHandlers([folderView({ canPublish: false })]));
     renderWithApp(routes, { route: '/skills/new' });
     expect(await screen.findByText(strings.editor.noFolders)).toBeTruthy();
-    expect(screen.queryByLabelText('Slug')).toBeNull();
+    expect(screen.queryByLabelText('Name')).toBeNull();
   });
 });
 
@@ -172,23 +252,23 @@ describe('EditorPage: editing', () => {
     typeInEditor(view, 'More.\n');
     await user.click(save());
 
-    expect(await screen.findByText('Saved: version 2')).toBeTruthy();
+    expect(await screen.findByText('Version 2 published')).toBeTruthy();
     await waitFor(() => expect(router.state.location.pathname).toBe(`/skills/${SLUG}`));
     expect(sent[0]!.fields).toEqual({ baseVersion: '1', keep: '["scripts/run.sh"]' });
     expect(sent[0]!.files).toEqual({ 'SKILL.md': '# Deploy\nMore.\n' });
   });
 
-  it('counts the change message in code points, not UTF-16 units, and has no maxLength', async () => {
+  it('counts what changed in code points, not UTF-16 units, and has no maxLength', async () => {
     signIn();
     const sent = setupEdit();
     const { user } = renderWithApp(routes, { route: EDIT });
     typeInEditor(await findEditor(), 'x');
-    const message = screen.getByLabelText<HTMLTextAreaElement>('Change message');
+    const message = screen.getByLabelText<HTMLTextAreaElement>('What changed');
     expect(message.maxLength).toBe(-1);
     fireEvent.change(message, { target: { value: '😀'.repeat(2000) } });
-    expect(screen.getByText('0 characters left')).toBeTruthy();
+    expect(screen.getByText(/ 0 characters left\.$/)).toBeTruthy();
     await user.click(save());
-    await screen.findByText('Saved: version 2');
+    await screen.findByText('Version 2 published');
     expect(sent[0]!.fields.message).toBe('😀'.repeat(2000));
   });
 
@@ -197,10 +277,10 @@ describe('EditorPage: editing', () => {
     const sent = setupEdit();
     const { user } = renderWithApp(routes, { route: EDIT });
     typeInEditor(await findEditor(), 'x');
-    const message = screen.getByLabelText('Change message');
+    const message = screen.getByLabelText('What changed');
     fireEvent.change(message, { target: { value: '😀'.repeat(2001) } });
     await user.click(save());
-    const error = await screen.findByText('The change message is at most 2000 characters');
+    const error = await screen.findByText('This text is at most 2000 characters');
     expect(message.getAttribute('aria-describedby')).toContain(error.id);
     expect(sent).toEqual([]);
   });
@@ -224,7 +304,7 @@ describe('EditorPage: editing', () => {
     await waitFor(async () => expect((await findEditor()).state.doc.toString()).toBe('echo hi\n'));
     typeInEditor(await findEditor(), 'echo bye\n');
     await user.click(save());
-    await screen.findByText('Saved: version 2');
+    await screen.findByText('Version 2 published');
     expect(reads).toBe(1);
     expect(sent[0]!.fields.keep).toBe('["SKILL.md"]');
     expect(sent[0]!.files).toEqual({ 'scripts/run.sh': 'echo hi\necho bye\n' });
@@ -235,20 +315,23 @@ describe('EditorPage: editing', () => {
     const sent = setupEdit();
     const { user } = renderWithApp(routes, { route: EDIT });
     await findEditor();
-    expect(screen.getByRole('button', { name: /^scripts\/run\.sh/ }).textContent).toContain(
-      'unchanged',
-    );
+    expect(screen.getByText('2 files')).toBeTruthy();
+    // Nothing is said of a file that is the same.
+    expect(screen.getByRole('button', { name: 'scripts/run.sh' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Remove scripts/run.sh' }));
-    await user.type(screen.getByLabelText('Upload to folder'), 'assets');
+    // The button went with its file: the list has the focus.
+    expect(document.activeElement).toBe(screen.getByRole('navigation', { name: '1 file' }));
+    await user.click(screen.getByRole('button', { name: 'Upload' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Upload files' });
+    await user.type(within(dialog).getByLabelText('Into the folder'), 'assets');
     await user.upload(
-      screen.getByLabelText('Upload files'),
+      within(dialog).getByLabelText('Files'),
       new File(['PNGDATA'], 'logo.png', { type: 'image/png' }),
     );
-    expect(screen.getByRole('button', { name: /^assets\/logo\.png/ }).textContent).toContain(
-      'uploaded',
-    );
+    expect(await screen.findByRole('button', { name: 'assets/logo.png Uploaded' })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await user.click(save());
-    await screen.findByText('Saved: version 2');
+    await screen.findByText('Version 2 published');
     expect(sent[0]!.fields).toEqual({ baseVersion: '1', keep: '["SKILL.md"]' });
     expect(sent[0]!.files).toEqual({ 'assets/logo.png': 'PNGDATA' });
   });
@@ -258,22 +341,28 @@ describe('EditorPage: editing', () => {
     setupEdit();
     const { user } = renderWithApp(routes, { route: EDIT });
     await findEditor();
-    const path = screen.getByLabelText('New file path');
-    await user.click(screen.getByRole('button', { name: 'Add file' }));
-    expect(await screen.findByText(strings.editor.pathRequired)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'New file' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New file' });
+    const path = within(dialog).getByLabelText<HTMLInputElement>('Path');
+    const refused = async (text: string) => {
+      await user.click(within(dialog).getByRole('button', { name: 'Add the file' }));
+      expect(within(dialog).getByRole('alert').textContent).toBe(text);
+    };
+    await refused(strings.editor.pathRequired);
     await user.type(path, './scripts//run.sh');
-    await user.click(screen.getByRole('button', { name: 'Add file' }));
-    expect(await screen.findByText(strings.editor.pathExists)).toBeTruthy();
+    await refused(strings.editor.pathExists);
+    // What was typed is there to be corrected.
+    expect(path.value).toBe('./scripts//run.sh');
     await user.clear(path);
     await user.type(path, 'docs/../x.md');
-    await user.click(screen.getByRole('button', { name: 'Add file' }));
-    expect(await screen.findByText(strings.editor.paths.dotSegment)).toBeTruthy();
+    await refused(strings.editor.paths.dotSegment);
     await user.clear(path);
     await user.type(path, 'docs\\notes.md');
-    await user.click(screen.getByRole('button', { name: 'Add file' }));
-    expect(screen.getByRole('button', { name: /^docs\/notes\.md/ }).textContent).toContain(
-      'modified',
-    );
+    await user.click(within(dialog).getByRole('button', { name: 'Add the file' }));
+    const added = await screen.findByRole('button', { name: 'docs/notes.md New' });
+    expect(added.getAttribute('aria-current')).toBe('true');
+    typeInEditor(await findEditor(), 'x');
+    expect(screen.getByRole('button', { name: 'docs/notes.md New' })).toBeTruthy();
   });
 
   it('a binary kept file is not editable', async () => {
@@ -294,7 +383,7 @@ describe('EditorPage: editing', () => {
     expect(await screen.findByText(strings.editor.notEditable)).toBeTruthy();
   });
 
-  it('a save into a review folder says "Submitted for review" and opens the skill', async () => {
+  it('a save into a review folder says "Sent for review" and opens the skill', async () => {
     signIn();
     setupEdit(artifactView(), () =>
       answer(versionView({ number: null, state: 'pending', baseVersion: 1, publishedAt: null })),
@@ -302,21 +391,9 @@ describe('EditorPage: editing', () => {
     const { user, router } = renderWithApp(routes, { route: EDIT });
     typeInEditor(await findEditor(), 'x');
     await user.click(save());
-    expect(await screen.findByText('Submitted for review')).toBeTruthy();
+    expect(await screen.findByText('Sent for review')).toBeTruthy();
     expect(screen.queryByText(/version null|version 0|^v0$/)).toBeNull();
     await waitFor(() => expect(router.state.location.pathname).toBe(`/skills/${SLUG}`));
-  });
-
-  it('with a pending version waiting, says the save replaces it', async () => {
-    signIn();
-    setupEdit(
-      artifactView({
-        hasPending: true,
-        pending: versionView({ number: null, state: 'pending', baseVersion: 1 }),
-      }),
-    );
-    renderWithApp(routes, { route: EDIT });
-    expect(await screen.findByText(strings.editor.replacesPending)).toBeTruthy();
   });
 
   it('a conflict offers the diff and saving over the latest version', async () => {
@@ -348,12 +425,12 @@ describe('EditorPage: editing', () => {
 
     const card = await screen.findByRole('alert');
     expect(within(card).getByText(strings.editor.conflict(2))).toBeTruthy();
-    expect(within(card).getByRole('link', { name: 'View changes' }).getAttribute('href')).toBe(
+    expect(within(card).getByRole('link', { name: 'What changed' }).getAttribute('href')).toBe(
       `/skills/${SLUG}/diff?from=1&to=2`,
     );
-    await user.click(within(card).getByRole('button', { name: 'Save over version 2' }));
+    await user.click(within(card).getByRole('button', { name: 'Publish over version 2' }));
 
-    expect(await screen.findByText('Saved: version 3')).toBeTruthy();
+    expect(await screen.findByText('Version 3 published')).toBeTruthy();
     await waitFor(() => expect(router.state.location.pathname).toBe(`/skills/${SLUG}`));
     expect(sent[1]!.fields.baseVersion).toBe('2');
     // Ours kept, and the file version 2 added kept too.
@@ -381,14 +458,22 @@ describe('EditorPage: editing', () => {
     typeInEditor(await findEditor(), 'x');
     await user.click(save());
     const card = await screen.findByRole('alert');
-    await user.click(within(card).getByRole('button', { name: 'Save over version 2' }));
-    expect(await screen.findByText(strings.editor.conflictMissing(2, 'logo.png'))).toBeTruthy();
+    await user.click(within(card).getByRole('button', { name: 'Publish over version 2' }));
+    expect(await screen.findByText(strings.editor.conflictMissing(2, ['logo.png']))).toBeTruthy();
     expect(sent).toHaveLength(1);
   });
 
   it('editing a never-published skill rebuilds files from the pending diff and sends baseVersion 0', async () => {
     signIn();
-    const pending = versionView({ number: null, state: 'pending', publishedAt: null });
+    const pending = versionView({
+      number: null,
+      state: 'pending',
+      publishedAt: null,
+      files: [
+        { path: 'SKILL.md', size: 10, binary: false, sha256: 'e'.repeat(64) },
+        { path: 'logo.png', size: 9, binary: true, sha256: 'f'.repeat(64) },
+      ],
+    });
     const diff: FileDiff[] = [
       {
         path: 'SKILL.md',
@@ -405,10 +490,10 @@ describe('EditorPage: editing', () => {
     const { user } = renderWithApp(routes, { route: EDIT });
     const view = await findEditor();
     expect(view.state.doc.toString()).toBe('# Pending\n');
-    expect(screen.getByText(strings.editor.reupload('logo.png'))).toBeTruthy();
+    expect(screen.getByText(/^logo\.png/)).toBeTruthy();
     typeInEditor(view, 'more\n');
     await user.click(save());
-    expect(await screen.findByText('Submitted for review')).toBeTruthy();
+    expect(await screen.findByText('Sent for review')).toBeTruthy();
     expect(sent[0]!.fields).toEqual({ baseVersion: '0', keep: '[]' });
     expect(sent[0]!.files).toEqual({ 'SKILL.md': '# Pending\nmore\n' });
   });
@@ -420,12 +505,14 @@ describe('EditorPage: editing', () => {
       number: null,
       state: 'pending',
       publishedAt: null,
+      files: [{ path: 'SKILL.md', size: 6, binary: false, sha256: 'c'.repeat(64) }],
     });
     const p2 = versionView({
       id: '00000000-0000-4000-8000-000000000302',
       number: null,
       state: 'pending',
       publishedAt: null,
+      files: [{ path: 'SKILL.md', size: 6, binary: false, sha256: 'd'.repeat(64) }],
     });
     let current = p1;
     let diffDelay = 0;
@@ -457,7 +544,15 @@ describe('EditorPage: editing', () => {
 
   it('the re-upload notice can be dismissed', async () => {
     signIn();
-    const pending = versionView({ number: null, state: 'pending', publishedAt: null });
+    const pending = versionView({
+      number: null,
+      state: 'pending',
+      publishedAt: null,
+      files: [
+        { path: 'SKILL.md', size: 10, binary: false, sha256: 'e'.repeat(64) },
+        { path: 'logo.png', size: 9, binary: true, sha256: 'f'.repeat(64) },
+      ],
+    });
     const diff: FileDiff[] = [
       {
         path: 'SKILL.md',
@@ -472,7 +567,7 @@ describe('EditorPage: editing', () => {
     server.use(http.get(`${VIEW_URL}/diff`, () => HttpResponse.json(diff)));
     const { user } = renderWithApp(routes, { route: EDIT });
     await findEditor();
-    const notice = screen.getByText(strings.editor.reupload('logo.png'));
+    const notice = screen.getByText(/^logo\.png/);
     await user.click(screen.getByRole('button', { name: strings.editor.dismiss }));
     expect(notice.isConnected).toBe(false);
   });
@@ -532,8 +627,8 @@ describe('EditorPage: editing', () => {
     typeInEditor(await findEditor(), 'x');
     await user.click(save());
     const card = await screen.findByRole('alert');
-    await user.click(within(card).getByRole('button', { name: 'Save over version 2' }));
-    await screen.findByText('Saved: version 3');
+    await user.click(within(card).getByRole('button', { name: 'Publish over version 2' }));
+    await screen.findByText('Version 3 published');
     expect(parts[1]!['notes.md']).toEqual(bytes);
   });
 
@@ -544,17 +639,43 @@ describe('EditorPage: editing', () => {
     expect((await findEditor()).state.doc.toString()).toBe(strings.editor.template(SLUG));
   });
 
-  it('a file over 1 MiB is refused before any request', async () => {
+  it.each([
+    ['a file over 1 MiB', 'assets', 'big.bin is larger than 1 MiB.'],
+    ['a path the server would refuse', '../up', `small.txt: ${strings.editor.paths.dotSegment}`],
+  ])('an upload with %s says which file, adds none and keeps the folder', async (_, into, text) => {
+    signIn();
+    setupEdit();
+    const { user } = renderWithApp(routes, { route: EDIT });
+    await findEditor();
+    await user.click(screen.getByRole('button', { name: 'Upload' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Upload files' });
+    const folder = within(dialog).getByLabelText<HTMLInputElement>('Into the folder');
+    await user.type(folder, into);
+    await user.upload(within(dialog).getByLabelText('Files'), [
+      new File(['small'], 'small.txt'),
+      new File([new Uint8Array(1_048_577)], 'big.bin'),
+    ]);
+    expect(within(dialog).getByRole('alert').textContent).toBe(text);
+    expect(folder.value).toBe(into);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText('2 files')).toBeTruthy();
+  });
+
+  it('files over 10 MiB together are refused before any request', async () => {
     signIn();
     const sent = setupEdit();
     const { user } = renderWithApp(routes, { route: EDIT });
     await findEditor();
-    await user.upload(
-      screen.getByLabelText('Upload files'),
-      new File([new Uint8Array(1_048_577)], 'big.bin'),
+    await user.click(screen.getByRole('button', { name: 'Upload' }));
+    const files = Array.from(
+      { length: 11 },
+      (_, n) => new File([new Uint8Array(1_000_000)], `${n}.bin`),
     );
+    await user.upload(await screen.findByLabelText('Files'), files);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await user.click(save());
-    expect(await screen.findByText('big.bin is larger than 1 MiB.')).toBeTruthy();
+    expect(await screen.findByText(strings.editor.limits.total)).toBeTruthy();
     expect(sent).toHaveLength(0);
   });
 
@@ -574,14 +695,14 @@ describe('EditorPage: editing', () => {
     setupEdit(artifactView(), undefined, [folderView({ canPublish: false })]);
     renderWithApp(routes, { route: EDIT });
     expect(await screen.findByText('You cannot publish into this folder')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
   });
 
   it('an archived skill says so before "cannot publish"', async () => {
     signIn();
     setupEdit(artifactView({ status: 'archived' }), undefined, [folderView({ canPublish: false })]);
     renderWithApp(routes, { route: EDIT });
-    expect(await screen.findByText(strings.editor.archived)).toBeTruthy();
+    expect(await screen.findByText(strings.editor.archived.skill)).toBeTruthy();
     expect(screen.queryByText('You cannot publish into this folder')).toBeNull();
   });
 
@@ -589,7 +710,7 @@ describe('EditorPage: editing', () => {
     signIn();
     setupEdit(artifactView(), undefined, [folderView({ status: 'archived' })]);
     renderWithApp(routes, { route: EDIT });
-    expect(await screen.findByText(strings.editor.archived)).toBeTruthy();
+    expect(await screen.findByText(strings.editor.archived.skill)).toBeTruthy();
   });
 
   it('a draft survives a reload and is offered back', async () => {
@@ -601,7 +722,7 @@ describe('EditorPage: editing', () => {
     first.unmount();
 
     renderWithApp(routes, { route: EDIT });
-    expect(await screen.findByText('Unsaved draft restored')).toBeTruthy();
+    expect(await screen.findByText('Your unsent changes are back.')).toBeTruthy();
     expect((await findEditor()).state.doc.toString()).toBe('# Deploy\ndraft me\n');
   });
 

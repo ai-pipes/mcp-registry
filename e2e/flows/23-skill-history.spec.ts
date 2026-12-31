@@ -40,7 +40,7 @@ async function openHistory(page: Page) {
   await expect(page.getByText(t.tickTwo)).toBeVisible();
 }
 
-/** Adds a line to the skill and saves it as version 2. */
+/** Adds a line to the skill and publishes it as version 2. */
 async function publishSecond(page: Page, base: string, slug: string) {
   await openSkill(page, base, slug);
   await link(page, artifacts.actions.edit).click();
@@ -49,7 +49,7 @@ async function publishSecond(page: Page, base: string, slug: string) {
   await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.type(SECOND);
   await page.getByRole('textbox', { name: editor.message }).fill(`Says it better in ${slug}`);
-  await button(page, editor.save).click();
+  await button(page, editor.send.publish.button).click();
   await expect(page.getByText(editor.saved(2))).toBeVisible();
   await expect(page.getByText(SECOND)).toBeVisible();
 }

@@ -1,16 +1,20 @@
 import type { ArtifactKind, FolderView } from '@mcp/contracts';
-import { useState, type ReactNode } from 'react';
+import { TriangleAlertIcon } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { FolderSelect } from '@/artifacts/FolderSelect.tsx';
-import { artifactUrl } from '@/artifacts/kinds.ts';
+import { artifactUrl, compareUrl } from '@/artifacts/kinds.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Field } from '@/components/Field.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { notify } from '@/lib/notify.ts';
 import { codePoints } from '@/lib/text.ts';
 import { strings } from '@/strings.ts';
+import type { Conflict } from './saveOutcome.ts';
 
 /** The server's bound on a change message, in code points. */
 const MAX_MESSAGE = 2000;
@@ -29,9 +33,9 @@ interface NewArtifactFieldsProps {
 }
 
 /** What publishing into the folder leads to; nothing about an audience the server does not tell. */
-function folderHint(kind: ArtifactKind, folder: FolderView | undefined): string {
+function folderHint(folder: FolderView | undefined): string {
   return [
-    folder?.audience === undefined ? '' : t.folderAudience[folder.audience](kind),
+    folder?.audience === undefined ? '' : t.folderAudience[folder.audience],
     folder?.review === 'required' ? t.folderReview : '',
   ]
     .filter(Boolean)
@@ -50,10 +54,7 @@ export function NewArtifactFields({
   slugError,
   slugHint,
 }: NewArtifactFieldsProps) {
-  const hint = folderHint(
-    kind,
-    folders.find((f) => f.slug === folder),
-  );
+  const hint = folderHint(folders.find((f) => f.slug === folder));
   const describedBy = [folderError ? `${kind}-folder-error` : '', hint ? `${kind}-folder-hint` : '']
     .filter(Boolean)
     .join(' ');
@@ -62,7 +63,7 @@ export function NewArtifactFields({
       <Label id={`${kind}-folder-label`}>{t.folder}</Label>
       <FolderSelect
         folders={folders}
-        value={folder}
+        value={folder || null}
         onChange={onFolderChange}
         labelledBy={`${kind}-folder-label`}
         invalid={folderError !== null || undefined}
@@ -181,4 +182,69 @@ export function SaveForm({
 /** A plain notice above the editor. */
 export function Notice({ children }: { children: ReactNode }) {
   return <p className="rounded-md border bg-muted px-3 py-2 text-sm">{children}</p>;
+}
+
+interface ConflictCardProps {
+  kind: ArtifactKind;
+  slug: string | undefined;
+  conflict: Conflict;
+  title: string;
+  saving: boolean;
+  onOverwrite: () => void;
+  /** More actions after "Save over version N". */
+  children?: ReactNode;
+}
+
+/** "Someone else published meanwhile": the changes in a new tab, and saving over them. */
+export function ConflictCard({
+  kind,
+  slug,
+  conflict,
+  title,
+  saving,
+  onOverwrite,
+  children,
+}: ConflictCardProps) {
+  return (
+    <Card role="alert" className="border-destructive/50">
+      <CardHeader className="gap-3">
+        <CardTitle className="flex items-center gap-2">
+          <TriangleAlertIcon aria-hidden className="size-4 text-destructive" />
+          {title}
+        </CardTitle>
+        {conflict.missing.length > 0 && (
+          <CardDescription className="text-destructive">
+            {t.conflictMissing(conflict.latest, conflict.missing)}
+          </CardDescription>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {/* A new tab: the edits on this page stay as they are. */}
+          {slug !== undefined && (
+            <a
+              className={buttonVariants({ variant: 'outline' })}
+              href={compareUrl(kind, slug, conflict.base, conflict.latest)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t.viewChanges}
+            </a>
+          )}
+          <Button disabled={saving} onClick={onOverwrite}>
+            {t.overwrite(conflict.latest)}
+          </Button>
+          {children}
+        </div>
+      </CardHeader>
+    </Card>
+  );
+}
+
+/** Says once, on open, that the text comes from a stored draft (StrictMode runs effects twice). */
+export function useRestoredNotice(restored: boolean) {
+  const toldRef = useRef(false);
+  useEffect(() => {
+    if (!restored || toldRef.current) return;
+    toldRef.current = true;
+    notify.success(t.draftRestored);
+  }, [restored]);
 }

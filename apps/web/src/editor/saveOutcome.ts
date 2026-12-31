@@ -12,6 +12,7 @@ import { isApiError } from '@/api/errors.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { artifactUrl, isSlug } from '@/artifacts/kinds.ts';
 import { notify } from '@/lib/notify.ts';
+import { useStillHere } from '@/lib/useStillHere.ts';
 import { strings } from '@/strings.ts';
 import { buildUpload } from './buildUpload.ts';
 import type { DraftFile } from './draft.ts';
@@ -101,6 +102,7 @@ export function useArtifactSave({
 }: ArtifactSaveOptions) {
   const isNew = slug === undefined;
   const navigate = useNavigate();
+  const stillHere = useStillHere();
   const create = useCreateArtifact(kind);
   const publish = usePublishVersion(kind, slug ?? '');
   const [saving, setSaving] = useState(false);
@@ -115,11 +117,12 @@ export function useArtifactSave({
     const folder = draft.folder ?? '';
     setFormError(null);
     if (isNew) {
-      if (draft.slug === '') return setSlugError(t.slugRequired);
-      if (!isSlug(draft.slug)) {
-        return setSlugError(t.slugInvalid);
-      }
-      if (folder === '') return setFolderError(t.folderRequired);
+      // Both at once: they are apart on the page.
+      const slugRefusal = draft.slug === '' ? t.slugRequired : t.slugInvalid;
+      const badSlug = !isSlug(draft.slug);
+      if (badSlug) setSlugError(slugRefusal);
+      if (folder === '') setFolderError(t.folderRequired);
+      if (badSlug || folder === '') return;
     }
     const limit = checkLimits(files, kind);
     if (limit !== null) return setFormError(limit);
@@ -136,7 +139,8 @@ export function useArtifactSave({
           );
       drafts.finish();
       notify.success(savedMessage(result.version, isNew, created, result.checks));
-      await navigate(artifactUrl(kind, result.slug));
+      // Who has left meanwhile is not taken from where they are.
+      if (stillHere()) await navigate(artifactUrl(kind, result.slug));
     } catch (e) {
       if (isApiError(e) && e.status === 401) return; // the sign-in page shows in place
       if (

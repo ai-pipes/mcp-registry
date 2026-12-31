@@ -9,7 +9,7 @@ const HUNK_START = /^@@ -\d+,\d+ \+\d+,\d+ @@$/;
  * in `\n` unless a `\ No newline at end of file` marker follows the last line. Read here rather
  * than through `parsePatch`, which drops a line's `\r`: the text must come back byte for byte.
  */
-function addedText(patch: string): string {
+export function addedText(patch: string): string {
   const rows = patch.split('\n');
   if (rows.at(-1) === '') rows.pop();
   const hunk = rows.findIndex((row) => HUNK_START.test(row));

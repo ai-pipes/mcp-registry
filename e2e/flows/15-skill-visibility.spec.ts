@@ -43,7 +43,7 @@ async function chooseFolder(page: Page, name: string, audience: 'everyone' | 're
   await folder.click();
   await page.getByRole('option', { name: option, exact: true }).click();
   await expect(folder).toContainText(option);
-  await expect(page.getByText(strings.editor.folderAudience[audience]('skill'))).toBeVisible();
+  await expect(page.getByText(strings.editor.folderAudience[audience])).toBeVisible();
 }
 
 interface Names {

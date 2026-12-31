@@ -161,7 +161,7 @@ export const strings = {
     waiting: (section: string, count: string) => `${section}, ${count} waiting`,
   },
   artifacts: {
-    submittedForReview: 'Submitted for review',
+    submittedForReview: 'Sent for review',
     archivedBadge: 'Archived',
     /** Of a version whose author is not known. */
     unknownAuthor: 'unknown user',
@@ -2625,68 +2625,156 @@ export const strings = {
     found: (summary: string) => `Content checks: ${summary}.`,
   },
   editor: {
-    newTitle: 'New skill',
     editTitle: (slug: string) => `Edit ${slug}`,
-    slug: 'Slug',
-    slugHint:
-      'Lowercase Latin letters, digits and hyphens, for example code-review. Matches name in SKILL.md.',
-    slugRequired: 'Enter a slug',
-    slugInvalid: 'Only lowercase Latin letters, digits and single hyphens between them, at most 64',
-    slugTaken: 'A skill with this slug already exists',
+    about: {
+      skill: 'Write down how your team does something. Agents find it when a task needs it.',
+      subagent: 'A ready-made helper that the main agent calls for one kind of work.',
+    },
+    slug: 'Name',
+    slugHint: 'Lowercase letters, digits and hyphens. It cannot be changed later.',
+    namePlaceholder: { skill: 'code-review', subagent: 'mr-reviewer' },
+    slugRequired: 'Enter a name',
+    slugInvalid: 'Only lowercase letters, digits and single hyphens between them, at most 64',
+    slugTaken: 'A skill with this name already exists',
     folder: 'Folder',
     folderAudience: {
-      everyone: (kind: 'skill' | 'subagent') =>
-        `After publishing, everyone who can sign in will see this ${kind}.`,
-      restricted: (kind: 'skill' | 'subagent') =>
-        `After publishing, only some groups and people will see this ${kind}.`,
+      everyone: 'Everyone who can sign in will see it.',
+      restricted: 'Only some groups and people will see it.',
     },
-    folderReview: 'A reviewer has to approve it first.',
-    folderRequired: 'Select a folder',
+    folderReview: 'A reviewer approves it first.',
+    folderReviewAll: 'A reviewer approves it first. That holds for administrators too.',
+    /** Without a review. */
+    folderAtOnce: {
+      skill: 'Agents can get it at once.',
+      subagent: 'It can be installed at once.',
+    },
+    folderRequired: 'Choose a folder',
     noFolders: 'There is no folder you can publish into',
     noFoldersHint: 'Ask an administrator for the right to publish into a folder.',
     cannotPublish: 'You cannot publish into this folder',
-    archived: 'This skill or its folder is archived: restore it to edit',
+    cannotPublishHint: (folder: string) =>
+      `Ask an administrator for the right to publish into ${folder}.`,
+    archived: {
+      skill: 'This skill or its folder is archived',
+      subagent: 'This subagent or its folder is archived',
+    },
+    archivedHint: 'Restore it to edit it.',
+    baseFailed: 'The version you began with could not be loaded',
+    waitingFailed: 'The version that waits for review could not be loaded',
     replacesPending:
       'A version is waiting for review: saving replaces it with a new one to review.',
     files: 'Files',
+    filesCount: (n: number) => `${n} ${plural(n, { one: 'file', other: 'files' })}`,
     editorLabel: (path: string) => `Contents of ${path}`,
-    unchanged: 'unchanged',
-    modified: 'modified',
-    uploaded: 'uploaded',
-    addFile: 'Add file',
-    newFilePath: 'New file path',
-    newFilePlaceholder: 'references/notes.md',
+    /** Against the version that the edit began with; nothing is said of what is the same. */
+    fileState: { new: 'New', changed: 'Changed', uploaded: 'Uploaded' },
+    newFile: {
+      open: 'New file',
+      path: 'Path',
+      hint: 'Folders are made from the path, for example references/notes.md.',
+      placeholder: 'references/notes.md',
+      add: 'Add the file',
+    },
     pathRequired: 'Enter a file path',
     pathExists: 'A file with this path already exists',
-    uploadFiles: 'Upload files',
-    uploadFolder: 'Upload to folder',
-    uploadFolderPlaceholder: 'assets (optional)',
+    upload: {
+      open: 'Upload',
+      title: 'Upload files',
+      folder: 'Into the folder',
+      folderHint: (entry: string) =>
+        `Empty means next to ${entry}. A file with the same path is replaced.`,
+      folderPlaceholder: 'assets',
+      files: 'Files',
+      limits: 'Up to 500 files, 1 MiB each, 10 MiB together.',
+      refused: (file: string, why: string) => `${file}: ${why}`,
+    },
     remove: (path: string) => `Remove ${path}`,
-    removeLabel: 'Remove',
-    notEditable: 'This file cannot be edited in the browser: it is binary.',
-    uploadedFile: 'The file will be uploaded on save.',
-    message: 'Change message',
+    notEditable:
+      'This file is binary: it cannot be edited here. To replace it, upload a file with the same path.',
+    uploadedFile: 'This file goes with the others when you send them.',
+    message: 'What changed',
     messagePlaceholder: 'What changed and why',
+    messagePlaceholderNew: 'What it is for',
+    messageHint: (left: number, reviewed: boolean) =>
+      `Optional. It stays in the history${reviewed ? ', and the reviewer reads it' : ''}. ${left} characters left.`,
     messageLeft: (n: number) => `${n} characters left`,
-    messageTooLong: 'The change message is at most 2000 characters',
+    messageTooLong: 'This text is at most 2000 characters',
     save: 'Save',
     saving: 'Saving…',
+    /** What the button does by the rules of the folder; `save` while they are not known. */
+    send: {
+      publish: {
+        button: 'Publish',
+        running: 'Publishing…',
+        over: (n: number) => `Publish over version ${n}`,
+      },
+      review: {
+        button: 'Send for review',
+        running: 'Sending…',
+        over: (n: number) => `Send over version ${n}`,
+      },
+      save: {
+        button: 'Save',
+        running: 'Saving…',
+        over: (n: number) => `Save over version ${n}`,
+      },
+    },
     cancel: 'Cancel',
-    saved: (version: number) => `Saved: version ${version}`,
+    saved: (version: number) => `Version ${version} published`,
     created: 'Skill created',
-    draftRestored: 'Unsaved draft restored',
+    draftRestored: 'Your unsent changes are back.',
+    drop: {
+      them: 'Drop them',
+      text: 'Drop my text',
+      title: 'Drop your changes?',
+      again: {
+        published: 'You start again from the published version.',
+        waiting: 'You start again from the version that waits for review.',
+        rejected: 'You start again from the rejected version.',
+        template: 'You start again from the template.',
+      },
+    },
     draftNotSaved:
-      'Your browser refused to keep a draft of these changes: save them before you leave.',
-    reupload: (paths: string) => `Upload these files again: ${paths}`,
+      'Your browser refused to keep a draft of these changes: send them before you leave.',
+    reuploadTitle: 'Upload these files again',
+    reuploadMissing: 'What you send goes without them until you do.',
+    reuploadBrowser: 'The browser keeps your text, but not uploaded files.',
     dismiss: 'Dismiss',
     nameMismatch: (name: string, slug: string) =>
-      `name in SKILL.md is "${name}", not the slug "${slug}": the server will refuse the save.`,
-    conflict: (version: number) =>
-      `The skill was changed while you were editing (version ${version}).`,
-    viewChanges: 'View changes',
+      `name in SKILL.md is "${name}", not "${slug}": the server will refuse it.`,
+    waits: {
+      own: (day: string) => `Your version from ${day} waits for review`,
+      of: (author: string, day: string) => `${author}’s version from ${day} waits for review`,
+      unknown: (day: string) => `A version from ${day} waits for review`,
+      itsText: 'You are changing its text.',
+      version: (n: number, current: boolean) =>
+        `You are changing version ${n}${current ? ', the published one' : ''}.`,
+      anotherText: 'You are changing another text.',
+      follows: {
+        publish: 'Once you publish yours, the waiting version can only be rejected.',
+        review: 'What you send replaces the waiting version.',
+        save: '',
+      },
+      goOn: 'Continue from it',
+      /** The server tells of it only its author and those who review. */
+      maybe: 'If another version waits for review, yours replaces it.',
+    },
+    from: {
+      waiting: 'You go on from the waiting version.',
+      /** Another one waits by now, or none that the person may see. */
+      earlier: 'You go on from a version that was sent for review earlier.',
+      rejected: 'You go on from the rejected version.',
+      older: (base: number, current: number) =>
+        `It was ${madeFrom(base, current)} What you send replaces it whole.`,
+      compare: (from: number, to: number) => `Compare versions ${from} and ${to}`,
+      instead: (n: number) => `Start from version ${n} instead`,
+    },
+    conflict: (version: number) => `Version ${version} was published while you were editing`,
+    conflictHint: 'Your text is still here. Look at what changed before you send yours over it.',
+    viewChanges: 'What changed',
     overwrite: (version: number) => `Save over version ${version}`,
-    conflictMissing: (version: number, paths: string) =>
-      `Version ${version} has no files: ${paths}. Upload them again or remove them from the set.`,
+    conflictMissing: (version: number, paths: string[]) =>
+      `Version ${version} no longer has ${paths.join(', ')}. Upload ${plural(paths.length, { one: 'it', other: 'them' })} again or remove ${plural(paths.length, { one: 'it', other: 'them' })} from the files.`,
     template: (slug: string) =>
       `---\nname: ${yamlString(slug)}\ndescription: What this skill does and when to use it\n---\n\n# ${slug}\n`,
     leaveTitle: 'Leave without saving?',
@@ -2736,10 +2824,7 @@ export const strings = {
       tooManySkills: (max: number) => `frontmatter "skills" has more than ${max} entries`,
       badSkill: (slug: string) => `frontmatter "skills" has an invalid slug "${slug}"`,
     },
-    slugHint:
-      'Lowercase Latin letters, digits and hyphens, for example code-reviewer. It is also the name of the subagent.',
-    slugTaken: 'A subagent with this slug already exists',
-    archived: 'This subagent or its folder is archived: restore it to edit',
+    slugTaken: 'A subagent with this name already exists',
     description: 'Description',
     descriptionHint: 'When to call it, not who it is.',
     descriptionTooLong: (max: number) => `A description can be at most ${max} characters long.`,

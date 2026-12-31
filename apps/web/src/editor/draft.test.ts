@@ -69,6 +69,14 @@ describe('draft', () => {
     expect(loadDraft(KEY, 'u1')?.baseVersion).toBe(0);
   });
 
+  it('remembers the version its text began with; a draft without one still loads', () => {
+    const from = { kind: 'waiting', versionId: 'v', baseVersion: 2 } as const;
+    saveDraft(KEY, { ...draft, files: [], from });
+    expect(loadDraft(KEY, 'u1')?.from).toEqual(from);
+    saveDraft(KEY, { ...draft, files: [] });
+    expect(loadDraft(KEY, 'u1')).not.toHaveProperty('from');
+  });
+
   it('keeps paths still waiting for an upload across saves', () => {
     const key = draftKey('skill');
     saveDraft(key, { user: 'u1', slug: '', message: '', files: [], reupload: ['x.bin'] });

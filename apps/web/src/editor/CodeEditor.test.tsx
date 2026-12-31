@@ -76,4 +76,24 @@ describe('CodeEditor', () => {
     rerender(editor('a'));
     expect(view.state.doc.toString()).toBe('a');
   });
+
+  it.each([
+    ['CRLF', 'a\r\nb\r\n', 'a\r\nb\r\nc\r\n'],
+    ['CRLF, a byte order mark first', '\uFEFFa\r\n', '\uFEFFa\r\nc\r\n'],
+    // What stands for a line end in it is not known: the editor's own is taken.
+    ['mixed', 'a\r\nb\n', 'a\nb\nc\n'],
+  ])('leaves a text with %s line ends as it is until it is typed in', async (_, value, typed) => {
+    const onChange = vi.fn<(value: string) => void>();
+    const editor = (text: string) => (
+      <CodeEditor value={text} onChange={onChange} language="text" label="notes.txt" />
+    );
+    const { rerender } = render(editor(value));
+    const view = await findEditor();
+    rerender(editor(value));
+    expect(onChange).not.toHaveBeenCalled();
+    typeInEditor(view, 'c\n');
+    expect(onChange.mock.calls).toEqual([[typed]]);
+    rerender(editor(typed));
+    expect(onChange).toHaveBeenCalledOnce();
+  });
 });

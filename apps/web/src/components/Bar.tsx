@@ -4,6 +4,11 @@ import { cn } from '@/lib/utils.ts';
 
 const TONES = {
   warning: { icon: TriangleAlertIcon, ground: 'bg-warning-muted', color: 'text-warning' },
+  destructive: {
+    icon: TriangleAlertIcon,
+    ground: 'bg-destructive-muted',
+    color: 'text-destructive',
+  },
   info: { icon: FileIcon, ground: 'bg-brand-muted', color: 'text-brand-text' },
 };
 

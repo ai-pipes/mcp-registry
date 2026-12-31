@@ -122,10 +122,9 @@ describe('SubagentEditorPage: new subagent', () => {
       http.get(VIEW_URL, () => HttpResponse.json(subagentView())),
     );
     const { user, router } = renderWithApp(routes, { route: '/subagents/new' });
-    expect((await screen.findByRole('combobox', { name: 'Folder' })).textContent).toContain(
-      'General',
-    );
-    await user.type(screen.getByLabelText('Slug'), SLUG);
+    await user.click(await screen.findByRole('combobox', { name: 'Folder' }));
+    await user.click(await screen.findByRole('option', { name: 'General' }));
+    await user.type(screen.getByLabelText('Name'), SLUG);
     await user.type(screen.getByLabelText('Description'), form.description);
     typeInEditor(await findEditor(), form.body);
     await user.click(save());
@@ -150,7 +149,7 @@ describe('SubagentEditorPage: new subagent', () => {
       http.get(VIEW_URL, () => HttpResponse.json(subagentView())),
     );
     const { user } = renderWithApp(routes, { route: '/subagents/new' });
-    await user.type(await screen.findByLabelText('Slug'), SLUG);
+    await user.type(await screen.findByLabelText('Name'), SLUG);
     await user.type(screen.getByLabelText('Description'), form.description);
     await user.click(screen.getByRole('combobox', { name: 'Skills' }));
     await user.click(await screen.findByRole('option', { name: 'code-review' }));
@@ -177,7 +176,7 @@ describe('SubagentEditorPage: editing', () => {
     await user.type(description, ' Strictly.');
     await user.click(save());
 
-    expect(await screen.findByText('Saved: version 2')).toBeTruthy();
+    expect(await screen.findByText('Version 2 published')).toBeTruthy();
     await waitFor(() => expect(router.state.location.pathname).toBe(`/subagents/${SLUG}`));
     expect(sent[0]!.fields).toEqual({ baseVersion: '1', keep: '[]' });
     expect(sent[0]!.files).toEqual({
@@ -221,7 +220,7 @@ describe('SubagentEditorPage: editing', () => {
     expect(screen.getByRole('button', { name: 'Remove deploy-docker' })).toBeTruthy();
     await user.click(save());
 
-    await screen.findByText('Saved: version 2');
+    await screen.findByText('Version 2 published');
     expect(sent[0]!.files['SUBAGENT.md']).toBe(pasted);
   });
 
@@ -238,7 +237,7 @@ describe('SubagentEditorPage: editing', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Bash' }));
     await user.click(save());
 
-    await screen.findByText('Saved: version 2');
+    await screen.findByText('Version 2 published');
     expect(sent[0]!.files['SUBAGENT.md']).toBe(
       serializeSubagentForm({ ...form, description: 'd', tools: ['Read', 'Grep', 'Bash'] }),
     );
@@ -284,13 +283,13 @@ describe('SubagentEditorPage: editing', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Read' }));
     await user.click(save());
 
-    await screen.findByText('Saved: version 2');
+    await screen.findByText('Version 2 published');
     expect(sent[0]!.files['SUBAGENT.md']).toBe(
       serializeSubagentForm({ ...form, tools: ['mcp__srv__do', 'Read'] }),
     );
   });
 
-  it('a save into a review folder says "Submitted for review"', async () => {
+  it('a save into a review folder says "Sent for review"', async () => {
     signIn();
     setupEdit(subagentView(), () =>
       answer(version(null, { state: 'pending', baseVersion: 1, publishedAt: null })),
@@ -298,7 +297,7 @@ describe('SubagentEditorPage: editing', () => {
     const { user, router } = renderWithApp(routes, { route: EDIT });
     await user.type(await screen.findByLabelText('Description'), '!');
     await user.click(save());
-    expect(await screen.findByText('Submitted for review')).toBeTruthy();
+    expect(await screen.findByText('Sent for review')).toBeTruthy();
     expect(screen.queryByText(/version null|version 0|^v0$/)).toBeNull();
     await waitFor(() => expect(router.state.location.pathname).toBe(`/subagents/${SLUG}`));
   });
@@ -333,7 +332,7 @@ describe('SubagentEditorPage: editing', () => {
 
     const card = await screen.findByRole('alert');
     expect(within(card).getByText(t.conflict(2))).toBeTruthy();
-    expect(within(card).getByRole('link', { name: 'View changes' }).getAttribute('href')).toBe(
+    expect(within(card).getByRole('link', { name: 'What changed' }).getAttribute('href')).toBe(
       `/subagents/${SLUG}/diff?from=1&to=2`,
     );
     await user.click(within(card).getByRole('button', { name: t.reload }));
@@ -346,7 +345,7 @@ describe('SubagentEditorPage: editing', () => {
     expect(sessionStorage.getItem(draftKey('subagent', SLUG))).toBeNull();
     await user.type(screen.getByLabelText('Description'), '!');
     await user.click(save());
-    await screen.findByText('Saved: version 3');
+    await screen.findByText('Version 3 published');
     expect(sent[1]!.fields.baseVersion).toBe('2');
   });
 
@@ -368,7 +367,7 @@ describe('SubagentEditorPage: editing', () => {
     await user.click(save());
     const card = await screen.findByRole('alert');
     await user.click(within(card).getByRole('button', { name: 'Save over version 2' }));
-    await screen.findByText('Saved: version 3');
+    await screen.findByText('Version 3 published');
     expect(sent[1]!.fields).toEqual({ baseVersion: '2', keep: '[]' });
     expect(sent[1]!.files).toEqual(sent[0]!.files);
   });
@@ -396,7 +395,7 @@ describe('SubagentEditorPage: editing', () => {
     expect(description.value).toBe(form.description);
     await user.type(description, '!');
     await user.click(save());
-    await screen.findByText('Submitted for review');
+    await screen.findByText('Sent for review');
     expect(sent[0]!.fields).toEqual({ baseVersion: '0', keep: '[]' });
   });
 

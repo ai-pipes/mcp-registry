@@ -1,6 +1,7 @@
 import type { ArtifactView, FolderView } from '@mcp/contracts';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
+import { useDiff } from '@/api/artifacts.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { ENTRY_FILE } from '@/artifacts/kinds.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
@@ -18,16 +19,21 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { CodeEditor } from '@/editor/CodeEditor.tsx';
-import { ConflictCard } from '@/editor/ConflictCard.tsx';
 import { clearDraft, draftKey, textFile, type Draft, type DraftFile } from '@/editor/draft.ts';
 import {
   loadEditDraft,
   NewArtifact,
   useEditableArtifact,
-  useStartingDiff,
   type OpenArtifactProps,
 } from '@/editor/editableArtifact.tsx';
-import { NewArtifactFields, Notice, SaveForm } from '@/editor/EditorParts.tsx';
+import { EditorPageFrame } from '@/editor/EditorFrame.tsx';
+import {
+  ConflictCard,
+  NewArtifactFields,
+  Notice,
+  SaveForm,
+  useRestoredNotice,
+} from '@/editor/EditorParts.tsx';
 import { filesFromPendingDiff } from '@/editor/pendingFiles.ts';
 import { useArtifactSave, type Conflict } from '@/editor/saveOutcome.ts';
 import { useEditorDraft } from '@/editor/useEditorDraft.ts';
@@ -121,6 +127,7 @@ function SubagentEditor({
     reupload: [],
   };
   const drafts = useEditorDraft(key, draft, restored);
+  useRestoredNotice(restored);
   const {
     save,
     saving,
@@ -235,7 +242,7 @@ function SubagentEditor({
           slug={slugInput}
           onSlugChange={onSlugChange}
           slugError={slugError}
-          slugHint={t.slugHint}
+          slugHint={strings.editor.slugHint}
         />
       )}
 
@@ -258,6 +265,7 @@ function SubagentEditor({
             setText(next);
             changed();
           }}
+          className="overflow-hidden rounded-lg border border-input"
           language="markdown"
           label={t.rawLabel}
         />
@@ -313,6 +321,7 @@ function SubagentEditor({
             <CodeEditor
               value={form.body}
               onChange={(body) => editForm({ body })}
+              className="overflow-hidden rounded-lg border border-input"
               language="markdown"
               label={t.prompt}
             />
@@ -341,9 +350,12 @@ function SubagentEditor({
 
 /** `/subagents/:slug/edit`. */
 function EditSubagent({ slug, user }: { slug: string; user: string }) {
-  const { view, blocked, ...rest } = useEditableArtifact(KIND, slug, t.archived);
-  if (blocked !== null || view === undefined) return blocked;
-  return <OpenSubagent slug={slug} user={user} view={view} {...rest} />;
+  const { view, blocked, missing, page, ...rest } = useEditableArtifact(KIND, slug);
+  return (
+    <EditorPageFrame kind={KIND} slug={missing ? undefined : slug} page={page}>
+      {blocked ?? (view && <OpenSubagent slug={slug} user={user} view={view} {...rest} />)}
+    </EditorPageFrame>
+  );
 }
 
 /**
@@ -355,7 +367,11 @@ function EditSubagent({ slug, user }: { slug: string; user: string }) {
 function OpenSubagent({ slug, user, view, fetching, reload }: OpenArtifactProps) {
   const [draft, setDraft] = useState<Draft | null>(() => loadEditDraft(KIND, slug, user));
   const [initial, setInitial] = useState(draft);
-  const pendingDiff = useStartingDiff(view, { enabled: initial === null });
+  // Keyed by the pending version: the diff of one it replaced never stands in from the cache.
+  const pendingDiff = useDiff(KIND, slug, 0, 'pending', {
+    enabled: initial === null && view.version === null && view.pending !== null,
+    pendingId: view.pending?.id,
+  });
 
   useEffect(() => {
     // Cached data may be stale (e.g. from the subagent page): wait for the refetch, or the first
@@ -400,9 +416,11 @@ function NewSubagent({ user }: { user: string }) {
     <NewArtifact
       kind={KIND}
       user={user}
-      files={() => [entryFile(serializeSubagentForm(emptySubagentForm('')))]}
+      template={(slug) => serializeSubagentForm(emptySubagentForm(slug))}
     >
-      {(start) => <SubagentEditor slug={undefined} {...start} />}
+      {({ initial, restored, folders }) => (
+        <SubagentEditor slug={undefined} initial={initial} restored={restored} folders={folders} />
+      )}
     </NewArtifact>
   );
 }

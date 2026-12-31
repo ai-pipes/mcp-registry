@@ -53,6 +53,12 @@ const pending = (n: number) =>
     number: null,
     state: 'pending',
     publishedAt: null,
+    files: ['SKILL.md', 'SUBAGENT.md'].map((path) => ({
+      path,
+      size: 6,
+      binary: false,
+      sha256: String(n).repeat(64),
+    })),
   });
 
 /** Opens the page and types; `again` asks a request again. */
@@ -224,7 +230,7 @@ describe('a failed refetch under an editor', () => {
       http.put(viewUrl('skill'), () => errorResponse(409, 'version_conflict', 'conflict')),
       http.get(viewUrl('skill'), broken),
     );
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: 'Publish' }));
     expect((await screen.findByRole('alert')).textContent).toContain(strings.errors.http(500));
     expect(screen.queryByText(strings.editor.conflict(1))).toBeNull();
     expect(await text()).toContain(TYPED);

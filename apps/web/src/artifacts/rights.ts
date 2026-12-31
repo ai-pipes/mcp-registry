@@ -36,6 +36,12 @@ export function useFolderRights(folderSlug: string | undefined): FolderRights {
   };
 }
 
+/** The folder while its rules are surely the latest: only then may a page say what follows from them. */
+export function useFolderRules(folderSlug: string | undefined): FolderView | undefined {
+  const { folder, known } = useFolderRights(folderSlug);
+  return known ? folder : undefined;
+}
+
 /**
  * What the caller may do with the waiting version: its author withdraws it, a reviewer who is not
  * the author (any administrator) decides on it. The server refuses both in an archive.

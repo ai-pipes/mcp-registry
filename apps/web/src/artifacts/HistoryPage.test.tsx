@@ -292,7 +292,7 @@ describe('restoring a version from the history', () => {
     await user.click(await restoreButton(1));
     expect(await screen.findByText(/it waits for a reviewer first\./)).toBeTruthy();
     await user.click(await confirm());
-    expect(await screen.findByText('Submitted for review')).toBeTruthy();
+    expect(await screen.findByText('Sent for review')).toBeTruthy();
     expect(shown()).toEqual([3, 2, 1]);
   });
 
