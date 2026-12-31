@@ -343,6 +343,8 @@ function OpenArtifact({
     pendingId: view.pending?.id,
     confirm: true,
   });
+  // Passed over without this, it only gave way to another version that waits by now.
+  const rejectedNotRead = rejectedQuery.isError;
   const waitingText = useLoaded(diffQuery, view.pending?.id);
   const rejectedText = useLoaded(rejectedQuery, rejected?.id);
   const [query, diff] =
@@ -414,7 +416,7 @@ function OpenArtifact({
       setDraft(null);
     }
     const passedOver = !next && wantsRejected.current && source !== 'rejected';
-    if (passedOver && rejected) notify.error(t.other.rejected.failed);
+    if (passedOver && rejected && rejectedNotRead) notify.error(t.other.rejected.failed);
     const instead = passedOver && !rejected ? source : undefined;
     setStart((last) => ({ ...opened, instead, restored: false, edit: (last?.edit ?? 0) + 1 }));
   }, [
@@ -432,6 +434,7 @@ function OpenArtifact({
     source,
     other,
     notRead,
+    rejectedNotRead,
     user,
     template,
     diff.data,

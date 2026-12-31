@@ -408,6 +408,28 @@ describe('that there is no rejected version', () => {
     expect(screen.queryByText(NONE)).toBeNull();
   });
 
+  it('nor that it could not be loaded, when another version waits before its text has come', async () => {
+    let view = withRejected({}, unpublished);
+    const app = open(
+      EDIT,
+      () => view,
+      (id) => (id === null ? HttpResponse.json(DIFF) : new Promise<never>(() => {})),
+    );
+    await waitFor(() => expect(app.asked).toHaveLength(1));
+    view = { ...view, hasPending: true, pending: others };
+    await act(() =>
+      app.queryClient.invalidateQueries({
+        queryKey: artifactKeys.view('skill', SLUG),
+        exact: true,
+      }),
+    );
+    expect(await text()).toBe('# Rejected\n');
+    expect(screen.getByText('You go on from the waiting version.')).toBeTruthy();
+    expect(screen.getByText(TITLE)).toBeTruthy();
+    expect(screen.queryAllByText(strings.editor.other.rejected.failed)).toHaveLength(0);
+    expect(screen.queryByText(NONE)).toBeNull();
+  });
+
   it('"Drop them" goes on from it as promised, though another version waits by now', async () => {
     saveDraft(KEY, draft({ baseVersion: 0 }));
     let view = withRejected({}, unpublished);
