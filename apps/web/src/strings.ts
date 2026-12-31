@@ -316,7 +316,7 @@ export const strings = {
         last === 1 ? `${slug} has only version 1.` : `${slug} has versions 1 to ${last}.`,
       versionFailed: 'The version could not be loaded',
       notPublished: 'Nothing is published yet',
-      firstWaits: 'The text appears here after a reviewer approves the first version.',
+      firstWaits: 'The text appears here once the first version is approved.',
       /** Another one may wait: only its author and the reviewers are told. */
       nothingWaits: 'No version that you can see waits for review.',
       /** To the author of a rejected version, whom the bar above tells the rest. */
@@ -391,6 +391,14 @@ export const strings = {
         skill: 'Agents keep the current one until a reviewer approves this.',
         subagent: 'The current one stays until a reviewer approves this.',
       },
+      /** The same while it is not known who can approve it. */
+      unknown: {
+        nobodyYet: 'Nobody gets it before it is approved.',
+        currentStays: {
+          skill: 'Agents keep the current one until this is approved.',
+          subagent: 'The current one stays until this is approved.',
+        },
+      },
       stale: 'It can no longer be approved:',
       staleWhy: (base: number, current: number) => `it was ${madeFrom(base, current)}`,
       read: 'Read it',
@@ -398,8 +406,10 @@ export const strings = {
       review: 'Review',
       withdraw: 'Withdraw',
       withdrawTitle: 'Withdraw this version?',
-      withdrawHint: 'It is rejected, and what is published now stays.',
-      withdrawFirstHint: 'It is rejected, and nothing is published.',
+      withdrawHint:
+        'It no longer waits for review, and you cannot open its text again. What is published now stays.',
+      withdrawFirstHint:
+        'It no longer waits for review, and you cannot open its text again. Nothing is published.',
       withdrawn: 'Version withdrawn',
     },
   },
@@ -486,11 +496,8 @@ export const strings = {
         skill: (n: number) => `Approved, it becomes version ${n}, and agents get it at once.`,
         subagent: (n: number) => `Approved, it becomes version ${n}.`,
       },
-      audience: {
-        everyone: 'Everyone who can sign in will see it.',
-        restricted: 'Only some groups and people will see it.',
-      },
       own: 'You wrote it. As an administrator you may approve it yourself.',
+      ownLost: 'Rejected, it is lost: you cannot open its text again.',
       note: 'Note',
       noteFor: (author: string) => `Note for ${author}`,
       notePlaceholder: 'What to change, and why',
@@ -2707,7 +2714,6 @@ export const strings = {
         template: 'the template.',
       },
     },
-    files: 'Files',
     filesCount: (n: number) => `${n} ${plural(n, { one: 'file', other: 'files' })}`,
     editorLabel: (path: string) => `Contents of ${path}`,
     /** Against the version that the edit began with; nothing is said of what is the same. */

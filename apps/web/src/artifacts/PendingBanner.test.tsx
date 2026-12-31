@@ -1,8 +1,9 @@
 import type { ArtifactView, FolderView } from '@mcp/contracts';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
+import { artifactKeys } from '@/api/artifacts.ts';
 import { routes } from '@/app/routes.tsx';
 import { formatShortDate } from '@/lib/format.ts';
 import { artifactView, folderView, versionView } from '../../test/fixtures.ts';
@@ -49,6 +50,7 @@ describe('PendingBanner', () => {
   });
 
   const day = formatShortDate(pending.createdAt);
+  const reviewed = folderView({ review: 'required' });
   const UNTIL = 'Agents keep the current one until a reviewer approves this.';
   it.each([
     [
@@ -68,7 +70,9 @@ describe('PendingBanner', () => {
     ['an archived skill', {}, { status: 'archived' as const }, `Anna sent it on ${day}.`],
   ])('tells of the version with %s', async (_, version, view, says) => {
     signIn('member', 'u2');
-    setup(artifactView({ hasPending: true, pending: { ...pending, ...version }, ...view }));
+    setup(artifactView({ hasPending: true, pending: { ...pending, ...version }, ...view }), [
+      reviewed,
+    ]);
     open();
     const title = await screen.findByText('A new version waits for review');
     await waitFor(() => expect(title.nextSibling?.textContent).toBe(says));
@@ -94,6 +98,7 @@ describe('PendingBanner', () => {
         hasPending: true,
         pending: { ...pending, baseVersion: 0 },
       }),
+      [reviewed],
     );
     open();
     expect((await screen.findByRole('link', { name: 'Read it' })).getAttribute('href')).toBe(
@@ -102,6 +107,46 @@ describe('PendingBanner', () => {
     expect(screen.getByText('The first version waits for review')).toBeTruthy();
     expect(screen.getByText(/Nobody gets it before a reviewer approves it\.$/)).toBeTruthy();
   });
+
+  const unpublished = { version: null, current: null, entry: null };
+  it.each([
+    ['a new version', {}, 1],
+    ['the first version', unpublished, 0],
+  ])(
+    'without a review, only an administrator can approve %s, and not once a newer one is there',
+    async (_, over, baseVersion) => {
+      signIn('member', 'u2');
+      setup(artifactView({ hasPending: true, pending: { ...pending, baseVersion }, ...over }), [
+        folderView({ review: 'none' }),
+      ]);
+      open();
+      expect(
+        await screen.findByText(
+          /Only an administrator can approve this version\. If anything newer is published first, nobody can\.$/,
+        ),
+      ).toBeTruthy();
+      expect(screen.queryByText(/a reviewer/)).toBeNull();
+    },
+  );
+
+  it.each([
+    ['a new version', {}, 1, /Agents keep the current one until this is approved\.$/],
+    ['the first version', unpublished, 0, /Nobody gets it before it is approved\.$/],
+  ])(
+    'with rules that may be out of date it is not said who approves %s',
+    async (_, over, baseVersion, says) => {
+      signIn('member', 'u2');
+      setup(artifactView({ hasPending: true, pending: { ...pending, baseVersion }, ...over }), [
+        reviewed,
+      ]);
+      const { queryClient } = open();
+      await screen.findByText(/^Anna sent it on .* a reviewer approves/);
+      server.use(http.get('/api/folders', () => errorResponse(500, 'internal')));
+      await act(() => queryClient.refetchQueries({ queryKey: artifactKeys.folders }));
+      expect(await screen.findByText(says)).toBeTruthy();
+      expect(screen.queryByText(/a reviewer|administrator can/)).toBeNull();
+    },
+  );
 
   it.each([
     [1, 'it was made from version 1, and version 2 is published now.'],
@@ -177,11 +222,33 @@ describe('PendingBanner', () => {
     const user = userEvent.setup();
     open();
     await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
-    await user.click(
-      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Withdraw' }),
-    );
+    const question = await screen.findByRole('alertdialog');
+    expect(
+      within(question).getByText(
+        'It no longer waits for review, and you cannot open its text again. What is published now stays.',
+      ),
+    ).toBeTruthy();
+    await user.click(within(question).getByRole('button', { name: 'Withdraw' }));
     expect(await screen.findByText('Version withdrawn')).toBeTruthy();
     expect(bodies).toEqual([{ path: 'reject', body: { versionId: PENDING_ID } }]);
+  });
+
+  it('before a first version is withdrawn it is said that nothing is published', async () => {
+    signIn('member', 'u1');
+    setup(
+      artifactView({
+        ...unpublished,
+        hasPending: true,
+        pending: { ...pending, baseVersion: 0 },
+      }),
+    );
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
+    expect(
+      within(await screen.findByRole('alertdialog')).getByText(
+        'It no longer waits for review, and you cannot open its text again. Nothing is published.',
+      ),
+    ).toBeTruthy();
   });
 
   it('the withdrawn version leaves the page, and the focus stays on it', async () => {

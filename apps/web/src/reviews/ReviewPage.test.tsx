@@ -328,6 +328,7 @@ describe('ReviewPage', () => {
     expect(
       screen.getByText('You wrote it. As an administrator you may approve it yourself.'),
     ).toBeTruthy();
+    expect(screen.getByText('Rejected, it is lost: you cannot open its text again.')).toBeTruthy();
     expect(screen.getByLabelText('Note')).toBeTruthy();
     expect(screen.getByText('Optional. 2000 characters left.')).toBeTruthy();
   });

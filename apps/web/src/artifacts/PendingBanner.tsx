@@ -1,4 +1,4 @@
-import type { ArtifactView, VersionView } from '@mcp/contracts';
+import type { ArtifactView, FolderView, VersionView } from '@mcp/contracts';
 import { useState, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { useReview } from '@/api/artifactMutations.ts';
@@ -12,7 +12,7 @@ import { isStale } from '@/reviews/reviewState.ts';
 import { strings } from '@/strings.ts';
 import { authorFirst } from './author.ts';
 import { compareUrl, reviewUrl } from './kinds.ts';
-import { useFolderRights, usePendingRights } from './rights.ts';
+import { useFolderRights, useFolderRules, usePendingRights } from './rights.ts';
 import { versionMessage } from './versionMessage.ts';
 import { WithdrawDialog } from './WithdrawDialog.tsx';
 
@@ -20,8 +20,16 @@ const t = strings.artifacts.pending;
 
 type Heir = RefObject<HTMLElement | null>;
 
+/** Until when it stays as it is, and who can change that, as far as the rules are known. */
+function untilApproved({ kind, version }: ArtifactView, rules: FolderView | undefined): string {
+  if (rules?.review === 'none') return strings.reviews.page.unreviewedHint;
+  const { nobodyYet, currentStays } = rules ? t : t.unknown;
+  return version === null ? nobodyYet : currentStays[kind];
+}
+
 function Text({ artifact, pending }: { artifact: ArtifactView; pending: VersionView }) {
   const { folderActive } = useFolderRights(artifact.folder.slug);
+  const rules = useFolderRules(artifact.folder.slug);
   const message = versionMessage(pending);
   // In an archive agents get none, and until the folder is known that is not said either.
   const served = artifact.status === 'active' && folderActive;
@@ -45,7 +53,7 @@ function Text({ artifact, pending }: { artifact: ArtifactView; pending: VersionV
           {t.staleWhy(pending.baseVersion, artifact.version ?? 0)}
         </>
       ) : (
-        served && ` ${artifact.version === null ? t.nobodyYet : t.currentStays[artifact.kind]}`
+        served && ` ${untilApproved(artifact, rules)}`
       )}
     </>
   );

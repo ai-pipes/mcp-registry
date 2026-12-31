@@ -1,5 +1,5 @@
 import type { ArtifactKind, FolderView } from '@mcp/contracts';
-import { CheckIcon, EyeIcon, type LucideIcon } from 'lucide-react';
+import { CheckIcon, EyeIcon } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { FolderSelect } from '@/artifacts/FolderSelect.tsx';
@@ -9,6 +9,7 @@ import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Facts } from '@/components/Facts.tsx';
 import { Field } from '@/components/Field.tsx';
 import { CARD, PANEL_TITLE } from '@/components/Panel.tsx';
+import { Point } from '@/components/Point.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -70,15 +71,6 @@ export function FolderField({
   );
 }
 
-function Rule({ icon: Icon, children }: { icon: LucideIcon; children: string }) {
-  return (
-    <li className="flex items-start gap-2.5">
-      <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
-      <span className="min-w-0">{children}</span>
-    </li>
-  );
-}
-
 /** Who will see it and whether it is reviewed, as far as the server tells. */
 function Rules({ kind, rules }: { kind: ArtifactKind; rules: FolderView | undefined }) {
   const isAdmin = useAuth().me?.role === 'admin';
@@ -88,10 +80,10 @@ function Rules({ kind, rules }: { kind: ArtifactKind; rules: FolderView | undefi
     <div id={`${FOLDER}-rules`} aria-live="polite" className="empty:absolute">
       {rules && (
         <ul className="flex flex-col gap-3 text-[0.8125rem]">
-          {rules.audience && <Rule icon={EyeIcon}>{t.folderAudience[rules.audience]}</Rule>}
-          <Rule icon={CheckIcon}>
+          {rules.audience && <Point icon={EyeIcon}>{t.folderAudience[rules.audience]}</Point>}
+          <Point icon={CheckIcon}>
             {rules.review === 'required' ? reviewed : t.folderAtOnce[kind]}
-          </Rule>
+          </Point>
         </ul>
       )}
     </div>

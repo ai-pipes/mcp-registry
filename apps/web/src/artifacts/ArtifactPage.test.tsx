@@ -275,7 +275,7 @@ describe('ArtifactPage (skill)', () => {
     renderWithApp(routes, { route: '/skills/deploy-docker?version=1' });
     expect(await screen.findByText('Nothing is published yet')).toBeTruthy();
     expect(
-      screen.getByText('The text appears here after a reviewer approves the first version.'),
+      screen.getByText('The text appears here once the first version is approved.'),
     ).toBeTruthy();
     expect(screen.queryByText('Version', { selector: 'dt' })).toBeNull();
     expect(fact('Updated')).toBe(DAY);

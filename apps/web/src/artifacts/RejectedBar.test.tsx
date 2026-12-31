@@ -116,9 +116,7 @@ describe('a rejected version on the page of the skill', () => {
       );
       expect(await screen.findByText('Your text is kept')).toBeTruthy();
       expect(
-        await screen.findByText(
-          `${own}The text appears here after a reviewer approves the first version.`,
-        ),
+        await screen.findByText(`${own}The text appears here once the first version is approved.`),
       ).toBeTruthy();
     },
   );

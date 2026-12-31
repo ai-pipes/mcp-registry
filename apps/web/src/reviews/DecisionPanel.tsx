@@ -1,11 +1,12 @@
 import type { ArtifactView, FolderView, VersionView } from '@mcp/contracts';
-import { CheckIcon, EyeIcon, UserIcon, type LucideIcon } from 'lucide-react';
+import { CheckIcon, EyeIcon, UserIcon, XIcon } from 'lucide-react';
 import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { useReview } from '@/api/artifactMutations.ts';
 import { kindText } from '@/artifacts/kinds.ts';
 import { Field } from '@/components/Field.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { CARD, PANEL_TITLE, Part } from '@/components/Panel.tsx';
+import { Point } from '@/components/Point.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -44,16 +45,7 @@ export interface DecisionPanelProps {
   heir: RefObject<HTMLElement | null>;
 }
 
-function Follows({ icon: Icon, children }: { icon: LucideIcon; children: string }) {
-  return (
-    <li className="flex items-start gap-2.5">
-      <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
-      <span className="min-w-0">{children}</span>
-    </li>
-  );
-}
-
-/** What follows from approving it, as far as the server tells. */
+/** What follows from a decision, as far as the server tells. */
 function Outcome({
   view,
   own,
@@ -62,9 +54,10 @@ function Outcome({
   const audience = view.version === null ? folder?.audience : undefined;
   return (
     <ul className="flex flex-col gap-3 text-[0.8125rem]">
-      <Follows icon={CheckIcon}>{d.becomes[view.kind]((view.version ?? 0) + 1)}</Follows>
-      {audience && <Follows icon={EyeIcon}>{d.audience[audience]}</Follows>}
-      {own && <Follows icon={UserIcon}>{d.own}</Follows>}
+      <Point icon={CheckIcon}>{d.becomes[view.kind]((view.version ?? 0) + 1)}</Point>
+      {audience && <Point icon={EyeIcon}>{strings.editor.folderAudience[audience]}</Point>}
+      {own && <Point icon={UserIcon}>{d.own}</Point>}
+      {own && <Point icon={XIcon}>{d.ownLost}</Point>}
     </ul>
   );
 }
