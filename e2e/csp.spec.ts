@@ -125,6 +125,35 @@ const pending = {
   createdAt: '2026-12-05T09:30:00Z',
   publishedAt: null,
 };
+/** A new skill of the reader's own, which was rejected. */
+const rejectedSkill = {
+  kind: 'skill',
+  slug: 'run-tests',
+  name: 'run-tests',
+  description: 'Run the tests',
+  status: 'active',
+  folder: general,
+  version: null,
+  hasPending: false,
+  updatedAt: '2026-12-05T09:30:00Z',
+  current: null,
+  pending: null,
+  entry: null,
+  source: null,
+  rejected: {
+    ...version,
+    id: '00000000-0000-4000-8000-000000000003',
+    number: null,
+    state: 'rejected',
+    name: 'run-tests',
+    files: version.files.slice(0, 1),
+    publishedAt: null,
+    reviewerId: 'u2',
+    reviewerName: 'Maria',
+    reviewNote: 'Say which tests come first.',
+    rejectedAt: '2026-12-05T09:30:00Z',
+  },
+};
 const skillSummary = {
   kind: 'skill',
   slug: 'deploy-docker',
@@ -381,6 +410,10 @@ const stubs: Record<string, unknown> = {
     entry: { path: 'SUBAGENT.md', content: subagentMd, sha256: SHA },
     source: null,
   },
+  '/api/artifacts/skill/run-tests': rejectedSkill,
+  '/api/artifacts/skill/run-tests/diff': [
+    { path: 'SKILL.md', status: 'added', patch: '@@ -0,0 +1,1 @@\n+Run every test.\n' },
+  ],
   '/api/folders': [folder],
   '/api/reviews': [{ artifact: skillSummary, pending }],
   '/api/skill-set': [
@@ -480,6 +513,13 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ],
   ['/skills/new', 'Library', 'New skill', 'It cannot be changed later.'],
   ['/skills/deploy-docker/edit', 'Library', 'Edit deploy-docker', 'scripts/run.sh'],
+  ['/skills/run-tests', 'Library', 'run-tests', 'Say which tests come first.'],
+  [
+    '/skills/run-tests/edit?from=rejected',
+    'Library',
+    'Edit run-tests',
+    'You go on from the rejected version.',
+  ],
   ['/subagents', 'Library', 'Subagents', 'Reviews changes'],
   ['/subagents/reviewer', 'Library', 'reviewer', 'Review the diff.'],
   ['/subagents/new', 'Library', 'New subagent', 'Only the chosen ones'],
