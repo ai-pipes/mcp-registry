@@ -17,7 +17,7 @@ export const PHONE = { theme: 'dark', width: 390 } as const;
 export const PARTS =
   'html, body, #root, #root > *, #root > * > *, section, header, aside, li, [role="group"], [role="region"], [role="alert"]';
 
-export const ENGINEERING = 'engineering';
+const ENGINEERING = 'engineering';
 /** The folder of most skills here, for who may only read, and for who may publish or review. */
 const READ_ONLY = withRules(ENGINEERING, { canPublish: false, canReview: false });
 export const AT_ONCE = withRules(ENGINEERING, { canPublish: true });
