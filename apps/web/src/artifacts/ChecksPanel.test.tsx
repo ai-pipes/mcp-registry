@@ -135,7 +135,7 @@ describe('<ChecksPanel>', () => {
     renderWithApp(
       <ChecksPanel kind="skill" slug="deploy-docker" version="pending" pendingId="p1" showClean />,
     );
-    expect(await screen.findByText(strings.checks.clean)).toBeTruthy();
+    expect(await screen.findByText(strings.checks.foundNothing)).toBeTruthy();
     expect(urls).toEqual(['?version=pending']);
   });
 

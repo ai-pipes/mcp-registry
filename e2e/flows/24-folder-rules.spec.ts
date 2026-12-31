@@ -114,7 +114,7 @@ test('an administrator closes a folder, has its changes reviewed, and opens it o
   await saved();
   await expect(panel.getByText(rules.nobody)).toBeVisible();
   await use.getByRole('link', { name: f.use.versions(1) }).click();
-  await page.getByRole('link', { name: skill }).click();
+  await page.getByRole('link', { name: skill, exact: true }).click();
   await page.getByRole('button', { name: reviews.approve, exact: true }).click();
   await expect(page.getByText(reviews.approved(1))).toBeVisible();
   await outsiderSees(outsiderPage, false);

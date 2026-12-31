@@ -8,6 +8,10 @@ interface FolderRights extends Pick<Loaded<unknown>, 'failure' | 'retry'> {
   folder: FolderView | undefined;
   /** The server's publish right in this folder; it holds for an archived folder too. */
   canPublish: boolean;
+  /** The folder is not out of date: only then may a page say what its rules are. */
+  known: boolean;
+  /** The folders are asked for the first time, and nothing has failed yet. */
+  coming: boolean;
   /** The folder is active: every change of what is in it needs that too. */
   folderActive: boolean;
   canReview: boolean;
@@ -16,11 +20,13 @@ interface FolderRights extends Pick<Loaded<unknown>, 'failure' | 'retry'> {
 
 /** What the caller may do in a folder, from the server's flags (`useFolders('all')`) and the role. */
 export function useFolderRights(folderSlug: string | undefined): FolderRights {
-  const { data, failure, retry } = useLoaded(useFolders('all'));
+  const { data, known, loading, retrying, failure, retry } = useLoaded(useFolders('all'));
   const { me } = useAuth();
   const folder = folderSlug === undefined ? undefined : data?.find((f) => f.slug === folderSlug);
   return {
     folder,
+    known: folder !== undefined && known !== undefined,
+    coming: loading && !retrying,
     canPublish: folder?.canPublish ?? false,
     folderActive: folder?.status === 'active',
     canReview: folder?.canReview ?? false,

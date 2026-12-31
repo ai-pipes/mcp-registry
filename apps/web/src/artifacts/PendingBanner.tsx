@@ -2,20 +2,19 @@ import type { ArtifactView, VersionView } from '@mcp/contracts';
 import { useState, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { useReview } from '@/api/artifactMutations.ts';
-import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { Bar } from '@/components/Bar.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { useReturnFocus } from '@/lib/focus.ts';
 import { formatDateTime, formatShortDate } from '@/lib/format.ts';
-import { notify } from '@/lib/notify.ts';
+import { isStale } from '@/reviews/reviewState.ts';
 import { strings } from '@/strings.ts';
 import { authorFirst } from './author.ts';
-import { artifactErrorText } from './errors.ts';
-import { artifactUrl, reviewUrl } from './kinds.ts';
+import { compareUrl, reviewUrl } from './kinds.ts';
 import { useFolderRights, usePendingRights } from './rights.ts';
 import { versionMessage } from './versionMessage.ts';
+import { WithdrawDialog } from './WithdrawDialog.tsx';
 
 const t = strings.artifacts.pending;
 
@@ -26,6 +25,7 @@ function Text({ artifact, pending }: { artifact: ArtifactView; pending: VersionV
   const message = versionMessage(pending);
   // In an archive agents get none, and until the folder is known that is not said either.
   const served = artifact.status === 'active' && folderActive;
+  const stale = isStale(artifact);
   return (
     <>
       <VisibleText text={authorFirst(pending)} /> {t.sentOn}{' '}
@@ -38,7 +38,15 @@ function Text({ artifact, pending }: { artifact: ArtifactView; pending: VersionV
         </>
       )}
       .{pending.restoredFrom !== null && ` ${t.restoredFrom(pending.restoredFrom)}`}
-      {served && ` ${artifact.version === null ? t.nobodyYet : t.currentStays[artifact.kind]}`}
+      {stale ? (
+        <>
+          {' '}
+          <b className="font-semibold">{t.stale}</b>{' '}
+          {t.staleWhy(pending.baseVersion, artifact.version ?? 0)}
+        </>
+      ) : (
+        served && ` ${artifact.version === null ? t.nobodyYet : t.currentStays[artifact.kind]}`
+      )}
     </>
   );
 }
@@ -61,7 +69,7 @@ export function PendingBanner({ artifact, heir }: { artifact: ArtifactView; heir
           actions={
             <>
               <Link
-                to={`${artifactUrl(kind, slug, 'diff')}?from=${version ?? 0}&to=pending`}
+                to={compareUrl(kind, slug, version ?? 0, 'pending')}
                 className={buttonVariants(button)}
               >
                 {version === null ? t.read : t.changes}
@@ -90,21 +98,13 @@ export function PendingBanner({ artifact, heir }: { artifact: ArtifactView; heir
           <Text artifact={artifact} pending={pending} />
         </Bar>
       )}
-      {/* Always there: the bar goes with the refresh, before the question has closed. */}
-      <ConfirmDialog
+      <WithdrawDialog
+        versionId={asked}
+        first={version === null}
         open={open}
         onOpenChange={setOpen}
         finalFocus={finalFocus}
-        title={t.withdrawTitle}
-        description={version === null ? t.withdrawFirstHint : t.withdrawHint}
-        confirmLabel={t.withdraw}
-        destructive
-        errorText={artifactErrorText}
-        onConfirm={async () => {
-          if (asked === null) return;
-          await review.mutateAsync({ action: 'reject', versionId: asked });
-          notify.success(t.withdrawn);
-        }}
+        review={review}
       />
     </>
   );

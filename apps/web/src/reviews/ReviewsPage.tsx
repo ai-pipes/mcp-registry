@@ -1,85 +1,147 @@
-import type { ReviewItem } from '@mcp/contracts';
-import { ClipboardCheckIcon } from 'lucide-react';
-import { Link } from 'react-router';
+import { ArtifactKind } from '@mcp/contracts';
+import { useRef } from 'react';
 import { useReviews } from '@/api/artifacts.ts';
-import { showsError } from '@/api/queryClient.ts';
 import { artifactErrorText } from '@/artifacts/errors.ts';
-import { kindText, reviewUrl } from '@/artifacts/kinds.ts';
 import { EmptyState } from '@/components/EmptyState.tsx';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { ListAlert } from '@/components/ListAlert.tsx';
+import { ListFilters } from '@/components/ListFilters.tsx';
+import { ListPager } from '@/components/ListPager.tsx';
+import { PageHeader } from '@/components/PageHeader.tsx';
+import { CARD } from '@/components/Panel.tsx';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { formatDateTime } from '@/lib/format.ts';
-import { authorOf } from '@/artifacts/author.ts';
+import { paginate, useListState } from '@/lib/listState.ts';
+import { LOCALE } from '@/lib/locale.ts';
+import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
+import { ReviewRow } from './ReviewRow.tsx';
+import { CHANGES, filterReviews } from './reviewState.ts';
 
 const t = strings.reviews;
+const TYPES = ArtifactKind.options;
 
-function ReviewRow({ item: { artifact, pending } }: { item: ReviewItem }) {
-  return (
-    <TableRow>
-      <TableCell>{kindText(artifact.kind).one}</TableCell>
-      <TableCell>
-        <Link
-          to={reviewUrl(artifact.kind, artifact.slug)}
-          className="font-medium underline-offset-4 hover:underline"
-        >
-          {artifact.name || artifact.slug}
-        </Link>
-        <div className="font-mono text-xs text-muted-foreground">{artifact.slug}</div>
-      </TableCell>
-      <TableCell>{artifact.folder.name}</TableCell>
-      <TableCell>{authorOf(pending)}</TableCell>
-      <TableCell>
-        <time dateTime={pending.createdAt}>{formatDateTime(pending.createdAt)}</time>
-      </TableCell>
-      <TableCell className="max-w-xs whitespace-normal">{pending.message}</TableCell>
-      <TableCell>{pending.baseVersion === 0 ? t.new : t.update(pending.baseVersion)}</TableCell>
-    </TableRow>
-  );
-}
-
-/** `/reviews`: the versions waiting for the caller's review (the server filters the queue). */
+/** `/reviews`: the versions that wait for the person's decision (the server says which). */
 export function ReviewsPage() {
-  const reviews = useReviews();
+  const results = useRef<HTMLDivElement>(null);
+  const { data, known, failure, retry, loading } = useLoaded(useReviews());
+  const all = data ?? [];
+  const folders = [...new Map(all.map(({ artifact: { folder } }) => [folder.slug, folder.name]))]
+    .map(([value, label]) => ({ value, label }))
+    .toSorted((a, b) => a.label.localeCompare(b.label, LOCALE));
+  const list = useListState({
+    folder: folders.map(({ value }) => value),
+    change: CHANGES,
+    type: TYPES,
+  });
+  const { folder } = list.filters;
+  const change = CHANGES.find((value) => value === list.filters.change) ?? '';
+  const type = TYPES.find((value) => value === list.filters.type) ?? '';
+  const { rows, ...paged } = paginate(
+    filterReviews(all, { q: list.q, folder, change, type }),
+    list.page,
+  );
+  const filled = all.length > 0;
+  const { nothingFound, nothingFoundHint } = strings.artifacts.list;
+  const { earlierEmpty, earlierNothingFound, earlierHint } = strings.users;
+  /** What is said in place of "0 versions". */
+  const nothing = known ? undefined : earlierNothingFound;
+
   let body;
-  if (showsError(reviews)) body = <ErrorAlert message={artifactErrorText(reviews.error)} />;
-  else if (reviews.data === undefined) body = <Skeleton className="h-32 w-full" />;
-  else if (reviews.data.length === 0) {
-    body = <EmptyState icon={ClipboardCheckIcon} title={t.empty} description={t.emptyHint} />;
-  } else {
+  if (loading) {
     body = (
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t.columns.kind}</TableHead>
-            <TableHead>{t.columns.artifact}</TableHead>
-            <TableHead>{t.columns.folder}</TableHead>
-            <TableHead>{t.columns.author}</TableHead>
-            <TableHead>{t.columns.submitted}</TableHead>
-            <TableHead>{t.columns.message}</TableHead>
-            <TableHead>{t.columns.change}</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {reviews.data.map((item) => (
-            <ReviewRow key={item.pending.id} item={item} />
-          ))}
-        </TableBody>
-      </Table>
+      <div role="status">
+        <span className="sr-only">{strings.common.loading}</span>
+        <Skeleton className="h-64 w-full rounded-xl" />
+      </div>
     );
+  } else if (rows.length > 0) {
+    body = (
+      <ul className={CARD}>
+        {rows.map((item) => (
+          <ReviewRow key={item.pending.id} item={item} />
+        ))}
+      </ul>
+    );
+  } else if (filled) {
+    body = (
+      <EmptyState
+        title={nothing ?? nothingFound}
+        description={known ? nothingFoundHint : earlierHint}
+        action={
+          <Button
+            variant="outline"
+            onClick={() => {
+              list.clear();
+              // This button disappears: the focus stays with the list.
+              results.current?.focus();
+            }}
+          >
+            {strings.artifacts.list.clearFilters}
+          </Button>
+        }
+      />
+    );
+  } else if (known) {
+    body = <EmptyState title={t.empty} description={t.emptyHint} />;
+  } else if (data) {
+    body = <EmptyState title={earlierEmpty} description={earlierHint} />;
   }
+
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
-      <h1 className="text-2xl font-semibold">{t.title}</h1>
-      {body}
+    <div className="flex w-full flex-col gap-7">
+      <PageHeader title={t.title} description={t.description} />
+      {failure && (
+        <ListAlert
+          title={data ? strings.artifacts.list.stale : t.failed}
+          message={artifactErrorText(failure)}
+          {...retry}
+          results={results}
+        />
+      )}
+      {filled && (
+        <ListFilters
+          search={{ label: t.search, value: list.q, onChange: list.setQ }}
+          filters={[
+            {
+              name: 'folder',
+              label: t.folder,
+              any: t.allFolders,
+              value: folder,
+              options: folders,
+              onChange: (v) => list.setFilter('folder', v),
+            },
+            {
+              name: 'change',
+              label: t.change,
+              any: t.allChanges,
+              value: change,
+              options: CHANGES.map((value) => ({ value, label: t.changes[value] })),
+              onChange: (v) => list.setFilter('change', v),
+            },
+            {
+              name: 'type',
+              label: t.type,
+              any: t.allTypes,
+              value: type,
+              options: TYPES.map((value) => ({ value, label: t.types[value] })),
+              onChange: (v) => list.setFilter('type', v),
+            },
+          ]}
+          active={list.active}
+          onClear={list.clear}
+        />
+      )}
+      <div
+        ref={results}
+        role="region"
+        aria-label={strings.list.results}
+        tabIndex={-1}
+        // Not a control: it only holds the place, and the next Tab goes to the list.
+        className="flex flex-col gap-7 outline-none"
+      >
+        {body}
+        {filled && <ListPager {...paged} noun={t.noun} onPage={list.setPage} nothing={nothing} />}
+      </div>
     </div>
   );
 }

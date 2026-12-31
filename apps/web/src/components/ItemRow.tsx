@@ -23,7 +23,8 @@ export function ItemRow({
   name: string;
   /** After the name. */
   beside?: ReactNode;
-  description: string;
+  /** A text, or what stands in its place. */
+  description: ReactNode;
   /** Small, one `<span>` each. */
   facts: ReactNode;
   children?: ReactNode;
@@ -51,7 +52,7 @@ export function ItemRow({
           {beside}
         </div>
         <p className="text-muted-foreground">
-          <VisibleText text={description} />
+          {typeof description === 'string' ? <VisibleText text={description} /> : description}
         </p>
         <div className="mt-1 flex flex-wrap gap-x-2.5 text-[0.8125rem] text-muted-foreground">
           {facts}

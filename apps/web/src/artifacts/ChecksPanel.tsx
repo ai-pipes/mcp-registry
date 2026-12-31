@@ -92,6 +92,15 @@ const useLoadedChecks = ({
     [kind, slug, version, pendingId].join('/'),
   );
 
+function Clean({ className }: { className?: string }) {
+  return (
+    <div className={className}>
+      <StatusLabel tone="success">{t.foundNothing}</StatusLabel>
+      <p className="text-[0.8125rem] text-muted-foreground">{t.foundNothingHint}</p>
+    </div>
+  );
+}
+
 /** What the content checks found in a version, with the file and the line; nothing when clean. */
 export function ChecksPanel({ showClean = false, fileHref, ...of }: ChecksPanelProps) {
   const { data, known, failure } = useLoadedChecks(of);
@@ -108,7 +117,7 @@ export function ChecksPanel({ showClean = false, fileHref, ...of }: ChecksPanelP
         </div>
       );
     }
-    return known && showClean ? <p className="text-muted-foreground">{t.clean}</p> : null;
+    return known && showClean ? <Clean className="flex flex-wrap items-center gap-x-2" /> : null;
   }
   const { high, warnings, findings } = data;
   const total = high + warnings;
@@ -155,11 +164,5 @@ export function ChecksPanel({ showClean = false, fileHref, ...of }: ChecksPanelP
 /** That the checks found nothing in a version; nothing as long as that is not known. */
 export function ChecksClean(of: { kind: ArtifactKind; slug: string; version: number }): ReactNode {
   const { known } = useLoadedChecks(of);
-  if (known?.findings.length !== 0) return null;
-  return (
-    <div>
-      <StatusLabel tone="success">{t.foundNothing}</StatusLabel>
-      <p className="text-[0.8125rem] text-muted-foreground">{t.foundNothingHint}</p>
-    </div>
-  );
+  return known?.findings.length === 0 ? <Clean /> : null;
 }

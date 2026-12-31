@@ -33,6 +33,7 @@ import { HomePage } from '@/home/HomePage.tsx';
 import { applyTheme } from '@/lib/theme.ts';
 import { OverviewPage } from '@/overview/OverviewPage.tsx';
 import { ReviewPage } from '@/reviews/ReviewPage.tsx';
+import { ReviewsPage } from '@/reviews/ReviewsPage.tsx';
 import { MySkillsPage } from '@/skillset/MySkillsPage.tsx';
 import { TokensPage } from '@/tokens/TokensPage.tsx';
 import { ToolsPage } from '@/tools/ToolsPage.tsx';
@@ -87,6 +88,7 @@ const pages: RouteObject[] = [
           { path: '/skills/:slug/diff', element: <DiffPage kind="skill" /> },
           { path: '/subagents/:slug', element: <ArtifactPage kind="subagent" /> },
           { path: '/subagents/:slug/access', element: <AccessPage kind="subagent" /> },
+          { path: '/reviews', element: <ReviewsPage /> },
           { path: '/reviews/:kind/:slug', element: <ReviewPage /> },
           { path: '/admin/folders/new', element: <FolderPage /> },
           { path: '/admin/folders/:slug', element: <FolderPage /> },

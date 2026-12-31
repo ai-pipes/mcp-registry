@@ -486,7 +486,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/admin/folders/general', 'Library', 'General', 'Group local:ops'],
   ['/admin/folders/new', 'Library', 'New folder', 'A new folder is open to everyone.'],
   ['/reviews', 'Reviews', 'Reviews', 'Add the rollback step'],
-  ['/reviews/skill/deploy-docker', 'Reviews', 'Review: deploy-docker', 'Rollback'],
+  ['/reviews/skill/deploy-docker', 'Reviews', 'deploy-docker', 'Approved, it becomes version'],
   ['/my-skills', 'Library', 'My skills', 'Required by an administrator'],
   ['/admin/baselines', 'Team skills', 'Team skills', 'Cannot remove it'],
 ];

@@ -12,6 +12,7 @@ import {
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { artifactKeys, artifactPath } from './artifacts.ts';
 import { api } from './client.ts';
+import { isApiError } from './errors.ts';
 
 /**
  * Any artifact change can move lists, folder counts, the review queue, the skill set and the
@@ -31,11 +32,16 @@ export async function invalidateArtifacts(client: QueryClient, decided?: string)
   ]);
 }
 
-function useArtifactMutation<V, R>(fn: (v: V) => Promise<R>, decided?: (v: V) => string) {
+function useArtifactMutation<V, R>(
+  fn: (v: V) => Promise<R>,
+  decided?: (v: V) => string,
+  onRefused?: (client: QueryClient, error: Error, v: V) => void,
+) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: fn,
     onSuccess: (_, v) => invalidateArtifacts(client, decided?.(v)),
+    onError: (error, v) => onRefused?.(client, error, v),
   });
 }
 
@@ -66,6 +72,10 @@ export const useMoveArtifact = (kind: ArtifactKind, slug: string) =>
     api.post(artifactPath(kind, slug, 'move'), body),
   );
 
+/**
+ * A decision on the version that waits. A refusal means that something has changed: all of it is read
+ * again, without waiting for it.
+ */
 export const useReview = (kind: ArtifactKind, slug: string) =>
   useArtifactMutation(
     ({
@@ -83,6 +93,10 @@ export const useReview = (kind: ArtifactKind, slug: string) =>
         ArtifactVersionResponse,
       ),
     ({ versionId }) => versionId,
+    (client, error, { versionId }) => {
+      const gone = isApiError(error) && error.code === 'no_pending';
+      void invalidateArtifacts(client, gone ? versionId : undefined);
+    },
   );
 
 export const useCreateFolder = () =>

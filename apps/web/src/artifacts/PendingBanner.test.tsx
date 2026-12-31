@@ -49,7 +49,7 @@ describe('PendingBanner', () => {
   });
 
   const day = formatShortDate(pending.createdAt);
-  const UNTIL = 'Agents get the current one until then.';
+  const UNTIL = 'Agents keep the current one until a reviewer approves this.';
   it.each([
     [
       'a message',
@@ -86,13 +86,40 @@ describe('PendingBanner', () => {
 
   it('links to the diff from version 0 when nothing is published', async () => {
     signIn('member', 'u2');
-    setup(artifactView({ version: null, current: null, entry: null, hasPending: true, pending }));
+    setup(
+      artifactView({
+        version: null,
+        current: null,
+        entry: null,
+        hasPending: true,
+        pending: { ...pending, baseVersion: 0 },
+      }),
+    );
     open();
     expect((await screen.findByRole('link', { name: 'Read it' })).getAttribute('href')).toBe(
       '/skills/deploy-docker/diff?from=0&to=pending',
     );
     expect(screen.getByText('The first version waits for review')).toBeTruthy();
-    expect(screen.getByText(/Until then nobody gets it\.$/)).toBeTruthy();
+    expect(screen.getByText(/Nobody gets it before a reviewer approves it\.$/)).toBeTruthy();
+  });
+
+  it.each([
+    [1, 'it was made from version 1, and version 2 is published now.'],
+    [0, 'it was made before anything was published, and version 2 is published now.'],
+  ])('says that one made from version %i can no longer be approved', async (baseVersion, why) => {
+    signIn('admin', 'u2');
+    setup(artifactView({ version: 2, hasPending: true, pending: { ...pending, baseVersion } }), [
+      folderView({ canReview: true }),
+    ]);
+    open();
+    const title = await screen.findByText('A new version waits for review');
+    await waitFor(() =>
+      expect(title.nextSibling?.textContent).toBe(
+        `Anna sent it on ${day}. It can no longer be approved: ${why}`,
+      ),
+    );
+    // It can still be rejected.
+    expect(await screen.findByRole('link', { name: 'Review' })).toBeTruthy();
   });
 
   it('a reviewer who is not the author gets a Review link and no Withdraw', async () => {

@@ -8,7 +8,7 @@ import { VisibleText } from '@/components/VisibleText.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { focusAfterDialog, useReturnFocus } from '@/lib/focus.ts';
 import { strings } from '@/strings.ts';
-import { artifactUrl } from './kinds.ts';
+import { artifactUrl, compareUrl } from './kinds.ts';
 import type { Numbered, Published } from './published.ts';
 import { RestoreDialog } from './RestoreDialog.tsx';
 import { useFolderRights } from './rights.ts';
@@ -78,7 +78,7 @@ export function OldVersionBar({
           actions={
             <>
               <Link
-                to={`${artifactUrl(kind, slug, 'diff')}?from=${version.number}&to=${view.version}`}
+                to={compareUrl(kind, slug, version.number, view.version)}
                 className={buttonVariants({ variant: 'ghost', size: 'sm' })}
               >
                 {t.changedSince}

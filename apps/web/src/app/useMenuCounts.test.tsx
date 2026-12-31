@@ -297,7 +297,7 @@ describe('who sees Reviews', () => {
     signIn();
     server.use(foldersHandler([folderView()]));
     renderWithApp(routes, { route: '/reviews' });
-    expect(await screen.findByText('Nothing is waiting for your review')).toBeTruthy();
+    expect(await screen.findByText('Nothing waits for your review')).toBeTruthy();
     await noLink(/^Reviews/);
   });
 });

@@ -24,6 +24,14 @@ export function artifactUrl(
   return sub === undefined ? page : `${page}/${sub}`;
 }
 
+/** The comparison of two versions, or of one with the version that waits; `from` 0 is nothing. */
+export const compareUrl = (
+  kind: ArtifactKind,
+  slug: string,
+  from: number,
+  to: number | 'pending',
+): string => `${artifactUrl(kind, slug, 'diff')}?from=${from}&to=${to}`;
+
 /** The review page of an artifact's pending version; the slug is encoded. */
 export const reviewUrl = (kind: ArtifactKind, slug: string): string =>
   `/reviews/${kind}/${encodeURIComponent(slug)}`;

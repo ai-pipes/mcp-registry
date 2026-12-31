@@ -1,7 +1,7 @@
 import type { ArtifactKind } from '@mcp/contracts';
 import { TriangleAlertIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { artifactUrl } from '@/artifacts/kinds.ts';
+import { compareUrl } from '@/artifacts/kinds.ts';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { strings } from '@/strings.ts';
@@ -44,14 +44,16 @@ export function ConflictCard({
         )}
         <div className="flex flex-wrap gap-2">
           {/* A new tab: the edits on this page stay as they are. */}
-          <a
-            className={buttonVariants({ variant: 'outline' })}
-            href={`${artifactUrl(kind, slug, 'diff')}?from=${conflict.base}&to=${conflict.latest}`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {t.viewChanges}
-          </a>
+          {slug !== undefined && (
+            <a
+              className={buttonVariants({ variant: 'outline' })}
+              href={compareUrl(kind, slug, conflict.base, conflict.latest)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t.viewChanges}
+            </a>
+          )}
           <Button disabled={saving} onClick={onOverwrite}>
             {t.overwrite(conflict.latest)}
           </Button>

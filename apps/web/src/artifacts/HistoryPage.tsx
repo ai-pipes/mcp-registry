@@ -23,7 +23,7 @@ import { ArtifactFrame, ArtifactGate } from './ArtifactFrame.tsx';
 import { authorOf } from './author.ts';
 import { artifactErrorText } from './errors.ts';
 import { filterVersions } from './historyList.ts';
-import { artifactUrl, kindText } from './kinds.ts';
+import { artifactUrl, compareUrl, kindText } from './kinds.ts';
 import { hasNumber, isPublished, type Numbered, type Published } from './published.ts';
 import { RestoreDialog } from './RestoreDialog.tsx';
 import { useFolderRights } from './rights.ts';
@@ -32,9 +32,6 @@ import { versionMessage } from './versionMessage.ts';
 const t = strings.history;
 
 type Heir = RefObject<HTMLElement | null>;
-
-const diffUrl = ({ kind, slug }: ArtifactView, from: number, to: number) =>
-  `${artifactUrl(kind, slug, 'diff')}?from=${from}&to=${to}`;
 
 /** What is ticked, also when its rows are not on the screen, and the way to compare it. */
 function CompareBar({
@@ -72,7 +69,10 @@ function CompareBar({
         </HandOverButton>
       )}
       {low !== undefined && high !== undefined ? (
-        <Link to={diffUrl(view, low, high)} className={buttonVariants({ size: 'sm' })}>
+        <Link
+          to={compareUrl(view.kind, view.slug, low, high)}
+          className={buttonVariants({ size: 'sm' })}
+        >
           {t.compare}
         </Link>
       ) : (
@@ -143,7 +143,7 @@ function VersionRow({
       {/* On a phone under the text. */}
       <div className="flex flex-wrap items-center gap-2.5 max-md:basis-full">
         <Link
-          to={diffUrl(view, number - 1, number)}
+          to={compareUrl(view.kind, view.slug, number - 1, number)}
           aria-label={t.whatChangedIn(number)}
           className={link}
         >

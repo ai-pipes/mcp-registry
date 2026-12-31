@@ -47,6 +47,10 @@ const NOT_OFFERED = {
   ownVersion: 'you wrote the current version',
 };
 
+/** Why a version that waits can only be rejected. */
+const madeFrom = (base: number, current: number) =>
+  `made ${base === 0 ? 'before anything was published' : `from version ${base}`}, and version ${current} is published now.`;
+
 const rulesGroups = (n: number, names: string) =>
   `${plural(n, { one: 'Group', other: 'Groups' })} ${names}`;
 
@@ -370,11 +374,13 @@ export const strings = {
       /** Between the author and the day. */
       sentOn: 'sent it on',
       restoredFrom: (n: number) => `Restored from version ${n}.`,
-      nobodyYet: 'Until then nobody gets it.',
+      nobodyYet: 'Nobody gets it before a reviewer approves it.',
       currentStays: {
-        skill: 'Agents get the current one until then.',
-        subagent: 'The current one stays until then.',
+        skill: 'Agents keep the current one until a reviewer approves this.',
+        subagent: 'The current one stays until a reviewer approves this.',
       },
+      stale: 'It can no longer be approved:',
+      staleWhy: (base: number, current: number) => `it was ${madeFrom(base, current)}`,
       read: 'Read it',
       changes: 'What changes',
       review: 'Review',
@@ -387,29 +393,115 @@ export const strings = {
   },
   reviews: {
     title: 'Reviews',
-    empty: 'Nothing is waiting for your review',
-    emptyHint: 'Versions submitted to folders you review will appear here.',
-    columns: {
-      kind: 'Type',
-      artifact: 'Artifact',
-      folder: 'Folder',
-      author: 'Author',
-      submitted: 'Submitted',
-      message: 'Message',
-      change: 'Change',
+    description:
+      'New versions of skills and subagents that wait for your decision. Nobody gets one before it is approved.',
+    all: 'All reviews',
+    empty: 'Nothing waits for your review',
+    emptyHint: 'New versions sent to the folders you review appear here.',
+    failed: 'The versions that wait for you could not be loaded',
+    search: 'Find by name, author or message',
+    folder: 'Folder',
+    allFolders: 'All folders',
+    change: 'Change',
+    allChanges: 'New and updates',
+    changes: { new: 'New', update: 'Updates' },
+    type: 'Type',
+    allTypes: 'Skills and subagents',
+    types: { skill: 'Skills', subagent: 'Subagents' },
+    noun: (n: number) => plural(n, { one: 'version', other: 'versions' }),
+    review: 'Review',
+    /** What waits: something new, or an update of what. */
+    row: {
+      skill: {
+        new: 'New skill',
+        /** Something else has been published since. */
+        first: 'First version',
+        update: (base: number) => `Update of version ${base}`,
+      },
+      subagent: {
+        new: 'New subagent',
+        first: 'Subagent, first version',
+        update: (base: number) => `Subagent, update of version ${base}`,
+      },
     },
-    new: 'New',
-    update: (baseVersion: number) => `Update of version ${baseVersion}`,
-    nothingPending: 'Nothing is waiting for review',
-    archived: 'This artifact or its folder is archived: restore it to review',
-    pageTitle: (name: string) => `Review: ${name}`,
-    submittedBy: (author: string, date: string) => `Submitted by ${author} on ${date}`,
+    onlyReject: 'Can only be rejected',
+    you: '(you)',
     noMessage: 'No message',
-    changes: 'Changes',
-    retryDiff: 'Load the changes again',
-    noteLabel: 'Note (optional)',
-    notePlaceholder: 'Tell the author why',
-    noteLeft: (n: number) => `${n} characters left`,
+    /** The page of one. */
+    page: {
+      failed: 'This version could not be loaded',
+      openCurrent: 'Open the current version',
+      /** A sentence with the folder, the author and the day between its parts. */
+      sent: {
+        new: (kind: 'skill' | 'subagent') => `A new ${kind}`,
+        first: (kind: 'skill' | 'subagent') => `The first version of a ${kind}`,
+        update: (base: number) => `An update of version ${base}`,
+        to: 'for',
+        by: 'sent by',
+        on: 'on',
+      },
+      nothing: 'Nothing here waits for your review',
+      nothingHint:
+        'A version that was here has been decided on or withdrawn, or you may not see it any more.',
+      replaced: (author: string) => `${author} sent a newer version while you were reading`,
+      replacedHint: 'This is the newer one, with its own changes.',
+      noteStays: 'Your note is still here.',
+      stale: 'This version can no longer be approved',
+      staleWhy: (base: number, current: number) => `It was ${madeFrom(base, current)}`,
+      sendAgain: (author: string) =>
+        `Reject it and ask ${author} to send it again: their text is kept.`,
+      justReject: 'It can only be rejected.',
+      sendOwnAgain: (how: 'reject' | 'withdraw') =>
+        `Send your text again first: once you ${how} it, you cannot open it.`,
+      unreviewed: (folder: string) => `${folder} does not ask for reviews now`,
+      unreviewedHint:
+        'Only an administrator can approve this version. If anything newer is published first, nobody can.',
+      folderArchived:
+        'This folder is archived. An administrator has to restore it before anyone can decide.',
+      archived: (kind: 'skill' | 'subagent') =>
+        `This ${kind} is archived. It has to be restored before anyone can decide.`,
+      says: 'What the author says',
+      noMessage: 'No message.',
+      whatChanges: 'What changes',
+      whatIsIn: 'What is in it',
+    },
+    /** What the person can do about it. */
+    decision: {
+      title: 'Your decision',
+      becomes: {
+        skill: (n: number) => `Approved, it becomes version ${n}, and agents get it at once.`,
+        subagent: (n: number) => `Approved, it becomes version ${n}.`,
+      },
+      audience: {
+        everyone: 'Everyone who can sign in will see it.',
+        restricted: 'Only some groups and people will see it.',
+      },
+      own: 'You wrote it. As an administrator you may approve it yourself.',
+      note: 'Note',
+      noteFor: (author: string) => `Note for ${author}`,
+      notePlaceholder: 'What to change, and why',
+      noteHint: (left: number, author: string | undefined) =>
+        `Optional. ${author === undefined ? '' : `${author} reads it if you reject the version. `}${left} characters left.`,
+      unseen: 'You cannot approve what you have not seen. You can still reject it.',
+      none: 'No decision now',
+      noneWhy: {
+        folder: () => 'The folder is archived.',
+        artifact: (kind: 'skill' | 'subagent') => `The ${kind} is archived.`,
+      },
+      yours: 'You wrote this version',
+      /** Who decides on it, as far as that is known. */
+      yoursWaits: {
+        reviewer: (folder: string) => `Someone else who reviews ${folder} decides on it.`,
+        administrator: 'Only an administrator can approve it.',
+        someone: 'Someone else has to approve it.',
+        nobody: 'Nobody can approve it any more.',
+      },
+      reads: 'You do not review here',
+      readsHint: {
+        reviewer: 'You can read this version. A reviewer of the folder decides on it.',
+        administrator: 'You can read this version. An administrator decides on it.',
+      },
+    },
     noteTooLong: 'The note is at most 2000 characters',
     approve: 'Approve',
     approving: 'Approving…',
@@ -417,8 +509,6 @@ export const strings = {
     rejecting: 'Rejecting…',
     approved: (n: number | null) => (n === null ? 'Version published' : `Version ${n} published`),
     rejected: 'Version rejected',
-    backToQueue: 'Back to the queue',
-    openArtifact: 'Open the artifact',
   },
   folders: {
     title: 'Folders',
@@ -2520,7 +2610,6 @@ export const strings = {
           : []),
       ].join(', '),
     hint: 'Automatic checks find some known tricks, not all. Read the content before you trust it.',
-    clean: 'The content checks found nothing. They know some tricks, not all: read the changes.',
     truncated: (shown: number, total: number) => `Showing ${shown} of ${total} findings.`,
     foundNothing: 'Content checks found nothing',
     foundNothingHint: 'They know some tricks, not all.',

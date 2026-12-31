@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { ENTRY_FILE, artifactUrl, reviewUrl } from './kinds.ts';
+import { ENTRY_FILE, artifactUrl, compareUrl, reviewUrl } from './kinds.ts';
 
 describe('artifactUrl', () => {
   it('builds the pages and encodes the slug', () => {
@@ -11,6 +11,13 @@ describe('artifactUrl', () => {
 
   it('gives the list page for a sub-page without a slug', () => {
     expect(artifactUrl('skill', undefined, 'edit')).toBe('/skills');
+  });
+});
+
+describe('compareUrl', () => {
+  it('is the comparison of two versions, or of one with the version that waits', () => {
+    expect(compareUrl('skill', 'a b', 1, 3)).toBe('/skills/a%20b/diff?from=1&to=3');
+    expect(compareUrl('subagent', 'x', 0, 'pending')).toBe('/subagents/x/diff?from=0&to=pending');
   });
 });
 

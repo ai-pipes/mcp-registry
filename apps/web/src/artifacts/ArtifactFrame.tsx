@@ -146,21 +146,37 @@ export function ArtifactFrame({
   );
 }
 
+/** The list that a page leads back to. */
+interface BackTo {
+  to: string;
+  title: string;
+  /** The words of the button. */
+  browse: string;
+}
+
+const listOf = (kind: ArtifactKind): BackTo => ({
+  to: artifactUrl(kind),
+  title: kindText(kind).title,
+  browse: kindText(kind).browse,
+});
+
 /** In place of a page whose main request has not succeeded. */
 export function NotLoaded({
   kind,
+  list = listOf(kind),
   request: { failure, retry },
   title,
   heir,
 }: {
   kind: ArtifactKind;
+  list?: BackTo;
   request: Pick<Loaded<unknown>, 'failure' | 'retry'>;
   title: string;
   heir: Heir;
 }) {
   return (
     <>
-      <BackLink to={artifactUrl(kind)}>{kindText(kind).title}</BackLink>
+      <BackLink to={list.to}>{list.title}</BackLink>
       {failure ? (
         <ListAlert title={title} message={artifactErrorText(failure)} {...retry} results={heir} />
       ) : (
@@ -186,16 +202,21 @@ interface Gate {
 export function ArtifactGate({
   kind,
   slug,
+  list = listOf(kind),
+  failed = kindText(kind).failed,
   children,
 }: {
   kind: ArtifactKind;
   slug: string;
+  /** Another one than that of its kind. */
+  list?: BackTo;
+  /** The title when it could not be loaded. */
+  failed?: string;
   children: (view: ArtifactView, gate: Gate) => ReactNode;
 }): ReactNode {
   const artifact = useLoaded(useArtifact(kind, slug), `${kind}/${slug}`);
   const page = useRef<HTMLDivElement>(null);
   const { data, known, failure, retry } = artifact;
-  const text = kindText(kind);
   let body: ReactNode;
   if (data) {
     body = (
@@ -214,17 +235,17 @@ export function ArtifactGate({
   } else if (isMissing(failure)) {
     body = (
       <EmptyState
-        title={text.notFound}
+        title={kindText(kind).notFound}
         description={t.notFoundHint}
         action={
-          <Link to={artifactUrl(kind)} className={buttonVariants({ variant: 'outline' })}>
-            {text.browse}
+          <Link to={list.to} className={buttonVariants({ variant: 'outline' })}>
+            {list.browse}
           </Link>
         }
       />
     );
   } else {
-    body = <NotLoaded kind={kind} request={artifact} title={text.failed} heir={page} />;
+    body = <NotLoaded kind={kind} list={list} request={artifact} title={failed} heir={page} />;
   }
   return (
     <div ref={page} tabIndex={-1} className={PAGE}>
