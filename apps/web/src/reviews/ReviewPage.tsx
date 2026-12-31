@@ -1,4 +1,4 @@
-import { ArtifactKind, type ArtifactView, type VersionView } from '@mcp/contracts';
+import { ArtifactKind, type ArtifactView, type FolderView, type VersionView } from '@mcp/contracts';
 import { RefreshCwIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -94,8 +94,8 @@ function Obstacles({
   view,
   pending,
   decision,
-  rights: { folder, known },
-}: Waiting & { decision: Decision; rights: ReturnType<typeof useFolderRights> }) {
+  folder,
+}: Waiting & { decision: Decision; folder: FolderView | undefined }) {
   const stale = isStale(view);
   return (
     <>
@@ -113,7 +113,7 @@ function Obstacles({
           />
         </Bar>
       )}
-      {!stale && decision.may !== 'nothing' && known && folder?.review === 'none' && (
+      {!stale && decision.may !== 'nothing' && folder?.review === 'none' && (
         <Bar title={visibleText(p.unreviewed(folder.name))}>{p.unreviewedHint}</Bar>
       )}
     </>
@@ -154,7 +154,7 @@ function Changes({
 
 /**
  * Whether the version on the screen took the place of one that was read here. One is read once its
- * changes came, or did not, or a note was begun.
+ * changes came, or did not, or a note was begun; one left from a visit before is not.
  */
 function useReplaced(pendingId: string | undefined, read: boolean): boolean {
   const [last, setLast] = useState<{ id: string | null; replaced: boolean }>({
@@ -170,14 +170,26 @@ function useReplaced(pendingId: string | undefined, read: boolean): boolean {
 }
 
 /** The page of one version. What was typed and refused is kept when another takes its place. */
-function Review({ view, known, heir }: { view: ArtifactView; known: boolean; heir: Heir }) {
+function Review({
+  view,
+  known,
+  confirmed,
+  heir,
+}: {
+  view: ArtifactView;
+  known: boolean;
+  confirmed: boolean;
+  heir: Heir;
+}) {
   const { kind, slug, version, pending } = view;
   const { me } = useAuth();
   const navigate = useNavigate();
   const rights = useFolderRights(view.folder.slug);
+  // Rules that may be out of date take no decision away: that the server shows the version counts.
+  const folder = rights.known ? rights.folder : undefined;
   const review = useReview(kind, slug);
   const [note, setNote] = useState('');
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<{ text: string; id: string } | null>(null);
   const [withdrawing, setWithdrawing] = useState<{ id: string | null; open: boolean }>({
     id: null,
     open: false,
@@ -201,7 +213,14 @@ function Review({ view, known, heir }: { view: ArtifactView; known: boolean; hei
     useDiff(kind, slug, from, 'pending', { ...waiting, enabled: pending !== null }),
     [from, pending?.id].join('/'),
   );
-  const replaced = useReplaced(pending?.id, !diff.loading || note !== '');
+  const replaced = useReplaced(pending?.id, confirmed && (!diff.loading || note !== ''));
+  // Another version may be on the screen by now: the refusal is not about that one.
+  const refused = refusal && (
+    <ErrorAlert
+      title={pending && pending.id !== refusal.id ? p.aboutEarlier : undefined}
+      message={<VisibleText text={refusal.text} />}
+    />
+  );
   const title = pending?.name || view.name || slug;
   const back = <BackLink to={QUEUE.to}>{QUEUE.title}</BackLink>;
 
@@ -213,13 +232,13 @@ function Review({ view, known, heir }: { view: ArtifactView; known: boolean; hei
       notify.success(action === 'approve' ? t.approved(done.version.number) : t.rejected);
       leave(QUEUE.to);
     } catch (e) {
-      setRefusal(artifactErrorText(e));
+      setRefusal({ text: artifactErrorText(e), id: versionId });
     }
   }
 
   let body;
   if (pending) {
-    const decision = decisionFor(view, rights.folder, {
+    const decision = decisionFor(view, folder, {
       userId: me?.userId ?? '',
       isAdmin: rights.isAdmin,
     });
@@ -238,8 +257,8 @@ function Review({ view, known, heir }: { view: ArtifactView; known: boolean; hei
           }
         />
         <RightsAlert view={view} heir={heir} />
-        {/* Always there: a screen reader tells what comes into it. */}
-        <div role="status" className="empty:hidden">
+        {/* There before its text, or a screen reader may not tell it. Empty, it takes no room. */}
+        <div role="status" className="empty:absolute">
           {replaced && (
             <Bar icon={RefreshCwIcon} title={visibleText(p.replaced(authorFirst(pending)))}>
               {p.replacedHint}
@@ -247,7 +266,7 @@ function Review({ view, known, heir }: { view: ArtifactView; known: boolean; hei
             </Bar>
           )}
         </div>
-        <Obstacles view={view} pending={pending} decision={decision} rights={rights} />
+        <Obstacles view={view} pending={pending} decision={decision} folder={folder} />
         <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_19.5rem]">
           <div className="flex min-w-0 flex-col gap-4">
             <AuthorSays pending={pending} />
@@ -258,11 +277,12 @@ function Review({ view, known, heir }: { view: ArtifactView; known: boolean; hei
             view={view}
             pending={pending}
             decision={decision}
-            rights={rights}
+            folder={folder}
+            coming={rights.coming}
             note={note}
             onNote={setNote}
             changes={changes}
-            refusal={refusal}
+            refusal={refused}
             review={review}
             onDecide={(action) => void decide(action, pending.id)}
             onWithdraw={() => setWithdrawing({ id: pending.id, open: true })}
@@ -279,7 +299,7 @@ function Review({ view, known, heir }: { view: ArtifactView; known: boolean; hei
       <>
         {back}
         <PageHeader title={<VisibleText text={title} />} />
-        {refusal !== null && <ErrorAlert message={<VisibleText text={refusal} />} />}
+        {refused}
         {known && (
           <EmptyState
             title={p.nothing}

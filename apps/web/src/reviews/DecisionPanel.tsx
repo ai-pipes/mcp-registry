@@ -1,10 +1,8 @@
-import type { ArtifactView, VersionView } from '@mcp/contracts';
+import type { ArtifactView, FolderView, VersionView } from '@mcp/contracts';
 import { CheckIcon, EyeIcon, UserIcon, type LucideIcon } from 'lucide-react';
 import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { useReview } from '@/api/artifactMutations.ts';
 import { kindText } from '@/artifacts/kinds.ts';
-import type { useFolderRights } from '@/artifacts/rights.ts';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Field } from '@/components/Field.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { CARD, PANEL_TITLE, Part } from '@/components/Panel.tsx';
@@ -28,14 +26,17 @@ export interface DecisionPanelProps {
   /** The version on the screen: what is decided is about this one. */
   pending: VersionView;
   decision: Decision;
-  rights: Pick<ReturnType<typeof useFolderRights>, 'folder' | 'known' | 'coming'>;
+  /** undefined while its rules are not known, or may be out of date. */
+  folder: FolderView | undefined;
+  /** The folder is still asked for. */
+  coming: boolean;
   /** Kept by the page: it outlives the version it was begun for. */
   note: string;
   onNote: (note: string) => void;
   /** Whether the changes of this version are on the screen. */
   changes: 'shown' | 'coming' | 'failed';
-  /** Why the server refused the last decision. */
-  refusal: string | null;
+  /** What the server said when it refused the last decision. */
+  refusal: ReactNode;
   review: ReturnType<typeof useReview>;
   onDecide: (action: 'approve' | 'reject') => void;
   onWithdraw: () => void;
@@ -56,9 +57,9 @@ function Follows({ icon: Icon, children }: { icon: LucideIcon; children: string 
 function Outcome({
   view,
   own,
-  rights: { folder, known },
-}: Pick<DecisionPanelProps, 'view' | 'rights'> & { own: boolean }) {
-  const audience = view.version === null && known ? folder?.audience : undefined;
+  folder,
+}: Pick<DecisionPanelProps, 'view' | 'folder'> & { own: boolean }) {
+  const audience = view.version === null ? folder?.audience : undefined;
   return (
     <ul className="flex flex-col gap-3 text-[0.8125rem]">
       <Follows icon={CheckIcon}>{d.becomes[view.kind]((view.version ?? 0) + 1)}</Follows>
@@ -79,10 +80,12 @@ function DecideForm({
   changes,
   review,
   onDecide,
-}: Pick<DecisionPanelProps, 'pending' | 'note' | 'onNote' | 'changes' | 'review' | 'onDecide'> & {
+}: Pick<
+  DecisionPanelProps,
+  'pending' | 'note' | 'onNote' | 'changes' | 'refusal' | 'review' | 'onDecide'
+> & {
   own: boolean;
   stale: boolean;
-  refusal: ReactNode;
   panel: RefObject<HTMLElement | null>;
 }) {
   const form = useRef<HTMLFormElement>(null);
@@ -155,19 +158,18 @@ function DecideForm({
 }
 
 /** Who decides on the version of the person who reads the page. */
-function whoDecides(view: ArtifactView, { folder, known }: DecisionPanelProps['rights']): string {
+function whoDecides(view: ArtifactView, folder: FolderView | undefined): string {
   const { yoursWaits } = d;
   if (isStale(view)) return yoursWaits.nobody;
-  if (!folder || !known) return yoursWaits.someone;
+  if (!folder) return yoursWaits.someone;
   return folder.review === 'none' ? yoursWaits.administrator : yoursWaits.reviewer(folder.name);
 }
 
 /** Beside the changes of a version: what the person can do about it, and what follows. */
 export function DecisionPanel(props: DecisionPanelProps) {
-  const { view, decision, rights, refusal, onWithdraw, heir } = props;
+  const { view, decision, folder, coming, refusal, onWithdraw, heir } = props;
   const panel = useRef<HTMLElement>(null);
   const title = useId();
-  const alert = refusal !== null && <ErrorAlert message={<VisibleText text={refusal} />} />;
   const frame = (name: string, content: ReactNode) => (
     <Part
       ref={panel}
@@ -188,12 +190,12 @@ export function DecisionPanel(props: DecisionPanelProps) {
         <p className="wrap-anywhere text-muted-foreground">
           <VisibleText text={text} />
         </p>
-        {alert}
+        {refusal}
         {action}
       </>,
     );
 
-  if (rights.coming) {
+  if (coming) {
     return frame(
       d.title,
       <div role="status">
@@ -208,7 +210,7 @@ export function DecisionPanel(props: DecisionPanelProps) {
   if (decision.may === 'withdraw') {
     return told(
       d.yours,
-      whoDecides(view, rights),
+      whoDecides(view, folder),
       <HandOverButton
         heir={panel}
         size="default"
@@ -222,15 +224,14 @@ export function DecisionPanel(props: DecisionPanelProps) {
   }
   if (decision.may === 'read') {
     const { administrator, reviewer } = d.readsHint;
-    const unreviewed = rights.known && rights.folder?.review === 'none';
-    return told(d.reads, unreviewed ? administrator : reviewer);
+    return told(d.reads, folder?.review === 'none' ? administrator : reviewer);
   }
   const stale = decision.approve === 'stale';
   return frame(
     d.title,
     <>
-      {!stale && <Outcome view={view} own={decision.own} rights={rights} />}
-      <DecideForm {...props} own={decision.own} stale={stale} refusal={alert} panel={panel} />
+      {!stale && <Outcome view={view} own={decision.own} folder={folder} />}
+      <DecideForm {...props} own={decision.own} stale={stale} panel={panel} />
     </>,
   );
 }

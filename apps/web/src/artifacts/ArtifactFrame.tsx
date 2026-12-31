@@ -194,6 +194,8 @@ export const isMissing = (failure: Error | null) => isApiError(failure) && failu
 interface Gate {
   /** The last request succeeded: only then may a page say that something is not there. */
   known: boolean;
+  /** And it was made since the page was opened: what is shown is not left from a visit before. */
+  confirmed: boolean;
   /** Takes the focus of what goes: it stays whatever is shown in it. */
   heir: Heir;
 }
@@ -214,7 +216,8 @@ export function ArtifactGate({
   failed?: string;
   children: (view: ArtifactView, gate: Gate) => ReactNode;
 }): ReactNode {
-  const artifact = useLoaded(useArtifact(kind, slug), `${kind}/${slug}`);
+  const query = useArtifact(kind, slug);
+  const artifact = useLoaded(query, `${kind}/${slug}`);
   const page = useRef<HTMLDivElement>(null);
   const { data, known, failure, retry } = artifact;
   let body: ReactNode;
@@ -229,7 +232,11 @@ export function ArtifactGate({
             results={page}
           />
         )}
-        {children(data, { known: known !== undefined, heir: page })}
+        {children(data, {
+          known: known !== undefined,
+          confirmed: query.isSuccess && query.isFetchedAfterMount,
+          heir: page,
+        })}
       </>
     );
   } else if (isMissing(failure)) {

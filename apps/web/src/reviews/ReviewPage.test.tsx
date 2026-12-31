@@ -602,6 +602,27 @@ describe('ReviewPage', () => {
     await waitFor(() => expect(calls.posts).toHaveLength(1));
   });
 
+  it.each([
+    ['You do not review here', { canReview: false }],
+    [
+      'This folder is archived. An administrator has to restore it before anyone can decide.',
+      { status: 'archived' as const },
+    ],
+  ])('rules that are out of date take no decision away: %s', async (says, rules) => {
+    signIn('member', 'u2');
+    setup(undefined, [{ ...reviewed, ...rules }]);
+    const { queryClient } = open();
+    expect(await screen.findByText(says)).toBeTruthy();
+    expect(screen.queryByRole('button', APPROVE)).toBeNull();
+    server.use(http.get('/api/folders', () => errorResponse(500, 'internal')));
+    await act(() => queryClient.refetchQueries({ queryKey: ['folders'] }));
+    expect(await screen.findByText('What you may do here may be out of date')).toBeTruthy();
+    expect(screen.getByRole('button', APPROVE)).toBeTruthy();
+    expect(screen.getByRole('button', REJECT)).toBeTruthy();
+    expect(screen.queryByText(says)).toBeNull();
+    expect(screen.queryByText(/archived|decides on it/)).toBeNull();
+  });
+
   it('a restored version is told in the words of the page', async () => {
     signIn('member', 'u2');
     setup(
@@ -721,6 +742,29 @@ describe('ReviewPage', () => {
       ]);
     });
 
+    it('is not said on arrival of one that is only remembered from a visit before', async () => {
+      signIn('member', 'u2');
+      const { load, replace } = replaceable();
+      load();
+      const { router } = open();
+      await screen.findByText(PENDING_ID);
+      await act(() => router.navigate('/reviews'));
+      await screen.findByRole('heading', { level: 1, name: 'Reviews' });
+      replace();
+      await act(() => router.navigate('/reviews/skill/deploy-docker'));
+      expect(await screen.findByText(NEXT_ID)).toBeTruthy();
+      expect(screen.queryByText(SWAPPED)).toBeNull();
+    });
+
+    it('has a place that a screen reader knows before anything is said in it', async () => {
+      signIn('member', 'u2');
+      replaceable();
+      open();
+      await screen.findByText(PENDING_ID);
+      const empty = screen.getAllByRole('status').filter((el) => el.textContent === '');
+      expect(empty.map((el) => el.className)).toContain('empty:absolute');
+    });
+
     it('Approve names the version that was shown, and its refusal and the note stay', async () => {
       signIn('member', 'u2');
       const { calls, load, replace } = replaceable();
@@ -734,10 +778,12 @@ describe('ReviewPage', () => {
       expect(calls.posts).toEqual([
         { action: 'approve', body: { versionId: PENDING_ID, note: 'Fine' } },
       ]);
+      const about = 'About the earlier version';
       expect(await screen.findByText(SWAPPED)).toBeTruthy();
       expect(await screen.findByText(NEXT_ID)).toBeTruthy();
+      const alert = screen.getByText(about).closest<HTMLElement>('[role="alert"]')!;
+      expect(within(alert).getByText(`no pending version "${PENDING_ID}"`)).toBeTruthy();
       expect((await noteField()).value).toBe('Fine');
-      expect(screen.getByText(`no pending version "${PENDING_ID}"`)).toBeTruthy();
     });
   });
 

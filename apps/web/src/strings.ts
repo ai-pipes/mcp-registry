@@ -446,6 +446,8 @@ export const strings = {
       replaced: (author: string) => `${author} sent a newer version while you were reading`,
       replacedHint: 'This is the newer one, with its own changes.',
       noteStays: 'Your note is still here.',
+      /** Over what the server said about the version that was here before. */
+      aboutEarlier: 'About the earlier version',
       stale: 'This version can no longer be approved',
       staleWhy: (base: number, current: number) => `It was ${madeFrom(base, current)}`,
       sendAgain: (author: string) =>

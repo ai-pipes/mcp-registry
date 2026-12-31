@@ -226,10 +226,15 @@ describe('numbers in the menu', () => {
         });
       }),
     );
-    const { user } = renderWithApp(routes, { route: '/reviews/skill/deploy-docker' });
+    const { user, queryClient } = renderWithApp(routes, {
+      route: '/reviews/skill/deploy-docker',
+    });
     await link('Reviews, 1 waiting');
     await user.click(await screen.findByRole('button', { name: 'Reject' }));
     expect(await link('Reviews')).toBeTruthy();
+    // The queue opens and asks once more: not in the middle of the next test.
+    expect(await screen.findByText('Nothing waits for your review')).toBeTruthy();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
   });
 });
 
