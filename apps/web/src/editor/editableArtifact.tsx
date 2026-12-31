@@ -361,9 +361,15 @@ function OpenArtifact({
     const opened = begin(view, source, { user, template }, diff.data);
     if (!opened) return;
     if (opened === 'lost') {
-      // Without an open edit the page says so itself.
-      if (next) notify.error(t.waitingLost.kept);
       setNext(null);
+      if (next?.to === 'waiting') {
+        notify.error(t.waitingLost.kept);
+      } else if (next) {
+        // Given up without asking for that text: the page says what else there is to begin with.
+        next.drop();
+        setDraft(null);
+        setStart(null);
+      }
       return;
     }
     if (next) {

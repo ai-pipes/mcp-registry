@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
-import { draftKey, unfreezeDrafts } from '@/editor/draft.ts';
+import { draftKey, saveDraft, textFile, unfreezeDrafts } from '@/editor/draft.ts';
 import { strings } from '@/strings.ts';
 import { findEditor, pressEnter, typeInEditor } from '../../test/codemirror.ts';
 import { artifactSummary, artifactView, folderView, versionView } from '../../test/fixtures.ts';
@@ -659,6 +659,62 @@ describe('SubagentEditorPage: tools', () => {
     expect(screen.getByText(e.draftRestored)).toBeTruthy();
   });
 
+  it('a refusal goes with the choice it was about; the typed text stays', async () => {
+    signIn();
+    setupEdit(subagentView(1, withTools));
+    const { user } = renderWithApp(routes, { route: EDIT });
+    await user.type(await screen.findByLabelText('Another tool'), 'Read{Enter}');
+    expect(screen.getByText(t.toolDuplicate)).toBeTruthy();
+    await user.click(screen.getByRole('checkbox', { name: 'Read' }));
+    expect(screen.queryByText(t.toolDuplicate)).toBeNull();
+    expect(anotherTool().getAttribute('aria-invalid')).toBeNull();
+    expect(anotherTool().value).toBe('Read');
+  });
+
+  it('that none is chosen is said beside a refusal, too', async () => {
+    signIn();
+    setupEdit(subagentView(1, serializeSubagentForm({ ...form, tools: ['Read'] })));
+    const { user } = renderWithApp(routes, { route: EDIT });
+    await user.type(await screen.findByLabelText('Another tool'), 'read{Enter}');
+    await user.click(screen.getByRole('checkbox', { name: 'Read' }));
+    expect(screen.getByText(t.toolsRequired)).toBeTruthy();
+    expect(screen.queryByText(t.toolInvalid)).toBeNull();
+    await user.type(anotherTool(), '{Enter}');
+    const described = anotherTool().getAttribute('aria-describedby');
+    for (const why of [t.toolsRequired, t.toolInvalid]) {
+      expect(described).toContain(screen.getByText(why).id);
+    }
+  });
+
+  it('what "All tools" sets aside is back after a reload', async () => {
+    signIn();
+    setupEdit();
+    const first = renderWithApp(routes, { route: EDIT });
+    await first.user.click(await screen.findByRole('radio', { name: 'Only the chosen ones' }));
+    await first.user.click(screen.getByRole('checkbox', { name: 'Grep' }));
+    await first.user.type(anotherTool(), 'mcp__srv__b');
+    await first.user.click(screen.getByRole('radio', { name: 'All tools' }));
+    first.unmount();
+
+    const { user } = renderWithApp(routes, { route: EDIT });
+    expect(await screen.findByText(e.draftRestored)).toBeTruthy();
+    expect(radio('All tools')).toBe('true');
+    await user.click(screen.getByRole('radio', { name: 'Only the chosen ones' }));
+    expect(checked('Grep')).toBe('true');
+    expect(anotherTool().value).toBe('mcp__srv__b');
+  });
+
+  it('a typed tool stops nothing while "All tools" holds', async () => {
+    signIn();
+    const sent = setupEdit(subagentView(1, withTools));
+    const { user } = renderWithApp(routes, { route: EDIT });
+    await user.type(await screen.findByLabelText('Another tool'), 'mcp__srv__b');
+    await user.click(screen.getByRole('radio', { name: 'All tools' }));
+    await user.click(save());
+    await screen.findByText('Version 2 published');
+    expect(sent[0]!.files[ENTRY]).toBe(CONTENT);
+  });
+
   it('removed, one hands the focus over', async () => {
     signIn();
     setupEdit(subagentView(1, withTools));
@@ -871,6 +927,35 @@ describe('SubagentEditorPage: the version that waits', () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]!.fields).toEqual({ baseVersion: '0', keep: '[]' });
     expect(sent[0]!.files).toEqual({ [ENTRY]: serializeSubagentForm({ ...form, body: '' }) });
+  });
+
+  it.each([
+    ['nothing published', EDIT, unpublished, 'Start from the template'],
+    ['asked for by the address', WAITING, {}, 'Start from version 1 instead'],
+  ])('too large to compare, "Drop them" drops the draft: %s', async (_, route, over, offer) => {
+    saveDraft(KEY, {
+      user: 'u1',
+      slug: SLUG,
+      baseVersion: over === unpublished ? 0 : 1,
+      message: '',
+      files: [textFile(ENTRY, serializeSubagentForm({ ...form, description: 'Mine.' }))],
+      reupload: [],
+    });
+    const { user } = open(route, withWaiting(over), null);
+    expect((await screen.findByLabelText<HTMLTextAreaElement>('When to call it')).value).toBe(
+      'Mine.',
+    );
+    await user.click(button('Drop them'));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Drop them' }));
+    const instead = await screen.findByRole('button', { name: offer });
+    expect(screen.getByText(e.waitingLost.title)).toBeTruthy();
+    expect(screen.queryByText(e.waitingLost.kept)).toBeNull();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    await user.click(instead);
+    await screen.findByLabelText('When to call it');
+    expect(screen.queryByText(e.draftRestored)).toBeNull();
   });
 
   it('too large to compare takes nothing of what was typed', async () => {

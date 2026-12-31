@@ -79,7 +79,7 @@ function SubagentEditor({
   );
   const [mode, setMode] = useState<Mode>(parsed.ok ? 'form' : 'raw');
   const [unreadable, setUnreadable] = useState(parsed.ok ? null : parsed.error);
-  const [toolsBefore, setToolsBefore] = useState<string[]>([]);
+  const [toolsBefore, setToolsBefore] = useState(initial.toolsBefore ?? []);
   const [typed, setTyped] = useState<TypedTool>({ text: initial.typedTool ?? '', error: null });
   const [slugInput, setSlugInput] = useState(initial.slug);
   const [folderInput, setFolderInput] = useState(initial.folder ?? '');
@@ -101,6 +101,7 @@ function SubagentEditor({
     reupload: [],
     ...(from === undefined ? {} : { from }),
     ...(typed.text === '' ? {} : { typedTool: typed.text }),
+    ...(toolsBefore.length === 0 ? {} : { toolsBefore }),
   };
   const rules = useFolderRules(isNew ? folderInput : view?.folder.slug);
   const drafts = useEditorDraft(draftKey(KIND, slug), draft, restored);
@@ -356,6 +357,8 @@ function SubagentEditor({
                 before={toolsBefore}
                 onChange={(tools) => {
                   if (tools === null) setToolsBefore(form.tools ?? []);
+                  // A refusal of what is typed may have been about the choice.
+                  setTyped({ ...typed, error: null });
                   editForm({ tools });
                 }}
                 typed={typed}

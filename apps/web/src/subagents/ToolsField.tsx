@@ -51,7 +51,10 @@ export function ToolsField({
 }: ToolsFieldProps) {
   const tools = value ?? [];
   const other = tools.filter((tool) => !COMMON_TOOLS.includes(tool));
-  const error = typed.error ?? (toolsMissing(value) ? t.toolsRequired : null);
+  const errors = [
+    { id: 'subagent-other-tool-error', text: typed.error },
+    { id: 'subagent-tools-error', text: toolsMissing(value) ? t.toolsRequired : null },
+  ].filter((error) => error.text !== null);
 
   function toggle(tool: string, on: boolean) {
     onChange(on ? [...tools, tool] : tools.filter((x) => x !== tool));
@@ -134,11 +137,9 @@ export function ToolsField({
                 autoComplete="off"
                 placeholder={t.otherToolPlaceholder}
                 aria-invalid={typed.error !== null || undefined}
-                aria-describedby={
-                  error === null
-                    ? 'subagent-other-tool-hint'
-                    : 'subagent-tools-error subagent-other-tool-hint'
-                }
+                aria-describedby={[...errors.map((e) => e.id), 'subagent-other-tool-hint'].join(
+                  ' ',
+                )}
                 onChange={(e) => onType({ text: e.target.value, error: null })}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') addOther(e);
@@ -157,11 +158,11 @@ export function ToolsField({
             <p id="subagent-other-tool-hint" className="text-sm text-muted-foreground">
               {t.otherToolHint}
             </p>
-            {error !== null && (
-              <p id="subagent-tools-error" role="alert" className="text-sm text-destructive">
-                {error}
+            {errors.map((e) => (
+              <p key={e.id} id={e.id} role="alert" className="text-sm text-destructive">
+                {e.text}
               </p>
-            )}
+            ))}
           </div>
         </div>
       )}

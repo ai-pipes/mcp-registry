@@ -39,6 +39,8 @@ export interface Draft {
   began?: string[];
   /** A tool of a subagent that is typed into its field and not added yet. */
   typedTool?: string;
+  /** The tools of a subagent that were chosen before "All tools" was. */
+  toolsBefore?: string[];
 }
 
 export interface DraftFrom {
@@ -146,6 +148,7 @@ const StoredDraft = z.object({
     .optional(),
   began: z.array(z.string()).optional(),
   typedTool: z.string().optional(),
+  toolsBefore: z.array(z.string()).optional(),
 });
 
 /**
@@ -172,6 +175,7 @@ function serialize(d: Draft): string {
     ...(d.from === undefined ? {} : { from: d.from }),
     ...(d.began === undefined ? {} : { began: d.began }),
     ...(d.typedTool === undefined ? {} : { typedTool: d.typedTool }),
+    ...(d.toolsBefore === undefined ? {} : { toolsBefore: d.toolsBefore }),
   };
   return JSON.stringify(stored);
 }
@@ -217,7 +221,7 @@ export function loadDraft(key: string, user: string): Draft | null {
     clearDraft(key);
     return null;
   }
-  const { baseVersion, folder, from, began, typedTool, ...rest } = parsed.data;
+  const { baseVersion, folder, from, began, typedTool, toolsBefore, ...rest } = parsed.data;
   return {
     ...rest,
     ...(folder === undefined ? {} : { folder }),
@@ -225,6 +229,7 @@ export function loadDraft(key: string, user: string): Draft | null {
     ...(from === undefined ? {} : { from }),
     ...(began === undefined ? {} : { began }),
     ...(typedTool === undefined ? {} : { typedTool }),
+    ...(toolsBefore === undefined ? {} : { toolsBefore }),
   };
 }
 
