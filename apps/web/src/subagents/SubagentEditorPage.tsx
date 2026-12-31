@@ -60,6 +60,7 @@ function SubagentEditor({
   restored,
   startOver,
   switching,
+  noRejected,
   heir,
   view,
   reload,
@@ -211,6 +212,7 @@ function SubagentEditor({
             rules={rules}
             from={from}
             baseVersion={baseVersion}
+            noRejected={noRejected}
             restored={restored}
             reupload={[]}
             conflict={conflict}

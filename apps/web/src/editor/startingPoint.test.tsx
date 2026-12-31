@@ -209,18 +209,15 @@ describe('going on from the waiting version', () => {
     const app = open(WAITING, withWaiting());
     server.use(http.get(`${VIEW_URL}/diff`, () => errorResponse(500, 'internal')));
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain(strings.editor.waitingFailed);
+    expect(alert.textContent).toContain(strings.editor.other.waiting.failed);
     server.use(http.get(`${VIEW_URL}/diff`, () => HttpResponse.json(diffOf('# Waiting'))));
     await app.user.click(within(alert).getByRole('button'));
     expect(await text()).toBe('# Waiting\n');
   });
 
-  it('is passed over when nothing waits, and so is a rejected version', async () => {
+  it('is passed over when nothing waits', async () => {
     signIn();
-    const first = open(WAITING, artifactView());
-    expect(await text()).toBe('# Deploy\n');
-    first.unmount();
-    open(`${EDIT}?from=rejected`, withWaiting());
+    open(WAITING, artifactView());
     expect(await text()).toBe('# Deploy\n');
   });
 
@@ -314,7 +311,7 @@ describe('going on from the waiting version, further', () => {
     answer?.(errorResponse(500, 'internal'));
 
     // The toast, and the copy of it that is announced.
-    expect(await screen.findAllByText(strings.editor.waitingNotRead)).not.toHaveLength(0);
+    expect(await screen.findAllByText(strings.editor.other.waiting.notRead)).not.toHaveLength(0);
     expect(await text()).toBe('# Deploy\nmine\n');
     expect(screen.getByRole('button', { name: 'mine.bin Uploaded' })).toBeTruthy();
     expect(router.state.location.search).toBe('');
@@ -335,7 +332,7 @@ describe('going on from the waiting version, further', () => {
     view = artifactView();
     await user.click(button('Continue from it'));
     await user.click(await screen.findByRole('button', { name: 'Drop them' }));
-    expect(await screen.findAllByText(strings.editor.waitsNoMore)).not.toHaveLength(0);
+    expect(await screen.findAllByText(strings.editor.other.waiting.noMore)).not.toHaveLength(0);
     expect(await text()).toBe('# Deploy\nmine\n');
   });
 });
@@ -396,7 +393,7 @@ describe('a draft', () => {
     signIn();
     open(EDIT, withWaiting());
     await findEditor();
-    expect(screen.getByText(strings.editor.from.earlier)).toBeTruthy();
+    expect(screen.getByText(strings.editor.from.earlier.waiting)).toBeTruthy();
     expect(screen.getByText(/^You are changing another text\./)).toBeTruthy();
     expect(button('Continue from it')).toBeTruthy();
   });

@@ -2,6 +2,7 @@ import type { ArtifactKind, ArtifactView, FolderView, VersionView } from '@mcp/c
 import { XIcon } from 'lucide-react';
 import { useState } from 'react';
 import { compareUrl } from '@/artifacts/kinds.ts';
+import { RejectedBar } from '@/artifacts/RejectedBar.tsx';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { Bar } from '@/components/Bar.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
@@ -28,6 +29,8 @@ export interface EditorBarsProps {
   /** What the text on the page began with: `Draft.from` and `Draft.baseVersion`. */
   from: DraftFrom | undefined;
   baseVersion: number | undefined;
+  /** `EditorStart.noRejected` */
+  noRejected: keyof typeof t.noRejected | undefined;
   /** The text on the page comes from a stored draft. */
   restored: boolean;
   reupload: string[];
@@ -101,9 +104,11 @@ function FromBar({
   startOver,
   heir,
 }: EditorBarsProps & { view: ArtifactView; from: DraftFrom }) {
-  const { slug, version, pending } = view;
-  let text: string = t.from[from.kind];
-  if (from.kind === 'waiting' && from.versionId !== pending?.id) text = t.from.earlier;
+  const { slug, version, pending, rejected } = view;
+  let text: string = t.from.earlier[from.kind];
+  if (from.versionId === pending?.id) text = t.from.waiting;
+  // Also one that was still waiting when the edit began.
+  else if (from.versionId === rejected?.id) text = t.from.rejected;
   // When something newer than the base is published, sending says so itself.
   const older = version !== null && baseVersion === version && from.baseVersion !== version;
   return (
@@ -171,7 +176,19 @@ function ReuploadBar({ paths, stored, heir }: { paths: string[]; stored: boolean
 
 /** Above an editor, the most pressing first: what to know before sending the text. */
 export function EditorBars(props: EditorBarsProps) {
-  const { kind, view, rules, from, restored, reupload, conflict, locked, drafts, heir } = props;
+  const {
+    kind,
+    view,
+    rules,
+    from,
+    noRejected,
+    restored,
+    reupload,
+    conflict,
+    locked,
+    drafts,
+    heir,
+  } = props;
   const { startOver, onOverwrite } = props;
   const pending = view?.pending ?? null;
   // Only its author and those who review are told of a version that waits.
@@ -191,8 +208,27 @@ export function EditorBars(props: EditorBarsProps) {
           heir={heir}
         />
       )}
+      {view?.rejected && (
+        <RejectedBar
+          view={view}
+          action={
+            from?.versionId !== view.rejected.id && (
+              <HandOverButton
+                heir={heir}
+                variant="outline"
+                disabled={locked}
+                focusableWhenDisabled
+                onClick={() => startOver(drafts, 'rejected')}
+              >
+                {t.waits.goOn}
+              </HandOverButton>
+            )
+          }
+        />
+      )}
       {view && pending && <WaitingBar {...props} view={view} pending={pending} />}
       {mayWait && <Bar tone="info">{t.waits.maybe}</Bar>}
+      {noRejected && <Bar tone="info">{t.noRejected[noRejected]}</Bar>}
       {view && from && <FromBar {...props} view={view} from={from} />}
       {restored && (
         <div role="status">

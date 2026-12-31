@@ -58,6 +58,9 @@ export function fileUrl(kind: ArtifactKind, slug: string, path: string, version?
 export const diffPath = (kind: ArtifactKind, slug: string, from: number, to: number | 'pending') =>
   `${artifactPath(kind, slug)}/diff?from=${from}&to=${to}`;
 
+const rejectedPath = (kind: ArtifactKind, slug: string, id: string) =>
+  `${artifactPath(kind, slug)}/diff?from=0&to=rejected&id=${seg(id)}`;
+
 const checksPath = (kind: ArtifactKind, slug: string, version: number | 'pending') =>
   `${artifactPath(kind, slug)}/checks?version=${version}`;
 
@@ -99,6 +102,9 @@ export const artifactKeys = {
     to: number | 'pending',
     pendingId?: string,
   ) => ['artifacts', kind, slug, 'diff', from, to, pendingId ?? null] as const,
+  /** The text of the person's own rejected version. */
+  rejected: (kind: ArtifactKind, slug: string, id: string | undefined) =>
+    ['artifacts', kind, slug, 'rejected', id ?? null] as const,
   /** `pendingId` as in `diff`. */
   checks: (kind: ArtifactKind, slug: string, version: number | 'pending', pendingId?: string) =>
     ['artifacts', kind, slug, 'checks', version, pendingId ?? null] as const,
@@ -213,6 +219,35 @@ export const useHistory = (kind: ArtifactKind, slug: string, { enabled = true }:
 const replaced = () => new ApiError(409, 'replaced', 'Another version waits for review now');
 
 /**
+ * Puts a newer answer about the artifact into the cache, unless it is a late one: versions only grow,
+ * so an answer with a lower one was read before what is there.
+ */
+async function keepView(client: QueryClient, view: ArtifactView): Promise<void> {
+  const queryKey = artifactKeys.view(view.kind, view.slug);
+  const cached = client.getQueryData<ArtifactView>(queryKey);
+  if ((cached?.version ?? 0) > (view.version ?? 0)) return;
+  // A read that began earlier must not bring the previous one back.
+  await client.cancelQueries({ queryKey, exact: true });
+  client.setQueryData(queryKey, view);
+}
+
+/** The artifact as it is now. When it is not there, its own query has to say so, and this throws `gone`. */
+async function readView(
+  client: QueryClient,
+  kind: ArtifactKind,
+  slug: string,
+  gone: unknown,
+): Promise<ArtifactView> {
+  try {
+    return await api.get(artifactPath(kind, slug), ArtifactView);
+  } catch (error) {
+    if (!isApiError(error) || error.status !== 404) throw error;
+    await client.invalidateQueries({ queryKey: artifactKeys.view(kind, slug), exact: true });
+    throw gone;
+  }
+}
+
+/**
  * What `read` answers about the version that waits. The server answers for the one that waits at
  * that moment and does not say which, so the artifact is read again after it. When another one
  * waits by then, or none, the answer is dropped. The artifact in the cache follows what was read.
@@ -225,25 +260,11 @@ async function readWaiting<T>(
   read: () => Promise<T>,
 ): Promise<T> {
   const [answer] = await Promise.allSettled([read()]);
-  const queryKey = artifactKeys.view(kind, slug);
-  let view: ArtifactView;
-  try {
-    view = await api.get(artifactPath(kind, slug), ArtifactView);
-  } catch (error) {
-    if (!isApiError(error) || error.status !== 404) throw error;
-    // The artifact is not there, which its own query has to say: here it would mean a version.
-    await client.invalidateQueries({ queryKey, exact: true });
-    throw replaced();
-  }
+  // A 404 of the artifact would mean a version here.
+  const view = await readView(client, kind, slug, replaced());
   const same = view.pending?.id === pendingId;
-  const cached = client.getQueryData<ArtifactView>(queryKey);
-  // Versions only grow: an answer with a lower one was read before what is in the cache.
-  const late = (cached?.version ?? 0) > (view.version ?? 0);
-  if (!late && (!same || view.version !== cached?.version)) {
-    // A read that began earlier must not bring the previous one back.
-    await client.cancelQueries({ queryKey, exact: true });
-    client.setQueryData(queryKey, view);
-  }
+  const cached = client.getQueryData<ArtifactView>(artifactKeys.view(kind, slug));
+  if (!same || view.version !== cached?.version) await keepView(client, view);
   if (!same) throw replaced();
   if (answer.status === 'rejected') throw answer.reason;
   return answer.value;
@@ -287,6 +308,30 @@ export const useDiff = (
       artifactKeys.diff(kind, slug, from, to, pending.pendingId),
       () => api.get(diffPath(kind, slug, from, to), z.array(FileDiff)),
     ),
+  });
+
+/**
+ * The text of the person's own rejected version, as its diff from nothing. The request names the
+ * version, so the answer is about no other one. A 404 says that it is not the last rejected one any
+ * more: the artifact in the cache then is what it has become.
+ */
+export const useRejectedText = (
+  { kind, slug, rejected }: ArtifactView,
+  { enabled = true }: Enabled = {},
+) =>
+  useQuery({
+    queryKey: artifactKeys.rejected(kind, slug, rejected?.id),
+    enabled: enabled && rejected !== undefined,
+    queryFn: async ({ client }) => {
+      try {
+        return await api.get(rejectedPath(kind, slug, rejected?.id ?? ''), z.array(FileDiff));
+      } catch (error) {
+        if (isApiError(error) && error.status === 404) {
+          await keepView(client, await readView(client, kind, slug, error));
+        }
+        throw error;
+      }
+    },
   });
 
 export const useChecks = (

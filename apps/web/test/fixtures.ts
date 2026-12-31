@@ -5,6 +5,7 @@ import type {
   AuditEntry,
   Baseline,
   FolderView,
+  RejectedVersion,
   ReviewItem,
   ServerView,
   SkillSetEntry,
@@ -59,6 +60,24 @@ export function versionView(overrides: Partial<VersionView> = {}): VersionView {
     publishedAt: '2026-12-01T10:00:00Z',
     reviewerId: null,
     reviewNote: null,
+    ...overrides,
+  };
+}
+
+/** A version of `deploy-docker` made from version 1, which Maria rejected with a note. */
+export function rejectedVersion(overrides: Partial<RejectedVersion> = {}): RejectedVersion {
+  return {
+    ...versionView({
+      id: '00000000-0000-4000-8000-0000000000f1',
+      number: null,
+      state: 'rejected',
+      baseVersion: 1,
+      publishedAt: null,
+      reviewerId: 'u8',
+      reviewNote: 'Say which browsers we test.',
+    }),
+    reviewerName: 'Maria',
+    rejectedAt: '2026-12-03T10:00:00Z',
     ...overrides,
   };
 }

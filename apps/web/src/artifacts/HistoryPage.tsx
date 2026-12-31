@@ -309,7 +309,7 @@ export function HistoryPage({ kind }: { kind: ArtifactKind }) {
     // Another artifact is another page: its versions are not the ones that are ticked.
     <ArtifactGate key={`${kind}/${slug}`} kind={kind} slug={slug}>
       {(view, { known }) => (
-        <ArtifactFrame view={view} shown={view.current} old={false} tab="history">
+        <ArtifactFrame view={view} known={known} shown={view.current} old={false} tab="history">
           {isPublished(view) ? <Versions view={view} /> : <NoHistory view={view} known={known} />}
         </ArtifactFrame>
       )}

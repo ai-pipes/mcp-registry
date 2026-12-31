@@ -319,6 +319,9 @@ export const strings = {
       firstWaits: 'The text appears here after a reviewer approves the first version.',
       /** Another one may wait: only its author and the reviewers are told. */
       nothingWaits: 'No version that you can see waits for review.',
+      /** In place of both to the author of a rejected version: the bar above says the rest. */
+      textKept: 'Your text is kept',
+      sendAgain: 'Change it and send it again.',
     },
     about: {
       title: 'About',
@@ -367,6 +370,15 @@ export const strings = {
       artifactFailed: (kind: 'skill' | 'subagent') =>
         `This ${kind} could not be loaded again, so it cannot be moved now`,
       moved: (folder: string) => `Moved to ${folder}`,
+    },
+    /** To the author of a rejected version. */
+    rejected: {
+      by: (reviewer: string, day: string) => `${reviewer} rejected your version on ${day}`,
+      unknown: (day: string) => `Your version was rejected on ${day}`,
+      noNote: 'They left no note.',
+      publishedStays: 'What is published did not change.',
+      nothingPublished: 'Nothing is published yet.',
+      again: 'Change it and send again',
     },
     pending: {
       firstWaits: 'The first version waits for review',
@@ -2660,16 +2672,35 @@ export const strings = {
     },
     archivedHint: 'Restore it to edit it.',
     baseFailed: 'The version you began with could not be loaded',
-    waitingFailed: 'The version that waits for review could not be loaded',
-    waitingNotRead:
-      'The version that waits for review could not be loaded. Your text is still here.',
-    waitsNoMore: 'That version no longer waits for review. Your text is still here.',
-    /** A subagent whose text cannot be rebuilt from the diff. */
-    waitingLost: {
-      title: 'The text of the version that waits for review cannot be opened here',
-      hint: 'It is too large to compare, and its text is known here only from that comparison.',
-      template: 'Start from the template',
-      kept: 'The text of the version that waits for review is too large to open here. Your text is still here.',
+    /** Of a version that is not published, when its text does not come. */
+    other: {
+      waiting: {
+        failed: 'The version that waits for review could not be loaded',
+        notRead: 'The version that waits for review could not be loaded. Your text is still here.',
+        noMore: 'That version no longer waits for review. Your text is still here.',
+        /** A subagent whose text cannot be rebuilt from the diff. */
+        lost: 'The text of the version that waits for review cannot be opened here',
+        lostKept:
+          'The text of the version that waits for review is too large to open here. Your text is still here.',
+      },
+      rejected: {
+        failed: 'Your rejected version could not be loaded',
+        notRead: 'Your rejected version could not be loaded. Your text is still here.',
+        noMore: 'There is no rejected version to go on from now. Your text is still here.',
+        lost: 'The text of your rejected version cannot be opened here',
+        lostKept:
+          'The text of your rejected version is too large to open here. Your text is still here.',
+      },
+    },
+    lostHint: 'It is too large to compare, and its text is known here only from that comparison.',
+    lostTemplate: 'Start from the template',
+    /** The person asked for a rejected version, and there is none: what the edit began with. */
+    noRejected: {
+      published:
+        'There is no rejected version to go on from now, so you begin with the published one.',
+      waiting:
+        'There is no rejected version to go on from now, so you begin with the one that waits for review.',
+      template: 'There is no rejected version to go on from now, so you begin with the template.',
     },
     files: 'Files',
     filesCount: (n: number) => `${n} ${plural(n, { one: 'file', other: 'files' })}`,
@@ -2766,9 +2797,12 @@ export const strings = {
     },
     from: {
       waiting: 'You go on from the waiting version.',
-      /** Another one waits by now, or none that the person may see. */
-      earlier: 'You go on from a version that was sent for review earlier.',
       rejected: 'You go on from the rejected version.',
+      /** It is no longer the one that the page tells of: there is another one by now, or none. */
+      earlier: {
+        waiting: 'You go on from a version that was sent for review earlier.',
+        rejected: 'You go on from a version that was rejected earlier.',
+      },
       older: (base: number, current: number) =>
         `It was ${madeFrom(base, current)} What you send replaces it whole.`,
       compare: (from: number, to: number) => `Compare versions ${from} and ${to}`,

@@ -11,7 +11,7 @@ import { strings } from '@/strings.ts';
 import { SubagentBody } from '@/subagents/SubagentBody.tsx';
 import { ArtifactFrame, ArtifactGate, isMissing, NotLoaded } from './ArtifactFrame.tsx';
 import { ChecksPanel } from './ChecksPanel.tsx';
-import { artifactUrl, kindText } from './kinds.ts';
+import { artifactUrl, kindText, rejectedEditUrl } from './kinds.ts';
 import { hasNumber, type Numbered } from './published.ts';
 import { useFolderRights } from './rights.ts';
 import { parseVersionParam } from './versionParam.ts';
@@ -59,6 +59,21 @@ function Contents({ view, version, old }: { view: ArtifactView; version: Numbere
 function NothingPublished({ view }: { view: ArtifactView }) {
   const { canPublish, folderActive } = useFolderRights(view.folder.slug);
   const mayEdit = canPublish && folderActive && view.status === 'active';
+  if (view.rejected) {
+    return (
+      <EmptyState
+        title={t.textKept}
+        {...(mayEdit && {
+          description: t.sendAgain,
+          action: (
+            <Link to={rejectedEditUrl(view.kind, view.slug)} className={buttonVariants()}>
+              {strings.artifacts.actions.edit}
+            </Link>
+          ),
+        })}
+      />
+    );
+  }
   return (
     <EmptyState
       title={t.notPublished}
@@ -127,7 +142,7 @@ function Artifact({
   }
   return (
     // The same one for both: it takes the focus of what leads from an old version to the current one.
-    <ArtifactFrame view={view} shown={shown} old={old} tab="contents">
+    <ArtifactFrame view={view} known={known} shown={shown} old={old} tab="contents">
       {shown ? (
         <Contents key={shown.number} view={view} version={shown} old={old} />
       ) : (

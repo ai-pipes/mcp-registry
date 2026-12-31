@@ -32,6 +32,10 @@ export const compareUrl = (
   to: number | 'pending',
 ): string => `${artifactUrl(kind, slug, 'diff')}?from=${from}&to=${to}`;
 
+/** An edit that goes on from the person's rejected version. */
+export const rejectedEditUrl = (kind: ArtifactKind, slug: string): string =>
+  `${artifactUrl(kind, slug, 'edit')}?from=rejected`;
+
 /** The review page of an artifact's pending version; the slug is encoded. */
 export const reviewUrl = (kind: ArtifactKind, slug: string): string =>
   `/reviews/${kind}/${encodeURIComponent(slug)}`;

@@ -7,13 +7,15 @@ export type StartFrom = 'published' | 'waiting' | 'rejected';
 
 /**
  * What an edit without a draft begins with. `asked` is the `from` of the address; what is not there
- * is passed over, and so is a rejected version, whose text this page does not read. The template can
- * be asked for in place of a version that waits and cannot be read.
+ * is passed over. The template can be asked for in place of a version that cannot be read.
  */
 export function startFrom(view: ArtifactView, asked: string | null): StartFrom | 'template' {
   if (asked === 'waiting' && view.pending !== null) return 'waiting';
+  if (asked === 'rejected' && view.rejected) return 'rejected';
   if (view.current !== null) return 'published';
-  return view.pending === null || asked === 'template' ? 'template' : 'waiting';
+  if (asked === 'template') return 'template';
+  if (view.pending !== null) return 'waiting';
+  return view.rejected ? 'rejected' : 'template';
 }
 
 /**

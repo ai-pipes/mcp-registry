@@ -8,7 +8,7 @@ import type {
 import { notifyManager } from '@tanstack/react-query';
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { useArtifact, useDiff, useFolders, useVersion } from '@/api/artifacts.ts';
+import { useArtifact, useDiff, useFolders, useRejectedText, useVersion } from '@/api/artifacts.ts';
 import { isMissing } from '@/artifacts/ArtifactFrame.tsx';
 import { artifactErrorText } from '@/artifacts/errors.ts';
 import { artifactUrl, ENTRY_FILE, kindText } from '@/artifacts/kinds.ts';
@@ -152,25 +152,25 @@ function loadEditDraft(kind: ArtifactKind, slug: string, user: string) {
   return draft?.baseVersion === undefined ? null : { ...draft, baseVersion: draft.baseVersion };
 }
 
+/** A version that is not published, whose text an edit can begin with. */
+type Another = 'waiting' | 'rejected';
+
 /**
  * Gives the edit up and starts another one; with unsaved changes it asks first. The open edit goes
- * only when the text of the other one has been read. `to` is what the new
- * one begins with: the waiting version, the published one (null) or, left out, what the address names.
+ * only when the text of the other one has been read. `to` is what the new one begins with: the
+ * waiting version, the rejected one, the published one (null) or, left out, what the address names.
  */
-export type StartOver = (
-  drafts: Pick<EditorDraft, 'dirty' | 'drop'>,
-  to?: 'waiting' | null,
-) => void;
+export type StartOver = (drafts: Pick<EditorDraft, 'dirty' | 'drop'>, to?: Another | null) => void;
 
 /** `StartOver` with its question. The question stays while the editor that asked goes. */
 function useStartOver(
   heir: Heir,
   /** What an edit from there begins with. */
-  textOf: (to: 'waiting' | null | undefined) => StartFrom | 'template',
+  textOf: (to: Another | null | undefined) => StartFrom | 'template',
   /** Calls `drop` when the text that comes in its place is there. */
-  start: (to: 'waiting' | null | undefined, drop: () => void) => void,
+  start: (to: Another | null | undefined, drop: () => void) => void,
 ): { startOver: StartOver; question: ReactNode } {
-  const [asked, setAsked] = useState<{ to: 'waiting' | null | undefined; drop: () => void }>();
+  const [asked, setAsked] = useState<{ to: Another | null | undefined; drop: () => void }>();
   const [open, setOpen] = useState(false);
   const finalFocus = useReturnFocus(open, heir);
   return {
@@ -209,6 +209,8 @@ interface EditorStart {
   startOver: StartOver;
   /** Another text is being fetched to take the place of this one: nothing can be edited until then. */
   switching: boolean;
+  /** The rejected version was asked for and is not there: what the edit began with in its place. */
+  noRejected?: keyof typeof t.noRejected | undefined;
   /** Takes the focus of what goes from the editor. */
   heir: Heir;
 }
@@ -237,21 +239,18 @@ function begin(
   { user, template }: { user: string; template: Template },
   diff: FileDiff[] | undefined,
 ): Pick<EditorStart, 'initial' | 'baseFiles'> | 'lost' | undefined {
-  const { kind, slug, current, entry, pending } = view;
+  const { kind, slug, current, entry, pending, rejected } = view;
   const initial = { user, slug, message: '', baseVersion: view.version ?? 0, reupload: [] };
   const baseFiles = current?.files ?? [];
   // The entry file of the current version comes with the artifact.
   const withText = (f: DraftFile): DraftFile =>
     f.kind === 'kept' && f.path === entry?.path ? { ...f, text: entry.content } : f;
-  if (source === 'waiting' && pending) {
+  const version = { waiting: pending, rejected, published: null, template: null }[source];
+  if ((source === 'waiting' || source === 'rejected') && version) {
     if (!diff) return undefined;
-    const { files, reupload } = filesOfVersion(diff, pending, current);
+    const { files, reupload } = filesOfVersion(diff, version, current);
     if (kind === 'subagent' && reupload.includes(ENTRY_FILE[kind])) return 'lost';
-    const from = {
-      kind: 'waiting' as const,
-      versionId: pending.id,
-      baseVersion: pending.baseVersion,
-    };
+    const from = { kind: source, versionId: version.id, baseVersion: version.baseVersion };
     return { initial: { ...initial, files: files.map(withText), reupload, from }, baseFiles };
   }
   if (source === 'template') {
@@ -292,16 +291,25 @@ function OpenArtifact({
   const [asked, setAsked] = useState(() => params.get('from'));
   const [draft, setDraft] = useState(() => loadEditDraft(kind, slug, user));
   const [start, setStart] = useState<
-    (Pick<EditorStart, 'initial' | 'baseFiles'> & { restored: boolean; edit: number }) | null
+    | (Pick<EditorStart, 'initial' | 'baseFiles' | 'noRejected'> & {
+        restored: boolean;
+        edit: number;
+      })
+    | null
   >(null);
+  // This opening of the page was to begin with a rejected version.
+  const wantsRejected = useRef(asked === 'rejected');
   // The edit that takes the place of the open one, which stays until the text of this one is there.
-  const [next, setNext] = useState<{ to: 'waiting' | null | undefined; drop: () => void } | null>(
-    null,
-  );
+  const [next, setNext] = useState<{
+    to: Another | null | undefined;
+    /** What the person gives their text up for: without it that text stays. */
+    promised: Another | undefined;
+    drop: () => void;
+  } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const from = next?.to === undefined ? asked : next.to;
-  const source = startFrom(view, from);
+  const wanted = startFrom(view, from);
   const wait = fetching || refreshing;
   // A draft from an older version: that version's manifest tells which kept files are binary.
   const draftBase = draft?.baseVersion ?? 0;
@@ -311,19 +319,32 @@ function OpenArtifact({
     String(draftBase),
   );
   const opening = start === null && draft === null;
-  const reads = (opening || next !== null) && source === 'waiting';
+  const begins = opening || next !== null;
+  const rejectedQuery = useRejectedText(view, {
+    enabled: begins && wanted === 'rejected' && !wait,
+  });
+  // The server has no such version, whatever the artifact says: there is another text to begin with.
+  const { rejected, ...others } = view;
+  const source =
+    wanted === 'rejected' && isMissing(rejectedQuery.error) ? startFrom(others, from) : wanted;
+  const other = begins && (source === 'waiting' || source === 'rejected') ? source : undefined;
   // Surely of the version that waits; when another one takes its place, that one is read.
   const diffQuery = useDiff(kind, slug, 0, 'pending', {
-    enabled: reads && !wait,
+    enabled: other === 'waiting' && !wait,
     pendingId: view.pending?.id,
     confirm: true,
   });
-  const diff = useLoaded(diffQuery, view.pending?.id);
+  const waitingText = useLoaded(diffQuery, view.pending?.id);
+  const rejectedText = useLoaded(rejectedQuery, rejected?.id);
+  const [query, diff] =
+    source === 'rejected' ? [rejectedQuery, rejectedText] : [diffQuery, waitingText];
   // Of this attempt: `diff` keeps the failure of the one before.
-  const notRead = reads && diffQuery.isError && !diffQuery.isFetching;
+  const notRead = other !== undefined && query.isError && !query.isFetching;
 
   const goTo = useCallback(
-    (to: 'waiting' | 'template' | null) => {
+    (to: Another | 'template' | null) => {
+      // Chosen by the person: nothing is missing.
+      wantsRejected.current = to === 'rejected';
       setAsked(to);
       setParams(
         (last) => {
@@ -345,25 +366,26 @@ function OpenArtifact({
       if (baseFiles) setStart({ initial: draft, baseFiles, restored: true, edit: 0 });
       return;
     }
+    if (!next && wanted === 'rejected') wantsRejected.current = true;
     // From an old version the first save would hit a conflict that is none.
     if ((start && !next) || wait) return;
-    // Asked for by name, it is not exchanged for another text: what was typed stays.
-    if (next?.to === 'waiting' && source !== 'waiting') {
+    // It is not exchanged for another text: what was typed stays.
+    if (next?.promised && source !== next.promised) {
       setNext(null);
-      notify.error(t.waitsNoMore);
+      notify.error(t.other[next.promised].noMore);
       return;
     }
-    if (next && notRead) {
+    if (next && other && notRead) {
       setNext(null);
-      notify.error(t.waitingNotRead);
+      notify.error(t.other[other].notRead);
       return;
     }
     const opened = begin(view, source, { user, template }, diff.data);
     if (!opened) return;
     if (opened === 'lost') {
       setNext(null);
-      if (next?.to === 'waiting') {
-        notify.error(t.waitingLost.kept);
+      if (next?.to) {
+        notify.error(t.other[next.to].lostKept);
       } else if (next) {
         // Given up without asking for that text: the page says what else there is to begin with.
         next.drop();
@@ -378,7 +400,8 @@ function OpenArtifact({
       setNext(null);
       setDraft(null);
     }
-    setStart((last) => ({ ...opened, restored: false, edit: (last?.edit ?? 0) + 1 }));
+    const noRejected = !next && wantsRejected.current && source !== 'rejected' ? source : undefined;
+    setStart((last) => ({ ...opened, noRejected, restored: false, edit: (last?.edit ?? 0) + 1 }));
   }, [
     start,
     next,
@@ -388,7 +411,9 @@ function OpenArtifact({
     base.data,
     wait,
     view,
+    wanted,
     source,
+    other,
     notRead,
     user,
     template,
@@ -400,7 +425,9 @@ function OpenArtifact({
     heir,
     (to) => startFrom(view, to === undefined ? asked : to),
     (to, drop) => {
-      setNext({ to, drop });
+      // The question said so too.
+      const dropsForRejected = to === undefined && startFrom(view, asked) === 'rejected';
+      setNext({ to, drop, promised: to ?? (dropsForRejected ? 'rejected' : undefined) });
       setRefreshing(true);
       // Failed, the edit begins from what is known.
       void reload()
@@ -420,7 +447,7 @@ function OpenArtifact({
     );
   } else if (draft) {
     body = <NotYet request={base} title={t.baseFailed} heir={heir} />;
-  } else if (reads) {
+  } else if (other) {
     const published = view.version !== null && (
       <HandOverButton heir={heir} variant="outline" onClick={() => goTo(null)}>
         {t.from.instead(view.version)}
@@ -429,18 +456,18 @@ function OpenArtifact({
     body =
       begin(view, source, { user, template }, diff.data) === 'lost' ? (
         <EmptyState
-          title={t.waitingLost.title}
-          description={t.waitingLost.hint}
+          title={t.other[other].lost}
+          description={t.lostHint}
           action={
             published || (
               <HandOverButton heir={heir} variant="outline" onClick={() => goTo('template')}>
-                {t.waitingLost.template}
+                {t.lostTemplate}
               </HandOverButton>
             )
           }
         />
       ) : (
-        <NotYet request={diff} title={t.waitingFailed} heir={heir}>
+        <NotYet request={diff} title={t.other[other].failed} heir={heir}>
           {published}
         </NotYet>
       );

@@ -6,7 +6,13 @@ import { routes } from '@/app/routes.tsx';
 import { draftKey, saveDraft, textFile, unfreezeDrafts } from '@/editor/draft.ts';
 import { strings } from '@/strings.ts';
 import { findEditor, pressEnter, typeInEditor } from '../../test/codemirror.ts';
-import { artifactSummary, artifactView, folderView, versionView } from '../../test/fixtures.ts';
+import {
+  artifactSummary,
+  artifactView,
+  folderView,
+  rejectedVersion,
+  versionView,
+} from '../../test/fixtures.ts';
 import { readMultipart } from '../../test/multipart.ts';
 import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
@@ -905,9 +911,9 @@ describe('SubagentEditorPage: the version that waits', () => {
 
   it('too large to compare opens no empty editor: the published version is offered', async () => {
     const { user, router } = open(WAITING, withWaiting(), null);
-    expect(await screen.findByText(e.waitingLost.title)).toBeTruthy();
+    expect(await screen.findByText(e.other.waiting.lost)).toBeTruthy();
     expect(screen.queryByRole('tab')).toBeNull();
-    expect(screen.queryByRole('button', { name: e.waitingLost.template })).toBeNull();
+    expect(screen.queryByRole('button', { name: e.lostTemplate })).toBeNull();
     await user.click(button('Start from version 1 instead'));
     expect((await screen.findByLabelText<HTMLTextAreaElement>('When to call it')).value).toBe(
       form.description,
@@ -949,8 +955,8 @@ describe('SubagentEditorPage: the version that waits', () => {
     const dialog = await screen.findByRole('alertdialog');
     await user.click(within(dialog).getByRole('button', { name: 'Drop them' }));
     const instead = await screen.findByRole('button', { name: offer });
-    expect(screen.getByText(e.waitingLost.title)).toBeTruthy();
-    expect(screen.queryByText(e.waitingLost.kept)).toBeNull();
+    expect(screen.getByText(e.other.waiting.lost)).toBeTruthy();
+    expect(screen.queryByText(e.other.waiting.lostKept)).toBeNull();
     expect(sessionStorage.getItem(KEY)).toBeNull();
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
     await user.click(instead);
@@ -963,9 +969,91 @@ describe('SubagentEditorPage: the version that waits', () => {
     await user.type(await screen.findByLabelText('When to call it'), ' Mine.');
     await user.click(button('Continue from it'));
     await user.click(await screen.findByRole('button', { name: 'Drop them' }));
-    expect(await screen.findAllByText(e.waitingLost.kept)).not.toHaveLength(0);
+    expect(await screen.findAllByText(e.other.waiting.lostKept)).not.toHaveLength(0);
     expect(whenToCall().value).toBe('Reviews code. Mine.');
     await waitFor(() => expect(whenToCall().readOnly).toBe(false));
     expect(router.state.location.search).toBe('');
+  });
+});
+
+describe('SubagentEditorPage: the rejected version', () => {
+  const REJECTED = `${EDIT}?from=rejected`;
+  const MINE = serializeSubagentForm({ ...form, description: 'Rejected.' });
+  const unpublished = { version: null, current: null, entry: null };
+  const { files } = waiting;
+  const withRejected = (over: Partial<ArtifactView> = {}) =>
+    subagentView(1, CONTENT, {
+      rejected: rejectedVersion({ name: SLUG, files }),
+      ...over,
+    });
+
+  function open(route: string, shown: ArtifactView, diff: string | null = MINE) {
+    signIn();
+    const sent = setupEdit(shown, () => answer(waiting), folderView({ review: 'required' }));
+    server.use(
+      http.get(`${VIEW_URL}/diff`, ({ request }) =>
+        new URL(request.url).search === `?from=0&to=rejected&id=${rejectedVersion().id}`
+          ? HttpResponse.json(diffOf(diff))
+          : errorResponse(422, 'invalid_request'),
+      ),
+    );
+    return { sent, ...renderWithApp(routes, { route }) };
+  }
+
+  it('is told of on the page of the subagent', async () => {
+    signIn();
+    common();
+    server.use(http.get(VIEW_URL, () => HttpResponse.json(withRejected(unpublished))));
+    renderWithApp(routes, { route: `/subagents/${SLUG}` });
+    expect(await screen.findByText('Maria rejected your version on Dec 3')).toBeTruthy();
+    const link = await screen.findByRole('link', { name: 'Change it and send again' });
+    expect(link.getAttribute('href')).toBe(REJECTED);
+  });
+
+  it('is told of with the note, and "Continue from it" sends its text', async () => {
+    const { user, sent } = open(EDIT, withRejected());
+    await screen.findByLabelText('When to call it');
+    expect(screen.getByText('“Say which browsers we test.”')).toBeTruthy();
+    await user.click(button('Continue from it'));
+    await screen.findByText('You go on from the rejected version.');
+    expect(whenToCall().value).toBe('Rejected.');
+    expect(screen.queryByRole('button', { name: 'Continue from it' })).toBeNull();
+    await user.click(button('Send for review'));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.fields).toEqual({ baseVersion: '1', keep: '[]' });
+    expect(sent[0]!.files).toEqual({ [ENTRY]: MINE });
+  });
+
+  it.each([
+    ['the published version', REJECTED, {}, 'Start from version 1 instead'],
+    ['the template', EDIT, unpublished, 'Start from the template'],
+  ])('too large to compare opens no empty editor: %s is offered', async (_, route, over, offer) => {
+    const { user } = open(route, withRejected(over), null);
+    expect(
+      await screen.findByText('The text of your rejected version cannot be opened here'),
+    ).toBeTruthy();
+    await user.click(button(offer));
+    await screen.findByLabelText('When to call it');
+    // It was there: the person has chosen another text.
+    expect(screen.queryByText(/There is no rejected version/)).toBeNull();
+  });
+
+  it('too large to compare takes nothing of what was typed', async () => {
+    const { user } = open(EDIT, withRejected(), null);
+    await user.type(await screen.findByLabelText('When to call it'), ' Mine.');
+    await user.click(button('Continue from it'));
+    await user.click(await screen.findByRole('button', { name: 'Drop them' }));
+    expect(
+      await screen.findAllByText(
+        'The text of your rejected version is too large to open here. Your text is still here.',
+      ),
+    ).not.toHaveLength(0);
+    expect(whenToCall().value).toBe('Reviews code. Mine.');
+  });
+
+  it('that is gone says so', async () => {
+    open(REJECTED, subagentView());
+    await screen.findByLabelText('When to call it');
+    expect(screen.getByText(/^There is no rejected version to go on from now/)).toBeTruthy();
   });
 });

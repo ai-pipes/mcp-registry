@@ -1,6 +1,6 @@
 import type { FileDiff, ManifestFile } from '@mcp/contracts';
 import { describe, expect, it } from 'vite-plus/test';
-import { artifactView, versionView } from '../../test/fixtures.ts';
+import { artifactView, rejectedVersion, versionView } from '../../test/fixtures.ts';
 import { utf8Size } from '@/lib/text.ts';
 import { buildUpload } from './buildUpload.ts';
 import { filesOfVersion, startFrom } from './startingText.ts';
@@ -12,6 +12,7 @@ const pending = versionView({
   baseVersion: 1,
 });
 const { current } = artifactView();
+const rejected = rejectedVersion();
 const unpublished = { version: null, current: null, entry: null };
 
 describe('startFrom', () => {
@@ -22,9 +23,18 @@ describe('startFrom', () => {
     // What is not there is passed over.
     ['published', 'waiting', artifactView()],
     ['published', 'rejected', artifactView({ pending })],
+    ['published', null, artifactView({ rejected })],
+    ['rejected', 'rejected', artifactView({ rejected })],
+    ['rejected', 'rejected', artifactView({ pending, rejected })],
+    ['published', 'waiting', artifactView({ rejected })],
     ['published', 'anything', artifactView({ pending })],
     ['waiting', null, artifactView({ ...unpublished, pending })],
     ['waiting', 'rejected', artifactView({ ...unpublished, pending })],
+    ['waiting', null, artifactView({ ...unpublished, pending, rejected })],
+    ['rejected', 'rejected', artifactView({ ...unpublished, pending, rejected })],
+    ['rejected', null, artifactView({ ...unpublished, rejected })],
+    ['rejected', 'waiting', artifactView({ ...unpublished, rejected })],
+    ['template', 'template', artifactView({ ...unpublished, rejected })],
     ['template', 'template', artifactView({ ...unpublished, pending })],
     ['published', 'template', artifactView({ pending })],
     ['template', null, artifactView(unpublished)],

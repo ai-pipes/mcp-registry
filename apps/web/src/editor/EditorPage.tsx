@@ -108,6 +108,7 @@ function SkillEditor({
   restored,
   startOver,
   switching,
+  noRejected,
   heir,
   view,
   reload,
@@ -290,6 +291,7 @@ function SkillEditor({
             rules={rules}
             from={from}
             baseVersion={baseVersion}
+            noRejected={noRejected}
             restored={restored}
             reupload={reupload}
             conflict={conflict}

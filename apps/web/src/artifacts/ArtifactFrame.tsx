@@ -5,6 +5,7 @@ import { useArtifact } from '@/api/artifacts.ts';
 import { isApiError } from '@/api/errors.ts';
 import { BackLink } from '@/components/BackLink.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
+import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { ListAlert } from '@/components/ListAlert.tsx';
 import { PageHeader } from '@/components/PageHeader.tsx';
 import { TabLinks, type TabLink } from '@/components/TabLinks.tsx';
@@ -19,10 +20,11 @@ import { strings } from '@/strings.ts';
 import { AboutPanel } from './AboutPanel.tsx';
 import { ArtifactActions } from './ArtifactActions.tsx';
 import { artifactErrorText } from './errors.ts';
-import { artifactUrl, kindText } from './kinds.ts';
+import { artifactUrl, kindText, rejectedEditUrl } from './kinds.ts';
 import { ArchiveBar, OldVersionBar } from './PageBars.tsx';
 import { PendingBanner } from './PendingBanner.tsx';
 import { hasNumber, isPublished } from './published.ts';
+import { RejectedBar } from './RejectedBar.tsx';
 import { useFolderRights } from './rights.ts';
 
 const t = strings.artifacts.page;
@@ -76,12 +78,15 @@ export function RightsAlert({ view, heir }: { view: ArtifactView; heir: Heir }) 
 /** Everything around the content of a skill or subagent, which its pages share. */
 export function ArtifactFrame({
   view,
+  known,
   shown,
   old,
   tab,
   children,
 }: {
   view: ArtifactView;
+  /** It is not out of date. */
+  known: boolean;
   /** The version on the page; null when nothing is published. */
   shown: VersionView | null;
   /** It is not the current one: it is only read. */
@@ -92,7 +97,7 @@ export function ArtifactFrame({
   const page = useRef<HTMLDivElement>(null);
   const { kind, slug } = view;
   const mine = useMine(view, page);
-  const { isAdmin } = useFolderRights(view.folder.slug);
+  const { isAdmin, canPublish, folderActive } = useFolderRights(view.folder.slug);
   const link = (name: typeof tab, sub?: 'history' | 'access'): TabLink => ({
     to: artifactUrl(kind, slug, sub),
     label: t.tabs[name],
@@ -125,6 +130,25 @@ export function ArtifactFrame({
       {!old && <ArchiveBar view={view} />}
       {!old && mine.alert}
       <RightsAlert view={view} heir={page} />
+      {!old && (
+        <RejectedBar
+          view={view}
+          published={known}
+          action={
+            canPublish &&
+            folderActive &&
+            view.status === 'active' && (
+              <HandOverLink
+                heir={page}
+                to={rejectedEditUrl(kind, slug)}
+                className={buttonVariants({ variant: 'outline', size: 'sm' })}
+              >
+                {strings.artifacts.rejected.again}
+              </HandOverLink>
+            )
+          }
+        />
+      )}
       {!old && <PendingBanner artifact={view} heir={page} />}
       {isPublished(view) && (
         <OldVersionBar

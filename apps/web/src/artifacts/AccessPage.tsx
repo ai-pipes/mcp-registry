@@ -110,8 +110,8 @@ export function AccessPage({ kind }: { kind: ArtifactKind }) {
   return (
     // Another artifact is another page: an open question must not stay.
     <ArtifactGate key={`${kind}/${slug}`} kind={kind} slug={slug}>
-      {(view) => (
-        <ArtifactFrame view={view} shown={view.current} old={false} tab="access">
+      {(view, { known }) => (
+        <ArtifactFrame view={view} known={known} shown={view.current} old={false} tab="access">
           <Access view={view} />
         </ArtifactFrame>
       )}
