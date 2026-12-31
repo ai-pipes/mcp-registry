@@ -158,6 +158,10 @@ func (r *repo) AuthoredAmong(context.Context, []string, string) (map[string]bool
 	return map[string]bool{}, nil
 }
 
+func (r *repo) LastRejected(context.Context, string, string) (*domain.Version, error) {
+	return nil, nil
+}
+
 func (r *repo) FindVersion(_ context.Context, id string, n int) (*domain.Version, error) {
 	for _, v := range r.versions[id] {
 		if v.Number == n {

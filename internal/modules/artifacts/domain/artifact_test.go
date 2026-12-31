@@ -367,3 +367,30 @@ func TestRejectedIsKeptUntilReload(t *testing.T) {
 		t.Fatal("a reloaded artifact has a rejected version")
 	}
 }
+
+// Only a rejection has a time of rejection: an approved version has the time it was published.
+func TestRejectRecordsWhen(t *testing.T) {
+	a := newTestArtifact(t, false)
+	at := t0.Add(time.Hour)
+	submit(t, a, "p1", 1, true)
+	v, err := a.Reject(ReviewParams{VersionID: "p1", ReviewerID: "r", Now: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := a.Rejected()
+	if v.RejectedAt == nil || !v.RejectedAt.Equal(at) || kept.RejectedAt == nil || !kept.RejectedAt.Equal(at) {
+		t.Fatalf("rejected at %v, kept %v; want %v", v.RejectedAt, kept.RejectedAt, at)
+	}
+	*v.RejectedAt = t0
+	if !a.Rejected().RejectedAt.Equal(at) {
+		t.Fatal("the returned version shares its time with the aggregate")
+	}
+
+	submit(t, a, "p2", 1, true)
+	if p := a.Pending(); p.RejectedAt != nil {
+		t.Fatalf("a waiting version was rejected at %v", p.RejectedAt)
+	}
+	if v, err = a.Approve(ReviewParams{VersionID: "p2", ReviewerID: "r", Now: at}); err != nil || v.RejectedAt != nil {
+		t.Fatalf("approved: %+v, %v", v, err)
+	}
+}

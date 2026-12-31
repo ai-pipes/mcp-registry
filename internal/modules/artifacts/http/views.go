@@ -42,6 +42,13 @@ type versionDTO struct {
 	ReviewNote   *string                `json:"reviewNote"`
 }
 
+// rejectedDTO is a rejected version as its author reads it again; no list has it.
+type rejectedDTO struct {
+	versionDTO
+	ReviewerName *string `json:"reviewerName"`
+	RejectedAt   string  `json:"rejectedAt"`
+}
+
 type folderRefDTO struct {
 	Slug string `json:"slug"`
 	Name string `json:"name"`
@@ -82,10 +89,11 @@ type sourceDTO struct {
 
 type artifactDTO struct {
 	summaryDTO
-	Current *versionDTO `json:"current"`
-	Pending *versionDTO `json:"pending"`
-	Entry   *entryDTO   `json:"entry"`
-	Source  *sourceDTO  `json:"source"`
+	Current  *versionDTO  `json:"current"`
+	Pending  *versionDTO  `json:"pending"`
+	Rejected *rejectedDTO `json:"rejected,omitempty"`
+	Entry    *entryDTO    `json:"entry"`
+	Source   *sourceDTO   `json:"source"`
 	// Revision: see folderDTO.Revision.
 	Revision int `json:"revision,omitempty"`
 }
@@ -244,6 +252,9 @@ func toArtifactDTO(a artifacts.ArtifactView, entry *entryDTO) artifactDTO {
 	out := artifactDTO{
 		summaryDTO: toSummaryDTO(a), Current: toVersionDTOPtr(a.Current), Pending: toVersionDTOPtr(a.Pending), Entry: entry,
 		Revision: a.Revision,
+	}
+	if v := a.Rejected; v != nil {
+		out.Rejected = &rejectedDTO{versionDTO: toVersionDTO(v.VersionView), ReviewerName: v.ReviewerName, RejectedAt: iso(v.RejectedAt)}
 	}
 	if s := a.Source; s != nil {
 		out.Source = &sourceDTO{Host: s.Host, Repo: s.Repo, Path: s.Path, Ref: s.Ref, SyncedVersion: s.SyncedVersion}

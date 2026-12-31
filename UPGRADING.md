@@ -238,7 +238,7 @@ From 3.0.0 mcp-registry keeps skills and subagents itself, so a separate skills-
 
 ## Going back
 
-**From the release that adds Home.** It adds the migration `0031_calls_by_user.sql` (an index of the call log by person): once it has started on a database, 3.1.x refuses it with the newer-database fatal below. Going back means restoring the dump taken before the upgrade, as below.
+**From the release that adds Home.** It adds the migrations `0031_calls_by_user.sql` (an index of the call log by person) and `0032_version_rejected_at.sql` (when a version of a skill or subagent was rejected): once it has started on a database, 3.1.x refuses it with the newer-database fatal below. Going back means restoring the dump taken before the upgrade, as below.
 
 **From the release that adds access rules of tools.** It adds the migration `0030_tool_access.sql`: once it has started on a database, 3.0.x refuses it with the newer-database fatal below. Going back means restoring the dump taken before the upgrade, as below.
 

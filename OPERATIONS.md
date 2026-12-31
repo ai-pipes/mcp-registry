@@ -137,6 +137,7 @@ From 3.0.0 the gateway keeps skills and subagents for agents (see [MCP.md](MCP.m
   | The baseline                      | has no effect, also when `required`                       | is kept                                                                                  |
 
 - **Review.** In a folder with review, a new version waits as pending: its author and the folder's reviewers (and admins) see it, everyone else still gets the published version, and an agent never gets the pending one. Reviewers find it in `GET /api/reviews` and approve or reject it. A skill that was never published is invisible to everyone else.
+- **After a rejection** the author, and nobody else, administrators included, still reads their version: `GET /api/artifacts/<kind>/<slug>` has it as `rejected`, with who rejected it, when and the note, and `GET /api/artifacts/<kind>/<slug>/diff?from=0&to=rejected&id=<id>` gives its text (404 for any other id and any other person). It goes once the author sends another version or a new one is published. Withdrawing one's own version is no rejection, and a version rejected before the release that adds Home is not shown.
 - **Baselines are admin-only** (`/api/baselines`): a skill given to everyone the access admits, `required` (cannot be hidden) or `default` (the person may hide it). People add more skills or whole folders to their own skill set by subscribing. The web UI has its own words for this:
 
   | REST API and audit log                  | Web UI                                                         |

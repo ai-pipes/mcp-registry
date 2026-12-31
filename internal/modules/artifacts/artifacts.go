@@ -47,6 +47,8 @@ type (
 	VersionView = app.VersionView
 	// ArtifactView is an artifact with its current (and maybe pending) version.
 	ArtifactView = app.ArtifactView
+	// RejectedView is a rejected version as its author reads it again.
+	RejectedView = app.RejectedView
 	// ListQuery asks for one page of the visible artifacts of a kind.
 	ListQuery = app.ListQuery
 	// ArtifactPage is one page of a listing and where the next one starts.

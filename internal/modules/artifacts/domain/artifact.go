@@ -324,6 +324,7 @@ func (a *Artifact) Reject(p ReviewParams) (*Version, error) {
 	v := a.pending
 	a.pending = nil
 	v.State = StateRejected
+	v.RejectedAt = clonePtr(&p.Now)
 	v.ReviewerID = clonePtr(&p.ReviewerID)
 	v.ReviewNote = clonePtr(p.Note)
 	a.rejected = v

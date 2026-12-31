@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -445,8 +446,19 @@ func TestDiffQuery(t *testing.T) {
 	if q := e.svc.diff; q.From != 0 || q.To != 3 || q.ToPending {
 		t.Fatalf("query %+v", q)
 	}
+	e.do("GET", "/api/artifacts/skill/deploy/diff?from=0&to=rejected&id="+versionID, nil)
+	if q := e.svc.diff; q.From != 0 || q.To != 0 || q.ToPending || q.RejectedID != versionID || q.UserID != member.UserID {
+		t.Fatalf("query %+v", q)
+	}
+	e.do("GET", "/api/artifacts/skill/deploy/diff?from=0&to=3&id="+versionID, nil)
+	if q := e.svc.diff; q.To != 3 || q.RejectedID != "" {
+		t.Fatalf("an id without to=rejected: %+v", q)
+	}
 	e.svc.calls = nil
-	for _, q := range []string{"from=1&to=0", "to=1", "from=1", "from=-1&to=1", "from=1&to=x", "from=1&to=2147483648"} {
+	for _, q := range []string{"from=0&to=rejected", "from=0&to=rejected&id="} {
+		wantReply(t, e.do("GET", "/api/artifacts/skill/deploy/diff?"+q, nil), 422, errBody("invalid_request", "id: is required"))
+	}
+	for _, q := range []string{"to=rejected&id=" + versionID, "from=1&to=0", "to=1", "from=1", "from=-1&to=1", "from=1&to=x", "from=1&to=2147483648"} {
 		wantCode(t, e.do("GET", "/api/artifacts/skill/deploy/diff?"+q, nil), 422, "invalid_request")
 	}
 	if len(e.svc.calls) != 0 {
@@ -582,4 +594,52 @@ func (w *tripwire) Read(p []byte) (int, error) {
 		return n, errors.New("read past the limit")
 	}
 	return n, err
+}
+
+// The rejected version is part of one artifact's answer and of no list, whatever the use case gave.
+func TestTheRejectedVersionIsInOneAnswerOnly(t *testing.T) {
+	e := newEnv(t)
+	note, reviewerID, name := "say what it needs", admin.UserID, "Rob"
+	v := sampleVersion()
+	v.ID, v.Number, v.State, v.PublishedAt, v.ReviewerID, v.ReviewNote = versionID, 0, artifacts.StateRejected, nil, &reviewerID, &note
+	view := sampleView()
+	view.Rejected = &artifacts.RejectedView{VersionView: v, ReviewerName: &name, RejectedAt: t0}
+	e.svc.view = view
+	got := e.do("GET", "/api/artifacts/skill/deploy", nil)
+	valid(t, "ArtifactView", got.Body)
+	var body struct {
+		Rejected map[string]any `json:"rejected"`
+	}
+	if err := json.Unmarshal([]byte(got.Body), &body); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]any{
+		"id": versionID, "number": nil, "state": "rejected", "reviewNote": note, "reviewerId": reviewerID,
+		"reviewerName": name, "rejectedAt": "2026-12-13T10:00:00.123Z",
+	} {
+		if got, ok := body.Rejected[key]; !ok || got != want {
+			t.Errorf("%s = %v (%v), want %v", key, got, ok, want)
+		}
+	}
+
+	view.Rejected.ReviewerName = nil
+	got = e.do("GET", "/api/artifacts/skill/deploy", nil)
+	valid(t, "ArtifactView", got.Body)
+	if !strings.Contains(got.Body, `"reviewerName":null`) {
+		t.Fatalf("an unknown reviewer: %s", got.Body)
+	}
+
+	e.svc.pendingItems = []artifacts.ReviewItem{{Artifact: view, Pending: sampleVersion()}}
+	e.svc.result = artifacts.SearchResult{Hits: []artifacts.ArtifactHit{{Artifact: view, Score: 1}}}
+	for _, path := range []string{"/api/reviews", "/api/artifacts/skill?q=deploy"} {
+		got := e.do("GET", path, nil)
+		if got.Status != 200 || !strings.Contains(got.Body, `"slug":"deploy"`) || strings.Contains(got.Body, "rejected") || strings.Contains(got.Body, note) {
+			t.Errorf("%s: %d %s", path, got.Status, got.Body)
+		}
+	}
+
+	e.svc.view.Rejected = nil
+	if got := e.do("GET", "/api/artifacts/skill/deploy", nil); strings.Contains(got.Body, "rejected") {
+		t.Fatalf("nothing rejected: %s", got.Body)
+	}
 }

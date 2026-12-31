@@ -13,6 +13,7 @@ Skills and subagents, folders with policies, reviews, skill sets. Schema `artifa
 
 - MCP serves only the current published version of an active artifact in a visible, active folder; never a pending or rejected one.
 - An artifact with nothing published exists only for admins, the folder's reviewers while it is pending, and authors of any of its versions. Everyone else gets the answer for a missing one. `ListPage` applies the same rule in SQL as `knowsArtifact` in Go: **change both**.
+- **A rejected version is its author's alone** (`LastRejected`): no role opens it, and only the read of one artifact and its diff carry it. Do not put it into `toArtifactView`, which lists, reviews, search and MCP share.
 - **Every search hit is checked on the live artifact** (kind, status, version, its current folder) before the limit: the index follows a move only later.
 - Folder policies are shown to admins only: group names and user ids are administrative information.
 - Explain access only through `Reasons` / `CanSee`, so the explanation cannot differ from the decision. `audience` (everyone or restricted, no names) and `revision` go only to those who may publish in the folder.

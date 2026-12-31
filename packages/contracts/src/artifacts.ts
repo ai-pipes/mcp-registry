@@ -77,6 +77,16 @@ export const VersionView = z.object({
 });
 export type VersionView = z.infer<typeof VersionView>;
 
+/**
+ * A version a reviewer rejected, for its author alone: administrators and reviewers do not get
+ * another person's. `reviewerName` is null when the reviewer is unknown (e.g. no longer exists).
+ */
+export const RejectedVersion = VersionView.extend({
+  reviewerName: z.string().nullable(),
+  rejectedAt: z.string(),
+});
+export type RejectedVersion = z.infer<typeof RejectedVersion>;
+
 /** Where an imported artifact came from; `syncedVersion` is the last version taken from upstream. */
 export const ArtifactSource = z.object({
   host: z.string(),
@@ -121,6 +131,11 @@ export type ArtifactList = z.infer<typeof ArtifactList>;
 export const ArtifactView = ArtifactSummary.extend({
   current: VersionView.nullable(),
   pending: VersionView.nullable(),
+  /**
+   * The caller's own newest version when somebody else rejected it and nothing was published since;
+   * absent otherwise. Its text is `GET …/diff?from=0&to=rejected&id=`.
+   */
+  rejected: RejectedVersion.optional(),
   /** The kind's entry file (`SKILL.md`, `SUBAGENT.md`) of the current version. */
   entry: z.object({ path: z.string(), content: z.string(), sha256: z.string() }).nullable(),
   source: ArtifactSource.nullable(),
@@ -383,11 +398,18 @@ export const ListArtifactsQuery = z.object({
 });
 export type ListArtifactsQuery = z.infer<typeof ListArtifactsQuery>;
 
-/** `GET /api/artifacts/{kind}/{slug}/diff?from=&to=`; `from=0` is the empty version. */
-export const DiffQuery = z.object({
-  from: z.coerce.number().int().min(0).max(MAX_VERSION),
-  to: z.union([z.literal('pending'), z.coerce.number().int().min(1).max(MAX_VERSION)]),
-});
+/**
+ * `GET /api/artifacts/{kind}/{slug}/diff?from=&to=&id=`; `from=0` is the empty version. `to=rejected`
+ * is the caller's `rejected` version of the artifact and needs its `id`: when it is another one by
+ * now, or not theirs, the answer is 404.
+ */
+export const DiffQuery = z
+  .object({
+    from: z.coerce.number().int().min(0).max(MAX_VERSION),
+    to: z.union([z.enum(['pending', 'rejected']), z.coerce.number().int().min(1).max(MAX_VERSION)]),
+    id: z.string().optional(),
+  })
+  .refine((q) => q.to !== 'rejected' || !!q.id, { message: 'is required', path: ['id'] });
 export type DiffQuery = z.infer<typeof DiffQuery>;
 
 /**

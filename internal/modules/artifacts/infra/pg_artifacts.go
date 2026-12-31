@@ -304,6 +304,23 @@ func (r *pgArtifacts) AuthoredAmong(ctx context.Context, artifactIDs []string, u
 	return out, nil
 }
 
+// LastRejected takes the user's newest version, whatever became of it, and only then asks whether it
+// is one to show: asked the other way round, a withdrawn version would uncover an older rejection.
+func (r *pgArtifacts) LastRejected(ctx context.Context, artifactID, userID string) (*domain.Version, error) {
+	if !isUUID(artifactID) || !isUUID(userID) {
+		return nil, nil
+	}
+	versions, err := r.versions(ctx, `v.id = (select w.id from artifacts.versions w
+        where w.artifact_id = $1::uuid and w.author_id = $2::uuid order by w.created_at desc, w.id desc limit 1)
+      and v.state = 'rejected' and v.reviewer_id <> v.author_id and v.rejected_at is not null
+      and not exists (select 1 from artifacts.versions p where p.artifact_id = v.artifact_id and p.published_at > v.rejected_at)`,
+		artifactID, userID)
+	if err != nil || len(versions) == 0 {
+		return nil, err
+	}
+	return &versions[0].v, nil
+}
+
 // currentParam is the current_version column: null while nothing is published.
 func currentParam(a *domain.Artifact) *int {
 	if n := a.CurrentNumber(); n > 0 {

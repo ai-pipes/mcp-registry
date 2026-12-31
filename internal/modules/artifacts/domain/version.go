@@ -33,6 +33,9 @@ type Version struct {
 	SourceCommit   *string
 	CreatedAt      time.Time
 	PublishedAt    *time.Time
+	// RejectedAt is when the version was rejected: set by Reject alone, so nil also for one rejected
+	// before the time was recorded.
+	RejectedAt *time.Time
 
 	ReviewerID, ReviewNote *string
 }
@@ -88,6 +91,7 @@ func (v Version) clone() Version {
 	v.RestoredFrom = clonePtr(v.RestoredFrom)
 	v.SourceCommit = clonePtr(v.SourceCommit)
 	v.PublishedAt = clonePtr(v.PublishedAt)
+	v.RejectedAt = clonePtr(v.RejectedAt)
 	v.ReviewerID = clonePtr(v.ReviewerID)
 	v.ReviewNote = clonePtr(v.ReviewNote)
 	return v

@@ -38,18 +38,21 @@ type FileDiff struct {
 }
 
 // DiffQuery asks for the difference between version From (0 = the empty one) and either published
-// version To or, with ToPending, the pending version.
+// version To, with ToPending the pending version or, with RejectedID, the principal's own rejected
+// version (LastRejected) when it still has that id.
 type DiffQuery struct {
 	Principal
 	Kind      domain.Kind
 	Slug      string
 	From, To  int
 	ToPending bool
+	// RejectedID names the version, so that a caller never gets the text of another one than it shows.
+	RejectedID string
 }
 
 // DiffVersions compares the files of two versions of an artifact the principal may see, ordered
-// by path. A hidden artifact, an unknown or unpublished number, and a pending version the
-// principal may not see (or that does not exist) are all not_found.
+// by path. A hidden artifact, an unknown or unpublished number, and a pending or rejected version
+// the principal may not see (or that does not exist) are all not_found.
 func DiffVersions(ctx context.Context, deps Deps, q DiffQuery) ([]FileDiff, error) {
 	a, f, err := visibleArtifact(ctx, deps, q.Principal, q.Kind, q.Slug, false)
 	if err != nil {
@@ -63,13 +66,20 @@ func DiffVersions(ctx context.Context, deps Deps, q DiffQuery) ([]FileDiff, erro
 		}
 		from = v.Manifest
 	}
-	if q.ToPending {
+	switch {
+	case q.ToPending:
 		pending := visiblePending(a, f, q.Principal)
 		if pending == nil {
 			return nil, kernel.NewDomainError(domain.CodeNotFound, fmt.Sprintf("%s %q has no pending version", q.Kind, q.Slug))
 		}
 		to = pending.Manifest
-	} else {
+	case q.RejectedID != "":
+		v, err := rejectedVersion(ctx, deps, a, q.Principal, q.RejectedID)
+		if err != nil {
+			return nil, err
+		}
+		to = v.Manifest
+	default:
 		v, err := publishedVersion(ctx, deps, a, q.To)
 		if err != nil {
 			return nil, err

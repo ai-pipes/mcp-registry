@@ -448,9 +448,13 @@ func (h *handlers) diff(w http.ResponseWriter, r *http.Request) {
 	q := httpx.QueryValues(r.URL.RawQuery)
 	var f httpx.Fields
 	dq := artifacts.DiffQuery{Principal: p, Kind: kind, Slug: slug, From: requiredQueryInt(&f, q, "from", 0, maxVersion)}
-	if vals, present := q["to"]; present && vals[0] == "pending" {
+	switch q.Get("to") {
+	case "pending":
 		dq.ToPending = true
-	} else {
+	case "rejected":
+		dq.RejectedID = q.Get("id")
+		f.Check(dq.RejectedID != "", "id", "is required")
+	default:
 		dq.To = requiredQueryInt(&f, q, "to", 1, maxVersion)
 	}
 	if err := f.Err(); err != nil {

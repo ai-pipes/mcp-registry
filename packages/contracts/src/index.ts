@@ -109,6 +109,7 @@ export {
   MoveArtifactRequest,
   PersonAccess,
   PublishVersionFields,
+  RejectedVersion,
   RestoreVersionRequest,
   ReviewItem,
   ReviewRequest,

@@ -7,10 +7,16 @@
       "minimum": 0,
       "type": "integer"
     },
+    "id": {
+      "type": "string"
+    },
     "to": {
       "anyOf": [
         {
-          "const": "pending",
+          "enum": [
+            "pending",
+            "rejected"
+          ],
           "type": "string"
         },
         {

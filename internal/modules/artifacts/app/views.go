@@ -48,11 +48,22 @@ type ArtifactView struct {
 	Status            domain.Status
 	Current           *VersionView
 	Pending           *VersionView
-	Source            *domain.Source
-	UpdatedAt         time.Time
+	// Rejected is the viewer's own rejected version (LastRejected), whoever they are: administrators
+	// and reviewers are not shown another person's. Only GetArtifact fills it.
+	Rejected  *RejectedView
+	Source    *domain.Source
+	UpdatedAt time.Time
 	// Revision grows with every change of the artifact; 0 (not told) for who may not publish into
 	// its folder.
 	Revision int
+}
+
+// RejectedView is a rejected version as its author reads it again. ReviewerName is nil when identity
+// does not know who rejected it.
+type RejectedView struct {
+	VersionView
+	ReviewerName *string
+	RejectedAt   time.Time
 }
 
 // ArtifactSummary is an artifact in a listing, without its versions' contents. Version is the

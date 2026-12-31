@@ -10,14 +10,22 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/artifacts/domain"
 )
 
-// GetArtifact reads an artifact the principal may see; hidden and missing are both not_found.
+// GetArtifact reads an artifact the principal may see, with their own rejected version if it still
+// wants an answer; hidden and missing are both not_found.
 func GetArtifact(ctx context.Context, deps Deps, p Principal, kind domain.Kind, slug string) (ArtifactView, error) {
 	a, f, err := visibleArtifact(ctx, deps, p, kind, slug, false)
 	if err != nil {
 		return ArtifactView{}, err
 	}
 	v := toArtifactView(a, f, p)
-	if err := withAuthorNames(ctx, deps, v.Current, v.Pending); err != nil {
+	if v.Rejected, err = rejectedView(ctx, deps, a, p); err != nil {
+		return ArtifactView{}, err
+	}
+	shown := []*VersionView{v.Current, v.Pending}
+	if v.Rejected != nil {
+		shown = append(shown, &v.Rejected.VersionView)
+	}
+	if err := withAuthorNames(ctx, deps, shown...); err != nil {
 		return ArtifactView{}, err
 	}
 	return v, nil

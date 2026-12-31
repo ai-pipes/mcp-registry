@@ -77,6 +77,7 @@ type memArtifacts struct {
 	byID     map[string]*domain.Artifact
 	versions map[string][]domain.Version // published versions per artifact id, by number
 	authors  map[string][]string         // authors of every version per artifact id (AuthoredAmong)
+	stored   map[string][]domain.Version // every version stored per artifact id, any state (LastRejected)
 	blobs    *memBlobs
 	folders  *memFolders // Move compares their revisions
 	writes   []write
@@ -87,6 +88,9 @@ type memArtifacts struct {
 	findByIDErr error
 	// authorsErr, when set, is what AuthoredAmong answers.
 	authorsErr error
+	// rejectedErr, when set, is what LastRejected answers; rejectedCalls counts its calls.
+	rejectedErr   error
+	rejectedCalls int
 	// authoredCalls is the ids each AuthoredAmong call asked about, in call order.
 	authoredCalls [][]string
 	// pages is the query of each ListPage call; listErr, when set, is what it answers.
@@ -119,6 +123,16 @@ func (m *memArtifacts) record(a *domain.Artifact, blobs map[string][]byte) {
 			m.authors[a.ID()] = append(m.authors[a.ID()], v.AuthorID)
 		}
 	}
+	for _, v := range []*domain.Version{a.Current(), a.Pending(), a.Rejected()} {
+		if v != nil {
+			m.stored[a.ID()] = append(slices.DeleteFunc(m.stored[a.ID()], func(s domain.Version) bool { return s.ID == v.ID }), *v)
+		}
+	}
+	// a replaced pending version is deleted
+	pending := a.Pending()
+	m.stored[a.ID()] = slices.DeleteFunc(m.stored[a.ID()], func(s domain.Version) bool {
+		return s.State == domain.StatePending && (pending == nil || s.ID != pending.ID)
+	})
 	if cur := a.Current(); cur != nil {
 		vs := m.versions[a.ID()]
 		if len(vs) < cur.Number {
@@ -318,6 +332,28 @@ func (m *memArtifacts) AuthoredAmong(_ context.Context, ids []string, userID str
 		}
 	}
 	return out, nil
+}
+
+func (m *memArtifacts) LastRejected(_ context.Context, id, userID string) (*domain.Version, error) {
+	m.rejectedCalls++
+	if m.rejectedErr != nil {
+		return nil, m.rejectedErr
+	}
+	var last *domain.Version
+	for _, v := range m.stored[id] {
+		if v.AuthorID == userID && (last == nil || v.CreatedAt.After(last.CreatedAt) || v.CreatedAt.Equal(last.CreatedAt) && v.ID > last.ID) {
+			last = &v
+		}
+	}
+	if last == nil || last.State != domain.StateRejected || last.RejectedAt == nil || *last.ReviewerID == userID {
+		return nil, nil
+	}
+	for _, v := range m.stored[id] {
+		if v.PublishedAt != nil && v.PublishedAt.After(*last.RejectedAt) {
+			return nil, nil
+		}
+	}
+	return last, nil
 }
 
 func (m *memArtifacts) Create(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error {
@@ -600,7 +636,7 @@ type env struct {
 func newEnv() *env {
 	blobs := &memBlobs{byHash: map[string][]byte{}}
 	e := &env{
-		artifacts: &memArtifacts{byID: map[string]*domain.Artifact{}, versions: map[string][]domain.Version{}, authors: map[string][]string{}, blobs: blobs},
+		artifacts: &memArtifacts{byID: map[string]*domain.Artifact{}, versions: map[string][]domain.Version{}, authors: map[string][]string{}, stored: map[string][]domain.Version{}, blobs: blobs},
 		folders:   &memFolders{byID: map[string]*domain.Folder{}},
 		sets: &memSkillSets{
 			baselines: map[string]domain.Baseline{}, subs: map[string][]domain.Subscription{},

@@ -50,6 +50,10 @@ type ArtifactRepository interface {
 	// ids. It tells who may still see an artifact whose only versions were rejected (the aggregate
 	// keeps no rejected version); one call answers for all of them.
 	AuthoredAmong(ctx context.Context, artifactIDs []string, userID string) (map[string]bool, error)
+	// LastRejected is the user's newest version of the artifact when somebody else rejected it and
+	// nothing was published since; nil otherwise. Newest counts versions in any state, so one the user
+	// sent later, or withdrew, takes its place; a rejection without a recorded time is not told.
+	LastRejected(ctx context.Context, artifactID, userID string) (*domain.Version, error)
 	// Create stores a new artifact and the blobs of its content; a duplicate (kind, slug) is a
 	// domain.CodeExists error.
 	Create(ctx context.Context, a *domain.Artifact, blobs map[string][]byte, eff kernel.Effects) error
