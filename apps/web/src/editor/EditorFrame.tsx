@@ -7,6 +7,8 @@ import { CARD } from '@/components/Panel.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { frontMatterName } from '@/lib/frontMatter.ts';
+import { visibleText } from '@/lib/hiddenText.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 
@@ -112,5 +114,40 @@ export function NameField({
         </p>
       )}
     </section>
+  );
+}
+
+/** The card of the file that is edited, with its path above. */
+export function EditedFile({ path, children }: { path: string; children: ReactNode }) {
+  return (
+    <section aria-label={visibleText(path)} className={CARD}>
+      <h2 className="border-b px-4 py-2.5 font-mono text-[0.8125rem] font-medium wrap-anywhere md:px-6">
+        <VisibleText text={path} />
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+/** That the text gives another name than the page. A hint only: the server decides (`name_mismatch`). */
+export function NameWarning({
+  entry,
+  text,
+  name,
+}: {
+  /** The path of the entry file. */
+  entry: string;
+  /** Its text; undefined while the page does not have it. */
+  text: string | undefined;
+  /** '' while none is typed. */
+  name: string;
+}) {
+  const given = text === undefined ? null : frontMatterName(text);
+  return (
+    <div role="status" className="text-sm wrap-anywhere text-destructive empty:absolute">
+      {given !== null && name !== '' && given !== name && (
+        <VisibleText text={t.nameMismatch(entry, given, name)} />
+      )}
+    </div>
   );
 }

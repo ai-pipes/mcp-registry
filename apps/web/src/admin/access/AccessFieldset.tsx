@@ -1,7 +1,7 @@
-import { useId, useRef } from 'react';
+import { useRef } from 'react';
 import { Field } from '@/components/Field.tsx';
-import { Label } from '@/components/ui/label';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { RadioChoice } from '@/components/RadioChoice.tsx';
+import { RadioGroup } from '@/components/ui/radio-group';
 import { GroupsInput } from '@/admin/servers/GroupsInput.tsx';
 import { PeoplePicker } from '@/admin/users/PeoplePicker.tsx';
 import { strings } from '@/strings.ts';
@@ -25,31 +25,6 @@ export interface AccessFieldsetProps {
   value: AccessValue;
   onChange: (v: AccessValue) => void;
   errors?: { groups?: string | undefined; users?: string | undefined } | undefined;
-}
-
-function Choice({
-  value,
-  label,
-  hint,
-}: {
-  value: string;
-  label: string;
-  hint?: string | undefined;
-}) {
-  const id = useId();
-  return (
-    <div className="flex flex-col gap-0.5">
-      <Label className="font-normal">
-        <RadioGroupItem value={value} aria-describedby={hint === undefined ? undefined : id} />
-        {label}
-      </Label>
-      {hint !== undefined && (
-        <p id={id} className="pl-[25px] text-[0.8125rem] text-muted-foreground">
-          {hint}
-        </p>
-      )}
-    </div>
-  );
 }
 
 /** Who an access lets in: everyone, or the groups (`GroupsInput`) and people (`PeoplePicker`) named. */
@@ -82,9 +57,9 @@ export function AccessFieldset({
           else if (v === 'all' || v === 'groups') change({ kind: v });
         }}
       >
-        {nobody && <Choice value="nobody" label={nobody.label} />}
-        <Choice value="all" label={allLabel} hint={allHint} />
-        <Choice value="groups" label={groupsLabel} hint={groupsHint} />
+        {nobody && <RadioChoice value="nobody" label={nobody.label} />}
+        <RadioChoice value="all" label={allLabel} hint={allHint} />
+        <RadioChoice value="groups" label={groupsLabel} hint={groupsHint} />
       </RadioGroup>
       {value.kind === 'groups' && !nobody?.selected && (
         <>

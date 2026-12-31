@@ -37,6 +37,8 @@ export interface Draft {
    * is not in `files` is gone because the person wants it so.
    */
   began?: string[];
+  /** A tool of a subagent that is typed into its field and not added yet. */
+  typedTool?: string;
 }
 
 export interface DraftFrom {
@@ -143,6 +145,7 @@ const StoredDraft = z.object({
     })
     .optional(),
   began: z.array(z.string()).optional(),
+  typedTool: z.string().optional(),
 });
 
 /**
@@ -168,6 +171,7 @@ function serialize(d: Draft): string {
     reupload: [...reupload],
     ...(d.from === undefined ? {} : { from: d.from }),
     ...(d.began === undefined ? {} : { began: d.began }),
+    ...(d.typedTool === undefined ? {} : { typedTool: d.typedTool }),
   };
   return JSON.stringify(stored);
 }
@@ -213,13 +217,14 @@ export function loadDraft(key: string, user: string): Draft | null {
     clearDraft(key);
     return null;
   }
-  const { baseVersion, folder, from, began, ...rest } = parsed.data;
+  const { baseVersion, folder, from, began, typedTool, ...rest } = parsed.data;
   return {
     ...rest,
     ...(folder === undefined ? {} : { folder }),
     ...(baseVersion === undefined ? {} : { baseVersion }),
     ...(from === undefined ? {} : { from }),
     ...(began === undefined ? {} : { began }),
+    ...(typedTool === undefined ? {} : { typedTool }),
   };
 }
 

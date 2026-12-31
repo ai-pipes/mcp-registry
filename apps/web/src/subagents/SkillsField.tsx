@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/combobox';
 import { Label } from '@/components/ui/label';
 import { keptOnEscape } from '@/lib/keptOnEscape.ts';
+import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { MAX_SUBAGENT_SKILLS } from './subagentMd.ts';
 
@@ -22,6 +23,8 @@ const t = strings.subagentEditor;
 interface SkillsFieldProps {
   value: string[];
   onChange: (skills: string[]) => void;
+  /** Nothing can be edited. */
+  locked: boolean;
 }
 
 /**
@@ -29,20 +32,22 @@ interface SkillsFieldProps {
  * /api/artifacts/skill?status=active`, every page of it); at most 20. A chosen skill that is no longer listed (archived
  * meanwhile) stays as a chip until removed: the server decides whether it may stay.
  */
-export function SkillsField({ value, onChange }: SkillsFieldProps) {
-  const active = useAllActiveArtifacts('skill');
+export function SkillsField({ value, onChange, locked }: SkillsFieldProps) {
+  const active = useLoaded(useAllActiveArtifacts('skill'));
   const anchor = useComboboxAnchor();
   const full = value.length >= MAX_SUBAGENT_SKILLS;
   const listed = (active.data ?? []).map((s) => s.slug);
   // When full, only the chosen ones are offered (to unpick); nothing more can be added.
-  const none = active.isError ? artifactErrorText(active.error) : t.skillsNone;
+  let none: string = active.known ? t.skillsNone : strings.common.loading;
+  if (active.failure) none = artifactErrorText(active.failure);
   const items = full ? value : [...new Set([...listed, ...value])];
 
   return (
-    <div className="flex max-w-xl flex-col gap-2">
+    <div className="flex flex-col gap-1.5">
       <Label htmlFor="subagent-skills">{t.skills}</Label>
       <Combobox
         multiple
+        readOnly={locked}
         items={items}
         value={value}
         onValueChange={(next: string[], details) => {

@@ -585,14 +585,16 @@ describe('EditorPage: editing', () => {
     );
     renderWithApp(routes, { route: EDIT });
     const view = await findEditor();
-    expect(await screen.findByText(strings.editor.nameMismatch('other', SLUG))).toBeTruthy();
+    expect(
+      await screen.findByText(strings.editor.nameMismatch('SKILL.md', 'other', SLUG)),
+    ).toBeTruthy();
     act(() => {
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: `---\nname: ${SLUG}\n---\n` },
       });
     });
     await waitFor(() =>
-      expect(screen.queryByText(strings.editor.nameMismatch('other', SLUG))).toBeNull(),
+      expect(screen.queryByText(strings.editor.nameMismatch('SKILL.md', 'other', SLUG))).toBeNull(),
     );
   });
 

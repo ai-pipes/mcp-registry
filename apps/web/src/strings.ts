@@ -2664,8 +2664,13 @@ export const strings = {
     waitingNotRead:
       'The version that waits for review could not be loaded. Your text is still here.',
     waitsNoMore: 'That version no longer waits for review. Your text is still here.',
-    replacesPending:
-      'A version is waiting for review: saving replaces it with a new one to review.',
+    /** A subagent whose text cannot be rebuilt from the diff. */
+    waitingLost: {
+      title: 'The text of the version that waits for review cannot be opened here',
+      hint: 'It is too large to compare, and its text is known here only from that comparison.',
+      template: 'Start from the template',
+      kept: 'The text of the version that waits for review is too large to open here. Your text is still here.',
+    },
     files: 'Files',
     filesCount: (n: number) => `${n} ${plural(n, { one: 'file', other: 'files' })}`,
     editorLabel: (path: string) => `Contents of ${path}`,
@@ -2700,10 +2705,7 @@ export const strings = {
     messagePlaceholderNew: 'What it is for',
     messageHint: (left: number, reviewed: boolean) =>
       `Optional. It stays in the history${reviewed ? ', and the reviewer reads it' : ''}. ${left} characters left.`,
-    messageLeft: (n: number) => `${n} characters left`,
     messageTooLong: 'This text is at most 2000 characters',
-    save: 'Save',
-    saving: 'Saving…',
     /** What the button does by the rules of the folder; `save` while they are not known. */
     send: {
       publish: {
@@ -2743,8 +2745,8 @@ export const strings = {
     reuploadMissing: 'What you send goes without them until you do.',
     reuploadBrowser: 'The browser keeps your text, but not uploaded files.',
     dismiss: 'Dismiss',
-    nameMismatch: (name: string, slug: string) =>
-      `name in SKILL.md is "${name}", not "${slug}": the server will refuse it.`,
+    nameMismatch: (entry: string, name: string, slug: string) =>
+      `name in ${entry} is "${name}", not "${slug}": the server will refuse it.`,
     waits: {
       own: (day: string) => `Your version from ${day} waits for review`,
       of: (author: string, day: string) => `${author}’s version from ${day} waits for review`,
@@ -2775,7 +2777,6 @@ export const strings = {
     conflict: (version: number) => `Version ${version} was published while you were editing`,
     conflictHint: 'Your text is still here. Look at what changed before you send yours over it.',
     viewChanges: 'What changed',
-    overwrite: (version: number) => `Save over version ${version}`,
     conflictMissing: (version: number, paths: string[]) =>
       `Version ${version} no longer has ${paths.join(', ')}. Upload ${plural(paths.length, { one: 'it', other: 'them' })} again or remove ${plural(paths.length, { one: 'it', other: 'them' })} from the files.`,
     template: (slug: string) =>
@@ -2803,13 +2804,11 @@ export const strings = {
     },
   },
   subagentEditor: {
-    newTitle: 'New subagent',
-    editTitle: (slug: string) => `Edit ${slug}`,
-    tabs: 'Editing mode',
+    tabs: 'Edit as',
     form: 'Form',
-    raw: 'Raw',
+    raw: 'SUBAGENT.md',
     rawLabel: 'Contents of SUBAGENT.md',
-    cannotSwitch: (error: string) => `Cannot switch to the form: ${error}`,
+    cannotSwitch: (error: string) => `The form cannot show this text: ${error}`,
     // Why SUBAGENT.md cannot be read into the form: word for word the server's refusals
     // (`internal/modules/artifacts/domain/kind_subagent.go`, `frontmatter.go`), so the form and a
     // save say the same thing. Keep them identical when the server's change.
@@ -2833,30 +2832,33 @@ export const strings = {
       badSkill: (slug: string) => `frontmatter "skills" has an invalid slug "${slug}"`,
     },
     slugTaken: 'A subagent with this name already exists',
-    description: 'Description',
-    descriptionHint: 'When to call it, not who it is.',
-    descriptionTooLong: (max: number) => `A description can be at most ${max} characters long.`,
+    description: 'When to call it',
+    descriptionPlaceholder: 'Call when a merge request is ready and needs a first pass.',
+    descriptionHint: 'The main agent reads this to decide. Say when to call it, not who it is.',
+    descriptionTooLong: (max: number) => `This can be at most ${max} characters long.`,
     model: 'Model',
-    tools: 'Tools',
-    inheritTools: 'Inherit all tools',
-    toolsRequired: 'Select at least one tool, or inherit all tools',
-    otherTool: 'Other tool',
+    tools: 'Tools it may use',
+    allTools: 'All tools',
+    allToolsHint: 'Whatever the main agent may use.',
+    chosenTools: 'Only the chosen ones',
+    toolsRequired: 'Choose at least one tool, or let it use all of them',
+    otherTool: 'Another tool',
+    otherToolPlaceholder: 'mcp__server__tool',
     otherToolHint:
-      'Another built-in tool or an MCP tool: mcp__server__tool. Several at once: separated by commas.',
-    addTool: 'Add tool',
+      'A tool of an MCP server is written mcp__server__tool. Several at once: separated by commas.',
+    addTool: 'Add',
     toolInvalid: 'A tool is a name like Read or an MCP tool like mcp__server__tool',
-    toolDuplicate: 'This tool is already selected',
+    toolDuplicate: 'This tool is already chosen',
+    toolTwice: 'The same tool is written here twice',
+    toolNotAdded: 'This is not added yet: press “Add”, or clear the field',
     removeTool: (tool: string) => `Remove ${tool}`,
-    skills: 'Skills',
-    skillsPlaceholder: 'Find an active skill',
+    skills: 'Skills it loads',
+    skillsPlaceholder: 'Add a skill…',
     skillsNone: 'No matching active skills',
-    skillsHint: (max: number) => `Active skills the subagent loads, at most ${max}.`,
+    skillsHint: (max: number) => `Active skills only, at most ${max}.`,
     skillsFull: (max: number) => `A subagent can load at most ${max} skills.`,
     removeSkill: (slug: string) => `Remove ${slug}`,
-    prompt: 'Prompt',
+    prompt: 'Instructions',
     created: 'Subagent created',
-    conflict: (version: number) =>
-      `The subagent was changed while you were editing (version ${version}). Reload to see the latest version.`,
-    reload: 'Reload',
   },
 } as const;

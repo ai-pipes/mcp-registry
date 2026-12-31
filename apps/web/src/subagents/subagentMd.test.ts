@@ -202,14 +202,17 @@ describe('parseSubagentForm', () => {
       ok: true,
       value: emptySubagentForm(''),
     });
-    expect(parseSubagentForm('---\ntools: []\n---\n', { partial: true })).toEqual({
-      ok: false,
-      error: 'frontmatter "tools" must not be empty',
-    });
     expect(parseSubagentForm('---\nname: 1\ndescription: d\n---\n', { partial: true })).toEqual({
       ok: false,
       error: 'frontmatter "name" must be a non-empty string',
     });
+  });
+
+  it('with partial, what the form itself says is wrong is let through to it', () => {
+    const long = 'x'.repeat(1025);
+    expect(
+      parseSubagentForm(`---\ndescription: ${long}\ntools: []\n---\n`, { partial: true }),
+    ).toEqual({ ok: true, value: { ...emptySubagentForm(''), description: long, tools: [] } });
   });
 
   it('counts the description in characters, not bytes', () => {

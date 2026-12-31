@@ -72,7 +72,7 @@ function NotYet({
  * An editor that `blocked` replaces stores its draft as it goes. So the component that reads the
  * draft is mounted only while nothing is blocked: opened again, it starts from what was typed.
  */
-export function useEditableArtifact(kind: ArtifactKind, slug: string) {
+function useEditableArtifact(kind: ArtifactKind, slug: string) {
   const page = useRef<HTMLDivElement>(null);
   const query = useArtifact(kind, slug);
   const artifact = useLoaded(query, `${kind}/${slug}`);
@@ -138,7 +138,7 @@ export function useEditableArtifact(kind: ArtifactKind, slug: string) {
 }
 
 /** What `useEditableArtifact` gives to the component that opens the editor. */
-export interface OpenArtifactProps {
+interface OpenArtifactProps {
   slug: string;
   user: string;
   view: ArtifactView;
@@ -147,7 +147,7 @@ export interface OpenArtifactProps {
 }
 
 /** The stored draft of an edit page; one without a base version belongs to the "new" page. */
-export function loadEditDraft(kind: ArtifactKind, slug: string, user: string) {
+function loadEditDraft(kind: ArtifactKind, slug: string, user: string) {
   const draft = loadDraft(draftKey(kind, slug), user);
   return draft?.baseVersion === undefined ? null : { ...draft, baseVersion: draft.baseVersion };
 }
@@ -214,22 +214,29 @@ interface EditorStart {
 }
 
 /** `EditorStart` of an artifact that is there. */
-export interface EditStart extends EditorStart {
+interface EditStart extends EditorStart {
   view: ArtifactView;
   /** Reads the artifact again (after a version conflict). */
   reload: () => Promise<ArtifactView>;
 }
 
+/** What an editor of both pages takes: of a new artifact, or of one that is there. */
+export type EditorProps = Omit<EditStart, 'view' | 'reload'> &
+  Partial<Pick<EditStart, 'view' | 'reload'> & Pick<NewStart, 'folders'>>;
+
 /** The text of a new artifact with this name. */
 type Template = (slug: string) => string;
 
-/** A new edit of `view`; undefined while the text it begins with is not there. */
+/**
+ * A new edit of `view`; undefined while the text it begins with is not there, and 'lost' when it
+ * cannot be had: a subagent is one file, so without the text of that one there is nothing to edit.
+ */
 function begin(
   view: ArtifactView,
   source: StartFrom | 'template',
   { user, template }: { user: string; template: Template },
   diff: FileDiff[] | undefined,
-): Pick<EditorStart, 'initial' | 'baseFiles'> | undefined {
+): Pick<EditorStart, 'initial' | 'baseFiles'> | 'lost' | undefined {
   const { kind, slug, current, entry, pending } = view;
   const initial = { user, slug, message: '', baseVersion: view.version ?? 0, reupload: [] };
   const baseFiles = current?.files ?? [];
@@ -239,6 +246,7 @@ function begin(
   if (source === 'waiting' && pending) {
     if (!diff) return undefined;
     const { files, reupload } = filesOfVersion(diff, pending, current);
+    if (kind === 'subagent' && reupload.includes(ENTRY_FILE[kind])) return 'lost';
     const from = {
       kind: 'waiting' as const,
       versionId: pending.id,
@@ -315,7 +323,7 @@ function OpenArtifact({
   const notRead = reads && diffQuery.isError && !diffQuery.isFetching;
 
   const goTo = useCallback(
-    (to: 'waiting' | null) => {
+    (to: 'waiting' | 'template' | null) => {
       setAsked(to);
       setParams(
         (last) => {
@@ -352,6 +360,12 @@ function OpenArtifact({
     }
     const opened = begin(view, source, { user, template }, diff.data);
     if (!opened) return;
+    if (opened === 'lost') {
+      // Without an open edit the page says so itself.
+      if (next) notify.error(t.waitingLost.kept);
+      setNext(null);
+      return;
+    }
     if (next) {
       next.drop();
       if (next.to !== undefined) goTo(next.to);
@@ -401,15 +415,29 @@ function OpenArtifact({
   } else if (draft) {
     body = <NotYet request={base} title={t.baseFailed} heir={heir} />;
   } else if (reads) {
-    body = (
-      <NotYet request={diff} title={t.waitingFailed} heir={heir}>
-        {view.version !== null && (
-          <HandOverButton heir={heir} variant="outline" onClick={() => goTo(null)}>
-            {t.from.instead(view.version)}
-          </HandOverButton>
-        )}
-      </NotYet>
+    const published = view.version !== null && (
+      <HandOverButton heir={heir} variant="outline" onClick={() => goTo(null)}>
+        {t.from.instead(view.version)}
+      </HandOverButton>
     );
+    body =
+      begin(view, source, { user, template }, diff.data) === 'lost' ? (
+        <EmptyState
+          title={t.waitingLost.title}
+          description={t.waitingLost.hint}
+          action={
+            published || (
+              <HandOverButton heir={heir} variant="outline" onClick={() => goTo('template')}>
+                {t.waitingLost.template}
+              </HandOverButton>
+            )
+          }
+        />
+      ) : (
+        <NotYet request={diff} title={t.waitingFailed} heir={heir}>
+          {published}
+        </NotYet>
+      );
   } else {
     body = <Loading />;
   }
@@ -440,7 +468,7 @@ interface NewArtifactProps {
 }
 
 /** `EditorStart` of a new artifact. */
-export interface NewStart extends EditorStart {
+interface NewStart extends EditorStart {
   /** The folders the caller can publish into. */
   folders: FolderView[];
 }

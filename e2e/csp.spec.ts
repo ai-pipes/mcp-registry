@@ -482,7 +482,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/skills/deploy-docker/edit', 'Library', 'Edit deploy-docker', 'scripts/run.sh'],
   ['/subagents', 'Library', 'Subagents', 'Reviews changes'],
   ['/subagents/reviewer', 'Library', 'reviewer', 'Review the diff.'],
-  ['/subagents/new', 'Library', 'New subagent', 'Inherit all tools'],
+  ['/subagents/new', 'Library', 'New subagent', 'Only the chosen ones'],
   ['/folders', 'Library', 'Folders', 'Changes are reviewed'],
   ['/admin/folders/general', 'Library', 'General', 'Group local:ops'],
   ['/admin/folders/new', 'Library', 'New folder', 'A new folder is open to everyone.'],
@@ -755,13 +755,13 @@ test('the skill editor works under the CSP', async ({ page }) => {
   await checkCsp();
 });
 
-// The subagent editor mounts the same CodeMirror in its Raw mode.
+// The subagent editor mounts the same CodeMirror for the whole SUBAGENT.md.
 test('the subagent editor works under the CSP', async ({ page }) => {
   const checkCsp = await watchCsp(page);
   await stubApi(page);
   await page.goto('/subagents/new');
   await expect(page.getByRole('heading', { level: 1, name: 'New subagent' })).toBeVisible();
-  await page.getByRole('tab', { name: 'Raw' }).click();
+  await page.getByRole('tab', { name: 'SUBAGENT.md' }).click();
   const editor = page.locator('.cm-editor');
   await expect(editor).toBeVisible();
   expect(await editor.evaluate((el) => getComputedStyle(el).display)).toBe('flex');

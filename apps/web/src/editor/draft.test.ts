@@ -77,6 +77,11 @@ describe('draft', () => {
     expect(loadDraft(KEY, 'u1')).not.toHaveProperty('from');
   });
 
+  it('remembers a tool that was typed and not added', () => {
+    saveDraft(KEY, { ...draft, files: [], typedTool: 'mcp__a__b' });
+    expect(loadDraft(KEY, draft.user)?.typedTool).toBe('mcp__a__b');
+  });
+
   it('remembers the paths the edit began with; a draft without them still loads', () => {
     saveDraft(KEY, { ...draft, files: [], began: ['a.md', 'gone.md'] });
     expect(loadDraft(KEY, 'u1')?.began).toEqual(['a.md', 'gone.md']);

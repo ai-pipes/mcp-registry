@@ -8,17 +8,14 @@ import { ENTRY_FILE } from '@/artifacts/kinds.ts';
 import { useFolderRules } from '@/artifacts/rights.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { CARD } from '@/components/Panel.tsx';
-import { VisibleText } from '@/components/VisibleText.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
-import { frontMatterName } from '@/lib/frontMatter.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
 import { CodeEditor } from './CodeEditor.tsx';
 import { draftKey, textFile, type Draft, type DraftFile } from './draft.ts';
-import { EditArtifact, NewArtifact, type EditStart, type NewStart } from './editableArtifact.tsx';
+import { EditArtifact, NewArtifact, type EditorProps } from './editableArtifact.tsx';
 import { EditorBars } from './EditorBars.tsx';
-import { EditorFrame, NameField } from './EditorFrame.tsx';
+import { EditedFile, EditorFrame, NameField, NameWarning } from './EditorFrame.tsx';
 import { FilesPanel } from './FilesPanel.tsx';
 import { FolderFact, FolderField, PublishPanel } from './PublishPanel.tsx';
 import { useArtifactSave, type Conflict } from './saveOutcome.ts';
@@ -102,19 +99,8 @@ function FilePanel({
       />
     );
   }
-  return (
-    <section aria-label={visibleText(path)} className={CARD}>
-      <h2 className="border-b px-4 py-2.5 font-mono text-[0.8125rem] font-medium wrap-anywhere md:px-6">
-        <VisibleText text={path} />
-      </h2>
-      {body}
-    </section>
-  );
+  return <EditedFile path={path}>{body}</EditedFile>;
 }
-
-/** What was given up of `EditStart` on a "new" page, and the other way round, is not there. */
-type EditorProps = Omit<EditStart, 'view' | 'reload'> &
-  Partial<Pick<EditStart, 'view' | 'reload'> & Pick<NewStart, 'folders'>>;
 
 function SkillEditor({
   initial,
@@ -291,14 +277,6 @@ function SkillEditor({
   }
 
   const current = files.find((f) => f.path === selected) ?? files.find((f) => f.path === ENTRY);
-  // A hint only: the server decides (`name_mismatch`).
-  const entryText = files.find((f) => f.path === ENTRY)?.text;
-  const entryName = entryText === undefined ? null : frontMatterName(entryText);
-  const expectedName = isNew ? slugInput : slug;
-  const nameMismatch =
-    entryName !== null && expectedName !== '' && entryName !== expectedName
-      ? t.nameMismatch(entryName, expectedName)
-      : null;
 
   return (
     <>
@@ -388,9 +366,11 @@ function SkillEditor({
                 onChange={(text) => setFileText(current.path, text)}
               />
             )}
-            <div role="status" className="text-sm wrap-anywhere text-destructive empty:absolute">
-              {nameMismatch !== null && <VisibleText text={nameMismatch} />}
-            </div>
+            <NameWarning
+              entry={ENTRY}
+              text={files.find((f) => f.path === ENTRY)?.text}
+              name={isNew ? slugInput : slug}
+            />
           </div>
         </div>
       </EditorFrame>

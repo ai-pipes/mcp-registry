@@ -25,6 +25,8 @@ describe('startFrom', () => {
     ['published', 'anything', artifactView({ pending })],
     ['waiting', null, artifactView({ ...unpublished, pending })],
     ['waiting', 'rejected', artifactView({ ...unpublished, pending })],
+    ['template', 'template', artifactView({ ...unpublished, pending })],
+    ['published', 'template', artifactView({ pending })],
     ['template', null, artifactView(unpublished)],
     ['template', 'waiting', artifactView(unpublished)],
   ] as const)('begins from %s when the address asks for %s', (from, asked, view) => {

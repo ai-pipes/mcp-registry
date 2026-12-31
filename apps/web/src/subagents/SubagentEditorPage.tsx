@@ -1,12 +1,10 @@
-import type { ArtifactView, FolderView } from '@mcp/contracts';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useParams } from 'react-router';
-import { useDiff } from '@/api/artifacts.ts';
-import { artifactErrorText } from '@/artifacts/errors.ts';
 import { ENTRY_FILE } from '@/artifacts/kinds.ts';
+import { useFolderRules } from '@/artifacts/rights.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Button } from '@/components/ui/button';
+import { CARD, PANEL_TITLE } from '@/components/Panel.tsx';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -15,29 +13,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { CodeEditor } from '@/editor/CodeEditor.tsx';
-import { clearDraft, draftKey, textFile, type Draft, type DraftFile } from '@/editor/draft.ts';
-import {
-  loadEditDraft,
-  NewArtifact,
-  useEditableArtifact,
-  type OpenArtifactProps,
-} from '@/editor/editableArtifact.tsx';
-import { EditorPageFrame } from '@/editor/EditorFrame.tsx';
-import {
-  ConflictCard,
-  NewArtifactFields,
-  Notice,
-  SaveForm,
-  useRestoredNotice,
-} from '@/editor/EditorParts.tsx';
-import { filesFromPendingDiff } from '@/editor/pendingFiles.ts';
+import { draftKey, textFile, type Draft } from '@/editor/draft.ts';
+import { EditArtifact, NewArtifact, type EditorProps } from '@/editor/editableArtifact.tsx';
+import { EditorBars } from '@/editor/EditorBars.tsx';
+import { EditedFile, EditorFrame, NameField, NameWarning } from '@/editor/EditorFrame.tsx';
+import { FolderFact, FolderField, PublishPanel } from '@/editor/PublishPanel.tsx';
 import { useArtifactSave, type Conflict } from '@/editor/saveOutcome.ts';
 import { useEditorDraft } from '@/editor/useEditorDraft.ts';
 import { codePoints } from '@/lib/text.ts';
+import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { SkillsField } from './SkillsField.tsx';
 import {
@@ -49,85 +36,74 @@ import {
   SUBAGENT_MODELS,
   type SubagentForm,
 } from './subagentMd.ts';
-import { ToolsField, toolsMissing } from './ToolsField.tsx';
+import { ToolsField, toolsMissing, type TypedTool } from './ToolsField.tsx';
 
 const KIND = 'subagent';
 const ENTRY = ENTRY_FILE[KIND];
-const MODEL_ITEMS = SUBAGENT_MODELS.map((m) => ({ value: m, label: m }));
+const MODEL_ITEMS = SUBAGENT_MODELS.map((m) => ({
+  value: m,
+  label: strings.subagent.models[m],
+}));
 const t = strings.subagentEditor;
 
 type Mode = 'form' | 'raw';
 
-const entryFile = (text: string): DraftFile => textFile(ENTRY, text);
-
-/** A draft holding only `SUBAGENT.md` with `text`. */
-const draftOf = (user: string, slug: string, baseVersion: number, text: string): Draft => ({
-  user,
-  slug,
-  baseVersion,
-  message: '',
-  files: [entryFile(text)],
-  reupload: [],
-});
-
-interface EditorProps {
-  /** Undefined on the "new subagent" page. */
-  slug: string | undefined;
-  initial: Draft;
-  restored: boolean;
-  /** Folders to choose from on the "new subagent" page. */
-  folders?: FolderView[];
-  /** A pending version waits for review: the save replaces it. */
-  replacesPending?: boolean;
-  /** Reads the artifact again (after a version conflict). */
-  reload?: () => Promise<ArtifactView>;
-  /** Drops the edits and opens the latest version (after a version conflict). */
-  onReload?: () => void;
-}
+const template = (slug: string) => serializeSubagentForm(emptySubagentForm(slug));
 
 /**
- * One `SUBAGENT.md`, edited as a form or as raw text. The text is what is saved: a form change
- * writes it anew, switching to the form parses it (and stays on Raw, saying why, when the server
- * would refuse it). The name is the slug.
+ * One `SUBAGENT.md`, edited as a form or as text. The text is what is sent: a change of the form
+ * writes it anew, opening the form only reads it, and a text that the form cannot show stays open
+ * with the reason. The form writes the name of the page.
  */
 function SubagentEditor({
-  slug,
   initial,
   restored,
-  folders = [],
-  replacesPending = false,
+  startOver,
+  switching,
+  heir,
+  view,
   reload,
-  onReload,
+  folders = [],
 }: EditorProps) {
+  const slug = view?.slug;
   const isNew = slug === undefined;
-  const key = draftKey(KIND, slug);
 
-  const [start] = useState(() =>
-    parseSubagentForm(initial.files.find((f) => f.path === ENTRY)?.text ?? '', { partial: true }),
-  );
-  const [text, setText] = useState(() => initial.files.find((f) => f.path === ENTRY)?.text ?? '');
+  const [start] = useState(() => {
+    const text = initial.files.find((f) => f.path === ENTRY)?.text ?? '';
+    return { text, parsed: parseSubagentForm(text, { partial: true }) };
+  });
+  const { parsed } = start;
+  const [text, setText] = useState(start.text);
   const [form, setForm] = useState<SubagentForm>(
-    start.ok ? start.value : emptySubagentForm(slug ?? initial.slug),
+    parsed.ok ? parsed.value : emptySubagentForm(slug ?? initial.slug),
   );
-  const [mode, setMode] = useState<Mode>(start.ok ? 'form' : 'raw');
-  const [switchError, setSwitchError] = useState(start.ok ? null : t.cannotSwitch(start.error));
+  const [mode, setMode] = useState<Mode>(parsed.ok ? 'form' : 'raw');
+  const [unreadable, setUnreadable] = useState(parsed.ok ? null : parsed.error);
+  const [toolsBefore, setToolsBefore] = useState<string[]>([]);
+  const [typed, setTyped] = useState<TypedTool>({ text: initial.typedTool ?? '', error: null });
   const [slugInput, setSlugInput] = useState(initial.slug);
   const [folderInput, setFolderInput] = useState(initial.folder ?? '');
   const [message, setMessage] = useState(initial.message);
   const [baseVersion, setBaseVersion] = useState(initial.baseVersion);
+  const [from, setFrom] = useState(initial.from);
+  const description = useRef<HTMLTextAreaElement>(null);
+  const anotherTool = useRef<HTMLInputElement>(null);
 
-  const files = [entryFile(text)];
+  const name = isNew ? slugInput : slug;
+  const files = [textFile(ENTRY, text)];
   const draft: Draft = {
     user: initial.user,
-    slug: isNew ? slugInput : slug,
+    slug: name,
     ...(isNew && folderInput !== '' ? { folder: folderInput } : {}),
     ...(baseVersion === undefined ? {} : { baseVersion }),
     message,
     files,
     reupload: [],
+    ...(from === undefined ? {} : { from }),
+    ...(typed.text === '' ? {} : { typedTool: typed.text }),
   };
-  const drafts = useEditorDraft(key, draft, restored);
-  useRestoredNotice(restored);
+  const rules = useFolderRules(isNew ? folderInput : view?.folder.slug);
+  const drafts = useEditorDraft(draftKey(KIND, slug), draft, restored);
   const {
     save,
     saving,
@@ -148,8 +124,11 @@ function SubagentEditor({
     reload,
   });
 
+  // What is typed while it is sent, or while another text is fetched in its place, would be lost.
+  const locked = saving || switching;
   // Counted in code points like the server (a textarea's maxLength counts UTF-16 units).
   const descriptionTooLong = codePoints(form.description) > MAX_DESCRIPTION;
+  const noTools = toolsMissing(form.tools);
 
   function changed() {
     drafts.changed();
@@ -157,271 +136,257 @@ function SubagentEditor({
   }
 
   function editForm(patch: Partial<SubagentForm>) {
-    const next = { ...form, ...patch, name: isNew ? slugInput : slug };
+    const next = { ...form, ...patch, name };
     setForm(next);
     setText(serializeSubagentForm(next));
     changed();
   }
 
   function onSlugChange(next: string) {
-    // The name follows the slug; raw text only while it is still the form's own text.
+    // The name follows the page; in the text only while it is still the form's own.
     if (mode === 'form' || text === serializeSubagentForm(form)) {
-      const nextForm = { ...form, name: next };
-      setForm(nextForm);
-      setText(serializeSubagentForm(nextForm));
+      const renamed = { ...form, name: next };
+      setForm(renamed);
+      setText(serializeSubagentForm(renamed));
     }
     setSlugInput(next);
     setSlugError(null);
     changed();
   }
 
+  /** A tool that is typed and not added would be lost: the field says so and takes the focus. */
+  function toolNotAdded(): boolean {
+    if (mode !== 'form' || form.tools === null || typed.text.trim() === '') return false;
+    setTyped({ ...typed, error: t.toolNotAdded });
+    anotherTool.current?.focus();
+    return true;
+  }
+
+  /** Whether the form holds what cannot be sent; the focus goes there, where the reason is. */
+  function stopped(): boolean {
+    if (mode === 'form' && descriptionTooLong) {
+      description.current?.focus();
+      return true;
+    }
+    if (mode === 'form' && noTools) {
+      anotherTool.current?.focus();
+      return true;
+    }
+    return toolNotAdded();
+  }
+
   function changeMode(next: Mode) {
     if (next === mode) return;
-    setSwitchError(null);
+    if (next === 'raw' && toolNotAdded()) return;
     if (next === 'form' && text !== serializeSubagentForm(form)) {
-      const parsed = parseSubagentForm(text, { partial: true });
-      if (!parsed.ok) return setSwitchError(t.cannotSwitch(parsed.error));
-      setForm(parsed.value);
+      const read = parseSubagentForm(text, { partial: true });
+      if (!read.ok) return setUnreadable(read.error);
+      setForm(read.value);
     }
+    setUnreadable(null);
     setMode(next);
   }
 
-  /** "Save over version N": the same text on top of N. */
-  function overwrite(c: Conflict) {
+  /** "Send over version N": the same text on top of N. */
+  function overwrite({ latest }: Conflict) {
+    if (stopped()) return;
+    // The person has decided on what was published since: the text is no longer older than that.
+    const over = from && { from: { ...from, baseVersion: latest } };
     setConflict(null);
-    setBaseVersion(c.latest);
-    void save(files, c.latest);
-  }
-
-  function reloadLatest() {
-    drafts.doneRef.current = true;
-    clearDraft(key);
-    onReload?.();
+    setBaseVersion(latest);
+    setFrom(over?.from);
+    void save(files, latest, over);
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-      <h1 className="text-2xl font-semibold break-words">
-        {isNew ? t.newTitle : t.editTitle(slug)}
-      </h1>
-
-      {conflict && (
-        <ConflictCard
-          kind={KIND}
-          slug={slug}
-          conflict={conflict}
-          title={t.conflict(conflict.latest)}
-          saving={saving}
-          onOverwrite={() => overwrite(conflict)}
-        >
-          {onReload && (
-            <Button variant="outline" disabled={saving} onClick={reloadLatest}>
-              {t.reload}
-            </Button>
-          )}
-        </ConflictCard>
-      )}
-      {replacesPending && <Notice>{strings.editor.replacesPending}</Notice>}
-      {!drafts.draftKept && (
-        <p role="status" className="text-sm text-destructive">
-          {strings.editor.draftNotSaved}
-        </p>
-      )}
-
-      {isNew && (
-        <NewArtifactFields
-          kind={KIND}
-          folders={folders}
-          folder={folderInput}
-          onFolderChange={(v) => {
-            setFolderInput(v);
-            setFolderError(null);
-            changed();
-          }}
-          folderError={folderError}
-          slug={slugInput}
-          onSlugChange={onSlugChange}
-          slugError={slugError}
-          slugHint={strings.editor.slugHint}
-        />
-      )}
-
-      <Tabs value={mode} onValueChange={(v) => changeMode(v === 'raw' ? 'raw' : 'form')}>
-        <TabsList variant="default" aria-label={t.tabs}>
-          <TabsTrigger value="form">{t.form}</TabsTrigger>
-          <TabsTrigger value="raw">{t.raw}</TabsTrigger>
-        </TabsList>
-      </Tabs>
-      {switchError && (
-        <p role="alert" className="text-sm text-destructive">
-          {switchError}
-        </p>
-      )}
-
-      {mode === 'raw' ? (
-        <CodeEditor
-          value={text}
-          onChange={(next) => {
-            setText(next);
-            changed();
-          }}
-          className="overflow-hidden rounded-lg border border-input"
-          language="markdown"
-          label={t.rawLabel}
-        />
-      ) : (
-        <div className="flex flex-col gap-6">
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="subagent-description">{t.description}</Label>
-            <Textarea
-              id="subagent-description"
-              value={form.description}
-              aria-invalid={descriptionTooLong || undefined}
-              aria-describedby={
-                descriptionTooLong
-                  ? 'subagent-description-error subagent-description-hint'
-                  : 'subagent-description-hint'
-              }
-              onChange={(e) => editForm({ description: e.target.value })}
-            />
-            <p id="subagent-description-hint" className="text-sm text-muted-foreground">
-              {t.descriptionHint}
-            </p>
-            {descriptionTooLong && (
-              <p id="subagent-description-error" role="alert" className="text-sm text-destructive">
-                {t.descriptionTooLong(MAX_DESCRIPTION)}
-              </p>
-            )}
-          </div>
-          <div className="flex max-w-xs flex-col gap-2">
-            <Label id="subagent-model-label">{t.model}</Label>
-            <Select
-              items={MODEL_ITEMS}
-              value={form.model}
-              onValueChange={(v) => {
-                if (isSubagentModel(v)) editForm({ model: v });
-              }}
-            >
-              <SelectTrigger aria-labelledby="subagent-model-label" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {MODEL_ITEMS.map((m) => (
-                  <SelectItem key={m.value} value={m.value}>
-                    {m.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <ToolsField value={form.tools} onChange={(tools) => editForm({ tools })} />
-          <SkillsField value={form.skills} onChange={(skills) => editForm({ skills })} />
-          <div className="flex flex-col gap-2">
-            <h2 className="text-sm font-medium">{t.prompt}</h2>
-            <CodeEditor
-              value={form.body}
-              onChange={(body) => editForm({ body })}
-              className="overflow-hidden rounded-lg border border-input"
-              language="markdown"
-              label={t.prompt}
-            />
-          </div>
-        </div>
-      )}
-
-      <SaveForm
+    <>
+      <EditorFrame
         kind={KIND}
         slug={slug}
-        message={message}
-        onMessageChange={(v) => {
-          setMessage(v);
-          changed();
-        }}
-        formError={formError}
-        saving={saving}
-        disabled={mode === 'form' && (toolsMissing(form.tools) || descriptionTooLong)}
-        onSave={() => void save(files, baseVersion)}
-      />
-
+        bars={
+          <EditorBars
+            kind={KIND}
+            view={view}
+            rules={rules}
+            from={from}
+            baseVersion={baseVersion}
+            restored={restored}
+            reupload={[]}
+            conflict={conflict}
+            onOverwrite={overwrite}
+            locked={locked}
+            drafts={drafts}
+            startOver={startOver}
+            heir={heir}
+          />
+        }
+        panel={
+          <PublishPanel
+            kind={KIND}
+            slug={slug}
+            folder={
+              view ? (
+                <FolderFact name={view.folder.name} />
+              ) : (
+                <FolderField
+                  folders={folders}
+                  value={folderInput}
+                  onChange={(v) => {
+                    setFolderInput(v);
+                    setFolderError(null);
+                    changed();
+                  }}
+                  error={folderError}
+                  locked={locked}
+                />
+              )
+            }
+            rules={rules}
+            message={message}
+            onMessageChange={(v) => {
+              setMessage(v);
+              changed();
+            }}
+            formError={formError}
+            saving={saving}
+            locked={locked}
+            disabled={mode === 'form' && (noTools || descriptionTooLong)}
+            onSave={() => {
+              if (!stopped()) void save(files, baseVersion);
+            }}
+          />
+        }
+      >
+        {isNew && (
+          <NameField
+            kind={KIND}
+            value={slugInput}
+            onChange={onSlugChange}
+            error={slugError}
+            locked={locked}
+          />
+        )}
+        <Tabs
+          value={mode}
+          onValueChange={(v) => changeMode(v === 'raw' ? 'raw' : 'form')}
+          className="gap-4"
+        >
+          <TabsList variant="default" aria-label={t.tabs}>
+            <TabsTrigger value="form">{t.form}</TabsTrigger>
+            <TabsTrigger value="raw">{t.raw}</TabsTrigger>
+          </TabsList>
+          {unreadable !== null && (
+            <p role="alert" className="text-sm wrap-anywhere text-destructive">
+              <VisibleText text={t.cannotSwitch(unreadable)} />
+            </p>
+          )}
+          <NameWarning entry={ENTRY} text={text} name={name} />
+          {/* What is in a view takes the focus, not the view. */}
+          <TabsContent value="raw" tabIndex={-1} className="min-w-0">
+            <EditedFile path={ENTRY}>
+              <CodeEditor
+                value={text}
+                readOnly={locked}
+                onChange={(next) => {
+                  setText(next);
+                  setUnreadable(null);
+                  changed();
+                }}
+                language="markdown"
+                label={t.rawLabel}
+              />
+            </EditedFile>
+          </TabsContent>
+          <TabsContent value="form" tabIndex={-1} className="flex min-w-0 flex-col gap-4">
+            <div className={cn(CARD, 'flex flex-col gap-6 px-4 py-5 md:px-6')}>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="subagent-description">{t.description}</Label>
+                <Textarea
+                  ref={description}
+                  id="subagent-description"
+                  className="min-h-22"
+                  value={form.description}
+                  readOnly={locked}
+                  placeholder={t.descriptionPlaceholder}
+                  aria-invalid={descriptionTooLong || undefined}
+                  aria-describedby={
+                    descriptionTooLong
+                      ? 'subagent-description-error subagent-description-hint'
+                      : 'subagent-description-hint'
+                  }
+                  onChange={(e) => editForm({ description: e.target.value })}
+                />
+                <p id="subagent-description-hint" className="text-sm text-muted-foreground">
+                  {t.descriptionHint}
+                </p>
+                {descriptionTooLong && (
+                  <p
+                    id="subagent-description-error"
+                    role="alert"
+                    className="text-sm text-destructive"
+                  >
+                    {t.descriptionTooLong(MAX_DESCRIPTION)}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-col items-start gap-1.5">
+                <Label id="subagent-model-label">{t.model}</Label>
+                <Select
+                  items={MODEL_ITEMS}
+                  value={form.model}
+                  readOnly={locked}
+                  onValueChange={(v) => {
+                    if (isSubagentModel(v)) editForm({ model: v });
+                  }}
+                >
+                  <SelectTrigger aria-labelledby="subagent-model-label">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MODEL_ITEMS.map((m) => (
+                      <SelectItem key={m.value} value={m.value}>
+                        {m.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <ToolsField
+                value={form.tools}
+                before={toolsBefore}
+                onChange={(tools) => {
+                  if (tools === null) setToolsBefore(form.tools ?? []);
+                  editForm({ tools });
+                }}
+                typed={typed}
+                onType={(next) => {
+                  setTyped(next);
+                  if (next.text !== typed.text) changed();
+                }}
+                input={anotherTool}
+                locked={locked}
+              />
+              <SkillsField
+                value={form.skills}
+                onChange={(skills) => editForm({ skills })}
+                locked={locked}
+              />
+            </div>
+            <section aria-label={t.prompt} className={CARD}>
+              <h2 className={cn(PANEL_TITLE, 'border-b px-4 py-3 md:px-6')}>{t.prompt}</h2>
+              <CodeEditor
+                value={form.body}
+                readOnly={locked}
+                onChange={(body) => editForm({ body })}
+                language="markdown"
+                label={t.prompt}
+              />
+            </section>
+          </TabsContent>
+        </Tabs>
+      </EditorFrame>
       {drafts.leaveDialog}
-    </div>
-  );
-}
-
-/** `/subagents/:slug/edit`. */
-function EditSubagent({ slug, user }: { slug: string; user: string }) {
-  const { view, blocked, missing, page, ...rest } = useEditableArtifact(KIND, slug);
-  return (
-    <EditorPageFrame kind={KIND} slug={missing ? undefined : slug} page={page}>
-      {blocked ?? (view && <OpenSubagent slug={slug} user={user} view={view} {...rest} />)}
-    </EditorPageFrame>
-  );
-}
-
-/**
- * Starts the editor from the stored draft (from its own base version), else the current
- * `SUBAGENT.md`; with nothing published (Review Focus 1) `baseVersion` 0 and the text of the
- * pending version rebuilt from its diff, or a new form when there is none. The diff no longer
- * matters once the editor is open.
- */
-function OpenSubagent({ slug, user, view, fetching, reload }: OpenArtifactProps) {
-  const [draft, setDraft] = useState<Draft | null>(() => loadEditDraft(KIND, slug, user));
-  const [initial, setInitial] = useState(draft);
-  // Keyed by the pending version: the diff of one it replaced never stands in from the cache.
-  const pendingDiff = useDiff(KIND, slug, 0, 'pending', {
-    enabled: initial === null && view.version === null && view.pending !== null,
-    pendingId: view.pending?.id,
-  });
-
-  useEffect(() => {
-    // Cached data may be stale (e.g. from the subagent page): wait for the refetch, or the first
-    // save would start from an old version and hit a spurious conflict.
-    if (initial || fetching) return;
-    if (view.version !== null && view.entry !== null) {
-      setInitial(draftOf(user, slug, view.version, view.entry.content));
-    } else if (view.pending === null) {
-      setInitial(draftOf(user, slug, 0, serializeSubagentForm(emptySubagentForm(slug))));
-    } else if (pendingDiff.data) {
-      const pending = filesFromPendingDiff(pendingDiff.data).files.find((f) => f.path === ENTRY);
-      const text = pending?.text ?? serializeSubagentForm(emptySubagentForm(slug));
-      setInitial(draftOf(user, slug, 0, text));
-    }
-  }, [initial, view, fetching, pendingDiff.data, slug, user]);
-
-  if (initial === null) {
-    if (pendingDiff.error !== null) {
-      return <ErrorAlert message={artifactErrorText(pendingDiff.error)} />;
-    }
-    return <Skeleton className="h-64 w-full" />;
-  }
-  return (
-    <SubagentEditor
-      slug={slug}
-      initial={initial}
-      restored={draft !== null}
-      replacesPending={view.pending !== null}
-      reload={reload}
-      // After a conflict: closes this editor, and the effect opens one on the latest version.
-      onReload={() => {
-        setDraft(null);
-        setInitial(null);
-      }}
-    />
-  );
-}
-
-/** `/subagents/new`: the stored draft, or a new form. */
-function NewSubagent({ user }: { user: string }) {
-  return (
-    <NewArtifact
-      kind={KIND}
-      user={user}
-      template={(slug) => serializeSubagentForm(emptySubagentForm(slug))}
-    >
-      {({ initial, restored, folders }) => (
-        <SubagentEditor slug={undefined} initial={initial} restored={restored} folders={folders} />
-      )}
-    </NewArtifact>
+    </>
   );
 }
 
@@ -429,9 +394,14 @@ function NewSubagent({ user }: { user: string }) {
 export function SubagentEditorPage() {
   const { slug } = useParams();
   const user = useAuth().me?.userId ?? '';
+  const common = { kind: KIND, user, template } as const;
   return slug === undefined ? (
-    <NewSubagent key={user} user={user} />
+    <NewArtifact key={user} {...common}>
+      {(start) => <SubagentEditor {...start} />}
+    </NewArtifact>
   ) : (
-    <EditSubagent key={`${user}\n${slug}`} slug={slug} user={user} />
+    <EditArtifact key={`${user}\n${slug}`} slug={slug} {...common}>
+      {(start) => <SubagentEditor {...start} />}
+    </EditArtifact>
   );
 }

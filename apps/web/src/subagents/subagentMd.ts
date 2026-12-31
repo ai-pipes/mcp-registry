@@ -96,8 +96,9 @@ export function serializeSubagentForm(form: SubagentForm): string {
 
 /**
  * Reads `SUBAGENT.md` into the form, refusing what the server would refuse. With `partial` (the
- * editor's form, which shows the fields), a blank or missing name or description is let through:
- * the server refuses it on save.
+ * editor's form, which shows the fields), a blank or missing name or description is let through: the
+ * server refuses it on save. So are a description that is too long and an empty list of tools: the
+ * form says that itself, and a draft of it opens as the form again.
  */
 export function parseSubagentForm(
   text: string,
@@ -127,7 +128,7 @@ export function parseSubagentForm(
   if (!accepted(name)) return fail(r.blank('name'));
   if (!accepted(description)) return fail(r.blank('description'));
   // Characters as the server counts them: code points (Go runes).
-  if (codePoints(description) > MAX_DESCRIPTION) {
+  if (!partial && codePoints(description) > MAX_DESCRIPTION) {
     return fail(r.descriptionTooLong(MAX_DESCRIPTION));
   }
 
@@ -135,7 +136,7 @@ export function parseSubagentForm(
   if ('tools' in meta) {
     const list = stringList(meta['tools'], 'tools');
     if (typeof list === 'string') return fail(list);
-    if (list.length === 0) return fail(r.noTools);
+    if (!partial && list.length === 0) return fail(r.noTools);
     const bad = list.find((tool) => !isToolName(tool));
     if (bad !== undefined) return fail(r.badTool(bad));
     tools = list;

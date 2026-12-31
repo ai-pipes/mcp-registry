@@ -1,6 +1,3 @@
-import type { FileDiff } from '@mcp/contracts';
-import { textFile, type DraftFile } from './draft.ts';
-
 /** A hunk header as the server writes it (counts always present). */
 const HUNK_START = /^@@ -\d+,\d+ \+\d+,\d+ @@$/;
 
@@ -26,26 +23,4 @@ export function addedText(patch: string): string {
   }
   if (lines.length === 0) return '';
   return lines.join('\n') + (finalNewline ? '\n' : '');
-}
-
-/**
- * The files of a pending version that nothing published precedes, from `diff?from=0&to=pending`
- * (REST serves no pending file content): text files rebuilt exactly from their patches; binary
- * (`patch: null`) and too-large files are listed in `reupload`.
- */
-export function filesFromPendingDiff(diffs: FileDiff[]): {
-  files: DraftFile[];
-  reupload: string[];
-} {
-  const files: DraftFile[] = [];
-  const reupload: string[] = [];
-  for (const d of diffs) {
-    if (d.status !== 'added') continue;
-    if (d.patch === null || d.tooLarge) {
-      reupload.push(d.path);
-      continue;
-    }
-    files.push(textFile(d.path, addedText(d.patch)));
-  }
-  return { files, reupload };
 }
