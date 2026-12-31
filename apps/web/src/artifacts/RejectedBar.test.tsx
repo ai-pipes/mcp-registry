@@ -102,6 +102,27 @@ describe('a rejected version on the page of the skill', () => {
     expect(screen.queryByText(/No version that you can see/)).toBeNull();
   });
 
+  it.each([
+    [true, 'Change it and send it again. '],
+    [false, ''],
+  ])(
+    'while another first version waits, says when text appears: canPublish %s',
+    async (may, own) => {
+      signIn();
+      const pending = versionView({ number: null, state: 'pending', authorId: 'u7' });
+      open(
+        artifactView({ ...unpublished, hasPending: true, pending, rejected }),
+        folderView({ canPublish: may }),
+      );
+      expect(await screen.findByText('Your text is kept')).toBeTruthy();
+      expect(
+        await screen.findByText(
+          `${own}The text appears here after a reviewer approves the first version.`,
+        ),
+      ).toBeTruthy();
+    },
+  );
+
   it('does not tell somebody to send it again who cannot', async () => {
     signIn();
     open(artifactView({ ...unpublished, rejected }), folderView({ canPublish: false }));

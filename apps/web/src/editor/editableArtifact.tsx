@@ -130,6 +130,8 @@ function useEditableArtifact(kind: ArtifactKind, slug: string) {
     view,
     /** Cached data may be stale (e.g. from the artifact page): wait for the refetch before starting. */
     fetching: query.isFetching,
+    /** The last read of it succeeded: only then may the page say what there is not. */
+    known: artifact.known !== undefined,
     blocked,
     missing,
     reload,
@@ -143,6 +145,7 @@ interface OpenArtifactProps {
   user: string;
   view: ArtifactView;
   fetching: boolean;
+  known: boolean;
   reload: () => Promise<ArtifactView>;
 }
 
@@ -209,8 +212,8 @@ interface EditorStart {
   startOver: StartOver;
   /** Another text is being fetched to take the place of this one: nothing can be edited until then. */
   switching: boolean;
-  /** The rejected version was asked for and is not there: what the edit began with in its place. */
-  noRejected?: keyof typeof t.noRejected | undefined;
+  /** That the edit could not begin with the rejected version, which was asked for. */
+  noRejected?: string | undefined;
   /** Takes the focus of what goes from the editor. */
   heir: Heir;
 }
@@ -282,6 +285,7 @@ function OpenArtifact({
   template,
   view,
   fetching,
+  known,
   reload,
   heir,
   children,
@@ -291,24 +295,29 @@ function OpenArtifact({
   const [asked, setAsked] = useState(() => params.get('from'));
   const [draft, setDraft] = useState(() => loadEditDraft(kind, slug, user));
   const [start, setStart] = useState<
-    | (Pick<EditorStart, 'initial' | 'baseFiles' | 'noRejected'> & {
+    | (Pick<EditorStart, 'initial' | 'baseFiles'> & {
         restored: boolean;
         edit: number;
+        /** What it began with when the rejected version was asked for and the artifact had none. */
+        instead?: keyof typeof t.noRejected.began | undefined;
       })
     | null
   >(null);
-  // This opening of the page was to begin with a rejected version.
+  // The person asks for a rejected version, or the latest answer made it the one to begin with.
   const wantsRejected = useRef(asked === 'rejected');
   // The edit that takes the place of the open one, which stays until the text of this one is there.
   const [next, setNext] = useState<{
     to: Another | null | undefined;
-    /** What the person gives their text up for: without it that text stays. */
+    /**
+     * What the person gives their text up for: when it is gone or could not be read, that text stays.
+     * One that is there and cannot be rebuilt lets it go, unless it was asked for by name (`to`).
+     */
     promised: Another | undefined;
     drop: () => void;
   } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const from = next?.to === undefined ? asked : next.to;
+  const from = next?.to === undefined ? (next?.promised ?? asked) : next.to;
   const wanted = startFrom(view, from);
   const wait = fetching || refreshing;
   // A draft from an older version: that version's manifest tells which kept files are binary.
@@ -323,7 +332,7 @@ function OpenArtifact({
   const rejectedQuery = useRejectedText(view, {
     enabled: begins && wanted === 'rejected' && !wait,
   });
-  // The server has no such version, whatever the artifact says: there is another text to begin with.
+  // Its text cannot be had, whatever the artifact says: there is another one to begin with.
   const { rejected, ...others } = view;
   const source =
     wanted === 'rejected' && isMissing(rejectedQuery.error) ? startFrom(others, from) : wanted;
@@ -366,13 +375,16 @@ function OpenArtifact({
       if (baseFiles) setStart({ initial: draft, baseFiles, restored: true, edit: 0 });
       return;
     }
-    if (!next && wanted === 'rejected') wantsRejected.current = true;
     // From an old version the first save would hit a conflict that is none.
     if ((start && !next) || wait) return;
+    if (!next && wanted === 'rejected') wantsRejected.current = true;
     // It is not exchanged for another text: what was typed stays.
     if (next?.promised && source !== next.promised) {
+      const words = t.other[next.promised];
+      // Nobody has said that it is gone.
+      const mayBeThere = next.promised === 'rejected' && (rejected !== undefined || !known);
       setNext(null);
-      notify.error(t.other[next.promised].noMore);
+      notify.error(mayBeThere ? words.notRead : words.noMore);
       return;
     }
     if (next && other && notRead) {
@@ -389,6 +401,7 @@ function OpenArtifact({
       } else if (next) {
         // Given up without asking for that text: the page says what else there is to begin with.
         next.drop();
+        if (next.promised) goTo(next.promised);
         setDraft(null);
         setStart(null);
       }
@@ -400,8 +413,10 @@ function OpenArtifact({
       setNext(null);
       setDraft(null);
     }
-    const noRejected = !next && wantsRejected.current && source !== 'rejected' ? source : undefined;
-    setStart((last) => ({ ...opened, noRejected, restored: false, edit: (last?.edit ?? 0) + 1 }));
+    const passedOver = !next && wantsRejected.current && source !== 'rejected';
+    if (passedOver && rejected) notify.error(t.other.rejected.failed);
+    const instead = passedOver && !rejected ? source : undefined;
+    setStart((last) => ({ ...opened, instead, restored: false, edit: (last?.edit ?? 0) + 1 }));
   }, [
     start,
     next,
@@ -411,6 +426,8 @@ function OpenArtifact({
     base.data,
     wait,
     view,
+    known,
+    rejected,
     wanted,
     source,
     other,
@@ -439,10 +456,15 @@ function OpenArtifact({
 
   let body: ReactNode;
   if (start) {
-    const { edit, ...opened } = start;
+    const { edit, instead, ...opened } = start;
+    const noRejected =
+      instead && !rejected
+        ? `${t.noRejected[known ? 'none' : 'unchecked']} ${t.noRejected.began[instead]}`
+        : undefined;
+    const switching = next !== null;
     body = (
       <Fragment key={edit}>
-        {children({ ...opened, view, reload, startOver, switching: next !== null, heir })}
+        {children({ ...opened, noRejected, view, reload, startOver, switching, heir })}
       </Fragment>
     );
   } else if (draft) {

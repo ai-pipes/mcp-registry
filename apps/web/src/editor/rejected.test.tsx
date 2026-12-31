@@ -1,8 +1,9 @@
 // The author of a rejected version sees why, and goes on from its text.
 import type { ArtifactView, FileDiff, RejectedVersion } from '@mcp/contracts';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { artifactKeys } from '@/api/artifacts.ts';
 import { routes } from '@/app/routes.tsx';
 import { strings } from '@/strings.ts';
 import { findEditor, typeInEditor } from '../../test/codemirror.ts';
@@ -23,6 +24,7 @@ const BEGIN_PUBLISHED =
   'There is no rejected version to go on from now, so you begin with the published one.';
 const BEGIN_TEMPLATE =
   'There is no rejected version to go on from now, so you begin with the template.';
+const NONE = /There is no rejected version/;
 const unpublished = { version: null, current: null, entry: null };
 
 const file = (path: string, sha: string, binary = false) => ({
@@ -266,11 +268,25 @@ describe('a rejected version that is not there any more', () => {
     expect(asked).toEqual([]);
   });
 
-  it('is asked for once, also when the artifact still names it', async () => {
+  it('is asked for once, and is not denied while the artifact still names it', async () => {
     const { asked } = open(REJECTED, withRejected(), notFound);
     expect(await text()).toBe('# Deploy\n');
-    expect(screen.getByText(BEGIN_PUBLISHED)).toBeTruthy();
+    expect(
+      await screen.findAllByText('Your rejected version could not be loaded'),
+    ).not.toHaveLength(0);
+    expect(screen.getByText(TITLE)).toBeTruthy();
+    expect(screen.queryByText(NONE)).toBeNull();
     expect(asked).toHaveLength(1);
+  });
+
+  it('nor is it denied to who would give up what was typed for it', async () => {
+    const { user } = open(EDIT, withRejected(), notFound);
+    typeInEditor(await findEditor(), 'mine\n');
+    await user.click(button('Continue from it'));
+    await user.click(await screen.findByRole('button', { name: 'Drop them' }));
+    expect(await screen.findAllByText(strings.editor.other.rejected.notRead)).not.toHaveLength(0);
+    expect(screen.queryByText(NONE)).toBeNull();
+    expect(await text()).toBe('# Deploy\nmine\n');
   });
 
   it('a later one of the person has been rejected: that one is read', async () => {
@@ -317,6 +333,95 @@ describe('a rejected version that is not there any more', () => {
     expect(await text()).toBe('# Mine\n');
     await waitFor(async () => expect((await findEditor()).state.readOnly).toBe(false));
     expect(sessionStorage.getItem(KEY)).not.toBeNull();
+  });
+});
+
+const refresh = (app: ReturnType<typeof open>) =>
+  act(() => app.queryClient.invalidateQueries({ queryKey: artifactKeys.view('skill', SLUG) }));
+
+/** Opens the editor with an earlier answer about the skill in the cache. */
+async function openCached(route: string, before: ArtifactView, ...rest: [() => ArtifactView]) {
+  const app = open('/skills/new', ...rest);
+  await screen.findByLabelText('Name');
+  app.queryClient.setQueryData(artifactKeys.view('skill', SLUG), before);
+  await act(() => app.router.navigate(route));
+  return app;
+}
+
+describe('that there is no rejected version', () => {
+  const others = versionView({
+    id: '00000000-0000-4000-8000-0000000000e1',
+    number: null,
+    state: 'pending',
+    authorId: 'u7',
+    files: [file('SKILL.md', '2')],
+  });
+
+  it('is not said when that could not be checked, until it is', async () => {
+    const app = await openCached(REJECTED, artifactView(), () => artifactView());
+    server.use(http.get(VIEW_URL, failed));
+    await refresh(app);
+    await screen.findByText(
+      'It could not be checked whether your rejected version is still there, so you begin with the published one.',
+    );
+    expect(screen.queryByText(NONE)).toBeNull();
+    server.use(http.get(VIEW_URL, () => HttpResponse.json(artifactView())));
+    await refresh(app);
+    expect(await screen.findByText(BEGIN_PUBLISHED)).toBeTruthy();
+  });
+
+  it('is not said from the start when the refresh of an earlier answer fails', async () => {
+    let fail = false;
+    const app = open('/skills/new', artifactView());
+    server.use(
+      http.get(VIEW_URL, () => {
+        fail = true;
+        return failed();
+      }),
+    );
+    await screen.findByLabelText('Name');
+    app.queryClient.setQueryData(artifactKeys.view('skill', SLUG), artifactView());
+    await act(() => app.router.navigate(REJECTED));
+    expect(await text()).toBe('# Deploy\n');
+    expect(fail).toBe(true);
+    expect(screen.getByText(/^It could not be checked/)).toBeTruthy();
+    expect(screen.queryByText(NONE)).toBeNull();
+  });
+
+  it('is said no more once there is one', async () => {
+    let view = artifactView();
+    const app = open(REJECTED, () => view);
+    expect(await screen.findByText(BEGIN_PUBLISHED)).toBeTruthy();
+    view = withRejected();
+    await refresh(app);
+    expect(await screen.findByText(TITLE)).toBeTruthy();
+    expect(screen.queryByText(NONE)).toBeNull();
+  });
+
+  it('is not said to who did not ask for it: another version waits by now', async () => {
+    const waits = withRejected({}, { ...unpublished, hasPending: true, pending: others });
+    await openCached(EDIT, withRejected({}, unpublished), () => waits);
+    expect(await text()).toBe('# Rejected\n');
+    expect(screen.getByText('You go on from the waiting version.')).toBeTruthy();
+    expect(screen.getByText(TITLE)).toBeTruthy();
+    expect(screen.queryAllByText(strings.editor.other.rejected.failed)).toHaveLength(0);
+    expect(screen.queryByText(NONE)).toBeNull();
+  });
+
+  it('"Drop them" goes on from it as promised, though another version waits by now', async () => {
+    saveDraft(KEY, draft({ baseVersion: 0 }));
+    let view = withRejected({}, unpublished);
+    const { user, asked } = open(EDIT, () => view);
+    expect(await text()).toBe('# Mine\n');
+    await user.click(button('Drop them'));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(strings.editor.drop.again.rejected)).toBeTruthy();
+    view = { ...view, hasPending: true, pending: others };
+    await user.click(within(dialog).getByRole('button', { name: 'Drop them' }));
+    expect(await screen.findByText(GO_ON)).toBeTruthy();
+    expect(asked).toEqual([`?from=0&to=rejected&id=${rejected().id}`]);
+    expect(screen.queryByText(NONE)).toBeNull();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
   });
 });
 

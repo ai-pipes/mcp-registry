@@ -60,11 +60,12 @@ function NothingPublished({ view }: { view: ArtifactView }) {
   const { canPublish, folderActive } = useFolderRights(view.folder.slug);
   const mayEdit = canPublish && folderActive && view.status === 'active';
   if (view.rejected) {
+    const says = [mayEdit && t.sendAgain, view.pending && t.firstWaits].filter(Boolean).join(' ');
     return (
       <EmptyState
         title={t.textKept}
+        description={says}
         {...(mayEdit && {
-          description: t.sendAgain,
           action: (
             <Link to={rejectedEditUrl(view.kind, view.slug)} className={buttonVariants()}>
               {strings.artifacts.actions.edit}

@@ -1051,6 +1051,34 @@ describe('SubagentEditorPage: the rejected version', () => {
     expect(whenToCall().value).toBe('Reviews code. Mine.');
   });
 
+  it.each([
+    ['the address asks for it', REJECTED, {}, 'Start from version 1 instead', false],
+    ['nothing is published', EDIT, unpublished, 'Start from the template', false],
+    ['another one waits by now', EDIT, unpublished, 'Start from the template', true],
+  ])('too large to compare, "Drop them" drops the draft: %s', async (...row) => {
+    const [, route, over, offer, waits] = row;
+    saveDraft(KEY, {
+      user: 'u1',
+      slug: SLUG,
+      baseVersion: over === unpublished ? 0 : 1,
+      message: '',
+      files: [textFile(ENTRY, serializeSubagentForm({ ...form, description: 'Mine.' }))],
+      reupload: [],
+    });
+    const { user } = open(route, withRejected(over), null);
+    await screen.findByLabelText('When to call it');
+    await user.click(button('Drop them'));
+    const dialog = await screen.findByRole('alertdialog');
+    if (waits) {
+      const view = withRejected({ ...over, hasPending: true, pending: waiting });
+      server.use(http.get(VIEW_URL, () => HttpResponse.json(view)));
+    }
+    await user.click(within(dialog).getByRole('button', { name: 'Drop them' }));
+    expect(await screen.findByRole('button', { name: offer })).toBeTruthy();
+    expect(screen.getByText(e.other.rejected.lost)).toBeTruthy();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
   it('that is gone says so', async () => {
     open(REJECTED, subagentView());
     await screen.findByLabelText('When to call it');

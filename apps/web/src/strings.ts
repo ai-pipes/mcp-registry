@@ -319,7 +319,7 @@ export const strings = {
       firstWaits: 'The text appears here after a reviewer approves the first version.',
       /** Another one may wait: only its author and the reviewers are told. */
       nothingWaits: 'No version that you can see waits for review.',
-      /** In place of both to the author of a rejected version: the bar above says the rest. */
+      /** To the author of a rejected version, whom the bar above tells the rest. */
       textKept: 'Your text is kept',
       sendAgain: 'Change it and send it again.',
     },
@@ -2694,13 +2694,16 @@ export const strings = {
     },
     lostHint: 'It is too large to compare, and its text is known here only from that comparison.',
     lostTemplate: 'Start from the template',
-    /** The person asked for a rejected version, and there is none: what the edit began with. */
+    /** To who asked for their rejected version: why the edit began with another text, and which. */
     noRejected: {
-      published:
-        'There is no rejected version to go on from now, so you begin with the published one.',
-      waiting:
-        'There is no rejected version to go on from now, so you begin with the one that waits for review.',
-      template: 'There is no rejected version to go on from now, so you begin with the template.',
+      none: 'There is no rejected version to go on from now, so you begin with',
+      unchecked:
+        'It could not be checked whether your rejected version is still there, so you begin with',
+      began: {
+        published: 'the published one.',
+        waiting: 'the one that waits for review.',
+        template: 'the template.',
+      },
     },
     files: 'Files',
     filesCount: (n: number) => `${n} ${plural(n, { one: 'file', other: 'files' })}`,

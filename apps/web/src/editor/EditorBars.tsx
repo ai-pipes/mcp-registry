@@ -30,7 +30,7 @@ export interface EditorBarsProps {
   from: DraftFrom | undefined;
   baseVersion: number | undefined;
   /** `EditorStart.noRejected` */
-  noRejected: keyof typeof t.noRejected | undefined;
+  noRejected: string | undefined;
   /** The text on the page comes from a stored draft. */
   restored: boolean;
   reupload: string[];
@@ -228,7 +228,7 @@ export function EditorBars(props: EditorBarsProps) {
       )}
       {view && pending && <WaitingBar {...props} view={view} pending={pending} />}
       {mayWait && <Bar tone="info">{t.waits.maybe}</Bar>}
-      {noRejected && <Bar tone="info">{t.noRejected[noRejected]}</Bar>}
+      {noRejected && <Bar tone="info">{noRejected}</Bar>}
       {view && from && <FromBar {...props} view={view} from={from} />}
       {restored && (
         <div role="status">
