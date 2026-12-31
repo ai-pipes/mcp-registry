@@ -247,26 +247,36 @@ func (p *OIDCProvider) AuthorizationURL(ctx context.Context, in app.OIDCAuthoriz
 	if err != nil {
 		return nil, err
 	}
-	raw := d.oauth.AuthCodeURL(state,
+	opts := []oauth2.AuthCodeOption{
 		oidc.Nonce(nonce),
 		oauth2.SetAuthURLParam("code_challenge", in.CodeChallenge),
-		oauth2.SetAuthURLParam("code_challenge_method", "S256"))
-	return url.Parse(raw)
+		oauth2.SetAuthURLParam("code_challenge_method", "S256"),
+	}
+	if in.FreshLogin {
+		opts = append(opts, oauth2.SetAuthURLParam("max_age", "0"), oauth2.SetAuthURLParam("prompt", "login"))
+	}
+	return url.Parse(d.oauth.AuthCodeURL(state, opts...))
 }
 
 // Exchange implements app.OIDCProvider.
 func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (domain.OIDCClaims, error) {
+	identity, err := p.ExchangeIdentity(ctx, in)
+	return identity.Claims, err
+}
+
+// ExchangeIdentity implements app.OIDCProvider.
+func (p *OIDCProvider) ExchangeIdentity(ctx context.Context, in app.OIDCExchangeInput) (app.OIDCIdentity, error) {
 	d, err := p.discovery(ctx)
 	if err != nil {
-		return domain.OIDCClaims{}, err
+		return app.OIDCIdentity{}, err
 	}
 	// RFC 9207: an iss parameter must be the issuer; a provider that announces the parameter
 	// must send it. Checked before the code is spent.
 	if in.Iss != nil && *in.Iss != d.issuer {
-		return domain.OIDCClaims{}, errors.New("oidc: the iss parameter is not the issuer")
+		return app.OIDCIdentity{}, errors.New("oidc: the iss parameter is not the issuer")
 	}
 	if in.Iss == nil && d.issParam {
-		return domain.OIDCClaims{}, errors.New("oidc: the provider announces the iss parameter and the callback has none")
+		return app.OIDCIdentity{}, errors.New("oidc: the provider announces the iss parameter and the callback has none")
 	}
 
 	cctx := oidc.ClientContext(ctx, p.client)
@@ -276,11 +286,11 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 	tok, err := conf.Exchange(tctx, in.Code.Reveal(), oauth2.VerifierOption(in.CodeVerifier.Reveal()))
 	cancel()
 	if err != nil {
-		return domain.OIDCClaims{}, p.tokenError(ctx, err)
+		return app.OIDCIdentity{}, p.tokenError(ctx, err)
 	}
 	rawID, _ := tok.Extra("id_token").(string)
 	if rawID == "" {
-		return domain.OIDCClaims{}, errors.New("oidc: no ID token")
+		return app.OIDCIdentity{}, errors.New("oidc: no ID token")
 	}
 
 	before := p.outages.Load()
@@ -290,26 +300,26 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 	if err != nil {
 		if p.outages.Load() > before && ctx.Err() == nil {
 			p.log.Warn("oidc key set unavailable", logging.ErrAttr(err))
-			return domain.OIDCClaims{}, errUnavailable()
+			return app.OIDCIdentity{}, errUnavailable()
 		}
-		return domain.OIDCClaims{}, fmt.Errorf("oidc: ID token rejected: %w", err)
+		return app.OIDCIdentity{}, fmt.Errorf("oidc: ID token rejected: %w", err)
 	}
 	if idt.Nonce != in.Nonce.Reveal() {
-		return domain.OIDCClaims{}, errors.New("oidc: the ID token's nonce is not ours")
+		return app.OIDCIdentity{}, errors.New("oidc: the ID token's nonce is not ours")
 	}
 	if idt.Subject == "" {
-		return domain.OIDCClaims{}, errors.New("oidc: the ID token has no subject")
+		return app.OIDCIdentity{}, errors.New("oidc: the ID token has no subject")
 	}
 	var id map[string]json.RawMessage
 	if err := idt.Claims(&id); err != nil {
-		return domain.OIDCClaims{}, errors.New("oidc: the ID token claims cannot be read")
+		return app.OIDCIdentity{}, errors.New("oidc: the ID token claims cannot be read")
 	}
 
 	if len(idt.Audience) > 1 {
 		// OpenID Connect Core 3.1.3.7: with several audiences azp must be present and be us.
 		var azp string
 		if err := json.Unmarshal(id["azp"], &azp); err != nil || azp != p.cfg.ClientID {
-			return domain.OIDCClaims{}, errors.New("oidc: the ID token has several audiences and its azp is not our client")
+			return app.OIDCIdentity{}, errors.New("oidc: the ID token has several audiences and its azp is not our client")
 		}
 	}
 
@@ -317,7 +327,7 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 	if c := p.cfg.SubjectClaim; c != "" && c != "sub" {
 		var s string
 		if err := json.Unmarshal(id[c], &s); err != nil || s == "" {
-			return domain.OIDCClaims{}, errors.New("oidc: the ID token has no usable subject claim")
+			return app.OIDCIdentity{}, errors.New("oidc: the ID token has no usable subject claim")
 		}
 		subject = s
 	}
@@ -345,7 +355,7 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 		groups = []string{}
 	}
 	if strings.Contains(subject, "\x00") {
-		return domain.OIDCClaims{}, errors.New("oidc: the subject contains a NUL character")
+		return app.OIDCIdentity{}, errors.New("oidc: the subject contains a NUL character")
 	}
 	email := text(profile["email"])
 	if email == nil {
@@ -360,7 +370,25 @@ func (p *OIDCProvider) Exchange(ctx context.Context, in app.OIDCExchangeInput) (
 	case email != nil:
 		name = *email
 	}
-	return domain.OIDCClaims{Sub: subject, Name: name, Email: email, Groups: groups}, nil
+	// An unreadable auth_time is told beside the identity: a normal sign-in does not need it.
+	authTime, authTimeErr := authTimeOf(id["auth_time"])
+	return app.OIDCIdentity{
+		Claims:  domain.OIDCClaims{Sub: subject, Name: name, Email: email, Groups: groups},
+		IDToken: kernel.NewSecret(rawID), AuthTime: authTime, AuthTimeUnreadable: authTimeErr != nil, IssuedAt: idt.IssuedAt,
+	}, nil
+}
+
+// authTimeOf is the auth_time claim: the zero time when the token has none (Dex sends none), which
+// is not Unix 0.
+func authTimeOf(raw json.RawMessage) (time.Time, error) {
+	if len(raw) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return time.Time{}, nil
+	}
+	var seconds float64
+	if err := json.Unmarshal(raw, &seconds); err != nil {
+		return time.Time{}, errors.New("oidc: the ID token's auth_time is not a number")
+	}
+	return time.Unix(int64(seconds), 0).UTC(), nil
 }
 
 // userInfo reads the UserInfo claims; the answer must be about the same person.

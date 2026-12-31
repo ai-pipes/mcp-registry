@@ -20,7 +20,16 @@
 - Upstream 401: an OAuth credential is renewed and the call retried once; a second 401 expires the connection. If the renewal returns the very secret that was rejected, it is not sent again and nothing expires (owner decision): the answer is "unavailable".
 - The call and its log row are detached from the request: a client that leaves changes neither. A failed log write never changes the answer.
 - The call log has no column for arguments or results, on purpose.
+- In the call log `user_id` is whose rights were used; `actor_id` is the account of the agent that acted for that person, empty otherwise.
 - The argument validator is **advisory** (the upstream validates too): a schema that is too large, recursive, uses `pattern`-like keywords or an unknown dialect is partly or wholly not enforced rather than risk the server's CPU. Its messages never repeat an argument's value or key.
+
+## `call_tool` of an `a2a` server (`app/callagent.go`)
+
+- Never MCP and never stored credentials: a token from identity per call, then A2A `SendMessage` and `GetTask`, only to the address in `ServerCallTarget`.
+- Order: tool usable -> schema -> calls in flight -> daily limit checked, not counted -> token -> counted -> send. A refusal of the registry spends no quota; a call over the limit asks the registry nothing.
+- `txn` is the gateway's own, new for every call; the MCP client's trace is only logged as the parent. Re-exchanges inside one call keep the `txn`.
+- The registry gets no `binding_message`; if one comes, it names server and tool, never arguments.
+- The agent's JSON-RPC error message is not passed on.
 
 ## Relays (2026-07-28)
 

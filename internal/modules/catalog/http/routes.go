@@ -41,6 +41,7 @@ func RoutesWith(g Guards, d app.Deps) ([]httpx.Route, []httpx.Prefix) {
 		{Method: "PUT", Path: "/api/servers/{slug}/secret", Handler: fn(h.setSecret)},
 		{Method: "POST", Path: "/api/servers/{slug}/status", Handler: fn(h.setStatus)},
 		{Method: "POST", Path: "/api/servers/{slug}/sync", Handler: fn(h.syncServer)},
+		{Method: "POST", Path: "/api/servers/{slug}/agent-address/approve", Handler: fn(h.approveAgentAddress)},
 		{Method: "GET", Path: "/api/servers/{slug}/tools", Handler: fn(h.listTools)},
 		{Method: "PUT", Path: "/api/servers/{slug}/tools/access", Handler: fn(h.setToolsAccess)},
 		{Method: "PUT", Path: "/api/servers/{slug}/tools/hidden", Handler: fn(h.setToolsHidden)},
@@ -236,6 +237,30 @@ func (h *handlers) syncServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, syncDTO{Added: counts.Added, Changed: counts.Changed, Removed: counts.Removed})
+}
+
+// approveAgentAddress puts into effect the address of an a2a server's card that waits for review.
+func (h *handlers) approveAgentAddress(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	url, err := addressRequest(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	slug := httpx.PathParam(r, "slug")
+	if hasNUL(slug) {
+		notFound(w, "server not found")
+		return
+	}
+	view, err := app.ApproveAgentAddress(detached(r), h.d, app.ApproveAgentAddressCommand{Principal: p, Slug: slug, URL: url})
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toServerDTO(view))
 }
 
 func (h *handlers) listTools(w http.ResponseWriter, r *http.Request) {

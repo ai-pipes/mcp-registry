@@ -770,6 +770,21 @@ func TestAuthenticateOAuthAccess(t *testing.T) {
 	}
 }
 
+func TestOAuthPrincipalCarriesClient(t *testing.T) {
+	o := newOAuthFixture()
+	c, signedIn, tr := o.tokens(t)
+	if signedIn.Client != nil {
+		t.Fatalf("a session principal has a client: %+v", signedIn.Client)
+	}
+	got, err := app.AuthenticateOAuthAccess(ctx, o.Deps, tr.Access.Reveal(), "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Client == nil || *got.Client != (domain.MCPClient{ID: c.ClientID, Name: "Test client"}) {
+		t.Fatalf("client %+v", got.Client)
+	}
+}
+
 func TestAccessTokenOfADisabledPersonIsRefused(t *testing.T) {
 	o := newOAuthFixture()
 	_, p, tr := o.tokens(t)

@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
+import { BridgeCardBadge, HeldAddress } from './AgentServer.tsx';
 import { ServerForm } from './ServerForm.tsx';
 import { ToolsTable } from './ToolsTable.tsx';
 
@@ -88,6 +89,7 @@ function ExistingServer({ slug }: { slug: string }) {
           {s.name}
           <Badge variant={active ? 'outline' : 'secondary'}>{t.status[s.status]}</Badge>
         </h1>
+        {s.kind === 'a2a' && <BridgeCardBadge slug={slug} />}
         <div className="flex gap-2">
           <Button
             variant="outline"
@@ -122,10 +124,12 @@ function ExistingServer({ slug }: { slug: string }) {
       )}
       {s.protocolVersion !== undefined && (
         <p className="flex gap-2 text-sm text-muted-foreground">
-          <span>{t.protocolLabel}</span>
+          <span>{s.kind === 'a2a' ? t.agentProtocolLabel : t.protocolLabel}</span>
           <span className="font-mono text-foreground">{s.protocolVersion}</span>
         </p>
       )}
+
+      {s.reviewUrl !== undefined && <HeldAddress slug={slug} address={s.reviewUrl} />}
 
       <section className="flex flex-col gap-3">
         <h2 className="text-lg font-medium">{t.toolsTitle}</h2>

@@ -55,7 +55,7 @@ An exception that does break the previous version needs all three, in the same p
 
 ## Fuzzing
 
-The parsers of untrusted input have Go fuzz targets: `FuzzMCPPost` (`internal/modules/gateway/http`, the `/mcp` JSON-RPC handler), `FuzzRedirectURI` and `FuzzClientRegistration` (`internal/modules/identity/domain`, MCP OAuth's redirect addresses) and `FuzzParse` (`ee/platform/license`, the licence key). Their seed inputs run in every `go test`; `.github/workflows/fuzz.yml` fuzzes each for three minutes every night. To fuzz one locally:
+The parsers of untrusted input have Go fuzz targets: `FuzzMCPPost` (`internal/modules/gateway/http`, the `/mcp` JSON-RPC handler), `FuzzRedirectURI` and `FuzzClientRegistration` (`internal/modules/identity/domain`, MCP OAuth's redirect addresses), `FuzzCallTokenVerify` (`internal/modules/identity/infra`, the agents registry's call tokens) and `FuzzParse` (`ee/platform/license`, the licence key). Their seed inputs run in every `go test`; `.github/workflows/fuzz.yml` fuzzes each for three minutes every night. To fuzz one locally:
 
 ```bash
 go test -run '^$' -fuzz '^FuzzMCPPost$' -fuzztime 2m ./internal/modules/gateway/http

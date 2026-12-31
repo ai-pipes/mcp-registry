@@ -2,12 +2,45 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "actorId": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "delegationId": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "durationMs": {
       "maximum": 9007199254740991,
       "minimum": -9007199254740991,
       "type": "integer"
     },
     "id": {
+      "type": "string"
+    },
+    "jti": {
+      "type": "string"
+    },
+    "mcpClientId": {
+      "type": "string"
+    },
+    "mcpClientName": {
       "type": "string"
     },
     "outcome": {
@@ -21,10 +54,16 @@
         "denied:quota",
         "denied:needs_connection",
         "denied:expired",
+        "denied:needs_delegation",
+        "denied:needs_confirmation",
+        "denied:agent_refused",
         "input_required",
         "task",
         "cancelled"
       ],
+      "type": "string"
+    },
+    "parentTraceId": {
       "type": "string"
     },
     "server": {
@@ -41,6 +80,17 @@
     },
     "tool": {
       "type": "string"
+    },
+    "txn": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "userId": {
       "type": "string"

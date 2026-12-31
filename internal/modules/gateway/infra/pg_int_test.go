@@ -5,6 +5,7 @@ package infra
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -98,6 +99,35 @@ func TestQuotaIsPerPersonServerAndDay(t *testing.T) {
 	}
 }
 
+func TestQuotaFitsAnswersWithoutCounting(t *testing.T) {
+	pool, s := setup(t)
+	ctx := ctxT(t)
+	r := app.QuotaRequest{UserID: userA, Server: "gitea", Day: "2026-11-23", Limit: 1}
+	fits := func() bool {
+		ok, err := s.Quota.Fits(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if first, again := fits(), fits(); !first || !again {
+		t.Fatal("no call yet: it fits, however often it is asked")
+	}
+	if ok, err := s.Quota.TryConsume(ctx, r); err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if fits() {
+		t.Fatal("the limit is used up")
+	}
+	if n := quotaCount(t, pool, userA, "gitea", "2026-11-23"); n != 1 {
+		t.Fatalf("counter %d, want 1", n)
+	}
+	r.Day = "not-a-day"
+	if _, err := s.Quota.Fits(ctx, r); err == nil {
+		t.Fatal("a malformed day must be an error")
+	}
+}
+
 func TestQuotaFirstCallIsGrantedWhateverTheLimit(t *testing.T) {
 	_, s := setup(t)
 	ok, err := s.Quota.TryConsume(ctxT(t), app.QuotaRequest{UserID: userA, Server: "gitea", Day: "2026-11-23", Limit: 0})
@@ -137,6 +167,18 @@ func entry(user, server string, at time.Time, outcome domain.CallOutcome) app.Ca
 	return app.CallLogEntry{UserID: user, TokenID: token1, Server: server, Tool: "create_issue", StartedAt: at, DurationMs: 12, Outcome: outcome}
 }
 
+// sameEntry compares whole entries; a nil and an empty actor chain are the same.
+func sameEntry(a, b app.CallLogEntry) bool {
+	return reflect.DeepEqual(normalized(a), normalized(b))
+}
+
+func normalized(e app.CallLogEntry) app.CallLogEntry {
+	if len(e.ActorChain) == 0 {
+		e.ActorChain = nil
+	}
+	return e
+}
+
 func record(t *testing.T, s Stores, e app.CallLogEntry) {
 	t.Helper()
 	if err := s.CallLog.Record(ctxT(t), e); err != nil {
@@ -153,7 +195,7 @@ func TestCallLogRecordsAndListsARow(t *testing.T) {
 	}
 	r := got[0]
 	want := entry(userA, "gitea", t0, domain.OutcomeOK)
-	if r.CallLogEntry != want || r.ID == "" || !r.StartedAt.Equal(t0) {
+	if !sameEntry(r.CallLogEntry, want) || r.ID == "" || !r.StartedAt.Equal(t0) {
 		t.Fatalf("got %+v, want %+v", r, want)
 	}
 }
@@ -197,8 +239,37 @@ func TestCallLogStoresTheRequestID(t *testing.T) {
 		t.Fatalf("stored %v", stored)
 	}
 	got, err := s.CallLog.List(ctxT(t), app.CallLogFilter{Limit: 10})
-	if err != nil || len(got) != 2 || got[1].CallLogEntry != with || got[0].RequestID != "" {
+	if err != nil || len(got) != 2 || !sameEntry(got[1].CallLogEntry, with) || got[0].RequestID != "" {
 		t.Fatalf("%v %+v", err, got)
+	}
+}
+
+// A call on behalf of a person keeps the agent, the delegation, the txn and the earlier agents; a
+// call without them reads back empty.
+func TestCallLogRecordsTheActor(t *testing.T) {
+	_, s := setup(t)
+	with := entry(userA, "gitea", t0.Add(time.Second), domain.OutcomeOK)
+	with.TokenID = ""
+	with.ActorID = "33333333-3333-3333-3333-333333333333"
+	with.DelegationID = "44444444-4444-4444-4444-444444444444"
+	with.Txn = "0123456789abcdef0123456789abcdef"
+	with.ActorChain = []string{"55555555-5555-5555-5555-555555555555", "66666666-6666-6666-6666-666666666666"}
+	without := entry(userA, "gitea", t0, domain.OutcomeOK)
+	record(t, s, with)
+	record(t, s, without)
+	got, err := s.CallLog.List(ctxT(t), app.CallLogFilter{Limit: 10})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	for i, want := range []app.CallLogEntry{with, without} {
+		if !sameEntry(got[i].CallLogEntry, want) {
+			t.Errorf("row %d: got %+v, want %+v", i, got[i].CallLogEntry, want)
+		}
+	}
+	short := without
+	short.Txn = with.Txn[:31]
+	if err := s.CallLog.Record(ctxT(t), short); err == nil {
+		t.Error("a txn of 31 characters was stored")
 	}
 }
 
@@ -418,5 +489,30 @@ func TestCallLogAcceptsEveryOutcome(t *testing.T) {
 	_, s := setup(t)
 	for i, o := range domain.AllOutcomes() {
 		record(t, s, entry(userA, "gitea", t0.Add(time.Duration(i)*time.Second), o))
+	}
+}
+
+// A call to an agent keeps the client's trace, the token's id and the MCP client; any other call
+// reads them back empty.
+func TestCallLogStoresBridgeFields(t *testing.T) {
+	_, s := setup(t)
+	with := entry(userA, "extractor", t0.Add(time.Second), domain.OutcomeDeniedNeedsDelegation)
+	with.Txn = "0123456789abcdef0123456789abcdef"
+	with.ParentTraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+	with.JTI = "jti-1"
+	with.MCPClientID = "https://client.example/app.json"
+	with.MCPClientName = "Claude Code"
+	without := entry(userA, "gitea", t0, domain.OutcomeOK)
+	record(t, s, with)
+	record(t, s, without)
+	got, err := s.CallLog.List(ctxT(t), app.CallLogFilter{Limit: 10})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	for i, want := range []app.CallLogEntry{with, without} {
+		g := got[i].CallLogEntry
+		if g.ParentTraceID != want.ParentTraceID || g.JTI != want.JTI || g.MCPClientID != want.MCPClientID || g.MCPClientName != want.MCPClientName {
+			t.Errorf("row %d: got %+v, want %+v", i, g, want)
+		}
 	}
 }

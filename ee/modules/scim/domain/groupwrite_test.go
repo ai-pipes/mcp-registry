@@ -128,3 +128,14 @@ func TestGroupNamesRefuseAnEmptyName(t *testing.T) {
 		}
 	}
 }
+
+// A stored ar: name is left out of a person's set: it gives nothing and fails nothing.
+func TestGroupNamesDropTheAgentsRegistrysPrefix(t *testing.T) {
+	groups := []GroupResource{{DisplayName: "ar:ops", ExternalID: "o"}, {DisplayName: "Eng", ExternalID: " AR:e"}}
+	if got, err := GroupNames(groups, GroupNameDisplayName); err != nil || !reflect.DeepEqual(got, []string{"Eng"}) {
+		t.Fatalf("displayName: %v %v", got, err)
+	}
+	if got, err := GroupNames(groups, GroupNameExternalID); err != nil || !reflect.DeepEqual(got, []string{"o"}) {
+		t.Fatalf("externalId: %v %v", got, err)
+	}
+}

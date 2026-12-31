@@ -33,6 +33,8 @@ const (
 	NameBuildInfo            = "mcp_registry_build_info"
 	NameLeaseHeld            = "mcp_registry_lease_held"
 	NameEmbedWait            = "mcp_registry_embed_wait_seconds"
+	NameEcosystemFeedPolls   = "mcp_registry_ecosystem_feed_polls_total"
+	NameEcosystemFeedSuccess = "mcp_registry_ecosystem_feed_last_success_timestamp_seconds"
 )
 
 // callDurationBuckets are the buckets of mcp_registry_call_duration_seconds, in seconds: an
@@ -54,6 +56,9 @@ type Registry struct {
 	callLogFailed  prometheus.Counter
 	leaseHeld      *prometheus.GaugeVec
 	embedWait      *prometheus.HistogramVec
+	feedPolls      *prometheus.CounterVec
+	// feedSuccess has no labels: a vector, so the series is absent until the feed was read once.
+	feedSuccess *prometheus.GaugeVec
 }
 
 var _ kernel.Metrics = (*Registry)(nil)
@@ -87,12 +92,18 @@ func New(version string, pool *pgxpool.Pool) (*Registry, kernel.Metrics) {
 			Name: NameEmbedWait, Help: "Time a text waited for a run slot of the local embedder (EMBED_CONCURRENCY), in seconds, by lane (query, passage).",
 			Buckets: embedWaitBuckets,
 		}, []string{"lane"}),
+		feedPolls: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: NameEcosystemFeedPolls, Help: "Polls of the agents registry's events feed by outcome (ok, unavailable, refused, resynced).",
+		}, []string{"outcome"}),
+		feedSuccess: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: NameEcosystemFeedSuccess, Help: "Unix time this replica last read and applied the agents registry's events feed.",
+		}, nil),
 	}
 	buildInfo := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: NameBuildInfo, Help: "The gateway's version; always 1.", ConstLabels: prometheus.Labels{"version": version},
 	})
 	buildInfo.Set(1)
-	r.reg.MustRegister(r.calls, r.callDuration, r.upstreamErrors, r.limiterHits, r.callLogFailed, r.leaseHeld, r.embedWait, buildInfo,
+	r.reg.MustRegister(r.calls, r.callDuration, r.upstreamErrors, r.limiterHits, r.callLogFailed, r.leaseHeld, r.embedWait, r.feedPolls, r.feedSuccess, buildInfo,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if pool != nil {
 		r.reg.MustRegister(newOutboxCollector(pool), newPoolCollector(pool))
@@ -135,4 +146,12 @@ func (r *Registry) LeaseHeld(name string, held bool) {
 // EmbedWait implements kernel.Metrics.
 func (r *Registry) EmbedWait(lane string, d time.Duration) {
 	r.embedWait.WithLabelValues(lane).Observe(d.Seconds())
+}
+
+// EcosystemFeedPolled implements kernel.Metrics.
+func (r *Registry) EcosystemFeedPolled(outcome string) { r.feedPolls.WithLabelValues(outcome).Inc() }
+
+// EcosystemFeedSucceeded implements kernel.Metrics.
+func (r *Registry) EcosystemFeedSucceeded(at time.Time) {
+	r.feedSuccess.WithLabelValues().Set(float64(at.UnixMilli()) / 1000)
 }

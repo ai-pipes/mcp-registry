@@ -34,6 +34,11 @@ const (
 	kindObject
 )
 
+// zodName is how zod names the type of a value in "expected x, received y".
+func (k nodeKind) zodName() string {
+	return [...]string{"null", "boolean", "number", "string", "array", "object"}[k]
+}
+
 // node is one JSON value. For a number, str is its source text.
 type node struct {
 	kind  nodeKind
@@ -381,15 +386,28 @@ func (s *shape) access(parent *node) domain.Access {
 	return all
 }
 
-// fields is the editable part of a server (ServerFields of the contract).
+// fields is the editable part of a server (ServerFields of the contract). An a2a server has no
+// address and no auth settings of its own, so it may leave both out.
 func (s *shape) fields(root *node) app.ServerFields {
 	f := app.ServerFields{
 		Name:        s.str(root, "", "name"),
 		Description: s.str(root, "", "description"),
-		URL:         s.str(root, "", "url"),
-		Auth:        s.authMode(root),
-		Access:      s.access(root),
 	}
+	if kind := s.optionalStr(root, "", "kind"); kind != nil {
+		f.Kind = domain.ServerKind(*kind)
+	}
+	if id := s.optionalStr(root, "", "agentId"); id != nil {
+		f.AgentID = *id
+	}
+	a2a := f.Kind == domain.KindA2A
+	if !a2a || root.member("url") != nil {
+		f.URL = s.str(root, "", "url")
+	}
+	f.Auth = domain.AuthMode{Kind: domain.AuthNone}
+	if !a2a || root.member("auth") != nil {
+		f.Auth = s.authMode(root)
+	}
+	f.Access = s.access(root)
 	// An absent timeout is the default; null is not a number. An absent or null limit is none.
 	if n := root.member("timeoutMs"); n != nil {
 		if v, ok := s.integer(n, "timeoutMs"); ok {
@@ -408,13 +426,21 @@ func (s *shape) fields(root *node) app.ServerFields {
 			f.NewTools = &newTools
 		}
 	}
+	if n := root.member("openToEcosystem"); n != nil {
+		if n.kind != kindBool {
+			s.add("openToEcosystem", httpx.InvalidType("boolean", n.kind.zodName()))
+		} else {
+			open := n.str == "true"
+			f.OpenToEcosystem = &open
+		}
+	}
 	return f
 }
 
 // Where a path stands in the schema, for ordering issues the way zod reports them (object
 // members in schema order, array elements before the array's own check).
 var (
-	rootOrder   = []string{"name", "description", "url", "auth", "access", "timeoutMs", "dailyLimit", "newTools", "slug", "secret"}
+	rootOrder   = []string{"kind", "agentId", "name", "description", "url", "auth", "access", "timeoutMs", "dailyLimit", "newTools", "openToEcosystem", "slug", "secret"}
 	authOrder   = []string{"kind", "oauth", "header", "template"}
 	oauthOrder  = []string{"authorizeUrl", "tokenUrl", "revokeUrl", "clientId", "scopes", "extraAuthorizeParams"}
 	accessOrder = []string{"kind", "groups", "users"}
@@ -638,6 +664,17 @@ func statusRequest(r *http.Request) (domain.ServerStatus, error) {
 		}
 	}
 	return "", issue{"status", "must be active or disabled"}.err()
+}
+
+// addressRequest is {"url": string}: the address of an agent's card the administrator saw.
+func addressRequest(r *http.Request) (string, error) {
+	root, err := objectBody(r)
+	if err != nil {
+		return "", err
+	}
+	var s shape
+	url := s.str(root, "", "url")
+	return url, s.first()
 }
 
 // hiddenRequest is {"hidden": boolean}.

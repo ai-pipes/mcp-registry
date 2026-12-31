@@ -37,6 +37,12 @@ type (
 	ArgsCheck = app.ArgsCheck
 	// SecretComparer compares two secrets in constant time.
 	SecretComparer = app.SecretComparer
+	// BridgeTokens issues the token of a call to an agent (*identity.Service).
+	BridgeTokens = app.BridgeTokens
+	// AgentCaller sends requests to agents.
+	AgentCaller = app.AgentCaller
+	// Tracing draws the trace of a call to an agent.
+	Tracing = app.Tracing
 	// Envelopes is app.Envelopes.
 	Envelopes = app.Envelopes
 	// ConcurrencyLimiter caps a person's calls in flight (nil in Deps: no cap).
@@ -94,6 +100,10 @@ const (
 	OutcomeInputRequired         = domain.OutcomeInputRequired
 	OutcomeTask                  = domain.OutcomeTask
 	OutcomeCancelled             = domain.OutcomeCancelled
+	// The outcomes of a call to an agent.
+	OutcomeDeniedNeedsDelegation   = domain.OutcomeDeniedNeedsDelegation
+	OutcomeDeniedNeedsConfirmation = domain.OutcomeDeniedNeedsConfirmation
+	OutcomeDeniedAgentRefused      = domain.OutcomeDeniedAgentRefused
 )
 
 // EnvelopePurpose says what a sealed envelope is for.
@@ -142,6 +152,9 @@ func New(d Deps) (*Service, error) {
 		{"Clock", d.Clock == nil},
 		{"Logger", d.Logger == nil},
 		{"Secrets", d.Secrets == nil},
+		{"Bridge", d.Bridge == nil},
+		{"Agents", d.Agents == nil},
+		{"Tracing", d.Tracing == nil},
 		{"PublicURL", d.PublicURL == ""},
 		{"MaxResponseBytes", d.MaxResponseBytes <= 0},
 	} {

@@ -91,7 +91,7 @@ export function ToolsTable({
 }: {
   slug: string;
   tools: AdminTool[];
-  server: Pick<ServerView, 'access' | 'newTools'>;
+  server: Pick<ServerView, 'access' | 'newTools' | 'kind'>;
 }) {
   const change = useChangeTools(slug);
   const [query, setQuery] = useState('');
@@ -257,6 +257,7 @@ export function ToolsTable({
         <ToolAccessDialog
           tools={editing}
           serverAccess={server.access}
+          agent={server.kind === 'a2a'}
           onSave={(access) =>
             change.mutateAsync({ names: namesOf(editing), route: 'access', body: { access } })
           }

@@ -129,6 +129,16 @@ services:
       MCP_OAUTH: ${MCP_OAUTH:-}
       OAUTH_MAX_SESSION_DAYS: ${OAUTH_MAX_SESSION_DAYS:-}
       MCP_OAUTH_CIMD: ${MCP_OAUTH_CIMD:-}
+      CALL_TOKEN_ISSUER: ${CALL_TOKEN_ISSUER:-}
+      CALL_TOKEN_AUDIENCE: ${CALL_TOKEN_AUDIENCE:-}
+      CALL_TOKEN_JWKS_URL: ${CALL_TOKEN_JWKS_URL:-}
+      CALL_TOKEN_RESOURCE_NAME: ${CALL_TOKEN_RESOURCE_NAME:-}
+      # To publish this gateway's sections to the agents registry (CONFIGURATION.md, "Publishing
+      # sections"), uncomment these and mount the resource's private key, readable by uid 1000, by a
+      # line under this service's `volumes`: ./call-token-resource.pem:/run/call-token-resource.pem:ro
+      # CALL_TOKEN_RESOURCE_KEY_FILE: /run/call-token-resource.pem
+      # CALL_TOKEN_REGISTRY_URL: ${CALL_TOKEN_REGISTRY_URL:-}
+      # CALL_TOKEN_ON_BEHALF: ${CALL_TOKEN_ON_BEHALF:-}
       ALLOW_EE_DOWNGRADE: ${ALLOW_EE_DOWNGRADE:-}
       EXPECT_EDITION: ${EXPECT_EDITION:-}
       # The enterprise image's licence key (MCP_REGISTRY_IMAGE=ghcr.io/ai-pipes/mcp-registry-ee:3);
@@ -172,6 +182,8 @@ services:
       DB_POOL_MAX: ${DB_POOL_MAX:-}
       DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-}
       UPSTREAM_DENY_PRIVATE: ${UPSTREAM_DENY_PRIVATE:-}
+      A2A_ALLOWED_HOSTS: ${A2A_ALLOWED_HOSTS:-}
+      BRIDGE_PRESENCE_FROM_IAT: ${BRIDGE_PRESENCE_FROM_IAT:-}
       UPSTREAM_WATCH: ${UPSTREAM_WATCH:-}
       ARTIFACT_CONTENT_CHECKS: ${ARTIFACT_CONTENT_CHECKS:-}
       EMBEDDER: ${EMBEDDER:-}

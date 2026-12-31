@@ -228,6 +228,14 @@ const stubs: Record<string, unknown> = {
     },
   ],
   '/api/servers': [server],
+  '/api/ecosystem': {
+    source: 'link',
+    state: 'refused',
+    issuer: 'https://agents.example',
+    resourceId: '0b6f3c1a-5d0e-4c55-9b57-2f1a9d3c7e10',
+    resourceName: 'mcp',
+    feed: { enabled: true, lastSuccessAt: null },
+  },
   '/api/servers/gitea': server,
   '/api/servers/gitea/tools': [tool],
   '/api/users': [
@@ -386,6 +394,7 @@ const pages: [path: string, heading: string, shows?: string][] = [
   ['/admin/groups', 'Groups'],
   ['/admin/calls', 'Call log'],
   ['/admin/audit', 'Audit'],
+  ['/admin/ecosystem', 'Agents registry', 'Last feed success'],
   ['/skills', 'Skills', 'Deploy with Docker'],
   ['/skills/deploy-docker', 'deploy-docker', 'it is waiting for review'],
   ['/skills/deploy-docker?file=scripts%2Frun.sh', 'deploy-docker', 'echo deploy'],

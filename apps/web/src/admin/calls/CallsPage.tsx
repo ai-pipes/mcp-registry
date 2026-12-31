@@ -1,4 +1,4 @@
-import { CallList, CallOutcome, DEFAULT_CALLS_LIMIT } from '@mcp/contracts';
+import { CallList, CallOutcome, DEFAULT_CALLS_LIMIT, type CallEntry } from '@mcp/contracts';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '@/api/client.ts';
@@ -15,6 +15,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import {
   Table,
   TableBody,
@@ -64,6 +65,31 @@ function FilterSelect({
       </SelectContent>
     </Select>
   );
+}
+
+/** The MCP client of a call to an agent; its name is what the client says of itself. */
+function McpClient({ call }: { call: CallEntry }) {
+  const name = call.mcpClientName ?? call.mcpClientId;
+  if (!name) return null;
+  return (
+    <div className="text-xs break-all text-muted-foreground">
+      <VisibleText text={t.client(name)} />
+    </div>
+  );
+}
+
+/** The ids by which a call is found in the logs of the registry and the agent. */
+function Trace({ call }: { call: CallEntry }) {
+  const lines = [
+    call.txn ? t.txn(call.txn) : null,
+    call.parentTraceId ? t.parentTrace(call.parentTraceId) : null,
+    call.jti ? t.jti(call.jti) : null,
+  ].filter((line) => line !== null);
+  return lines.map((line) => (
+    <div key={line} className="break-all text-muted-foreground">
+      <VisibleText text={line} />
+    </div>
+  ));
 }
 
 /** `/admin/calls`: the call log (who, which tool, how it ended), newest first. */
@@ -143,9 +169,20 @@ export function CallsPage() {
                 <TableCell>
                   <time dateTime={c.startedAt}>{formatDateTime(c.startedAt)}</time>
                 </TableCell>
-                <TableCell>{names.get(c.userId) ?? c.userId}</TableCell>
+                <TableCell>
+                  <div>{names.get(c.userId) ?? c.userId}</div>
+                  {c.actorId && (
+                    <div className="text-xs text-muted-foreground">
+                      {t.onBehalf(names.get(c.actorId) ?? c.actorId)}
+                    </div>
+                  )}
+                  <McpClient call={c} />
+                </TableCell>
                 <TableCell className="font-mono text-xs">{c.server}</TableCell>
-                <TableCell className="font-mono text-xs">{c.tool}</TableCell>
+                <TableCell className="font-mono text-xs">
+                  {c.tool}
+                  <Trace call={c} />
+                </TableCell>
                 <TableCell>{t.ms(c.durationMs)}</TableCell>
                 <TableCell>
                   <Badge variant={c.outcome === 'ok' ? 'outline' : 'secondary'}>

@@ -42,9 +42,11 @@ func NextWatchFailures(failures int, established bool, lasted time.Duration) int
 	return failures + 1
 }
 
-// Watchable reports whether the watcher follows the server: active, and its upstream announced
-// tools.listChanged at the last successful sync that learned its protocol.
-func Watchable(s *Server) bool { return s.Status() == StatusActive && s.ToolsListChanged() }
+// Watchable reports whether the watcher follows the server: active, an MCP server, and its upstream
+// announced tools.listChanged at the last successful sync that learned its protocol.
+func Watchable(s *Server) bool {
+	return s.Status() == StatusActive && s.Kind() == KindMCP && s.ToolsListChanged()
+}
 
 // WatchKey is what a stream depends on: the upstream and its auth configuration and secret (an
 // edit moves Version and UpdatedAt), the sync owner whose credential a personal-auth stream sends,

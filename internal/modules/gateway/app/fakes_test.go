@@ -31,9 +31,11 @@ type fakeCatalog struct {
 	// onSecret runs before the secret is read (an admin editing the server between the reads).
 	onSecret   func()
 	toolCtxErr error // ctx.Err() as ToolFor saw it on its last call
+	// refuses, when set, hides a tool from a principal (the catalog's access rules).
+	refuses func(p app.Principal, ref string) bool
 }
 
-func (c *fakeCatalog) ToolFor(ctx context.Context, _ app.Principal, ref string) (catalog.ToolView, bool, error) {
+func (c *fakeCatalog) ToolFor(ctx context.Context, p app.Principal, ref string) (catalog.ToolView, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.toolCtxErr = ctx.Err()
@@ -41,6 +43,9 @@ func (c *fakeCatalog) ToolFor(ctx context.Context, _ app.Principal, ref string) 
 		return catalog.ToolView{}, false, c.toolErr
 	}
 	t, ok := c.tools[ref]
+	if ok && c.refuses != nil && c.refuses(p, ref) {
+		return catalog.ToolView{}, false, nil
+	}
 	return t, ok, nil
 }
 
@@ -199,6 +204,15 @@ func (q *fakeQuota) TryConsume(_ context.Context, r app.QuotaRequest) (bool, err
 	}
 	q.counts[k]++
 	return true, nil
+}
+
+func (q *fakeQuota) Fits(_ context.Context, r app.QuotaRequest) (bool, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.err != nil {
+		return false, q.err
+	}
+	return q.counts[r.UserID+"|"+r.Server+"|"+r.Day] < r.Limit, nil
 }
 
 func (q *fakeQuota) DeleteDaysBefore(_ context.Context, day string) (int64, error) {

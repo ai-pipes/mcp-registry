@@ -70,6 +70,8 @@ type stubQuota struct{ day string }
 
 func (q *stubQuota) TryConsume(context.Context, gateway.QuotaRequest) (bool, error) { return true, nil }
 
+func (q *stubQuota) Fits(context.Context, gateway.QuotaRequest) (bool, error) { return true, nil }
+
 func (q *stubQuota) DeleteDaysBefore(_ context.Context, day string) (int64, error) {
 	q.day = day
 	return 2, nil
@@ -103,12 +105,20 @@ func (r *records) Error(msg string, args ...any) {
 	r.lines = append(r.lines, "ERROR "+msg+" "+strings.TrimSpace(fmt.Sprintln(args...)))
 }
 
+// The ports of calls to agents, which New only asks to be there.
+type (
+	stubBridge  struct{ gateway.BridgeTokens }
+	stubAgents  struct{ gateway.AgentCaller }
+	stubTracing struct{ gateway.Tracing }
+)
+
 func fullDeps() (gateway.Deps, *stubLog, *stubQuota) {
 	log, quota := &stubLog{}, &stubQuota{}
 	return gateway.Deps{
 		Catalog: stubCatalog{}, Credentials: stubCreds{}, Validator: stubValidator{}, CallLog: log, Quota: quota,
 		Upstream: stubUpstream{}, Clock: kernel.FixedClock{T: time.Date(2026, 10, 30, 1, 0, 0, 0, time.UTC)},
 		Logger: &records{}, Secrets: stubSecrets{}, PublicURL: "http://localhost:3000", MaxResponseBytes: 1 << 20,
+		Bridge: stubBridge{}, Agents: stubAgents{}, Tracing: stubTracing{},
 	}, log, quota
 }
 
@@ -126,6 +136,9 @@ func TestNewRefusesAHalfWiredComposition(t *testing.T) {
 		{"Clock", func(d *gateway.Deps) { d.Clock = nil }},
 		{"Logger", func(d *gateway.Deps) { d.Logger = nil }},
 		{"Secrets", func(d *gateway.Deps) { d.Secrets = nil }},
+		{"Bridge", func(d *gateway.Deps) { d.Bridge = nil }},
+		{"Agents", func(d *gateway.Deps) { d.Agents = nil }},
+		{"Tracing", func(d *gateway.Deps) { d.Tracing = nil }},
 		{"PublicURL", func(d *gateway.Deps) { d.PublicURL = "" }},
 		{"MaxResponseBytes", func(d *gateway.Deps) { d.MaxResponseBytes = 0 }},
 	} {
@@ -163,7 +176,7 @@ func TestServiceRunsTheUseCases(t *testing.T) {
 	if rows, err := svc.ListCalls(t.Context(), gateway.ListCallsQuery{Principal: admin}); err != nil || len(rows) != 1 {
 		t.Fatalf("ListCalls: %v %v", rows, err)
 	}
-	if got, ok := gateway.ParseOutcome("denied:quota"); !ok || got != gateway.OutcomeDeniedQuota || len(gateway.AllOutcomes()) != 12 {
+	if got, ok := gateway.ParseOutcome("denied:quota"); !ok || got != gateway.OutcomeDeniedQuota || len(gateway.AllOutcomes()) != 15 {
 		t.Fatalf("outcomes: %v %v %v", got, ok, gateway.AllOutcomes())
 	}
 }

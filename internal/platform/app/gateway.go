@@ -42,9 +42,14 @@ func newGatewayWiring(rt Runtime, id identityWiring, cat catalogWiring, con conn
 		Credentials: gwinfra.NewPersonalCredentials(con.service),
 		Validator:   gwinfra.NewArgsValidator(rt.Logger),
 		Upstream:    cat.upstream,
-		Clock:       rt.Clock,
-		Logger:      rt.Logger,
-		Secrets:     gwinfra.ConstantTimeSecrets{},
+		// Calls of a2a servers: a token of the bridge for each, sent to the agent's address,
+		// which may be http or private only on a host A2A_ALLOWED_HOSTS names.
+		Bridge:  id.service,
+		Agents:  gwinfra.NewA2AClient(gwinfra.A2AClientConfig{AllowedHosts: rt.Config.A2AAllowedHosts}),
+		Tracing: gwinfra.NewTracing(),
+		Clock:   rt.Clock,
+		Logger:  rt.Logger,
+		Secrets: gwinfra.ConstantTimeSecrets{},
 		// The process's SecretBox: an envelope sealed before a SECRETS_KEY rotation still opens
 		// while SECRETS_KEY_OLD is set.
 		Envelopes: gwinfra.NewEnvelopes(rt.Box),

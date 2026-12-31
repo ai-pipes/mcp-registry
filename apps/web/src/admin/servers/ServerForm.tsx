@@ -15,12 +15,14 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
 import { AccessFieldset } from '@/admin/access/AccessFieldset.tsx';
 import { Field } from '@/components/Field.tsx';
+import { AgentPicker } from './AgentPicker.tsx';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import {
   AUTH_KINDS,
   accessOf,
   build,
+  hasPersonalCredentials,
   initialState,
   isAuthKind,
   secretResetReason,
@@ -29,6 +31,7 @@ import {
   type FieldName,
   type FormState,
   withAccess,
+  withServerKind,
 } from './formModel.ts';
 
 const t = strings.form;
@@ -93,7 +96,8 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
       }
       if (isApiError(e)) {
         const mapped = serverErrorField(e.code, e.message);
-        if (mapped) {
+        // An agent's form has no address or auth fields to put a message under.
+        if (mapped && !(f.serverKind === 'a2a' && ['url', 'kind'].includes(mapped.field))) {
           setErrors({ [mapped.field]: mapped.text });
           return;
         }
@@ -120,14 +124,23 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
   }
 
   const err = (name: FieldName) => errors[name];
-  const hasSecret = f.kind === 'shared_secret' || f.kind === 'oauth_user';
+  const agent = f.serverKind === 'a2a';
+  const hasSecret = !agent && (f.kind === 'shared_secret' || f.kind === 'oauth_user');
   const kindChanged = editing && server.auth.kind !== f.kind;
   const secretStored = editing && server.secretSet && !kindChanged;
   const resetReason = f.secret === '' ? secretResetReason(server, f) : null;
   const text = (
     name: Exclude<
       keyof FormState,
-      'params' | 'hideNewTools' | 'kind' | 'accessKind' | 'groups' | 'groupsDraft' | 'users'
+      | 'params'
+      | 'hideNewTools'
+      | 'openToEcosystem'
+      | 'kind'
+      | 'serverKind'
+      | 'accessKind'
+      | 'groups'
+      | 'groupsDraft'
+      | 'users'
     >,
     label: string,
     opts: { hint?: string; type?: string; disabled?: boolean; maxLength?: number } = {},
@@ -157,6 +170,24 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
           {...(typeof formError === 'string' ? { message: formError } : { error: formError })}
         />
       )}
+      {!editing && (
+        <fieldset className="flex flex-col gap-3">
+          <legend className="mb-1 text-sm font-medium">{t.serverKind}</legend>
+          <RadioGroup
+            value={f.serverKind}
+            onValueChange={(v) =>
+              (v === 'mcp' || v === 'a2a') && setF((prev) => withServerKind(prev, v))
+            }
+          >
+            {(['mcp', 'a2a'] as const).map((kind) => (
+              <div key={kind} className="flex items-center gap-2">
+                <RadioGroupItem value={kind} aria-label={t.serverKinds[kind]} />
+                <span className="text-sm">{t.serverKinds[kind]}</span>
+              </div>
+            ))}
+          </RadioGroup>
+        </fieldset>
+      )}
       {text('slug', t.slug, { hint: t.slugHint, disabled: editing, maxLength: 64 })}
       {text('name', t.name, { maxLength: 100 })}
       <Field label={t.description} error={err('description')}>
@@ -171,155 +202,168 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
           />
         )}
       </Field>
-      {text('url', t.url, { hint: t.urlHint })}
-
-      <fieldset className="flex flex-col gap-3">
-        <legend className="mb-1 text-sm font-medium">{t.authKind}</legend>
-        <RadioGroup
-          value={f.kind}
-          onValueChange={(v) => isAuthKind(v) && set('kind', v)}
-          aria-invalid={err('kind') ? true : undefined}
-        >
-          {AUTH_KINDS.map((kind) => (
-            <div key={kind} className="flex items-center gap-2">
-              <RadioGroupItem value={kind} aria-label={strings.servers.authKind[kind]} />
-              <span className="text-sm">{strings.servers.authKind[kind]}</span>
-            </div>
-          ))}
-        </RadioGroup>
-        {err('kind') && <p className="text-sm text-destructive">{err('kind')}</p>}
-        {kindChanged && server.secretSet && (
-          <p role="status" className="flex items-start gap-2 text-sm text-destructive">
-            <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-            {t.secretResetWarning}
-          </p>
-        )}
-      </fieldset>
-
-      {f.kind !== 'none' && (
+      {agent ? (
+        <AgentPicker
+          agentId={f.agentId}
+          fixed={editing}
+          error={err('agentId')}
+          onChange={(id) => set('agentId', id)}
+        />
+      ) : (
         <>
-          {text('header', t.header, { maxLength: 100 })}
-          {text('template', t.template, { hint: t.templateHint, maxLength: 500 })}
-        </>
-      )}
+          {text('url', t.url, { hint: t.urlHint })}
 
-      {f.kind === 'oauth_user' && (
-        <>
-          <div className="flex flex-col gap-1.5">
-            <CopyField label={t.callbackUrl} value={callbackUrl()} />
-            <p className="text-sm text-muted-foreground">{t.callbackUrlHint}</p>
-          </div>
-          {text('authorizeUrl', t.authorizeUrl)}
-          {text('tokenUrl', t.tokenUrl)}
-          {text('revokeUrl', t.revokeUrl)}
-          {text('clientId', t.clientId, { maxLength: 500 })}
-          {text('scopes', t.scopes, { hint: t.scopesHint })}
-          <fieldset className="flex flex-col gap-2">
-            <legend className="text-sm font-medium">{t.extraParams}</legend>
-            <p className="text-sm text-muted-foreground">{t.extraParamsHint}</p>
-            {f.params.map((p, i) => (
-              <div key={i} className="flex gap-2">
-                <Input
-                  aria-label={t.paramKey(i + 1)}
-                  value={p.key}
-                  maxLength={100}
-                  onChange={(e) =>
-                    set(
-                      'params',
-                      f.params.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)),
-                    )
-                  }
-                />
-                <Input
-                  aria-label={t.paramValue(i + 1)}
-                  value={p.value}
-                  maxLength={1000}
-                  onChange={(e) =>
-                    set(
-                      'params',
-                      f.params.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),
-                    )
-                  }
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t.removeParam(i + 1)}
-                  onClick={() =>
-                    set(
-                      'params',
-                      f.params.filter((_, j) => j !== i),
-                    )
-                  }
-                >
-                  <XIcon aria-hidden />
-                </Button>
-              </div>
-            ))}
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => set('params', [...f.params, { key: '', value: '' }])}
-              >
-                <PlusIcon aria-hidden />
-                {t.addParam}
-              </Button>
-            </div>
+          <fieldset className="flex flex-col gap-3">
+            <legend className="mb-1 text-sm font-medium">{t.authKind}</legend>
+            <RadioGroup
+              value={f.kind}
+              onValueChange={(v) => isAuthKind(v) && set('kind', v)}
+              aria-invalid={err('kind') ? true : undefined}
+            >
+              {AUTH_KINDS.map((kind) => (
+                <div key={kind} className="flex items-center gap-2">
+                  <RadioGroupItem value={kind} aria-label={strings.servers.authKind[kind]} />
+                  <span className="text-sm">{strings.servers.authKind[kind]}</span>
+                </div>
+              ))}
+            </RadioGroup>
+            {err('kind') && <p className="text-sm text-destructive">{err('kind')}</p>}
+            {kindChanged && server.secretSet && (
+              <p role="status" className="flex items-start gap-2 text-sm text-destructive">
+                <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+                {t.secretResetWarning}
+              </p>
+            )}
           </fieldset>
+
+          {f.kind !== 'none' && (
+            <>
+              {text('header', t.header, { maxLength: 100 })}
+              {text('template', t.template, { hint: t.templateHint, maxLength: 500 })}
+            </>
+          )}
+
+          {f.kind === 'oauth_user' && (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <CopyField label={t.callbackUrl} value={callbackUrl()} />
+                <p className="text-sm text-muted-foreground">{t.callbackUrlHint}</p>
+              </div>
+              {text('authorizeUrl', t.authorizeUrl)}
+              {text('tokenUrl', t.tokenUrl)}
+              {text('revokeUrl', t.revokeUrl)}
+              {text('clientId', t.clientId, { maxLength: 500 })}
+              {text('scopes', t.scopes, { hint: t.scopesHint })}
+              <fieldset className="flex flex-col gap-2">
+                <legend className="text-sm font-medium">{t.extraParams}</legend>
+                <p className="text-sm text-muted-foreground">{t.extraParamsHint}</p>
+                {f.params.map((p, i) => (
+                  <div key={i} className="flex gap-2">
+                    <Input
+                      aria-label={t.paramKey(i + 1)}
+                      value={p.key}
+                      maxLength={100}
+                      onChange={(e) =>
+                        set(
+                          'params',
+                          f.params.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)),
+                        )
+                      }
+                    />
+                    <Input
+                      aria-label={t.paramValue(i + 1)}
+                      value={p.value}
+                      maxLength={1000}
+                      onChange={(e) =>
+                        set(
+                          'params',
+                          f.params.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),
+                        )
+                      }
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={t.removeParam(i + 1)}
+                      onClick={() =>
+                        set(
+                          'params',
+                          f.params.filter((_, j) => j !== i),
+                        )
+                      }
+                    >
+                      <XIcon aria-hidden />
+                    </Button>
+                  </div>
+                ))}
+                <div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => set('params', [...f.params, { key: '', value: '' }])}
+                  >
+                    <PlusIcon aria-hidden />
+                    {t.addParam}
+                  </Button>
+                </div>
+              </fieldset>
+            </>
+          )}
+
+          {hasSecret && (
+            <Field
+              label={f.kind === 'oauth_user' ? t.clientSecret : t.sharedSecret}
+              hint={secretStored ? t.secretKeepHint : undefined}
+              error={err('secret')}
+            >
+              {({ id, invalid, describedBy }) => (
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={id}
+                    type="password"
+                    autoComplete="new-password"
+                    value={f.secret}
+                    maxLength={4096}
+                    aria-invalid={invalid}
+                    aria-describedby={describedBy}
+                    onChange={(e) => set('secret', e.target.value)}
+                  />
+                  {secretStored && <Badge variant="secondary">{t.secretSet}</Badge>}
+                </div>
+              )}
+            </Field>
+          )}
+          {f.kind === 'oauth_user' &&
+            f.clientId.trim() !== '' &&
+            f.secret === '' &&
+            !secretStored &&
+            !secretCleared && (
+              <p role="status" className="flex items-start gap-2 text-sm text-destructive">
+                <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+                {t.clientSecretMissing}
+              </p>
+            )}
+          {hasSecret && resetReason !== null && (
+            <p role="status" className="flex items-start gap-2 text-sm text-destructive">
+              <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+              {resetReason === 'url' ? t.secretResetOnUrl : t.secretResetOnOauth}
+            </p>
+          )}
+          {hasSecret && secretCleared && (
+            <p role="status" className="flex items-start gap-2 text-sm text-destructive">
+              <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+              {t.secretClearedAfterSave}
+            </p>
+          )}
         </>
       )}
 
-      {hasSecret && (
-        <Field
-          label={f.kind === 'oauth_user' ? t.clientSecret : t.sharedSecret}
-          hint={secretStored ? t.secretKeepHint : undefined}
-          error={err('secret')}
-        >
-          {({ id, invalid, describedBy }) => (
-            <div className="flex items-center gap-2">
-              <Input
-                id={id}
-                type="password"
-                autoComplete="new-password"
-                value={f.secret}
-                maxLength={4096}
-                aria-invalid={invalid}
-                aria-describedby={describedBy}
-                onChange={(e) => set('secret', e.target.value)}
-              />
-              {secretStored && <Badge variant="secondary">{t.secretSet}</Badge>}
-            </div>
-          )}
-        </Field>
-      )}
-      {f.kind === 'oauth_user' &&
-        f.clientId.trim() !== '' &&
-        f.secret === '' &&
-        !secretStored &&
-        !secretCleared && (
-          <p role="status" className="flex items-start gap-2 text-sm text-destructive">
-            <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-            {t.clientSecretMissing}
-          </p>
-        )}
-      {hasSecret && resetReason !== null && (
-        <p role="status" className="flex items-start gap-2 text-sm text-destructive">
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          {resetReason === 'url' ? t.secretResetOnUrl : t.secretResetOnOauth}
-        </p>
-      )}
-      {hasSecret && secretCleared && (
-        <p role="status" className="flex items-start gap-2 text-sm text-destructive">
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          {t.secretClearedAfterSave}
-        </p>
-      )}
-
+      {agent && <p className="text-sm text-muted-foreground">{t.agentAccessHint}</p>}
       <AccessFieldset
         legend={t.access}
+        groupsOnly={agent}
         idPrefix={`${formId}-access`}
         value={accessOf(f)}
         onChange={(v) => setF((prev) => withAccess(prev, v))}
@@ -336,6 +380,27 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
           />
         )}
       </Field>
+
+      {!agent && (
+        <Field
+          label={strings.serverOpenToEcosystem}
+          hint={
+            hasPersonalCredentials(f.kind)
+              ? strings.serverOpenToEcosystemPersonal
+              : strings.serverOpenToEcosystemHint
+          }
+        >
+          {({ id, describedBy }) => (
+            <Checkbox
+              id={id}
+              aria-describedby={describedBy}
+              disabled={hasPersonalCredentials(f.kind)}
+              checked={f.openToEcosystem && !hasPersonalCredentials(f.kind)}
+              onCheckedChange={(on) => setF((prev) => ({ ...prev, openToEcosystem: on }))}
+            />
+          )}
+        </Field>
+      )}
 
       {text('timeoutMs', t.timeoutMs, { type: 'number' })}
       {text('dailyLimit', t.dailyLimit, { type: 'number', hint: t.dailyLimitHint })}

@@ -216,7 +216,11 @@ func (o *fakeOAuth) FindAccess(_ context.Context, accessHash string) (*app.Acces
 		return nil, nil
 	}
 	g := o.grant(t.grantID)
-	return &app.AccessRow{GrantID: g.ID, UserID: g.UserID, Resource: g.Resource, ExpiresAt: t.expiresAt, StartedAt: g.StartedAt, GrantRevoked: g.RevokedAt != nil}, nil
+	name := ""
+	if client := o.clients[g.ClientID]; client != nil {
+		name = client.Name
+	}
+	return &app.AccessRow{ClientID: g.ClientID, ClientName: name, GrantID: g.ID, UserID: g.UserID, Resource: g.Resource, ExpiresAt: t.expiresAt, StartedAt: g.StartedAt, GrantRevoked: g.RevokedAt != nil}, nil
 }
 
 func (o *fakeOAuth) RevokeByToken(_ context.Context, tokenHash, clientID string, audit kernel.AuditFor[app.OAuthGrant]) error {

@@ -9,6 +9,12 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 )
 
+// isAdmin reports whether the principal acts as an administrator. An agent of the agents registry
+// (a call token) never does, whatever role its account has; folder rules for members apply to it.
+func isAdmin(p Principal) bool {
+	return p.Role == identity.RoleAdmin && p.Via != identity.ViaCallToken
+}
+
 // actorOf is the principal as access rules see them. A person the identity provider owns
 // (Principal.ProviderOwned) is matched by groups only: a grant by name (Access.Users) does not
 // apply to them (owner decision of 2026-12-12, as the catalog's). Authorship checks compare
@@ -18,7 +24,7 @@ func actorOf(p Principal) kernel.Actor {
 	if p.ProviderOwned {
 		userID = ""
 	}
-	return kernel.Actor{UserID: userID, Groups: p.Groups, Admin: p.Role == identity.RoleAdmin}
+	return kernel.Actor{UserID: userID, Groups: p.Groups, Admin: isAdmin(p)}
 }
 
 // checkPeople refuses accesses that name a person identity does not know: invalid_access
@@ -30,7 +36,7 @@ func checkPeople(ctx context.Context, deps Deps, stored, next []kernel.Access) e
 
 // requireAdmin refuses everybody but an administrator with forbidden.
 func requireAdmin(p Principal) error {
-	if p.Role != identity.RoleAdmin {
+	if !isAdmin(p) {
 		return kernel.NewDomainError(domain.CodeForbidden, "only an administrator may do this")
 	}
 	return nil

@@ -8,6 +8,7 @@ import {
   ClipboardCheckIcon,
   LogOutIcon,
   MenuIcon,
+  NetworkIcon,
   PlugIcon,
   ScrollTextIcon,
   ServerIcon,
@@ -51,6 +52,7 @@ const ADMIN_LINKS: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/admin/baselines', label: strings.nav.baselines, icon: LayersIcon },
   { to: '/admin/calls', label: strings.nav.calls, icon: ScrollTextIcon },
   { to: '/admin/audit', label: strings.nav.audit, icon: ShieldIcon },
+  { to: '/admin/ecosystem', label: strings.ecosystem.ecosystemTitle, icon: NetworkIcon },
 ];
 
 function NavItem({ to, label, icon: Icon }: { to: string; label: string; icon: LucideIcon }) {

@@ -26,6 +26,18 @@ type (
 	ServerCallTarget = app.ServerCallTarget
 	// SecretLookup is what GetServerSecretFor found.
 	SecretLookup = app.SecretLookup
+	// ServerKind is what stands behind a server: an MCP server or an agent.
+	ServerKind = domain.ServerKind
+	// AgentCards is the port of Deps.Agents.
+	AgentCards = app.AgentCards
+	// AgentCardDocument is the answer of AgentCards.
+	AgentCardDocument = app.AgentCardDocument
+	// BridgeNeed is one a2a server as the bridge card requires it.
+	BridgeNeed = app.BridgeNeed
+	// BridgeNeedsPublisher is the port of Deps.Bridge.
+	BridgeNeedsPublisher = app.BridgeNeedsPublisher
+	// A2ATarget is the agent and the skills a person may let the bridge use.
+	A2ATarget = app.A2ATarget
 	// Entry is a server a person may browse, with its visible tools (TypeScript CatalogEntry).
 	Entry = app.CatalogEntry
 	// EntryTool is a tool of an Entry (TypeScript CatalogTool).
@@ -37,6 +49,10 @@ type (
 	// SyncCredentials is the port the connections module implements for the synchronisation of
 	// a server that authenticates per person.
 	SyncCredentials = app.SyncCredentials
+	// EcosystemSection is a server open to the ecosystem, as the agents registry is told of it.
+	EcosystemSection = app.EcosystemSection
+	// EcosystemPublisher is the port of Deps.Ecosystem, implemented by the composition.
+	EcosystemPublisher = app.EcosystemPublisher
 	// PersonalCredential is the answer of SyncCredentials.PersonalSecret.
 	PersonalCredential = app.PersonalCredential
 	// PersonalCredentialFailure is why a personal credential could not be had.
@@ -110,6 +126,18 @@ const (
 	SecretMoved  = app.SecretMoved
 )
 
+// The kinds of a server.
+const (
+	KindMCP = domain.KindMCP
+	KindA2A = domain.KindA2A
+)
+
+// The failures of AgentCards that a synchronisation records.
+var (
+	ErrAgentCardUnavailable = app.ErrAgentCardUnavailable
+	ErrBridgeNotReady       = app.ErrBridgeNotReady
+)
+
 // The error codes the module answers with (kernel.DomainError.Code).
 const (
 	CodeNotFound        = domain.CodeNotFound
@@ -143,6 +171,12 @@ const (
 	// EventServerChanged: the name, description, access or status of a server changed, or it was
 	// created. Payload {server}.
 	EventServerChanged = domain.EventServerChanged
+	// EventEcosystemChanged: a server was opened or closed to the ecosystem, or an open one was
+	// renamed. Payload {server}. The catalog's wiring handles it, not search.
+	EventEcosystemChanged = domain.EventEcosystemChanged
+	// EventBridgeNeedsChanged: what the bridge card must require changed. Payload {server}. The
+	// catalog's wiring handles it, not search.
+	EventBridgeNeedsChanged = domain.EventBridgeNeedsChanged
 )
 
 // ToolsEvent is the payload of EventToolsChanged and EventToolsRemoved.
@@ -254,6 +288,24 @@ func (s *Service) Watch(ctx context.Context) error { return app.Watch(ctx, s.d) 
 // the first sync returns the created server's view with ErrFirstSyncInterrupted.
 func (s *Service) RegisterServer(ctx context.Context, cmd CreateServerCommand) (ServerView, error) {
 	return app.RegisterServer(ctx, s.d, cmd)
+}
+
+// PublishEcosystemSections tells the agents registry which servers are open to the ecosystem (the
+// outbox handler of ecosystem_changed and the leader's job ecosystem-sections). It does nothing
+// without Deps.Ecosystem.
+func (s *Service) PublishEcosystemSections(ctx context.Context) error {
+	return app.PublishEcosystemSections(ctx, s.d)
+}
+
+// PublishBridgeNeeds tells the bridge which skills of which agents the a2a servers need (the
+// outbox handler of bridge_needs_changed). It does nothing without Deps.Bridge.
+func (s *Service) PublishBridgeNeeds(ctx context.Context) error {
+	return app.PublishBridgeNeeds(ctx, s.d)
+}
+
+// A2ATargetFor is what the person may let the bridge do on an a2a server; false when nothing.
+func (s *Service) A2ATargetFor(ctx context.Context, p Principal, slug string) (A2ATarget, bool, error) {
+	return app.A2ATargetFor(ctx, s.d, p, slug)
 }
 
 // ResealServerSecrets re-seals every stored server secret from one key to the other (the CLI's

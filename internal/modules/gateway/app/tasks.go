@@ -103,11 +103,13 @@ func taskRequest(ctx context.Context, d Deps, c TaskCommand, method string) (Tas
 	if res.terminal {
 		elapsed := max(0, d.Clock.Now().Truncate(time.Millisecond).Sub(startedAt))
 		kernel.MetricsOr(d.Metrics).CallFinished(reached, string(res.outcome), elapsed)
+		actorID, delegationID, txn, chain := callActor(c.Principal)
 		record(call, d, CallLogEntry{
 			UserID: c.Principal.UserID, TokenID: loggedTokenID(c.Principal),
 			Server: domain.BoundName(h.Server), Tool: domain.BoundName(h.Tool),
 			StartedAt: startedAt, DurationMs: elapsed.Milliseconds(), Outcome: res.outcome,
 			RequestID: kernel.AuditContextOf(ctx).RequestID,
+			ActorID:   actorID, DelegationID: delegationID, Txn: txn, ActorChain: chain,
 		})
 	}
 	switch {
@@ -159,7 +161,8 @@ func runTask(ctx context.Context, d Deps, c TaskCommand, h domain.TaskHandle, me
 	if err != nil {
 		return ended{}, err
 	}
-	if server == nil {
+	// No task of an agent is ever issued, and nothing of MCP is sent to one.
+	if server == nil || server.Kind == catalog.KindA2A {
 		return ended{notFound: true}, nil
 	}
 	*reached = server.Slug

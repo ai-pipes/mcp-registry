@@ -191,6 +191,7 @@ func (t *Tool) Visible() bool { return !t.s.Hidden && !t.IsRemoved() }
 
 // CanBeUsedBy reports whether the actor, who may use the tool's server, may use the tool: it is
 // visible and its rule, if any, allows them. A hidden tool is nobody's, admins included.
+// It takes the actor as given: callers use Server.CanUseTool, which adjusts it to the server.
 func (t *Tool) CanBeUsedBy(a Actor) bool { return t.Visible() && ToolRuleAllows(t.s.Access, a) }
 
 // SetHidden reports false when nothing changed. A tool upstream no longer offers cannot be

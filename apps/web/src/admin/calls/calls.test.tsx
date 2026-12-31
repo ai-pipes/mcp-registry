@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
+import { strings } from '@/strings.ts';
 import { server } from '../../../test/msw/handlers.ts';
 import { renderWithApp } from '../../../test/setup.ts';
 import { AuditPage } from '../audit/AuditPage.tsx';
@@ -15,6 +16,23 @@ const row = (n: number) => ({
   startedAt: '2026-10-30T10:00:00.000Z',
   durationMs: 1,
   outcome: 'ok',
+  actorId: null,
+  delegationId: null,
+  txn: null,
+});
+
+const account = (id: string, name: string, kind: 'person' | 'service') => ({
+  id,
+  name,
+  email: null,
+  role: 'member',
+  groups: [],
+  disabled: false,
+  createdAt: '2026-10-30T10:00:00.000Z',
+  lastLoginAt: null,
+  accessSuspendedAt: null,
+  kind,
+  sub: id,
 });
 
 describe('CallsPage and AuditPage', () => {
@@ -33,6 +51,9 @@ describe('CallsPage and AuditPage', () => {
             startedAt: '2026-10-30T10:00:00Z',
             durationMs: 42,
             outcome: 'denied:quota',
+            actorId: null,
+            delegationId: null,
+            txn: null,
           },
         ]),
       ),
@@ -42,6 +63,67 @@ describe('CallsPage and AuditPage', () => {
     const table = within(screen.getByRole('table'));
     expect(table.getByText('Denied: quota')).toBeTruthy();
     expect(table.getByText('42 ms')).toBeTruthy();
+  });
+
+  it('shows the MCP client and txn of a bridge call', async () => {
+    server.use(
+      http.get('/api/servers', () => HttpResponse.json([])),
+      http.get('/api/users', () => HttpResponse.json([])),
+      http.get('/api/calls', () =>
+        HttpResponse.json([
+          {
+            ...row(1),
+            server: 'extractor',
+            outcome: 'denied:needs_delegation',
+            txn: '0123456789abcdef0123456789abcdef',
+            parentTraceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+            jti: 'jti-1\u202E',
+            mcpClientId: 'https://client.example/app.json',
+            mcpClientName: 'Claude\u200B Code',
+          },
+          { ...row(2), outcome: 'denied:agent_refused', mcpClientId: 'client-without-name' },
+          { ...row(3), outcome: 'denied:needs_confirmation' },
+        ]),
+      ),
+    );
+    renderWithApp(<CallsPage />, { route: '/admin/calls' });
+    expect(await screen.findByText('Denied: needs delegation')).toBeTruthy();
+    expect(screen.getByText('Denied: agent refused')).toBeTruthy();
+    expect(screen.getByText('Denied: needs confirmation')).toBeTruthy();
+    expect(screen.getByText(/0123456789abcdef0123456789abcdef/)).toBeTruthy();
+    expect(screen.getByText(/4bf92f3577b34da6a3ce929d0e0e4736/)).toBeTruthy();
+    expect(screen.getByText(/jti-1/)).toBeTruthy();
+    const marks = screen.getAllByTitle(strings.checks.hiddenCharacter);
+    expect(marks.map((m) => m.textContent)).toEqual([
+      expect.stringContaining('200B'),
+      expect.stringContaining('202E'),
+    ]);
+    expect(screen.getByText(/client-without-name/)).toBeTruthy();
+  });
+
+  it('a call made on behalf of a person names the agent', async () => {
+    server.use(
+      http.get('/api/servers', () => HttpResponse.json([])),
+      http.get('/api/users', () =>
+        HttpResponse.json([
+          account('u1', 'Alice', 'person'),
+          account('6f1c1b1a-0000-4000-8000-000000000001', 'Release agent', 'service'),
+        ]),
+      ),
+      http.get('/api/calls', () =>
+        HttpResponse.json([
+          {
+            ...row(1),
+            actorId: '6f1c1b1a-0000-4000-8000-000000000001',
+            delegationId: '6f1c1b1a-0000-4000-8000-000000000002',
+            txn: '0123456789abcdef0123456789abcdef',
+          },
+        ]),
+      ),
+    );
+    renderWithApp(<CallsPage />, { route: '/admin/calls' });
+    expect(await screen.findByText('on behalf, by Release agent')).toBeTruthy();
+    expect(screen.getByText('Alice')).toBeTruthy();
   });
 
   it('the outcome filter sends the chosen outcome and "All" clears it', async () => {

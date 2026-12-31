@@ -10,6 +10,9 @@ export const CallOutcome = z.enum([
   'denied:quota',
   'denied:needs_connection',
   'denied:expired',
+  'denied:needs_delegation',
+  'denied:needs_confirmation',
+  'denied:agent_refused',
   'input_required',
   'task',
   'cancelled',
@@ -52,6 +55,27 @@ export const CallEntry = z.object({
   startedAt: z.string(),
   durationMs: z.number().int(),
   outcome: CallOutcome,
+  /**
+   * The agent's account when the call was made on behalf of `userId`, and the registry's
+   * delegation; both null otherwise. Optional in the schema only because 2.4.0, which the
+   * compatibility suite validates against the same schema, does not send these three.
+   */
+  actorId: z.uuid().nullable().optional(),
+  delegationId: z.uuid().nullable().optional(),
+  /** The call token's trace id; null without one. */
+  txn: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/)
+    .nullable()
+    .optional(),
+  /**
+   * The four below are sent for a call to an agent only: the client's trace id, the call token's
+   * id and the MCP client.
+   */
+  parentTraceId: z.string().optional(),
+  jti: z.string().optional(),
+  mcpClientId: z.string().optional(),
+  mcpClientName: z.string().optional(),
 });
 export type CallEntry = z.infer<typeof CallEntry>;
 

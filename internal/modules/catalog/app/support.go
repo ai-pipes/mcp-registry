@@ -14,7 +14,10 @@ const CodeInvalidRequest = "invalid_request"
 
 // actorOf maps the identity principal onto the person the catalog rules know. A person the
 // identity provider owns (Principal.ProviderOwned) is matched by groups only: a server's grant by
-// name (Access.Users) does not apply to them (owner decision of 2026-12-12).
+// name (Access.Users) does not apply to them (owner decision of 2026-12-12). A call token is an
+// agent of the agents registry: always a member, with the scope its token names (none when it names
+// none), whatever the account is. When it acts for a person (Principal.OnBehalf) the groups and id
+// are the person's, and the scope is marked so that the person's access applies as well.
 func actorOf(p Principal) domain.Actor {
 	role := domain.RoleMember
 	if p.Role == identity.RoleAdmin {
@@ -24,7 +27,11 @@ func actorOf(p Principal) domain.Actor {
 	if p.ProviderOwned {
 		userID = ""
 	}
-	return domain.Actor{Role: role, Groups: p.Groups, UserID: userID}
+	a := domain.Actor{Role: role, Groups: p.Groups, UserID: userID}
+	if p.Via == identity.ViaCallToken {
+		a.Role, a.Ecosystem = domain.RoleMember, &domain.EcosystemScope{Sections: p.Sections, OnBehalf: p.OnBehalf != nil}
+	}
+	return a
 }
 
 // checkPeople refuses an access that names a person who does not exist: invalid_access

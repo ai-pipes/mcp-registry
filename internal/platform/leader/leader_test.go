@@ -595,3 +595,6 @@ func (s *realStore) count() int {
 	defer s.mu.Unlock()
 	return s.n
 }
+
+func (*recordingMetrics) EcosystemFeedPolled(string)       {}
+func (*recordingMetrics) EcosystemFeedSucceeded(time.Time) {}

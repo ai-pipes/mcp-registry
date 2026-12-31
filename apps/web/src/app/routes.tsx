@@ -5,6 +5,7 @@ import { LinkLogin } from '@/auth/LinkLogin.tsx';
 import { CatalogPage } from '@/catalog/CatalogPage.tsx';
 import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
+import { EcosystemPage } from '@/admin/ecosystem/EcosystemPage.tsx';
 import { FolderPage } from '@/admin/folders/FolderPage.tsx';
 import { BaselinesPage } from '@/admin/baselines/BaselinesPage.tsx';
 import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
@@ -94,6 +95,7 @@ export const routes: RouteObject[] = [
                   { path: 'baselines', element: <BaselinesPage /> },
                   { path: 'calls', element: <CallsPage /> },
                   { path: 'audit', element: <AuditPage /> },
+                  { path: 'ecosystem', element: <EcosystemPage /> },
                 ],
               },
               { path: '*', element: <EmptyState title={strings.access.notFound} /> },

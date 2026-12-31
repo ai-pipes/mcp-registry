@@ -76,6 +76,21 @@ type CallLogEntry struct {
 	// context, kernel.AuditContextOf), so the row can be matched with the access log and the
 	// audit; empty (NULL) without one. Not part of GET /api/calls.
 	RequestID string
+	// ActorID is the acting agent's account (identity id) when the call is on behalf of the person
+	// UserID; DelegationID is the registry's delegation. Both empty otherwise.
+	ActorID      string
+	DelegationID string
+	// Txn is the trace id of the call chain, of any call token that carries one.
+	Txn string
+	// ActorChain is the registry ids of earlier agents, most recent first. Not comparable with ==.
+	ActorChain []string
+	// The four below are set for a call to an agent only. ParentTraceID is the trace id the MCP
+	// client sent (never the call's Txn), JTI the id of the call's first token, MCPClientID and
+	// MCPClientName the client the person authorized.
+	ParentTraceID string
+	JTI           string
+	MCPClientID   string
+	MCPClientName string
 }
 
 // CallRecord is a stored entry with its id (a decimal string; the log orders by its number).
@@ -118,6 +133,8 @@ type Quota interface {
 	// TryConsume counts one call and reports whether it fits the limit (one atomic statement; a
 	// refused call counts nothing).
 	TryConsume(ctx context.Context, r QuotaRequest) (ok bool, err error)
+	// Fits reports whether TryConsume would accept the call now; it counts nothing.
+	Fits(ctx context.Context, r QuotaRequest) (ok bool, err error)
 	// DeleteDaysBefore removes the counters of days before day (YYYY-MM-DD) and returns how many.
 	DeleteDaysBefore(ctx context.Context, day string) (int64, error)
 }
@@ -153,6 +170,13 @@ type Deps struct {
 	// Envelopes seals the state the agent carries between requests (input exchanges, tasks). Nil
 	// means none can be issued: an upstream's input request or task is answered as unsupported.
 	Envelopes Envelopes
+	// Bridge, Agents and Tracing serve calls to agents (a2a servers); gateway.New requires all three.
+	Bridge  BridgeTokens
+	Agents  AgentCaller
+	Tracing Tracing
+	// Sleep waits between the polls of an agent's task; it returns ctx's error when ctx ends
+	// first. Nil means a timer.
+	Sleep func(ctx context.Context, d time.Duration) error
 	// Metrics counts the calls, upstream errors, limiter refusals and failed call-log writes. Nil
 	// means kernel.NoMetrics.
 	Metrics kernel.Metrics
@@ -165,6 +189,42 @@ type Deps struct {
 	// a transport_error row). A call is detached from its request's context, not from this one.
 	// Nil means never.
 	BaseContext context.Context
+}
+
+// BridgeTokens issues the token of one call to an agent on behalf of a person, or says why there
+// is none. *identity.Service implements it.
+type BridgeTokens interface {
+	AgentToken(ctx context.Context, r identity.AgentTokenRequest) (identity.AgentTokenResult, error)
+}
+
+// AgentCall is one JSON-RPC request to an agent (A2A).
+type AgentCall struct {
+	// URL comes from the agent's card only.
+	URL     string
+	Dialect domain.A2ADialect
+	// Token is sent as the bearer token of this request.
+	Token       kernel.Secret
+	Traceparent string
+	Body        []byte
+	// Timeout bounds this request; it and MaxResponseBytes must be positive, and Body not empty.
+	Timeout          time.Duration
+	MaxResponseBytes int64
+}
+
+// AgentCaller sends requests to agents and returns the body of a 2xx answer. Nothing is sent (a
+// transport failure) to an address with userinfo, or over http or to a private address unless its
+// host is in A2A_ALLOWED_HOSTS. A failure is a *kernel.UpstreamError: unauthorized (401), timeout,
+// too_large, rejected (any other 4xx but 429; Rejection holds the HTTP status, not a JSON-RPC code,
+// and no message, so do not print it with domain.TextUpstreamRejected) or transport (a redirect,
+// 429 and 5xx included).
+type AgentCaller interface {
+	Call(ctx context.Context, c AgentCall) ([]byte, error)
+}
+
+// Tracing draws the trace of a bridge call: a new trace id and a traceparent
+// "00-<trace id>-<span id>-01" that carries it.
+type Tracing interface {
+	NewTrace() (traceID, traceparent string)
 }
 
 // Envelopes seals and opens the gateway's envelopes (domain.EnvelopePurpose) and digests what an

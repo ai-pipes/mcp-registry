@@ -68,6 +68,7 @@ type FakeIdP struct { //nolint:revive // the name is fixed by the suite interfac
 	grants       map[string]idpGrant
 	access       map[string]Claims
 	authorizes   []url.Values
+	signedIn     time.Time // when the person last signed in at the provider (auth_time)
 }
 
 type idpGrant struct {
@@ -75,6 +76,7 @@ type idpGrant struct {
 	nonce       string
 	challenge   string
 	redirectURI string
+	authTime    int64
 }
 
 // StartIdP starts a provider that stops with the test.
@@ -91,6 +93,7 @@ func StartIdP(t *testing.T) *FakeIdP { //nolint:revive // the name is fixed by t
 		claims:       DefaultClaims,
 		grants:       map[string]idpGrant{},
 		access:       map[string]Claims{},
+		signedIn:     time.Now(),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", p.discovery)
@@ -202,7 +205,14 @@ func (p *FakeIdP) authorize(w http.ResponseWriter, r *http.Request) {
 	code := randomToken("code-")
 	p.mu.Lock()
 	p.authorizes = append(p.authorizes, q)
-	p.grants[code] = idpGrant{claims: p.claims, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), redirectURI: redirect}
+	// max_age=0 makes the person sign in again; without it the session's sign-in stands.
+	if q.Get("max_age") == "0" {
+		p.signedIn = time.Now()
+	}
+	p.grants[code] = idpGrant{
+		claims: p.claims, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), redirectURI: redirect,
+		authTime: p.signedIn.Unix(),
+	}
 	p.mu.Unlock()
 	rq := target.Query()
 	rq.Set("code", code)
@@ -250,7 +260,7 @@ func (p *FakeIdP) token(w http.ResponseWriter, r *http.Request) {
 	p.access[access] = grant.claims
 	p.mu.Unlock()
 	now := time.Now().Unix()
-	payload := map[string]any{"iss": p.Issuer, "aud": p.ClientID, "iat": now, "exp": now + 300, "nonce": grant.nonce}
+	payload := map[string]any{"iss": p.Issuer, "aud": p.ClientID, "iat": now, "exp": now + 300, "nonce": grant.nonce, "auth_time": grant.authTime}
 	for k, v := range emitted(grant.claims, grant.claims.Where == InIDToken) {
 		payload[k] = v
 	}

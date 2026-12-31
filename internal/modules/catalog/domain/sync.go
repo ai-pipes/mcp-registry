@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -34,11 +35,32 @@ const (
 	FailureUnsupportedProtocol SyncFailure = "unsupported_protocol"
 )
 
+// Why an a2a server, which is synchronised from its agent's card, was not.
+const (
+	FailureBridgeNotReady     SyncFailure = "bridge_not_ready"
+	FailureAgentCardUnread    SyncFailure = "agent_card_unreadable"
+	FailureAgentNoDelegation  SyncFailure = "agent_no_delegation"
+	FailureAgentAddressReview SyncFailure = "agent_address_review"
+	// FailureAgentCard is a card or an address the rules refuse; the problem carries their text.
+	FailureAgentCard SyncFailure = "agent_card_refused"
+)
+
 // SyncProblem is a failure with what its text needs besides the label: the versions an
 // unsupported upstream offered (kernel.UpstreamError.Versions, already filtered to dates).
 type SyncProblem struct {
 	Failure  SyncFailure
 	Versions []string
+	// Refusal is the text of FailureAgentCard: the domain's own, which quotes nothing of the card.
+	Refusal string
+}
+
+// SyncProblemOfCard is the problem a refusal of ParseAgentCard or ApplyAgentCard stands for.
+func SyncProblemOfCard(err error) SyncProblem {
+	var de *kernel.DomainError
+	if errors.As(err, &de) {
+		return SyncProblem{Failure: FailureAgentCard, Refusal: de.Message}
+	}
+	return Problem(FailureInternal)
 }
 
 // Problem is the problem of a failure that carries nothing else.
@@ -48,6 +70,9 @@ func Problem(f SyncFailure) SyncProblem { return SyncProblem{Failure: f} }
 func (p SyncProblem) Text() string {
 	if p.Failure == FailureUnsupportedProtocol {
 		return "the server supports no MCP version the gateway knows (server: " + strings.Join(p.Versions, ", ") + ")"
+	}
+	if p.Failure == FailureAgentCard {
+		return p.Refusal
 	}
 	return SyncFailureText(p.Failure)
 }
@@ -105,6 +130,14 @@ func SyncFailureText(f SyncFailure) string {
 		return "Upstream answered tools/list with a JSON-RPC error"
 	case FailureTooManyTools:
 		return "Upstream lists more tools than SYNC_MAX_TOOLS allows"
+	case FailureBridgeNotReady:
+		return "the bridge is not ready in the agents registry"
+	case FailureAgentCardUnread:
+		return "the agent card cannot be read"
+	case FailureAgentNoDelegation:
+		return "the agent does not accept calls on behalf of a person"
+	case FailureAgentAddressReview:
+		return "the agent's address waits for an administrator's approval"
 	default: // FailureInternal and anything unknown
 		return "Internal sync error"
 	}

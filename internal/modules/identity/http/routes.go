@@ -27,6 +27,8 @@ type Options struct {
 	OIDCConfigured bool
 	// Logger receives the unexpected error of the login callback; nil is slog's default.
 	Logger *slog.Logger
+	// Version is the version the bridge card names; "" is "dev".
+	Version string
 }
 
 type handlers struct {
@@ -40,7 +42,7 @@ type handlers struct {
 // Routes is everything identity serves under /api: auth, tokens, users, local groups; with OAuth on
 // (Deps.OAuthEnabled) also the authorization server under /oauth and /.well-known and the consent
 // API under /api/oauth (session). The prefixes
-// guard every path under /api/tokens (session) and /api/users and /api/groups (session, then admin), so an unknown path there
+// guard every path under /api/tokens (session) and /api/users, /api/groups and /api/ecosystem (session, then admin), so an unknown path there
 // is answered by the guard, not by a 404. /api/auth has no prefix guard. The guards are the identity
 // root package's (this layer may import its own root).
 func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []httpx.Prefix) {
@@ -73,12 +75,25 @@ func Routes(svc *identity.Service, d app.Deps, o Options) ([]httpx.Route, []http
 		{Method: "GET", Path: "/api/groups/known", Handler: fn(h.knownGroups)},
 		{Method: "DELETE", Path: "/api/groups/{id}", Handler: fn(h.deleteGroup)},
 		{Method: "PUT", Path: "/api/groups/{id}/members", Handler: fn(h.setGroupMembers)},
+		{Method: "GET", Path: "/api/ecosystem", Handler: fn(h.ecosystemStatus)},
+		{Method: "POST", Path: "/api/ecosystem/link", Handler: fn(h.linkEcosystem)},
+		{Method: "POST", Path: "/api/ecosystem/unlink", Handler: fn(h.unlinkEcosystem)},
+		{Method: "GET", Path: "/api/ecosystem/bridge", Handler: fn(h.bridgeStatus)},
+		{Method: "POST", Path: "/api/ecosystem/bridge", Handler: fn(h.registerBridge)},
+		{Method: "DELETE", Path: "/api/ecosystem/bridge", Handler: fn(h.removeBridge)},
+		{Method: "GET", Path: "/api/ecosystem/agents", Handler: fn(h.registryAgents)},
+		// The agents registry reads the card and may call the interface it names: neither has a
+		// credential. A person who has no session on /delegate is sent to sign in.
+		{Method: "GET", Path: "/bridge/agent-card.json", Handler: fn(h.bridgeCard)},
+		{Method: "POST", Path: "/bridge/a2a", Handler: fn(h.bridgeA2A)},
+		{Method: "GET", Path: "/delegate/{server}", Handler: fn(h.delegate)},
 	}
 	session := svc.RequireSession()
 	prefixes := []httpx.Prefix{
 		{Path: "/api/tokens", Middleware: []httpx.Middleware{session}},
 		{Path: "/api/users", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
 		{Path: "/api/groups", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
+		{Path: "/api/ecosystem", Middleware: []httpx.Middleware{session, identity.RequireAdmin()}},
 	}
 	if d.OAuthEnabled {
 		r, p := h.oauthRoutes()

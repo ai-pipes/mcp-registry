@@ -143,7 +143,7 @@ func (h *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		raw = nil // an unreadable body is answered like an invalid one
 	}
 	x := &exchange{h: h, w: w, r: r, p: p, headerVersion: strings.TrimSpace(r.Header.Get("MCP-Protocol-Version"))}
-	x.useTrace(nil) // the headers' trace context; a 2026-07-28 message's _meta may replace it
+	x.useTrace(nil) // the headers' trace context; a message's _meta may replace it
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || !json.Valid(raw) {
 		// No JSON body: the legacy transport answers, Accept first.
@@ -401,6 +401,7 @@ func (x *exchange) legacy(m message) {
 		x.w.WriteHeader(http.StatusAccepted)
 		return
 	}
+	x.useTrace(m.meta)
 	x.answer(x.classic(m), m.id)
 }
 
@@ -495,6 +496,7 @@ func (x *exchange) batch(raw []byte) {
 		if ctx.Err() != nil {
 			return
 		}
+		x.useTrace(m.meta)
 		o := x.classic(m)
 		key := idKey(m.id)
 		if answered[key] {

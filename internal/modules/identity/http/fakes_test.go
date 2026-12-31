@@ -26,6 +26,11 @@ type fakeOIDC struct {
 	Unavailable  bool
 }
 
+func (o *fakeOIDC) ExchangeIdentity(ctx context.Context, in app.OIDCExchangeInput) (app.OIDCIdentity, error) {
+	claims, err := o.Exchange(ctx, in)
+	return app.OIDCIdentity{Claims: claims, IDToken: kernel.NewSecret("id-token"), AuthTime: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, err
+}
+
 func (o *fakeOIDC) AuthorizationURL(_ context.Context, in app.OIDCAuthorizationInput) (*url.URL, error) {
 	if o.Unavailable {
 		return nil, domain.Err(domain.CodeIDPUnavailable, "provider unreachable")
@@ -288,6 +293,14 @@ func (r fakeUsers) SuspendAccess(_ context.Context, id string, at time.Time, aud
 	}
 	u.AccessSuspendedAt = &at
 	return true, nil
+}
+
+func (r fakeUsers) CreateManagedAgent(context.Context, app.NewManagedAgent, app.AuditFor[domain.User]) (domain.User, bool, error) {
+	return domain.User{}, false, nil
+}
+
+func (r fakeUsers) SetEcosystemGroups(context.Context, string, []string, []kernel.AuditEntry) (*domain.User, error) {
+	return nil, nil
 }
 
 // CreateServiceAccount inserts unless the sub is taken.

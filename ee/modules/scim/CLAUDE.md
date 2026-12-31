@@ -9,4 +9,4 @@ Speaks SCIM and keeps the provider's records; the rules about people, groups, th
 - `DELETE` deactivates the person and keeps the record.
 - PATCH accepts the dialects of Entra ID and Okta (operation names in any case, booleans as strings, no path with a value object). Their recorded sequences are integration tests: add a new provider's the same way.
 - The bearer may come without the `Bearer` scheme, since Okta's header mode sends the field as typed. The token check runs before the licence check, so an anonymous caller learns nothing.
-- `local:` group names are refused.
+- `local:` group names are refused, `ar:` only when a write brings one in: a Group stored with it before still takes member changes (a removal must never be blocked), and its `ar:` name is left out of its members' sets.

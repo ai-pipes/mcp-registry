@@ -7,12 +7,12 @@ Composition and cross-cutting infrastructure. `app` wires every module (one file
 - A module's wiring returns an `app.Module` (routes, guarded prefixes, reserved paths, jobs, outbox handlers, sweeps, hooks, closers, CLI commands). `modules(rt)` is the one list the server AND the CLI build, for every command: a module constructor does no I/O and starts no goroutine.
 - A duplicate command, route, prefix, event handler, reserved path or audit retention policy is a fatal start error, so an extension can never replace a core one. Extensions (`Options.Extensions`, the enterprise edition) are merged after the core modules and get the very same service pointers (`app.Core`).
 - `Module.Emits` lists the event types a module writes. Once any handler is registered, each needs one: the worker marks an event of an unhandled type as processed, so a partial table would lose events.
-- Catalog and connections need each other (sync borrows a person's credential): the catalog is built with `lateSyncCredentials`, bound right after. Search and artifacts are tied the same way (`lateArtifactSearch`).
+- Catalog and connections need each other (sync borrows a person's credential): the catalog is built with `lateSyncCredentials`, bound right after. Search and artifacts are tied the same way (`lateArtifactSearch`). So are identity and the catalog for the bridge to agents (`lateBridgeCatalog`): a new bridge asks the catalog for its needs before its first registration.
 - Bearer tokens work on `/mcp` and, for an `sk_` token without cookie or `Origin`, on the artifact prefixes (`Module.TokenPrefixes`). Every other `/api` route is session-only.
 
 ## Lifecycle
 
-Start: downgrade guard -> migrations -> key check -> first try for the leader lease -> `FirstStart` (if leading) -> `BeforeServing` -> outbox worker -> listeners -> scheduled jobs.
+Start: downgrade guard -> migrations -> key check -> `BeforeServingCheck` (a module may refuse the start; every replica) -> first try for the leader lease -> `FirstStart` (if leading) -> `BeforeServing` -> outbox worker -> listeners -> scheduled jobs.
 
 - **Leader lease** (`leader`): a row with an expiry judged by the database's clock, no advisory lock and no held connection, so a transaction-mode pooler works. A holder trusts its lease for less time than it lasts, so a replica cut off from the database steps down before another can take over. The leader alone runs the jobs, the sweeps and `FirstStart`; every lead starts the schedule afresh, at-start runs included.
 - `FirstStart` runs once per process, on its first lead, which may come after the listener opened: a killed holder's lease must lapse first (about 20 s). Tests that read first-start records after a restart must poll.
@@ -49,6 +49,8 @@ Start: downgrade guard -> migrations -> key check -> first try for the leader le
 - Exit codes: 0 done, 1 operation failed, 2 bad invocation (with that command's own usage). `RunCLI` maps errors in one place; an unexpected error's text is never printed.
 - Stdout carries only the result (a token, a link, a sub), warnings go to stderr, so scripts can capture it. Secrets come from stdin or a variable named by `--secret-env`, never from an argument, and are never printed.
 - `CLICommand.Guard` says what a key mismatch does: warn (default), refuse (a command that seals a new secret), none (the key commands).
+- `ecosystem link|unlink|status` calls the same use cases as REST. `link` reads the string from stdin only and no message quotes it; it alone is refused on a key mismatch (it seals a key). `rotate-secrets-key` re-seals the link's key and prints an `ecosystem link:` line only when there is one.
+- `resource-public-key` is run by `cmd/internal/entry` before `config.Load`, the database and the migrations (`app.ResourcePublicKey`): it needs the key file only, because it runs before the resource it configures exists.
 - On a signal: nothing half-done is reported as done; once the state change is complete its audit record is still written, on a detached context.
 - `import-skills-registry` reads another product's database whose schema names collide with ours. That is why its SQL lives in the composition, in one read-only transaction. A re-run is the verification: what exists is compared, never overwritten; repeat the same `--map-author` flags.
 

@@ -17,6 +17,23 @@ type callEntry struct {
 	StartedAt  string  `json:"startedAt"`
 	DurationMs int64   `json:"durationMs"`
 	Outcome    string  `json:"outcome"`
+	// ActorID and DelegationID are set for a call an agent made on behalf of userId; Txn for any
+	// call whose token carried one. null otherwise.
+	ActorID      *string `json:"actorId"`
+	DelegationID *string `json:"delegationId"`
+	Txn          *string `json:"txn"`
+	// The four below are there for a call to an agent only, so every other row is as before.
+	ParentTraceID string `json:"parentTraceId,omitempty"`
+	JTI           string `json:"jti,omitempty"`
+	MCPClientID   string `json:"mcpClientId,omitempty"`
+	MCPClientName string `json:"mcpClientName,omitempty"`
+}
+
+func nullable(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // callsHandler is `GET /api/calls` (v1.0.1:apps/server/src/modules/gateway/interfaces/http/calls.ts): the call log for administrators, newest first. The
@@ -81,10 +98,9 @@ func (h *callsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ID: e.ID, UserID: e.UserID, Server: e.Server, Tool: e.Tool,
 			StartedAt:  e.StartedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
 			DurationMs: e.DurationMs, Outcome: string(e.Outcome),
-		}
-		if e.TokenID != "" {
-			token := e.TokenID
-			c.TokenID = &token
+			TokenID: nullable(e.TokenID), ActorID: nullable(e.ActorID),
+			DelegationID: nullable(e.DelegationID), Txn: nullable(e.Txn),
+			ParentTraceID: e.ParentTraceID, JTI: e.JTI, MCPClientID: e.MCPClientID, MCPClientName: e.MCPClientName,
 		}
 		out = append(out, c)
 	}

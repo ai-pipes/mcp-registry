@@ -30,9 +30,14 @@ var _ app.CallLog = (*pgCallLog)(nil)
 // a call without a request id has none (NULL).
 func (l *pgCallLog) Record(ctx context.Context, e app.CallLogEntry) error {
 	_, err := l.pool.Exec(ctx, `insert into gateway.calls
-      (user_id, token_id, server, tool, started_at, duration_ms, outcome, request_id)
-    values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		e.UserID, nullIfEmpty(e.TokenID), e.Server, e.Tool, ms(e.StartedAt), durationMs(e.DurationMs), string(e.Outcome), nullIfEmpty(e.RequestID))
+      (user_id, token_id, server, tool, started_at, duration_ms, outcome, request_id,
+       actor_id, delegation_id, txn, actor_chain,
+       parent_trace_id, jti, mcp_client_id, mcp_client_name)
+    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		e.UserID, nullIfEmpty(e.TokenID), e.Server, e.Tool, ms(e.StartedAt), durationMs(e.DurationMs), string(e.Outcome), nullIfEmpty(e.RequestID),
+		// A nil slice would be NULL, which the column refuses.
+		nullIfEmpty(e.ActorID), nullIfEmpty(e.DelegationID), nullIfEmpty(e.Txn), append([]string{}, e.ActorChain...),
+		nullIfEmpty(e.ParentTraceID), nullIfEmpty(e.JTI), nullIfEmpty(e.MCPClientID), nullIfEmpty(e.MCPClientName))
 	return err
 }
 
@@ -63,7 +68,9 @@ func (l *pgCallLog) List(ctx context.Context, f app.CallLogFilter) ([]app.CallRe
 		return "$" + strconv.Itoa(len(args))
 	}
 	sb.WriteString(`select id::text as id, user_id::text, token_id::text, server, tool,
-      started_at, duration_ms, outcome, request_id
+      started_at, duration_ms, outcome, request_id,
+      actor_id::text, delegation_id::text, txn, actor_chain::text[],
+      coalesce(parent_trace_id, ''), coalesce(jti, ''), coalesce(mcp_client_id, ''), coalesce(mcp_client_name, '')
     from gateway.calls
     where true`)
 	if f.UserID != nil {
@@ -97,10 +104,15 @@ func (l *pgCallLog) List(ctx context.Context, f app.CallLogFilter) ([]app.CallRe
 			r       app.CallRecord
 			token   *string
 			reqID   *string
+			actorID *string
+			delegID *string
+			txn     *string
 			started time.Time
 			outcome string
 		)
-		if err := rows.Scan(&r.ID, &r.UserID, &token, &r.Server, &r.Tool, &started, &r.DurationMs, &outcome, &reqID); err != nil {
+		if err := rows.Scan(&r.ID, &r.UserID, &token, &r.Server, &r.Tool, &started, &r.DurationMs, &outcome, &reqID,
+			&actorID, &delegID, &txn, &r.ActorChain,
+			&r.ParentTraceID, &r.JTI, &r.MCPClientID, &r.MCPClientName); err != nil {
 			return nil, err
 		}
 		o, ok := domain.ParseOutcome(outcome)
@@ -113,6 +125,15 @@ func (l *pgCallLog) List(ctx context.Context, f app.CallLogFilter) ([]app.CallRe
 		}
 		if reqID != nil {
 			r.RequestID = *reqID
+		}
+		if actorID != nil {
+			r.ActorID = *actorID
+		}
+		if delegID != nil {
+			r.DelegationID = *delegID
+		}
+		if txn != nil {
+			r.Txn = *txn
 		}
 		r.StartedAt = ms(started)
 		out = append(out, r)

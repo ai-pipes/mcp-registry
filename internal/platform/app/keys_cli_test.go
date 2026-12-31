@@ -38,6 +38,12 @@ func fakeKeys(oldSet bool) (keysWiring, *recordingAudit, []byte, []byte) {
 		resealConns: func(context.Context, kernel.SecretBox, kernel.SecretBox) (connections.ResealSummary, error) {
 			return connections.ResealSummary{Failed: []string{}}, nil
 		},
+		resealEcosystem: func(context.Context, kernel.SecretBox, kernel.SecretBox) (kernel.ResealOutcome, error) {
+			return kernel.ResealOutcome{}, nil
+		},
+		resealBridge: func(context.Context, kernel.SecretBox, kernel.SecretBox) (kernel.ResealOutcome, error) {
+			return kernel.ResealOutcome{}, nil
+		},
 		resealCheck: func(context.Context, crypto.Keys) (string, error) { return crypto.KeyCheckAbsent, nil },
 		removeCheck: func(context.Context) (bool, error) { return false, nil },
 		audit:       a,
@@ -523,5 +529,31 @@ func TestKeyStepFailureWithALiveContext(t *testing.T) {
 				t.Errorf("code %d stdout %q stderr %q audit %v", code, stdout, stderr, audit.entries)
 			}
 		})
+	}
+}
+
+// The bridge's key is re-sealed with the rest; without a bridge nothing is said about it.
+func TestRotateResealsTheBridgeKey(t *testing.T) {
+	for _, tc := range []struct{ kind, line, failure string }{
+		{kind: ""},
+		{kind: kernel.ResealResealed, line: "bridge key: resealed"},
+		{kind: kernel.ResealCurrent, line: "bridge key: already under the new key"},
+		{kind: kernel.ResealUnreadable, failure: "bridge key"},
+	} {
+		w, a, _, _ := fakeKeys(true)
+		w.resealBridge = func(context.Context, kernel.SecretBox, kernel.SecretBox) (kernel.ResealOutcome, error) {
+			return kernel.ResealOutcome{Kind: tc.kind}, nil
+		}
+		stdout, err := runKeysCmd(context.Background(), t, w, "rotate-secrets-key")
+		if tc.failure == "" && err != nil || tc.failure != "" && (err == nil || !strings.Contains(err.Error(), tc.failure)) {
+			t.Fatalf("%q: error %v", tc.kind, err)
+		}
+		if tc.line != "" != strings.Contains(stdout, "bridge key") || !strings.Contains(stdout, tc.line) {
+			t.Errorf("%q: output %q", tc.kind, stdout)
+		}
+		kind, said := a.entries[0].Meta["bridgeKey"]
+		if said != (tc.kind != "") || said && kind != tc.kind {
+			t.Errorf("%q: audit %v", tc.kind, a.entries[0].Meta)
+		}
 	}
 }

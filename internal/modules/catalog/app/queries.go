@@ -20,9 +20,14 @@ func ListServersFor(ctx context.Context, deps Deps, p Principal) ([]MemberServer
 	if err != nil {
 		return nil, err
 	}
+	// A rule judges the actor as its server does; a rule of a server not listed counts for nothing.
+	servers := make(map[string]*domain.Server, len(listing))
+	for _, l := range listing {
+		servers[l.Server.Slug()] = l.Server
+	}
 	denied := map[string][]string{}
 	for _, r := range rules {
-		if !domain.ToolRuleAllows(&r.Access, actorOf(p)) {
+		if s := servers[r.Server]; s != nil && !s.AllowsToolRule(&r.Access, actorOf(p)) {
 			denied[r.Server] = append(denied[r.Server], domain.FormatToolRef(r.Server, r.Name))
 		}
 	}
@@ -140,7 +145,7 @@ func ListCatalogFor(ctx context.Context, deps Deps, p Principal) ([]CatalogEntry
 		}
 		entry := CatalogEntry{Slug: server.Slug(), Name: server.Name(), Description: server.Description(), Tools: []CatalogTool{}}
 		for _, t := range tools {
-			if t.CanBeUsedBy(actorOf(p)) {
+			if server.CanUseTool(t, actorOf(p)) {
 				entry.Tools = append(entry.Tools, CatalogTool{Ref: t.Ref(), Title: t.Title(), Description: t.Description(), Annotations: t.Annotations()})
 			}
 		}
@@ -168,7 +173,7 @@ func GetToolFor(ctx context.Context, deps Deps, p Principal, ref string) (ToolVi
 	if err != nil {
 		return ToolView{}, err
 	}
-	if tool == nil || !tool.CanBeUsedBy(actorOf(p)) {
+	if tool == nil || !server.CanUseTool(tool, actorOf(p)) {
 		return ToolView{}, toolNotFound(ref)
 	}
 	return toToolView(tool), nil
