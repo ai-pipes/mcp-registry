@@ -1,6 +1,6 @@
 import type { ManifestFile } from '@mcp/contracts';
 import { XIcon } from 'lucide-react';
-import { useId, useRef, type ComponentProps } from 'react';
+import { Fragment, useId, useRef, type ComponentProps } from 'react';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { Badge } from '@/components/ui/badge';
@@ -88,7 +88,13 @@ export function FilesPanel({
                 >
                   {/* The whole path: two files may differ only at its end. */}
                   <span className="wrap-anywhere">
-                    <VisibleText text={f.path} />
+                    {f.path.split(/(?<=\/)/).map((part, i) => (
+                      // A new line begins after a folder, if it can.
+                      <Fragment key={i}>
+                        {i > 0 && <wbr />}
+                        <VisibleText text={part} />
+                      </Fragment>
+                    ))}
                   </span>{' '}
                   {state && (
                     <Badge variant={VARIANTS[state]} className="h-5 px-2 text-xs">

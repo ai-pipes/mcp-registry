@@ -25,8 +25,10 @@ const theme = EditorView.theme({
     backgroundColor: 'var(--background)',
     fontSize: '0.875rem',
     height: '100%',
-    minHeight: '20rem',
   },
+  // Of these two and not of the whole: under a short text the column of the numbers goes to the end,
+  // and a press there is in the text.
+  '.cm-content, .cm-gutter': { minHeight: '20rem' },
   '&.cm-focused': {
     outline: '2px solid var(--ring)',
     outlineOffset: '-2px',
