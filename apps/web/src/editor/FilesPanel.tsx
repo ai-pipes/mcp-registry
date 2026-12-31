@@ -52,10 +52,19 @@ export function FilesPanel({
 
   function add(e: FormEvent) {
     e.preventDefault();
-    if (newPath.trim() === '') return setNewPathError(t.pathRequired);
+    if (newPath.trim() === '') {
+      setNewPathError(t.pathRequired);
+      return;
+    }
     const parsed = parsePath(newPath.trim());
-    if ('error' in parsed) return setNewPathError(parsed.error);
-    if (files.some((f) => f.path === parsed.path)) return setNewPathError(t.pathExists);
+    if ('error' in parsed) {
+      setNewPathError(parsed.error);
+      return;
+    }
+    if (files.some((f) => f.path === parsed.path)) {
+      setNewPathError(t.pathExists);
+      return;
+    }
     onAdd(parsed.path);
     setNewPath('');
     setNewPathError(null);
@@ -69,7 +78,10 @@ export function FilesPanel({
     const added: DraftFile[] = [];
     for (const file of picked) {
       const parsed = parsePath(folder === '' ? file.name : `${folder}/${file.name}`);
-      if ('error' in parsed) return setUploadError(parsed.error);
+      if ('error' in parsed) {
+        setUploadError(parsed.error);
+        return;
+      }
       added.push({ path: parsed.path, kind: 'upload', file, size: file.size });
     }
     setUploadError(null);

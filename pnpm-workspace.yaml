@@ -14,13 +14,13 @@ overrides:
   # requires cross-spawn >= 7.1.0.
   'cross-spawn@<7.1.0': ^7.1.0
   # minimatch DoS and escape() advisories, via shadcn > ts-morph > @ts-morph/common (minimatch 10).
-  # Development CLI only. Remove when @ts-morph/common requires minimatch >= 11.0.8.
-  'minimatch@<11.0.8': ^11.0.8
+  # Development CLI only. Remove when @ts-morph/common requires minimatch >= 11.0.25.
+  'minimatch@<11.0.25': ^11.0.25
   # GHSA-p4f5-76q4-ffq7 (a network-exposed Vite dev server permits remote code execution), via the
   # vite peer of apps/web's @tailwindcss/vite, @vitejs/plugin-react and msw (8.3.5). Development
-  # only; ~8.3.8 is the release vite-plus-core 8.3.8001 is built on. Remove when the lockfile
+  # only; ~8.4.5 is the release vite-plus-core 8.4.5000 is built on. Remove when the lockfile
   # resolves no vite < 8.3.7 without this entry.
-  'vite@>=8.3.0 <8.3.7': ~8.3.8
+  'vite@>=8.3.0 <8.3.7': ~8.4.5
   # node-semver ReDoS in range parsing (GHSA-rfgr-cjwv-66j6), via shadcn > @babel/core and other
   # development tooling. Development only. One entry per major line. Remove when the lockfile
   # resolves no semver < 6.3.2 (6.x) or < 7.8.6 (7.x) without these entries.
@@ -29,6 +29,9 @@ overrides:
   # postcss-selector-parser quadratic parsing (GHSA-67xj-gfww-g738), via shadcn. Development CLI
   # only. Remove when the lockfile resolves no postcss-selector-parser < 7.1.8 without this entry.
   'postcss-selector-parser@>=7.0.0 <7.1.8': ^7.1.8
+  # ws denial of service (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr), via vite-plus > @vitest/browser.
+  # Development only. Remove when the lockfile resolves no ws < 8.23.2 without this entry.
+  'ws@>=8.0.0 <8.23.2': ^8.23.2
 # Advisories `pnpm audit` skips. Each entry needs a reason and a removal condition.
 auditConfig:
   ignoreGhsas:

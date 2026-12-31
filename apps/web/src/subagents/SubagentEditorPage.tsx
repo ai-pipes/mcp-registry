@@ -172,7 +172,10 @@ function SubagentEditor({
     setSwitchError(null);
     if (next === 'form' && text !== serializeSubagentForm(form)) {
       const parsed = parseSubagentForm(text, { partial: true });
-      if (!parsed.ok) return setSwitchError(t.cannotSwitch(parsed.error));
+      if (!parsed.ok) {
+        setSwitchError(t.cannotSwitch(parsed.error));
+        return;
+      }
       setForm(parsed.value);
     }
     setMode(next);

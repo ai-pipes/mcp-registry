@@ -41,9 +41,13 @@ export function ToolsField({ value, onChange }: ToolsFieldProps) {
     e.preventDefault();
     const added = splitCommaList(entry);
     if (added.length === 0) return;
-    if (!added.every(isToolName)) return setEntryError(t.toolInvalid);
+    if (!added.every(isToolName)) {
+      setEntryError(t.toolInvalid);
+      return;
+    }
     if (new Set(added).size !== added.length || added.some((tool) => tools.includes(tool))) {
-      return setEntryError(t.toolDuplicate);
+      setEntryError(t.toolDuplicate);
+      return;
     }
     onChange([...tools, ...added]);
     setEntry('');
