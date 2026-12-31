@@ -3,6 +3,7 @@ import { TriangleAlertIcon } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useChecks } from '@/api/artifacts.ts';
+import { Bar } from '@/components/Bar.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { CARD, PANEL_TITLE } from '@/components/Panel.tsx';
 import { StatusLabel } from '@/components/StatusLabel.tsx';
@@ -109,11 +110,8 @@ export function ChecksPanel({ showClean = false, fileHref, ...of }: ChecksPanelP
   if (data === undefined || data.findings.length === 0) {
     if (failure) {
       return (
-        <div className="flex gap-2.5 rounded-xl bg-warning-muted px-4.5 py-3.5">
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-4.5 shrink-0 text-warning" />
-          <p role="status" className="min-w-0">
-            {t.failed(artifactErrorText(failure))}
-          </p>
+        <div role="status">
+          <Bar>{t.failed(artifactErrorText(failure))}</Bar>
         </div>
       );
     }

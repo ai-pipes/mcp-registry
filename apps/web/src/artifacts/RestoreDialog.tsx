@@ -50,9 +50,9 @@ interface RestoreDialogProps extends Pick<
 
 /**
  * Makes a new version of the content of an old one, after a question that says what follows. Code
- * opens it: the button it is asked from may go with the answer. Every asking is a dialog of its own
- * (`key`). One that was left while the request ran, as with the browser's Back, tells the outcome in
- * a toast and does nothing else.
+ * opens it: the button it is asked from may go with the answer. One that was left while the request
+ * ran, as with the browser's Back, tells the outcome in a toast and does nothing else. Where it can be
+ * left and asked again meanwhile, every asking needs a dialog of its own (`key`).
  */
 export function RestoreDialog({ artifact, version, onRestored, ...dialog }: RestoreDialogProps) {
   const { kind, slug } = artifact;
