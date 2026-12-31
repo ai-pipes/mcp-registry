@@ -15,11 +15,14 @@ const t = strings.artifacts.rejected;
 export function RejectedBar({
   view: { rejected, version },
   published = false,
+  more,
   action,
 }: {
   view: ArtifactView;
   /** Say also what became of what is published: only for a `view` that is not out of date. */
   published?: boolean;
+  /** Under it. */
+  more?: ReactNode;
   action: ReactNode;
 }): ReactNode {
   if (!rejected) return null;
@@ -39,6 +42,7 @@ export function RejectedBar({
         </span>
       )}
       {published && ` ${version === null ? t.nothingPublished : t.publishedStays}`}
+      {more && <span className="block">{more}</span>}
     </Bar>
   );
 }

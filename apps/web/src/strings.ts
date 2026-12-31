@@ -2802,6 +2802,8 @@ export const strings = {
         review: 'What you send replaces the waiting version.',
         save: '',
       },
+      /** It was made from an older version than the published one. */
+      stale: 'The waiting version can only be rejected now.',
       goOn: 'Continue from it',
       /** The server tells of it only its author and those who review. */
       maybe: 'If another version waits for review, yours replaces it.',

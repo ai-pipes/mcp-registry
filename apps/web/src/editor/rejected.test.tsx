@@ -104,8 +104,10 @@ describe('the bar in the editor', () => {
     expect(await screen.findByText(GO_ON)).toBeTruthy();
     expect(await text()).toBe('# Rejected\n');
     expect(router.state.location.search).toBe('?from=rejected');
-    // Still told why, and it is that text already.
-    expect(screen.getByText(TITLE)).toBeTruthy();
+    // Still told why, and it is that text already: one bar says both.
+    expect(screen.getByText(TITLE).nextSibling?.textContent).toBe(
+      `“Say which browsers we test.”${GO_ON}`,
+    );
     expect(goOn()).toBeNull();
   });
 
@@ -233,7 +235,10 @@ describe('going on from the rejected version', () => {
     const { user, router } = open(REJECTED, withRejected());
     expect(await text()).toBe('# Rejected\n');
     await user.click(button('Start from version 1 instead'));
-    await screen.findByRole('button', { name: 'Continue from it' });
+    // The button that takes its place would do the opposite: it does not get the focus.
+    const back = await screen.findByRole('button', { name: 'Continue from it' });
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).not.toBe(back);
     expect(await text()).toBe('# Deploy\n');
     expect(router.state.location.search).toBe('');
   });

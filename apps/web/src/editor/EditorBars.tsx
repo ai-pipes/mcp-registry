@@ -9,6 +9,7 @@ import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { formatShortDate } from '@/lib/format.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
+import { isStale } from '@/reviews/reviewState.ts';
 import { strings } from '@/strings.ts';
 import { ConflictCard } from './ConflictCard.tsx';
 import type { DraftFrom } from './draft.ts';
@@ -71,6 +72,9 @@ function WaitingBar({
   else if (!from && baseVersion > 0) {
     changing = waits.version(baseVersion, baseVersion === view.version);
   }
+  const sending = sendingBy(rules);
+  // Replaced, it goes whatever it was made from.
+  const follows = sending !== 'review' && isStale(view) ? waits.stale : waits.follows[sending];
   return (
     <Bar
       title={whoseWaits(pending, me?.userId)}
@@ -88,61 +92,57 @@ function WaitingBar({
         )
       }
     >
-      {[changing, waits.follows[sendingBy(rules)]].filter(Boolean).join(' ')}
+      {[changing, follows].filter(Boolean).join(' ')}
     </Bar>
   );
 }
 
+type FromProps = EditorBarsProps & { view: ArtifactView; from: DraftFrom };
+
+/**
+ * Something newer than its base was published before the edit began. What is published later is told
+ * of when the text is sent.
+ */
+const isOlder = ({ view: { version }, from, baseVersion }: FromProps) =>
+  version !== null && baseVersion === version && from.baseVersion !== version;
+
 /** That the text is not that of the published version, and when it is older than that one. */
-function FromBar({
-  kind,
-  view,
-  from,
-  baseVersion,
-  locked,
-  drafts,
-  startOver,
-  heir,
-}: EditorBarsProps & { view: ArtifactView; from: DraftFrom }) {
-  const { slug, version, pending, rejected } = view;
+function FromText(props: FromProps) {
+  const { view, from } = props;
+  const { version, pending, rejected } = view;
   let text: string = t.from.earlier[from.kind];
   if (from.versionId === pending?.id) text = t.from.waiting;
   // Also one that was still waiting when the edit began.
   else if (from.versionId === rejected?.id) text = t.from.rejected;
-  // When something newer than the base is published, sending says so itself.
-  const older = version !== null && baseVersion === version && from.baseVersion !== version;
+  return isOlder(props) ? `${text} ${t.from.older(from.baseVersion, version ?? 0)}` : text;
+}
+
+function FromActions(props: FromProps) {
+  const { kind, view, from, locked, drafts, startOver, heir } = props;
+  const { slug, version } = view;
+  if (version === null) return null;
   return (
-    <Bar
-      tone="info"
-      actions={
-        <>
-          {older && from.baseVersion > 0 && (
-            <a
-              className={buttonVariants({ variant: 'outline', size: 'sm' })}
-              href={compareUrl(kind, slug, from.baseVersion, version)}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t.from.compare(from.baseVersion, version)}
-            </a>
-          )}
-          {version !== null && (
-            <HandOverButton
-              heir={heir}
-              variant="outline"
-              disabled={locked}
-              focusableWhenDisabled
-              onClick={() => startOver(drafts, null)}
-            >
-              {t.from.instead(version)}
-            </HandOverButton>
-          )}
-        </>
-      }
-    >
-      {text}
-      {older && ` ${t.from.older(from.baseVersion, version)}`}
-    </Bar>
+    <>
+      {isOlder(props) && from.baseVersion > 0 && (
+        <a
+          className={buttonVariants({ variant: 'outline', size: 'sm' })}
+          href={compareUrl(kind, slug, from.baseVersion, version)}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t.from.compare(from.baseVersion, version)}
+        </a>
+      )}
+      <HandOverButton
+        heir={heir}
+        variant="outline"
+        disabled={locked}
+        focusableWhenDisabled
+        onClick={() => startOver(drafts, null)}
+      >
+        {t.from.instead(version)}
+      </HandOverButton>
+    </>
   );
 }
 
@@ -194,8 +194,12 @@ export function EditorBars(props: EditorBarsProps) {
   // Only its author and those who review are told of a version that waits.
   const mayWait =
     view !== undefined && !pending && rules?.review === 'required' && !rules.canReview;
+  const begun = view && from && { ...props, view, from };
+  // The text on the page is the rejected one: the bar that tells of it says that too.
+  const again = from?.versionId === view?.rejected?.id ? begun : undefined;
   return (
-    <>
+    // While it holds only the empty region at its end, it takes no room either.
+    <div className="flex flex-col gap-3 has-[>:only-child:empty]:absolute">
       {conflict && view && (
         <ConflictCard
           kind={kind}
@@ -211,8 +215,11 @@ export function EditorBars(props: EditorBarsProps) {
       {view?.rejected && (
         <RejectedBar
           view={view}
+          more={again && <FromText {...again} />}
           action={
-            from?.versionId !== view.rejected.id && (
+            again ? (
+              <FromActions {...again} />
+            ) : (
               <HandOverButton
                 heir={heir}
                 variant="outline"
@@ -229,7 +236,11 @@ export function EditorBars(props: EditorBarsProps) {
       {view && pending && <WaitingBar {...props} view={view} pending={pending} />}
       {mayWait && <Bar tone="info">{t.waits.maybe}</Bar>}
       {noRejected && <Bar tone="info">{noRejected}</Bar>}
-      {view && from && <FromBar {...props} view={view} from={from} />}
+      {begun && !again && (
+        <Bar tone="info" actions={<FromActions {...begun} />}>
+          <FromText {...begun} />
+        </Bar>
+      )}
       {restored && (
         <div role="status">
           <Bar
@@ -255,6 +266,6 @@ export function EditorBars(props: EditorBarsProps) {
       <div role="status" className="empty:absolute">
         {!drafts.draftKept && <Bar tone="destructive">{t.draftNotSaved}</Bar>}
       </div>
-    </>
+    </div>
   );
 }

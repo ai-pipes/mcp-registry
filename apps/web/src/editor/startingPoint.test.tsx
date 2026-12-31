@@ -124,6 +124,22 @@ describe('a version that waits', () => {
     expect(screen.queryByText(/replaces the waiting version/)).toBeNull();
   });
 
+  it.each([
+    ['at once', folderView(), /The waiting version can only be rejected now\.$/],
+    [
+      'after a review',
+      folderView({ review: 'required' }),
+      /What you send replaces the waiting version\.$/,
+    ],
+  ])('made from an older one, where changes are published %s', async (_, folder, says) => {
+    signIn();
+    const view = { version: 2, current: versionView({ number: 2 }) };
+    open(EDIT, { ...withWaiting(), ...view }, { folder });
+    await findEditor();
+    expect(await screen.findByText(says)).toBeTruthy();
+    expect(screen.queryByText(/Once you publish/)).toBeNull();
+  });
+
   it('that the person is not told of is only said to be possible', async () => {
     signIn();
     open(EDIT, artifactView());
