@@ -5,7 +5,8 @@ import type {
   FolderView,
   ManifestFile,
 } from '@mcp/contracts';
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { notifyManager } from '@tanstack/react-query';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useArtifact, useDiff, useFolders, useVersion } from '@/api/artifacts.ts';
 import { isMissing } from '@/artifacts/ArtifactFrame.tsx';
@@ -14,11 +15,13 @@ import { artifactUrl, ENTRY_FILE, kindText } from '@/artifacts/kinds.ts';
 import { publishable, useFolderRights } from '@/artifacts/rights.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
+import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { ListAlert } from '@/components/ListAlert.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useReturnFocus } from '@/lib/focus.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
+import { notify } from '@/lib/notify.ts';
 import { useLoaded, type Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { draftKey, loadDraft, textFile, type Draft, type DraftFile } from './draft.ts';
@@ -42,13 +45,23 @@ function NotYet({
   request: { failure, retry },
   title,
   heir,
+  children,
 }: {
   request: Pick<Loaded<unknown>, 'failure' | 'retry'>;
   title: string;
   heir: Heir;
+  /** Another way out than trying again. */
+  children?: ReactNode;
 }) {
   if (!failure) return <Loading />;
-  return <ListAlert title={title} message={artifactErrorText(failure)} {...retry} results={heir} />;
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <div className="w-full">
+        <ListAlert title={title} message={artifactErrorText(failure)} {...retry} results={heir} />
+      </div>
+      {children}
+    </div>
+  );
 }
 
 /**
@@ -140,7 +153,8 @@ export function loadEditDraft(kind: ArtifactKind, slug: string, user: string) {
 }
 
 /**
- * Gives the edit up and starts another one; with unsaved changes it asks first. `to` is what the new
+ * Gives the edit up and starts another one; with unsaved changes it asks first. The open edit goes
+ * only when the text of the other one has been read. `to` is what the new
  * one begins with: the waiting version, the published one (null) or, left out, what the address names.
  */
 export type StartOver = (
@@ -153,7 +167,8 @@ function useStartOver(
   heir: Heir,
   /** What an edit from there begins with. */
   textOf: (to: 'waiting' | null | undefined) => StartFrom | 'template',
-  start: (to: 'waiting' | null | undefined) => void,
+  /** Calls `drop` when the text that comes in its place is there. */
+  start: (to: 'waiting' | null | undefined, drop: () => void) => void,
 ): { startOver: StartOver; question: ReactNode } {
   const [asked, setAsked] = useState<{ to: 'waiting' | null | undefined; drop: () => void }>();
   const [open, setOpen] = useState(false);
@@ -165,8 +180,7 @@ function useStartOver(
         setOpen(true);
         return;
       }
-      drop();
-      start(to);
+      start(to, drop);
     },
     question: (
       <ConfirmDialog
@@ -178,8 +192,7 @@ function useStartOver(
         confirmLabel={t.drop.them}
         destructive
         onConfirm={() => {
-          asked?.drop();
-          start(asked?.to);
+          if (asked) start(asked.to, asked.drop);
         }}
       />
     ),
@@ -194,6 +207,8 @@ interface EditorStart {
   /** `initial` is a stored draft. */
   restored: boolean;
   startOver: StartOver;
+  /** Another text is being fetched to take the place of this one: nothing can be edited until then. */
+  switching: boolean;
   /** Takes the focus of what goes from the editor. */
   heir: Heir;
 }
@@ -268,10 +283,17 @@ function OpenArtifact({
   // Not read from the address at each render: that changes a moment after the edit is given up.
   const [asked, setAsked] = useState(() => params.get('from'));
   const [draft, setDraft] = useState(() => loadEditDraft(kind, slug, user));
-  const [start, setStart] = useState<Pick<EditorStart, 'initial' | 'baseFiles'> | null>(null);
+  const [start, setStart] = useState<
+    (Pick<EditorStart, 'initial' | 'baseFiles'> & { restored: boolean; edit: number }) | null
+  >(null);
+  // The edit that takes the place of the open one, which stays until the text of this one is there.
+  const [next, setNext] = useState<{ to: 'waiting' | null | undefined; drop: () => void } | null>(
+    null,
+  );
   const [refreshing, setRefreshing] = useState(false);
 
-  const source = startFrom(view, asked);
+  const from = next?.to === undefined ? asked : next.to;
+  const source = startFrom(view, from);
   const wait = fetching || refreshing;
   // A draft from an older version: that version's manifest tells which kept files are binary.
   const draftBase = draft?.baseVersion ?? 0;
@@ -280,31 +302,66 @@ function OpenArtifact({
     useVersion(kind, slug, draftBase, { enabled: start === null && otherBase }),
     String(draftBase),
   );
-  const reads = start === null && draft === null && source === 'waiting';
+  const opening = start === null && draft === null;
+  const reads = (opening || next !== null) && source === 'waiting';
   // Surely of the version that waits; when another one takes its place, that one is read.
-  const diff = useLoaded(
-    useDiff(kind, slug, 0, 'pending', {
-      enabled: reads && !wait,
-      pendingId: view.pending?.id,
-      confirm: true,
-    }),
-    view.pending?.id,
+  const diffQuery = useDiff(kind, slug, 0, 'pending', {
+    enabled: reads && !wait,
+    pendingId: view.pending?.id,
+    confirm: true,
+  });
+  const diff = useLoaded(diffQuery, view.pending?.id);
+  // Of this attempt: `diff` keeps the failure of the one before.
+  const notRead = reads && diffQuery.isError && !diffQuery.isFetching;
+
+  const goTo = useCallback(
+    (to: 'waiting' | null) => {
+      setAsked(to);
+      setParams(
+        (last) => {
+          const changed = new URLSearchParams(last);
+          if (to === null) changed.delete('from');
+          else changed.set('from', to);
+          return changed;
+        },
+        { replace: true },
+      );
+    },
+    [setParams],
   );
 
   useEffect(() => {
-    if (start) return;
-    if (draft) {
+    if (!start && draft) {
       const manifest = otherBase ? base.data?.files : view.current?.files;
       const baseFiles = draftBase > 0 ? manifest : [];
-      if (baseFiles) setStart({ initial: draft, baseFiles });
+      if (baseFiles) setStart({ initial: draft, baseFiles, restored: true, edit: 0 });
       return;
     }
     // From an old version the first save would hit a conflict that is none.
-    if (wait) return;
-    const next = begin(view, source, { user, template }, diff.data);
-    if (next) setStart(next);
+    if ((start && !next) || wait) return;
+    // Asked for by name, it is not exchanged for another text: what was typed stays.
+    if (next?.to === 'waiting' && source !== 'waiting') {
+      setNext(null);
+      notify.error(t.waitsNoMore);
+      return;
+    }
+    if (next && notRead) {
+      setNext(null);
+      notify.error(t.waitingNotRead);
+      return;
+    }
+    const opened = begin(view, source, { user, template }, diff.data);
+    if (!opened) return;
+    if (next) {
+      next.drop();
+      if (next.to !== undefined) goTo(next.to);
+      setNext(null);
+      setDraft(null);
+    }
+    setStart((last) => ({ ...opened, restored: false, edit: (last?.edit ?? 0) + 1 }));
   }, [
     start,
+    next,
     draft,
     draftBase,
     otherBase,
@@ -312,44 +369,47 @@ function OpenArtifact({
     wait,
     view,
     source,
+    notRead,
     user,
     template,
     diff.data,
+    goTo,
   ]);
 
   const { startOver, question } = useStartOver(
     heir,
     (to) => startFrom(view, to === undefined ? asked : to),
-    (to) => {
-      if (to !== undefined) {
-        setAsked(to);
-        setParams(
-          (last) => {
-            const next = new URLSearchParams(last);
-            if (to === null) next.delete('from');
-            else next.set('from', to);
-            return next;
-          },
-          { replace: true },
-        );
-      }
-      setDraft(null);
-      setStart(null);
+    (to, drop) => {
+      setNext({ to, drop });
       setRefreshing(true);
       // Failed, the edit begins from what is known.
       void reload()
         .catch(() => undefined)
-        .finally(() => setRefreshing(false));
+        // The page hears of the answer after this promise does.
+        .finally(() => notifyManager.schedule(() => setRefreshing(false)));
     },
   );
 
   let body: ReactNode;
   if (start) {
-    body = children({ ...start, restored: draft !== null, view, reload, startOver, heir });
+    const { edit, ...opened } = start;
+    body = (
+      <Fragment key={edit}>
+        {children({ ...opened, view, reload, startOver, switching: next !== null, heir })}
+      </Fragment>
+    );
   } else if (draft) {
     body = <NotYet request={base} title={t.baseFailed} heir={heir} />;
   } else if (reads) {
-    body = <NotYet request={diff} title={t.waitingFailed} heir={heir} />;
+    body = (
+      <NotYet request={diff} title={t.waitingFailed} heir={heir}>
+        {view.version !== null && (
+          <HandOverButton heir={heir} variant="outline" onClick={() => goTo(null)}>
+            {t.from.instead(view.version)}
+          </HandOverButton>
+        )}
+      </NotYet>
+    );
   } else {
     body = <Loading />;
   }
@@ -446,13 +506,17 @@ function OpenNewArtifact({
   const { startOver, question } = useStartOver(
     heir,
     () => 'template',
-    () => setStart(({ edit }) => ({ ...open(), edit: edit + 1 })),
+    (_, drop) => {
+      // The template is there at once.
+      drop();
+      setStart(({ edit }) => ({ ...open(), edit: edit + 1 }));
+    },
   );
   const { edit, ...opened } = start;
   return (
     <>
       <Fragment key={edit}>
-        {children({ ...opened, baseFiles: [], folders, startOver, heir })}
+        {children({ ...opened, baseFiles: [], folders, startOver, switching: false, heir })}
       </Fragment>
       {question}
     </>

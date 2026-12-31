@@ -2,7 +2,7 @@ import { act } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { renderWithApp } from '../../test/setup.ts';
-import { draftKey, loadDraft, unfreezeDrafts, type Draft } from './draft.ts';
+import { draftKey, loadDraft, saveDraft, unfreezeDrafts, type Draft } from './draft.ts';
 import { useEditorDraft, type EditorDraft } from './useEditorDraft.ts';
 
 const KEY = draftKey('skill', 'deploy-docker');
@@ -74,6 +74,26 @@ describe('useEditorDraft', () => {
     expect(loadDraft(KEY, 'u1')).toBeNull();
     expect(hook().dirty).toBe(false);
     act(() => void vi.advanceTimersByTime(500));
+    expect(loadDraft(KEY, 'u1')).toBeNull();
+  });
+
+  it('finish() of an editor that has gone leaves the draft of the next one', () => {
+    const { hook, unmount } = mount();
+    act(() => hook().store(draft));
+    const gone = hook();
+    unmount();
+    saveDraft(KEY, { ...draft, message: 'typed since' });
+    act(() => gone.finish());
+    expect(loadDraft(KEY, 'u1')?.message).toBe('typed since');
+  });
+
+  it('finish() of an editor that has gone removes the text that was saved', () => {
+    const { hook, unmount } = mount();
+    act(() => hook().store(draft));
+    const gone = hook();
+    unmount();
+    expect(loadDraft(KEY, 'u1')).toEqual(draft);
+    act(() => gone.finish());
     expect(loadDraft(KEY, 'u1')).toBeNull();
   });
 

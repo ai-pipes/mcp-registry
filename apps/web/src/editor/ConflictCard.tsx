@@ -16,7 +16,7 @@ export function ConflictCard({
   slug,
   conflict,
   sending,
-  saving,
+  locked,
   onOverwrite,
   onDrop,
   heir,
@@ -26,7 +26,8 @@ export function ConflictCard({
   conflict: Conflict;
   /** What the main button does (`sendingBy`). */
   sending: keyof typeof t.send;
-  saving: boolean;
+  /** No action is offered now. */
+  locked: boolean;
   onOverwrite: () => void;
   onDrop: () => void;
   heir: Heir;
@@ -50,7 +51,7 @@ export function ConflictCard({
             </a>
             <HandOverButton
               heir={heir}
-              disabled={saving}
+              disabled={locked}
               focusableWhenDisabled
               onClick={onOverwrite}
             >
@@ -60,7 +61,7 @@ export function ConflictCard({
               heir={heir}
               variant="ghost"
               className="text-destructive hover:text-destructive"
-              disabled={saving}
+              disabled={locked}
               focusableWhenDisabled
               onClick={onDrop}
             >

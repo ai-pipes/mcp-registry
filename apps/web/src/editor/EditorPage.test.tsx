@@ -745,7 +745,8 @@ describe('EditorPage: editing', () => {
     typeInEditor(await findEditor(), 'x');
     await user.click(screen.getByRole('link', { name: 'Cancel' }));
     const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByText('Leave without saving?')).toBeTruthy();
+    expect(within(dialog).getByText('Leave without publishing?')).toBeTruthy();
+    expect(within(dialog).getByText('What you changed here will be lost.')).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Leave' }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/skills/${SLUG}`));
     expect(sessionStorage.getItem(draftKey('skill', SLUG))).toBeNull();

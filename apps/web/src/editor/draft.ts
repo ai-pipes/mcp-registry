@@ -32,6 +32,11 @@ export interface Draft {
   reupload: string[];
   /** The version whose text the edit began with, when that is not the published one. */
   from?: DraftFrom;
+  /**
+   * The paths the edit began with, and those of every version it was put over since: one of them that
+   * is not in `files` is gone because the person wants it so.
+   */
+  began?: string[];
 }
 
 export interface DraftFrom {
@@ -137,17 +142,14 @@ const StoredDraft = z.object({
       baseVersion: z.number().int().min(0),
     })
     .optional(),
+  began: z.array(z.string()).optional(),
 });
 
 /**
- * Stores the draft under `key`. Uploads are not stored (a `File` does not survive serialization):
- * only their paths, in `reupload`. Cached base texts of kept files are dropped too. Returns false
- * when the browser refuses the write (quota, disabled storage): the older draft under `key` is
- * removed then, so it does not come back later as if it were the latest, and the editor says the
- * draft is not being kept. While frozen nothing is written and there is nothing to report (true).
+ * The text a draft is stored as. Uploads are not in it (a `File` does not survive serialization):
+ * only their paths, in `reupload`. Cached base texts of kept files are dropped too.
  */
-export function saveDraft(key: string, d: Draft): boolean {
-  if (frozen) return true;
+function serialize(d: Draft): string {
   const files: z.infer<typeof StoredFile>[] = [];
   const reupload = new Set(d.reupload);
   for (const f of d.files) {
@@ -165,9 +167,21 @@ export function saveDraft(key: string, d: Draft): boolean {
     files,
     reupload: [...reupload],
     ...(d.from === undefined ? {} : { from: d.from }),
+    ...(d.began === undefined ? {} : { began: d.began }),
   };
+  return JSON.stringify(stored);
+}
+
+/**
+ * Stores the draft under `key` (`serialize`). Returns false when the browser refuses the write
+ * (quota, disabled storage): the older draft under `key` is removed then, so it does not come back
+ * later as if it were the latest, and the editor says the draft is not being kept. While frozen
+ * nothing is written and there is nothing to report (true).
+ */
+export function saveDraft(key: string, d: Draft): boolean {
+  if (frozen) return true;
   try {
-    sessionStorage.setItem(key, JSON.stringify(stored));
+    sessionStorage.setItem(key, serialize(d));
     return true;
   } catch {
     clearDraft(key);
@@ -199,17 +213,20 @@ export function loadDraft(key: string, user: string): Draft | null {
     clearDraft(key);
     return null;
   }
-  const { baseVersion, folder, from, ...rest } = parsed.data;
+  const { baseVersion, folder, from, began, ...rest } = parsed.data;
   return {
     ...rest,
     ...(folder === undefined ? {} : { folder }),
     ...(baseVersion === undefined ? {} : { baseVersion }),
     ...(from === undefined ? {} : { from }),
+    ...(began === undefined ? {} : { began }),
   };
 }
 
-export function clearDraft(key: string): void {
+/** Removes the draft under `key`; with `only`, not when another one has been stored there since. */
+export function clearDraft(key: string, only?: Draft): void {
   try {
+    if (only && sessionStorage.getItem(key) !== serialize(only)) return;
     sessionStorage.removeItem(key);
   } catch {
     // Storage unavailable: nothing stored either.

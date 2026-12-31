@@ -11,6 +11,9 @@ export interface LeaveGuardOptions {
   doneRef: MutableRefObject<boolean>;
   /** Runs when the visitor confirms leaving. */
   onLeave?: () => void;
+  /** Of the question, where the usual words do not say what is lost. */
+  title?: string;
+  description?: string;
 }
 
 /**
@@ -19,7 +22,13 @@ export interface LeaveGuardOptions {
  * Returns the confirmation dialog to render. A signed-out visitor sees the login page in place,
  * which is no route change, so nothing here has to let a 401 through.
  */
-export function useLeaveGuard({ dirty, doneRef, onLeave }: LeaveGuardOptions): ReactNode {
+export function useLeaveGuard({
+  dirty,
+  doneRef,
+  onLeave,
+  title = strings.editor.leaveTitle,
+  description = strings.editor.leaveDescription,
+}: LeaveGuardOptions): ReactNode {
   // Read outside render (the blocker): updated after every commit.
   const dirtyRef = useRef(dirty);
   useEffect(() => {
@@ -52,8 +61,8 @@ export function useLeaveGuard({ dirty, doneRef, onLeave }: LeaveGuardOptions): R
         else blocker.reset();
         leaveRef.current = false;
       }}
-      title={t.leaveTitle}
-      description={t.leaveDescription}
+      title={title}
+      description={description}
       confirmLabel={t.leaveConfirm}
       destructive
       onConfirm={() => {

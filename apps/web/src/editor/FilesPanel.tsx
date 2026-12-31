@@ -40,6 +40,8 @@ export interface FilesPanelProps {
   /** Files picked from disk, under their normalised paths (replacing files with the same path). */
   onUpload: (files: DraftFile[]) => void;
   onRemove: (path: string) => void;
+  /** Nothing can be edited; a file can still be looked at. */
+  locked: boolean;
 }
 
 /**
@@ -56,6 +58,7 @@ export function FilesPanel({
   onAdd,
   onUpload,
   onRemove,
+  locked,
 }: FilesPanelProps) {
   const list = useRef<HTMLElement>(null);
   const title = useId();
@@ -98,6 +101,8 @@ export function FilesPanel({
                     heir={list}
                     variant="ghost"
                     size="icon-sm"
+                    disabled={locked}
+                    focusableWhenDisabled
                     aria-label={t.remove(visibleText(f.path))}
                     title={t.remove(visibleText(f.path))}
                     onClick={() => onRemove(f.path)}
@@ -111,8 +116,12 @@ export function FilesPanel({
         </ul>
       </nav>
       <div className="flex flex-wrap gap-2.5">
-        <NewFileDialog taken={(path) => files.some((f) => f.path === path)} onAdd={onAdd} />
-        <UploadDialog entry={entry} onUpload={onUpload} />
+        <NewFileDialog
+          taken={(path) => files.some((f) => f.path === path)}
+          onAdd={onAdd}
+          locked={locked}
+        />
+        <UploadDialog entry={entry} onUpload={onUpload} locked={locked} />
       </div>
     </div>
   );

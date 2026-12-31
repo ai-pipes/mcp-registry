@@ -78,11 +78,14 @@ export function NameField({
   value,
   onChange,
   error,
+  locked,
 }: {
   kind: ArtifactKind;
   value: string;
   onChange: (name: string) => void;
   error: string | null;
+  /** Nothing can be edited (`EditorProps`). */
+  locked: boolean;
 }) {
   const id = `${kind}-name`;
   return (
@@ -91,6 +94,7 @@ export function NameField({
       <Input
         id={id}
         value={value}
+        readOnly={locked}
         maxLength={200}
         autoComplete="off"
         spellCheck={false}

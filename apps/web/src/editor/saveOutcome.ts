@@ -15,7 +15,7 @@ import { notify } from '@/lib/notify.ts';
 import { useStillHere } from '@/lib/useStillHere.ts';
 import { strings } from '@/strings.ts';
 import { buildUpload } from './buildUpload.ts';
-import type { DraftFile } from './draft.ts';
+import type { Draft, DraftFile } from './draft.ts';
 import { checkLimits } from './limits.ts';
 import type { EditorDraft } from './useEditorDraft.ts';
 
@@ -111,9 +111,18 @@ export function useArtifactSave({
   const [formError, setFormError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
 
-  /** Saves `files` on top of `base` (undefined for a new artifact); the rest comes from the draft. */
-  async function save(files: DraftFile[], base: number | undefined): Promise<void> {
-    const draft = drafts.latest();
+  /**
+   * Saves `files` on top of `base` (undefined for a new artifact); the rest comes from the draft.
+   * `changed` is what the caller has just set: the draft of the last commit does not have it yet.
+   */
+  async function save(
+    files: DraftFile[],
+    base: number | undefined,
+    changed: Partial<Draft> = {},
+  ): Promise<void> {
+    // Given up while the caller was reading.
+    if (drafts.doneRef.current) return;
+    const draft = { ...drafts.latest(), ...changed };
     const folder = draft.folder ?? '';
     setFormError(null);
     if (isNew) {

@@ -77,6 +77,13 @@ describe('draft', () => {
     expect(loadDraft(KEY, 'u1')).not.toHaveProperty('from');
   });
 
+  it('remembers the paths the edit began with; a draft without them still loads', () => {
+    saveDraft(KEY, { ...draft, files: [], began: ['a.md', 'gone.md'] });
+    expect(loadDraft(KEY, 'u1')?.began).toEqual(['a.md', 'gone.md']);
+    saveDraft(KEY, { ...draft, files: [] });
+    expect(loadDraft(KEY, 'u1')).not.toHaveProperty('began');
+  });
+
   it('keeps paths still waiting for an upload across saves', () => {
     const key = draftKey('skill');
     saveDraft(key, { user: 'u1', slug: '', message: '', files: [], reupload: ['x.bin'] });

@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { findEditor, typeInEditor } from '../../test/codemirror.ts';
+import { findEditor, pressEnter, typeInEditor } from '../../test/codemirror.ts';
 import { CodeEditor } from './CodeEditor.tsx';
 
 describe('CodeEditor', () => {
@@ -95,5 +95,30 @@ describe('CodeEditor', () => {
     expect(onChange.mock.calls).toEqual([[typed]]);
     rerender(editor(typed));
     expect(onChange).toHaveBeenCalledOnce();
+  });
+
+  it('read-only, it takes no typing and keeps the focus; then it takes it again', async () => {
+    const onChange = vi.fn<(value: string) => void>();
+    const editor = (readOnly: boolean) => (
+      <CodeEditor
+        value="one"
+        onChange={onChange}
+        language="text"
+        label="notes.txt"
+        readOnly={readOnly}
+      />
+    );
+    const { rerender } = render(editor(false));
+    const view = await findEditor();
+    view.focus();
+    rerender(editor(true));
+    pressEnter(view);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(view.contentDOM.getAttribute('aria-readonly')).toBe('true');
+    expect(view.root.activeElement).toBe(view.contentDOM);
+    rerender(editor(false));
+    pressEnter(view);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('\none');
+    expect(await findEditor()).toBe(view);
   });
 });

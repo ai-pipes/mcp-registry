@@ -33,7 +33,8 @@ export interface EditorBarsProps {
   reupload: string[];
   conflict: Conflict | null;
   onOverwrite: (conflict: Conflict) => void;
-  saving: boolean;
+  /** Nothing can be edited: no action of a bar is offered now. */
+  locked: boolean;
   drafts: EditorDraft;
   startOver: StartOver;
   /** Takes the focus of a button that goes with its bar. */
@@ -54,7 +55,7 @@ function WaitingBar({
   rules,
   from,
   baseVersion = 0,
-  saving,
+  locked,
   drafts,
   startOver,
   heir,
@@ -75,7 +76,7 @@ function WaitingBar({
           <HandOverButton
             heir={heir}
             variant="outline"
-            disabled={saving}
+            disabled={locked}
             focusableWhenDisabled
             onClick={() => startOver(drafts, 'waiting')}
           >
@@ -95,7 +96,7 @@ function FromBar({
   view,
   from,
   baseVersion,
-  saving,
+  locked,
   drafts,
   startOver,
   heir,
@@ -124,7 +125,7 @@ function FromBar({
             <HandOverButton
               heir={heir}
               variant="outline"
-              disabled={saving}
+              disabled={locked}
               focusableWhenDisabled
               onClick={() => startOver(drafts, null)}
             >
@@ -170,7 +171,7 @@ function ReuploadBar({ paths, stored, heir }: { paths: string[]; stored: boolean
 
 /** Above an editor, the most pressing first: what to know before sending the text. */
 export function EditorBars(props: EditorBarsProps) {
-  const { kind, view, rules, from, restored, reupload, conflict, saving, drafts, heir } = props;
+  const { kind, view, rules, from, restored, reupload, conflict, locked, drafts, heir } = props;
   const { startOver, onOverwrite } = props;
   const pending = view?.pending ?? null;
   // Only its author and those who review are told of a version that waits.
@@ -184,7 +185,7 @@ export function EditorBars(props: EditorBarsProps) {
           slug={view.slug}
           conflict={conflict}
           sending={sendingBy(rules)}
-          saving={saving}
+          locked={locked}
           onOverwrite={() => onOverwrite(conflict)}
           onDrop={() => startOver(drafts)}
           heir={heir}
@@ -201,7 +202,7 @@ export function EditorBars(props: EditorBarsProps) {
               <HandOverButton
                 heir={heir}
                 variant="outline"
-                disabled={saving}
+                disabled={locked}
                 focusableWhenDisabled
                 onClick={() => startOver(drafts)}
               >

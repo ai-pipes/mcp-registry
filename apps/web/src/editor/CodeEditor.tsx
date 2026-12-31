@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import {
   drawSelection,
   EditorView,
@@ -10,7 +10,7 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { codePointName, hiddenCharacter } from '@/lib/hiddenText.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
@@ -62,6 +62,12 @@ const isCrlf = (text: string) => text.includes('\r\n') && !/(?<!\r)\n|\r(?!\n)/.
 /** The text as CodeMirror holds it: it knows one kind of line end only. */
 const asHeld = (text: string) => text.replace(/\r\n?/g, '\n');
 
+/** The focus and the cursor stay in an editor that takes no typing. */
+const typing = (readOnly: boolean): Extension => [
+  EditorState.readOnly.of(readOnly),
+  EditorView.contentAttributes.of(readOnly ? { 'aria-readonly': 'true' } : {}),
+];
+
 /** A hidden character in the text is drawn as its code point; the document keeps the character. */
 function hiddenMark(code: number): HTMLElement {
   const mark = document.createElement('span');
@@ -77,6 +83,8 @@ export interface CodeEditorProps {
   language: 'markdown' | 'text';
   /** Accessible name of the editing area (a <label> cannot point into the shadow tree). */
   label: string;
+  /** Takes no typing; the focus and the cursor stay. */
+  readOnly?: boolean;
   className?: string;
 }
 
@@ -89,11 +97,19 @@ export interface CodeEditorProps {
  * Uncontrolled inside, synced with `value` when it changes from outside. `language` and `label`
  * are read on mount: give the component a `key` per opened file.
  */
-export function CodeEditor({ value, onChange, language, label, className }: CodeEditorProps) {
+export function CodeEditor({
+  value,
+  onChange,
+  language,
+  label,
+  readOnly = false,
+  className,
+}: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const initialRef = useRef({ value, language, label });
+  const [typingSlot] = useState(() => new Compartment());
   // The texts reported through onChange that have not come back as `value` yet, oldest first.
   const reportedRef = useRef<string[]>([]);
   const crlfRef = useRef(isCrlf(value));
@@ -119,6 +135,7 @@ export function CodeEditor({ value, onChange, language, label, className }: Code
       keymap.of([...defaultKeymap, ...historyKeymap]),
       EditorView.contentAttributes.of({ 'aria-label': initial.label }),
       theme,
+      typingSlot.of(typing(false)),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;
         const held = update.state.doc.toString();
@@ -138,7 +155,11 @@ export function CodeEditor({ value, onChange, language, label, className }: Code
       view.destroy();
       viewRef.current = null;
     };
-  }, []);
+  }, [typingSlot]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: typingSlot.reconfigure(typing(readOnly)) });
+  }, [readOnly, typingSlot]);
 
   useEffect(() => {
     const view = viewRef.current;

@@ -24,6 +24,7 @@ interface FolderSelectProps {
   labelledBy?: string | undefined;
   describedBy?: string | undefined;
   invalid?: true | undefined;
+  readOnly?: boolean;
 }
 
 /** The folder an artifact is put into: every option, and the one chosen, says who will see it. */
@@ -35,12 +36,14 @@ export function FolderSelect({
   labelledBy,
   describedBy,
   invalid,
+  readOnly = false,
 }: FolderSelectProps) {
   const items = folders.map((f) => ({ value: f.slug, label: labelOf(f) }));
   return (
     <Select
       items={items}
       value={value}
+      readOnly={readOnly}
       onValueChange={(v) => {
         if (typeof v === 'string') onChange(v);
       }}

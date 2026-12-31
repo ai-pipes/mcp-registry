@@ -86,7 +86,7 @@ const text = async () => (await findEditor()).state.doc.toString();
 async function leavingAsks(user: Awaited<ReturnType<typeof openAndType>>['user']) {
   await user.click(screen.getByRole('link', { name: 'Cancel' }));
   const dialog = await screen.findByRole('alertdialog');
-  expect(within(dialog).getByText(strings.editor.leaveTitle)).toBeTruthy();
+  expect(within(dialog).getByText(strings.editor.leaveUnsent.title)).toBeTruthy();
 }
 
 beforeEach(() => {

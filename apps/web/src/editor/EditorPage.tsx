@@ -37,10 +37,12 @@ function FileEditor({
   file,
   version,
   onChange,
+  locked,
 }: {
   slug: string | undefined;
   file: DraftFile;
   version: number | undefined;
+  locked: boolean;
   onChange: (text: string) => void;
 }) {
   const fetchBase =
@@ -54,6 +56,7 @@ function FileEditor({
   return (
     <CodeEditor
       value={text}
+      readOnly={locked}
       onChange={onChange}
       language={file.path.endsWith('.md') ? 'markdown' : 'text'}
       label={t.editorLabel(visibleText(file.path))}
@@ -68,11 +71,13 @@ function FilePanel({
   baseFiles,
   version,
   onChange,
+  locked,
 }: {
   slug: string | undefined;
   file: DraftFile;
   baseFiles: ManifestFile[];
   version: number | undefined;
+  locked: boolean;
   onChange: (text: string) => void;
 }) {
   const { path, kind, text } = file;
@@ -86,7 +91,16 @@ function FilePanel({
   ) {
     body = <p className="px-4 py-5 text-muted-foreground md:px-6">{t.notEditable}</p>;
   } else {
-    body = <FileEditor key={path} slug={slug} file={file} version={version} onChange={onChange} />;
+    body = (
+      <FileEditor
+        key={path}
+        slug={slug}
+        file={file}
+        version={version}
+        locked={locked}
+        onChange={onChange}
+      />
+    );
   }
   return (
     <section aria-label={visibleText(path)} className={CARD}>
@@ -107,6 +121,7 @@ function SkillEditor({
   baseFiles: initialBaseFiles,
   restored,
   startOver,
+  switching,
   heir,
   view,
   reload,
@@ -124,6 +139,9 @@ function SkillEditor({
   const [baseFiles, setBaseFiles] = useState(initialBaseFiles);
   const [reupload, setReupload] = useState(initial.reupload);
   const [from, setFrom] = useState(initial.from);
+  const [began, setBegan] = useState(
+    () => initial.began ?? [...initial.files.map((f) => f.path), ...initial.reupload],
+  );
   const [selected, setSelected] = useState<string>(ENTRY);
 
   const draft: Draft = {
@@ -135,6 +153,7 @@ function SkillEditor({
     files,
     reupload,
     ...(from === undefined ? {} : { from }),
+    began,
   };
   const rules = useFolderRules(isNew ? folderInput : view?.folder.slug);
   const drafts = useEditorDraft(key, draft, restored);
@@ -158,6 +177,9 @@ function SkillEditor({
     slugTaken: t.slugTaken,
     reload,
   });
+
+  // What is typed while it is sent, or while another text is fetched in its place, would be lost.
+  const locked = saving || switching;
 
   function changed() {
     drafts.changed();
@@ -208,7 +230,8 @@ function SkillEditor({
   /**
    * "Send over version N": the same set on top of N. Kept paths N no longer has are sent as text
    * read from the base version; binary ones cannot be, so they are listed and nothing is sent.
-   * Files N added are kept; files we removed stay removed.
+   * Files N added are kept; files we removed stay removed, and so do those the page asks to upload
+   * again: it says that what is sent goes without them.
    */
   async function overwrite(c: Conflict) {
     if (slug === undefined) return;
@@ -242,7 +265,7 @@ function SkillEditor({
           return f;
         }),
       );
-      const known = new Set([...files.map((f) => f.path), ...meta.keys()]);
+      const known = new Set([...files.map((f) => f.path), ...meta.keys(), ...began, ...reupload]);
       const added: DraftFile[] = c.latestFiles
         .filter((f) => !known.has(f.path))
         .map((f) => ({ path: f.path, kind: 'kept', size: f.size }));
@@ -253,13 +276,18 @@ function SkillEditor({
     } finally {
       setSaving(false);
     }
+    // The person has decided on what was published since: the text is no longer older than that.
+    const over = {
+      began: [...new Set([...began, ...latestPaths])],
+      ...(from && { from: { ...from, baseVersion: c.latest } }),
+    };
     setConflict(null);
     setFiles(next);
     setBaseVersion(c.latest);
     setBaseFiles(c.latestFiles);
-    // The person has decided on what was published since: the text is no longer older than that.
-    setFrom((prev) => prev && { ...prev, baseVersion: c.latest });
-    await save(next, c.latest);
+    setBegan(over.began);
+    setFrom(over.from);
+    await save(next, c.latest, over);
   }
 
   const current = files.find((f) => f.path === selected) ?? files.find((f) => f.path === ENTRY);
@@ -288,7 +316,7 @@ function SkillEditor({
             reupload={reupload}
             conflict={conflict}
             onOverwrite={(c) => void overwrite(c)}
-            saving={saving}
+            locked={locked}
             drafts={drafts}
             startOver={startOver}
             heir={heir}
@@ -311,6 +339,7 @@ function SkillEditor({
                     changed();
                   }}
                   error={folderError}
+                  locked={locked}
                 />
               )
             }
@@ -322,12 +351,19 @@ function SkillEditor({
             }}
             formError={formError}
             saving={saving}
+            locked={locked}
             onSave={() => void save(files, baseVersion)}
           />
         }
       >
         {isNew && (
-          <NameField kind={KIND} value={slugInput} onChange={onSlugChange} error={slugError} />
+          <NameField
+            kind={KIND}
+            value={slugInput}
+            onChange={onSlugChange}
+            error={slugError}
+            locked={locked}
+          />
         )}
         <div className="grid items-start gap-4 md:grid-cols-[12.25rem_minmax(0,1fr)]">
           <FilesPanel
@@ -339,6 +375,7 @@ function SkillEditor({
             onAdd={addFile}
             onUpload={uploadFiles}
             onRemove={removeFile}
+            locked={locked}
           />
           <div className="flex min-w-0 flex-col gap-3">
             {current && (
@@ -347,6 +384,7 @@ function SkillEditor({
                 file={current}
                 baseFiles={baseFiles}
                 version={baseVersion}
+                locked={locked}
                 onChange={(text) => setFileText(current.path, text)}
               />
             )}

@@ -1,11 +1,12 @@
 // What an edit begins with, what the page says of it, and how the person changes it.
 import type { ArtifactView, FileDiff, FolderView, VersionView } from '@mcp/contracts';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
 import { strings } from '@/strings.ts';
-import { findEditor, typeInEditor } from '../../test/codemirror.ts';
+import { artifactKeys } from '@/api/artifacts.ts';
+import { findEditor, pressEnter, typeInEditor } from '../../test/codemirror.ts';
 import { artifactView, folderView, versionView } from '../../test/fixtures.ts';
 import { readMultipart } from '../../test/multipart.ts';
 import { artifactPageHandlers, errorResponse, server, signIn } from '../../test/msw/handlers.ts';
@@ -255,7 +256,125 @@ describe('going on from the waiting version', () => {
   });
 });
 
+describe('going on from the waiting version, further', () => {
+  it('is still said after the page was opened anew, and that it is older', async () => {
+    signIn();
+    const view = withWaiting({}, { version: 2, current: versionView({ number: 2 }) });
+    const first = open(EDIT, view);
+    await findEditor();
+    await first.user.click(button('Continue from it'));
+    await screen.findByText(/^You go on from the waiting version\./);
+    typeInEditor(await findEditor(), 'mine\n');
+    first.unmount();
+    // Without what the address said.
+    open(EDIT, view);
+    expect(await text()).toBe('# Waiting\nmine\n');
+    expect(screen.getByText(/^You go on from the waiting version\./).textContent).toContain(
+      'It was made from version 1, and version 2 is published now.',
+    );
+  });
+
+  it('that could not be read offers the published one', async () => {
+    signIn();
+    const { user, router } = open(WAITING, withWaiting());
+    server.use(http.get(`${VIEW_URL}/diff`, () => errorResponse(500, 'internal')));
+    await screen.findByRole('alert');
+    await user.click(button('Start from version 1 instead'));
+    expect(await text()).toBe('# Deploy\n');
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('that could not be read offers no version when none is published', async () => {
+    signIn();
+    open(EDIT, withWaiting({ baseVersion: 0 }, { version: null, current: null, entry: null }));
+    server.use(http.get(`${VIEW_URL}/diff`, () => errorResponse(500, 'internal')));
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('button', { name: /^Start from version/ })).toBeNull();
+  });
+
+  it('takes nothing of what was typed until it has been read', async () => {
+    signIn();
+    const { user, router } = open(EDIT, withWaiting());
+    let answer: ((r: Response) => void) | undefined;
+    const diff = new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+    server.use(http.get(`${VIEW_URL}/diff`, () => diff));
+    const editor = await findEditor();
+    typeInEditor(editor, 'mine\n');
+    await user.click(button('Upload'));
+    await user.upload(await screen.findByLabelText('Files'), new File(['x'], 'mine.bin'));
+    await user.click(await screen.findByRole('button', { name: /^SKILL\.md/ }));
+    await user.click(button('Continue from it'));
+    await user.click(await screen.findByRole('button', { name: 'Drop them' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    // What is typed now would be lost.
+    pressEnter(await findEditor());
+    expect(await text()).toBe('# Deploy\nmine\n');
+    answer?.(errorResponse(500, 'internal'));
+
+    // The toast, and the copy of it that is announced.
+    expect(await screen.findAllByText(strings.editor.waitingNotRead)).not.toHaveLength(0);
+    expect(await text()).toBe('# Deploy\nmine\n');
+    expect(screen.getByRole('button', { name: 'mine.bin Uploaded' })).toBeTruthy();
+    expect(router.state.location.search).toBe('');
+    await waitFor(async () => expect((await findEditor()).state.readOnly).toBe(false));
+    // It can be tried again.
+    server.use(http.get(`${VIEW_URL}/diff`, () => HttpResponse.json(diffOf('# Waiting'))));
+    await user.click(button('Continue from it'));
+    await user.click(await screen.findByRole('button', { name: 'Drop them' }));
+    expect(await screen.findByText('You go on from the waiting version.')).toBeTruthy();
+    expect(await text()).toBe('# Waiting\n');
+  });
+
+  it('that was decided on meanwhile leaves what was typed', async () => {
+    signIn();
+    let view = withWaiting();
+    const { user } = open(EDIT, () => view);
+    typeInEditor(await findEditor(), 'mine\n');
+    view = artifactView();
+    await user.click(button('Continue from it'));
+    await user.click(await screen.findByRole('button', { name: 'Drop them' }));
+    expect(await screen.findAllByText(strings.editor.waitsNoMore)).not.toHaveLength(0);
+    expect(await text()).toBe('# Deploy\nmine\n');
+  });
+});
+
+describe('the rules of the folder', () => {
+  it('are promised no more once they could not be read again', async () => {
+    signIn();
+    const folder = folderView({ review: 'required', audience: 'everyone' });
+    const { queryClient } = open(EDIT, artifactView(), { folder });
+    await screen.findByRole('button', { name: 'Send for review' });
+    expect(screen.getByText('A reviewer approves it first.')).toBeTruthy();
+    expect(screen.getByText('Everyone who can sign in will see it.')).toBeTruthy();
+    server.use(http.get('/api/folders', () => errorResponse(500, 'internal')));
+    await act(() => queryClient.invalidateQueries({ queryKey: artifactKeys.folders }));
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(screen.queryByText('A reviewer approves it first.')).toBeNull();
+    expect(screen.queryByText('Everyone who can sign in will see it.')).toBeNull();
+  });
+});
+
 describe('a draft', () => {
+  it('dropped after another version was published opens the text of that one', async () => {
+    saveDraft(KEY, draft());
+    signIn();
+    let view = artifactView();
+    const { user } = open(EDIT, () => view);
+    expect(await text()).toBe('# Mine\n');
+    view = artifactView({
+      version: 2,
+      current: versionView({ number: 2 }),
+      entry: { path: 'SKILL.md', content: '# Theirs\n', sha256: 'c'.repeat(64) },
+    });
+    await user.click(button('Drop them'));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Drop them' }));
+    await waitFor(() => expect(screen.queryByText(strings.editor.draftRestored)).toBeNull());
+    expect(await text()).toBe('# Theirs\n');
+  });
+
   it('wins over the address, and "Drop them" starts from what the address names', async () => {
     saveDraft(KEY, draft());
     signIn();

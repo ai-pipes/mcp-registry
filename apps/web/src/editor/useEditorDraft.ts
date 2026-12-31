@@ -1,5 +1,13 @@
-import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from 'react';
 import { useLeaveGuard } from '@/lib/useLeaveGuard.tsx';
+import { strings } from '@/strings.ts';
 import { clearDraft, saveDraft, type Draft } from './draft.ts';
 
 const DRAFT_DEBOUNCE_MS = 500;
@@ -17,7 +25,7 @@ export interface EditorDraft {
   changed: () => void;
   /** Stores `d` now (before a save request: a 401 shows the sign-in page in place). */
   store: (d: Draft) => void;
-  /** The edit is saved: the draft is removed and leaving no longer asks. */
+  /** The edit is saved: its draft is removed, not one stored since, and leaving no longer asks. */
   finish: () => void;
   /**
    * The edit is given up: the draft is removed, and neither a timer nor the unmount brings it back.
@@ -46,27 +54,41 @@ export function useEditorDraft(key: string, draft: Draft, restored: boolean): Ed
     dirtyRef.current = dirty;
   });
   const doneRef = useRef(false);
+  // What this editor has put into the storage last.
+  const storedRef = useRef<Draft>(undefined);
+  const write = useCallback(
+    (d: Draft) => {
+      storedRef.current = d;
+      return saveDraft(key, d);
+    },
+    [key],
+  );
 
   useEffect(() => {
     if (!dirty) return undefined;
     const timer = setTimeout(() => {
       // Saved or abandoned meanwhile: a write now would bring the removed draft back.
-      if (!doneRef.current) setDraftKept(saveDraft(key, draftRef.current));
+      if (!doneRef.current) setDraftKept(write(draftRef.current));
     }, DRAFT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [dirty, key, revision]);
+  }, [dirty, write, revision]);
   useEffect(
     () => () => {
-      if (dirtyRef.current && !doneRef.current) saveDraft(key, draftRef.current);
+      if (dirtyRef.current && !doneRef.current) write(draftRef.current);
     },
-    [key],
+    [write],
   );
 
   const drop = () => {
     doneRef.current = true;
     clearDraft(key);
   };
-  const leaveDialog = useLeaveGuard({ dirty, doneRef, onLeave: drop });
+  const leaveDialog = useLeaveGuard({
+    dirty,
+    doneRef,
+    onLeave: drop,
+    ...strings.editor.leaveUnsent,
+  });
 
   return {
     dirty,
@@ -77,10 +99,11 @@ export function useEditorDraft(key: string, draft: Draft, restored: boolean): Ed
       setDirty(true);
       setRevision((r) => r + 1);
     },
-    store: (d) => setDraftKept(saveDraft(key, d)),
+    store: (d) => setDraftKept(write(d)),
     finish: () => {
+      // After the person has left, another edit may have stored its own.
+      if (!doneRef.current && storedRef.current) clearDraft(key, storedRef.current);
       doneRef.current = true;
-      clearDraft(key);
       setDirty(false);
     },
     drop,

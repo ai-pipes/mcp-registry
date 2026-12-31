@@ -110,12 +110,14 @@ function NewFileForm({
 export function NewFileDialog({
   taken,
   onAdd,
+  locked,
 }: {
   taken: (path: string) => boolean;
   onAdd: (path: string) => void;
+  locked: boolean;
 }) {
   const button = (
-    <Button variant="outline" size="sm">
+    <Button variant="outline" size="sm" disabled={locked} focusableWhenDisabled>
       <PlusIcon aria-hidden />
       {t.newFile.open}
     </Button>
@@ -206,12 +208,14 @@ function UploadForm({
 export function UploadDialog({
   entry,
   onUpload,
+  locked,
 }: {
   entry: string;
   onUpload: (files: DraftFile[]) => void;
+  locked: boolean;
 }) {
   const button = (
-    <Button variant="outline" size="sm">
+    <Button variant="outline" size="sm" disabled={locked} focusableWhenDisabled>
       {t.upload.open}
     </Button>
   );

@@ -2661,6 +2661,9 @@ export const strings = {
     archivedHint: 'Restore it to edit it.',
     baseFailed: 'The version you began with could not be loaded',
     waitingFailed: 'The version that waits for review could not be loaded',
+    waitingNotRead:
+      'The version that waits for review could not be loaded. Your text is still here.',
+    waitsNoMore: 'That version no longer waits for review. Your text is still here.',
     replacesPending:
       'A version is waiting for review: saving replaces it with a new one to review.',
     files: 'Files',
@@ -2777,6 +2780,11 @@ export const strings = {
       `Version ${version} no longer has ${paths.join(', ')}. Upload ${plural(paths.length, { one: 'it', other: 'them' })} again or remove ${plural(paths.length, { one: 'it', other: 'them' })} from the files.`,
     template: (slug: string) =>
       `---\nname: ${yamlString(slug)}\ndescription: What this skill does and when to use it\n---\n\n# ${slug}\n`,
+    /** Of the editors; the two below are of every other page with unsaved changes. */
+    leaveUnsent: {
+      title: 'Leave without publishing?',
+      description: 'What you changed here will be lost.',
+    },
     leaveTitle: 'Leave without saving?',
     leaveDescription: 'Unsaved changes will be lost.',
     leaveConfirm: 'Leave',

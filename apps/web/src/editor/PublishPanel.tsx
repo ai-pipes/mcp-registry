@@ -39,12 +39,15 @@ export function FolderField({
   value,
   onChange,
   error,
+  locked,
 }: {
   folders: FolderView[];
   /** '' while none is chosen. */
   value: string;
   onChange: (slug: string) => void;
   error: string | null;
+  /** Nothing can be edited. */
+  locked: boolean;
 }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -52,6 +55,7 @@ export function FolderField({
       <FolderSelect
         folders={folders}
         value={value || null}
+        readOnly={locked}
         onChange={onChange}
         labelledBy={`${FOLDER}-label`}
         invalid={error !== null || undefined}
@@ -106,6 +110,8 @@ export interface PublishPanelProps {
   onMessageChange: (message: string) => void;
   formError: string | null;
   saving: boolean;
+  /** Nothing can be edited or sent; true with `saving` in any case. */
+  locked?: boolean;
   /** Sending is not offered yet (e.g. a field the server would refuse). */
   disabled?: boolean;
   onSave: () => void;
@@ -124,6 +130,7 @@ export function PublishPanel({
   onMessageChange,
   formError,
   saving,
+  locked = saving,
   disabled = false,
   onSave,
 }: PublishPanelProps) {
@@ -132,7 +139,7 @@ export function PublishPanel({
   const length = codePoints(message);
   const tooLong = length > MAX_MESSAGE;
   const send = t.send[sendingBy(rules)];
-  const off = saving || disabled;
+  const off = saving || locked || disabled;
   return (
     <form
       aria-labelledby={title}
@@ -162,6 +169,7 @@ export function PublishPanel({
             aria-invalid={invalid}
             aria-describedby={describedBy}
             value={message}
+            readOnly={saving || locked}
             placeholder={slug === undefined ? t.messagePlaceholderNew : t.messagePlaceholder}
             onChange={(e) => {
               onMessageChange(e.target.value);
