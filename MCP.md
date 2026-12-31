@@ -58,6 +58,42 @@ The token is short-lived: the agent gets a new one when it expires. It works onl
 - `access suspended: sign in to the web UI to restore it`;
 - `sign in to the web UI to keep your tokens working` (the person's last sign-in is too old).
 
+## Agents as tools
+
+An agent of the agents registry can be a server of this gateway (kind `a2a`): each skill of its card is a tool `<server>.<skill>`, found with `search_tools` and called with `call_tool` like any other. The gateway calls the agent over A2A with a token of the person who calls, issued by the registry for that one call and that one skill; the gateway is named in it as the acting agent (the **bridge**). What an administrator sets up first is in [OPERATIONS.md](OPERATIONS.md#agents-as-tools-the-bridge).
+
+**Who sees these tools.** People in the groups (or named) in the server's access, narrowed by the access rules of its tools. An administrator of the gateway is judged like anyone else there, and there is no "open to everyone". Agents, with their own call tokens or on behalf of a person, never see them. A service account named by the access sees the tools but cannot allow the gateway to act for it, so its calls end in `needs_delegation`.
+
+**Arguments and answer.** Every such tool takes `text` (required, the request in plain language) and `data` (an optional object, sent as a data part). The result holds the agent's text and data parts (the first data object of a completed task is also `structuredContent`); a file is named as `[file: ...]`, not delivered. A task that failed, was canceled or rejected is `isError`. The gateway waits for a running task, polling it, up to the server's call timeout; it does not turn it into an MCP task and cannot pass on a request of the agent for more input.
+
+**Allowing the gateway to act for you.** A person's first call ends with:
+
+> needs_delegation: to use `<name>`, allow mcp-registry to act on your behalf: open `<PUBLIC_URL>/delegate/<server>`, sign in and allow it in the agents registry, then call the tool again.
+
+1. Open the link in a browser. Sign in to the gateway if asked, then the identity provider asks for a **fresh sign-in** (an existing session there is not enough).
+2. The agents registry shows its consent page with the skills asked for: those of this agent that you may use here. Allow them.
+3. Call the tool again. The gateway notices the consent within a few seconds (a retry also asks once).
+
+One delegation covers the gateway for the person; visit `/delegate/<server>` for each further agent to add its skills. You see and revoke it on **My delegations** of the agents registry (`<registry>/me/delegations`), not in the gateway: after that no new token is issued, and a token already issued for a running call lives until it expires (the registry's `TOKEN_TTL`, 1 minute by default).
+
+You may be sent to the link again: when the delegation expires, when an administrator adds any agent or skill (the registry then asks **every** person to consent again), when you are given more tools of a server, and, if your identity provider gives the registry no refresh token, when the registry's presence window has passed since your last fresh sign-in (`DELEGATION_SESSION_WINDOW`, at most 1 hour).
+
+**The other answers** of such a call (`<name>` is the server's display name):
+
+| Text                                                                                                                            | What it means and who acts                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `needs_confirmation: <name> needs your confirmation for this call: open <link> and approve it, then call the tool again.`       | The registry asks for a confirmation of this call. It does not do so for agents' skills today.            |
+| `You refused to let mcp-registry use <name> on your behalf. To allow it, open <link>.`                                          | You refused the consent; open the link to allow it after all.                                             |
+| `<name> is waiting for the agents registry to approve mcp-registry's agent card.`                                               | Registry administrator: approve the bridge's card.                                                        |
+| `You have no access to the agents registry, which <name> needs. Ask your administrator.`                                        | Your identity provider groups give you no role in the registry.                                           |
+| `<name> is unavailable.`                                                                                                        | The agent or the bridge cannot be used (see [troubleshooting](OPERATIONS.md#agents-as-tools-the-bridge)). |
+| `<name> is temporarily unavailable. Try again later.`                                                                           | A passing failure of the registry, its rate limit included.                                               |
+| `<name> refused the call (HTTP <status>).`                                                                                      | The agent answered with an HTTP status that refuses the request.                                          |
+| `<name> did not accept the token mcp-registry got for you from the agents registry. Try again later or ask your administrator.` | The agent answered 401 twice.                                                                             |
+| `<name> asked for more input, which this gateway cannot pass on.`                                                               | The agent's task wants input or authorisation.                                                            |
+
+The quota and timeout texts are those of other servers. A tool outside your access is `not found`, as everywhere. The `traceparent` of an MCP client is not forwarded to an agent: the gateway starts a trace per call (`txn`) and records the client's trace beside it in the call log.
+
 ## Protocol versions at `/mcp`
 
 `/mcp` serves both eras of the protocol on one address: the classic handshake (`initialize`, revisions `2024-11-05` to `2025-11-25`) and the stateless revision `2026-07-28` (`server/discover`, the per-request `_meta` envelope with the `MCP-Protocol-Version` and `Mcp-Method` headers). An agent needs no setting for either.

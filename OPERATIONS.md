@@ -225,6 +225,77 @@ services:
 - **429 `rate_limited`**: repeated refusals from one address end here. A token that does not verify (a wrong issuer or audience included) or breaks the claim rules counts against the limit of 30 failed attempts a minute; fix the cause and wait for `Retry-After`.
 - **503 `call_token_issuer_unavailable`**: the gateway has no usable key for the token, usually because it cannot fetch the registry's JWKS; the `warn` record `call token keys unavailable` says why. A token naming a key id the gateway does not hold, sent within 10 s of the last fetch, also gets 503, without a `warn` record. Right after the registry changes its key, a retry 10 seconds later is enough.
 
+### Agents as tools (the bridge)
+
+People call A2A agents of the agents registry as tools of the gateway. For this the gateway is itself an agent of the registry, the **bridge**: it has its own Ed25519 key (kept sealed with `SECRETS_KEY`) and a public card that lists which agents and skills it calls on behalf of people. What must be configured on both sides is in [CONFIGURATION.md](CONFIGURATION.md#calls-to-agents-servers-of-kind-a2a); what people see is in [MCP.md](MCP.md#agents-as-tools).
+
+Below, `<registry>` is the registry's `PUBLIC_BASE_URL`. The `/api/v1/admin/...` routes are the registry's.
+
+#### Registering the bridge
+
+1. **Create the agent in the registry** (role `maintainer` or higher): `POST <registry>/api/v1/admin/agents` with `{"label": "mcp-registry-bridge", "allowed_hosts": ["<host[:port] of PUBLIC_URL>"]}`. Its owner is the creator, or `owner_user_id` when an administrator names another maintainer or admin. See [the bridge's owner](#the-bridges-owner).
+2. **Register the gateway**: an administrator enters the agent's id in the **Bridge** section of the Agents registry page (`/admin/ecosystem`), or sends `POST /api/ecosystem/bridge` with `{"agentId": "<id>"}` in a signed-in session. The page then shows the key's thumbprint.
+3. **Approve the agent in the registry** (admin): compare the thumbprint and send `POST <registry>/api/v1/admin/agents/<id>/approve` with `{"card_hash": "<the agent's card.hash>", "credential_thumbprint": "<thumbprint>"}`. The gateway repeats the registration every minute while something is pending, and shows the bridge `active` within a minute.
+
+`GET /api/ecosystem/bridge` is the state, `GET /api/ecosystem/agents` the registry's agents as the bridge sees them, and `DELETE /api/ecosystem/bridge` removes the bridge: its key, and what the gateway kept of people's delegations and pending consents. The delegations themselves stay in the registry until they are revoked there or expire. To register again after a removal, create a new agent, or reset the old one's credentials in the registry (the gateway makes a new key, which the registry may hold until an administrator confirms it). After `ecosystem unlink` the bridge does not work; after linking again remove it and register it again.
+
+#### Adding an agent
+
+The agent must be `active` in the registry, offer a JSON-RPC interface of A2A 1.0 or 0.3 and declare that it accepts delegated calls (`"accepts_delegated": true` beside `"requires"` in its card's manifest, approved there).
+
+1. **Add a server** of kind **Agent (A2A)** and pick the agent; choose the groups and people. There is no URL or authorisation to enter: the address comes from the agent's card and the tools are its skills.
+2. **Approve the bridge's new need** in the registry (admin): the gateway has added the agent and its skills to its card, which now waits for review. `POST <registry>/api/v1/admin/agents/<bridge id>/pending-card/approve` with `{"card_hash": "<the agent's pending_card.hash>"}`. Until then the old needs apply, and the server's page says it is waiting.
+3. **Give the bridge access to each skill** through an access group of the registry where the agent supplies it and the bridge consumes; the registry's delegations do not replace this. Both agents must be approved first:
+
+   ```text
+   POST <registry>/api/v1/admin/access-groups                        {"name": "mcp-registry agents"}
+   PUT  <registry>/api/v1/admin/access-groups/<group>/members/<agent id>    {"role": "supplies", "skills": ["<skill>"]}
+   PUT  <registry>/api/v1/admin/access-groups/<group>/members/<bridge id>   {"role": "consumes"}
+   ```
+
+**Every added need makes every person consent again.** When the registry approves a card of the bridge that needs a new agent or skill, it revokes every delegation to the bridge that does not cover it (`needs_changed`), and each person's next call answers `needs_delegation` with the link. Add agents together and announce it. Removing a server or a skill revokes nothing.
+
+A need covers the visible tools of the server; a server with none is left out. The registry's card holds at most 64 agent servers and 256 skills together: beyond that the gateway publishes no new needs.
+
+#### The agent's address
+
+The address in a card receives people's tokens, so a change of it is not taken blindly. It must be `https` unless its host is in `A2A_ALLOWED_HOSTS`. It takes effect when its host is listed there or is the host already in use, or, for the first address, has the origin the registry read the card from. Otherwise it is **held**: the server is unusable (calls answer "not found"), its tools stay, the synchronisation says `the agent's address waits for an administrator's approval`, and the server's page shows the new address with **Approve address**. The route is `POST /api/servers/{slug}/agent-address/approve` with `{"url": "<the address shown>"}` (administrator, signed-in session); it is audited as `server.agent_address_approve` and followed by a synchronisation. Redirects are never followed.
+
+#### The bridge's owner
+
+The registry's owner guard applies to the bridge: **if its owner is disabled or loses the role `maintainer` or `admin`, the bridge is held and every person's calls stop** until the registry's administrator lifts it (the registry's documentation, "Owner guard"). Name a live administrator or maintainer. A company may instead use a service person account of its identity provider that signs in to the registry once, holds `maintainer` and is never offboarded. The risk of that choice: it is a standing account nobody personally answers for, so protect its credentials, and if anyone disables it or takes it out of the group, every agent call stops at once.
+
+#### The registry's rate limit
+
+The registry limits token requests per agent (`TOKEN_RATE_PER_MINUTE`, 60 by default; [CONFIGURATION.md](CONFIGURATION.md#calls-to-agents-servers-of-kind-a2a)), and every person behind the gateway counts against the bridge's one budget:
+
+- a call costs one token request, plus one per renewal in a long task (the token lives 1 minute by default) and one retry after the agent's 401;
+- a refused call of a person who has allowed the gateway costs one too (`needs_delegation` over a revoked or narrower delegation, a refusal by the registry, an agent that answers with an error). A call over the daily limit asks the registry nothing, and so does one of a person with no delegation and no consent waited for. A client that repeats a refused call spends everyone's budget;
+- **a consent being waited for is polled every 5 seconds** (about 12 requests a minute for each person, for up to 10 minutes).
+
+Over the limit calls answer "temporarily unavailable". Raise it for the number of people you expect, above all when many are about to consent again. The setting applies to every agent of the registry.
+
+#### What stops the calls
+
+- Disabling or suspending the person in the gateway, or removing their access to the server: at once. Disabling also forgets their delegation id and pending consent here.
+- The person or a registry administrator revoking the delegation: no new token; one already issued lives until it expires (the registry's `TOKEN_TTL`, 1 minute by default).
+- Disabling the server in the gateway, or removing the bridge: at once.
+- Suspending or retiring the bridge or the agent in the registry, or taking the access group away: no new token; issued ones run out within `TOKEN_TTL`.
+
+#### Following a call
+
+The call log keeps, for a call to an agent, the person, the MCP client (for a client signed in through OAuth), `txn` (the gateway's own trace id of the call), `parentTraceId` (the client's trace), `delegationId` and `jti` (the first token). `GET <registry>/api/v1/admin/issuances?trace_id=<txn>` shows what the registry issued or refused for it, with the same `jti`, and the agent gets `txn` in its token and in `traceparent`. The MCP client is only in the gateway's log: the token does not name it. Call arguments and results are not stored. The audit log records `ecosystem.bridge_created`, `ecosystem.bridge_removed`, `ecosystem.bridge_delegated`, `ecosystem.bridge_delegation_forgotten`, `server.agent_address` and `server.agent_address_approve`.
+
+#### Troubleshooting
+
+- **"needs_delegation" again and again after consenting:** the consent lacks the skill (open the link again), or the registry's consent expired (10 minutes) before it was given.
+- **`/delegate` says "the identity provider did not ask you to sign in again":** it sent an old `auth_time` or none. The log has `auth_time_missing` for a provider that sends none (then `BRIDGE_PRESENCE_FROM_IAT=on`); a provider that ignores `prompt=login` and `max_age=0` cannot be used.
+- **`/delegate` says "you signed in as another person":** sign in at the provider as the person signed in to the gateway.
+- **"is waiting for the agents registry to approve mcp-registry's agent card":** approve the pending card (step 2 above), or check the bridge is `active`.
+- **"is unavailable":** the log has `agents registry refused a token` with a `reason`. `no_common_group`, `skill_not_supplied`: the access group. `target_not_active`, `audience_not_delegation_capable`, `skill_unknown`: the agent. `client_not_active`: the bridge is suspended or held. `subject_token_invalid`: `DELEGATION_SUBJECT_AUDIENCES` or the groups claim. With no such record: the agent cannot be reached, or its address is private and not in `A2A_ALLOWED_HOSTS`.
+- **"is temporarily unavailable":** the registry is down or `rate_limited`.
+- **A server's synchronisation fails:** `the bridge is not ready`, `the agent card cannot be read` (the agent is not listed: its card waits for review, was rejected, or it is not up; or the registry cannot be reached), `the agent does not accept calls on behalf of a person`. The tools stay as they were.
+
 ### Local groups
 
 Without an identity provider, or for a team the provider has no group for, keep the group in the gateway. A local group is named `local:` followed by lower-case words joined by dashes (`local:ops`, `local:release-team`; at most 100 characters). Its members (people and service accounts) get its name among their groups, so a server whose access lists `local:ops` opens to them like to a provider group. Add a person from the CLI, creating the group when it does not exist:
@@ -418,7 +489,7 @@ Inside the container: `mcp-registry <command>` (on the `PATH`, same environment 
 | `create-server --json <file> --as <admin-sub> [--secret-env <VAR>]`                      | Create a server and sync it. The secret comes from `<VAR>` or stdin. Exit code 1 when the first sync fails (the server stays created; run `sync` later).                                                                                                                                                                                                                                             |
 | `sync <slug> [--as <admin-sub>]`                                                         | Sync a server's tools (without `--as`: as the scheduler).                                                                                                                                                                                                                                                                                                                                            |
 | `reindex`                                                                                | Rebuild the search index of servers and artifacts (if search misses something that is there); prints `reindexed <N> tool(s)`, then `reindexed <M> artifact(s)` when there are artifacts.                                                                                                                                                                                                             |
-| `rotate-secrets-key`                                                                     | Re-encrypt every stored secret from `SECRETS_KEY_OLD` to `SECRETS_KEY`. Safe to repeat. Prints `ecosystem link: resealed` when it re-sealed the resource key of the [agents registry link](#linking-with-one-string).                                                                                                                                                                                |
+| `rotate-secrets-key`                                                                     | Re-encrypt every stored secret from `SECRETS_KEY_OLD` to `SECRETS_KEY`. Safe to repeat. Prints `ecosystem link: resealed` when it re-sealed the resource key of the [agents registry link](#linking-with-one-string). Prints `bridge key: resealed` when it re-sealed the [bridge](#agents-as-tools-the-bridge)'s key.                                                                               |
 | `reset-key-check --yes`                                                                  | Remove the stored key check so the next start records the configured `SECRETS_KEY` (see "Recovering from a key mismatch").                                                                                                                                                                                                                                                                           |
 | `migrate`                                                                                | Apply the pending migrations, check `SECRETS_KEY` against the database and exit, for a step before new replicas start (see "Rolling updates"). Prints `migrations: <N> applied` and a `key check:` line. Exit 1, with nothing applied, when the key does not match or the database is newer; exit 1 when a migration fails.                                                                          |
 | `import-skills-registry <url> [--dry-run] [--map-author <login>=<sub> ...]`              | Copy a skills-registry database (folders, skills, subagents, every version with its author, message and time) into the artifacts; read-only on the source; `--dry-run` writes nothing; one line per folder and artifact, then the authors and a summary; exit 1 when anything is refused or differs; see UPGRADING.md "From the skills-registry server".                                             |
@@ -435,7 +506,7 @@ Inside the container: `mcp-registry <command>` (on the `PATH`, same environment 
 
 1. Generate a new key and keep the old one until rotation is done.
 2. Set `SECRETS_KEY_OLD=<current key>`, `SECRETS_KEY=<new key>`, restart. Both keys open secrets meanwhile, so calls keep working; a warning is logged on each start.
-3. Run `mcp-registry rotate-secrets-key`. It reports how many server secrets and connections were re-sealed, `ecosystem link: resealed` when it re-sealed the resource key of a gateway [linked](#linking-with-one-string) to an agents registry, and a `key check:` line (`re-sealed`, `already current`, `none stored` or `cannot be read with either key`). Exit code 1 lists records that neither key opens (wrong old key?).
+3. Run `mcp-registry rotate-secrets-key`. It reports how many server secrets and connections were re-sealed, `ecosystem link: resealed` when it re-sealed the resource key of a gateway [linked](#linking-with-one-string) to an agents registry, `bridge key: resealed` when it re-sealed the key of the [bridge](#agents-as-tools-the-bridge), and a `key check:` line (`re-sealed`, `already current`, `none stored` or `cannot be read with either key`). Exit code 1 lists records that neither key opens (wrong old key?).
 4. Run it again: it should report `0 re-sealed` and `key check: already current`. Remove `SECRETS_KEY_OLD` and restart.
 
 **Without downtime** (several replicas behind one address). In the short procedure a replica still on the old key cannot open what a new one seals. Put one rollout in front, so that every replica knows the new key before any uses it:

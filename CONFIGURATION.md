@@ -173,6 +173,25 @@ Optional. The agents registry can keep this gateway as a **resource** with **sec
 
 For each publication the gateway asks `<CALL_TOKEN_REGISTRY_URL>/oauth/token` for a short-lived token (`client_credentials` with `private_key_jwt`; the assertion's audience is `<issuer>/oauth/token` and the `resource` is `<issuer>`, wherever the request is sent) and sends the whole list to `<CALL_TOKEN_REGISTRY_URL>/api/v1/resource/sections`. The registry takes at most 256 sections and a body of 64 KiB: beyond either, only the first sections by name that fit are sent and the log has `ecosystem sections over the limit`. It publishes the servers open to the agents ecosystem when one is opened, closed or renamed, at start and every 10 minutes. A publication that fails is logged as `ecosystem sections not published` with a `reason` label. If the registry knows the resource under another name than `CALL_TOKEN_RESOURCE_NAME`, the log has `ecosystem resource name differs`: scopes then name sections under a name the gateway does not read. Requests follow no redirects and use no HTTP proxy; a private CA is added as for the keys (above).
 
+## Calls to agents (servers of kind `a2a`)
+
+The gateway registers itself as an agent of the agents registry (the **bridge**) and calls other agents on behalf of its people. The procedure is in [OPERATIONS.md](OPERATIONS.md#agents-as-tools-the-bridge). Without a registered bridge nothing changes.
+
+**On the gateway:**
+
+- [OIDC sign-in](#oidc-setup), with the same identity provider as the registry, and groups that the registry maps to its roles.
+- A link to the registry made with a link string ([Linking with one string](OPERATIONS.md#linking-with-one-string)). The `CALL_TOKEN_*` variables are not enough.
+- `PUBLIC_URL` that the registry can reach: it fetches `<PUBLIC_URL>/bridge/agent-card.json`. A reverse proxy must route `/bridge/*`, `/delegate/*` and `/api/auth/callback` to the gateway.
+- The sign-in of `/delegate/<server>` sends `max_age=0` and `prompt=login` through the existing `/api/auth/callback`: no new redirect URI at the identity provider. It is refused when the ID token's `auth_time` is older than the start of the attempt (one minute of clock difference is allowed), is unreadable, or is missing while `BRIDGE_PRESENCE_FROM_IAT` is `off`.
+- `A2A_ALLOWED_HOSTS` for agents inside your network. An agent on a host that is not listed needs `https` and a public address, whatever `UPSTREAM_DENY_PRIVATE` says (that variable does not govern agents). An entry without a port means the default port of the scheme (80 or 443); a list that cannot be read stops the start.
+
+**On the registry:**
+
+- The token service, single sign-on and delegation keys (its `TOKEN_SIGNING_KEY_FILE`, `DELEGATION_KEYS_FILE` or `DELEGATION_KEY`, and the redirect URI `<registry>/consent/callback` at the identity provider).
+- `DELEGATION_SUBJECT_AUDIENCES` includes the gateway's `OIDC_CLIENT_ID` (unless the registry uses the same client). The registry reads the person's groups from the ID token itself, so the groups claim must be in the token, not only in the UserInfo response.
+- `DELEGATION_PRESENCE_FROM_IAT=on` if the provider sends no `auth_time`, as `BRIDGE_PRESENCE_FROM_IAT=on` does here. Read the warning in the registry's documentation first: a refreshed token then counts as presence.
+- `TOKEN_RATE_PER_MINUTE` (60 by default) is per agent, so **everyone calling through the gateway shares one budget** ([sizing](OPERATIONS.md#the-registrys-rate-limit)).
+
 ## Adding upstream servers
 
 Upstreams must speak **Streamable HTTP**. Each server has a `slug` (kebab-case, the prefix of its tool refs, cannot be changed later), a URL, an auth mode, access (everyone, or a list of groups and of people), a call timeout and an optional daily limit per person.
