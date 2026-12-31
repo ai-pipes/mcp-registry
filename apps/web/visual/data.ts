@@ -41,6 +41,7 @@ import {
   auditEntry,
   baseline,
   folderView,
+  rejectedVersion,
   reviewItem,
   serverView,
   skillSetEntry,
@@ -1809,4 +1810,90 @@ export const LARGE_CHANGES: FileDiff[] = [
 export const SAME_CONTENT: FileDiff[] = [
   { path: 'SKILL.md', status: 'unchanged', patch: null },
   ...UNCHANGED,
+];
+
+// The queue of reviews, a version that cannot be approved, and one that was rejected.
+const inQueue = (slug: string, baseVersion: number, rest: Partial<VersionView>): ReviewItem => {
+  const artifact = [...LIBRARY, ...SUBAGENTS].find((item) => item.slug === slug)!;
+  return {
+    artifact: { ...artifact, hasPending: true },
+    pending: waitingVersion(slug, artifact.description, baseVersion, rest),
+  };
+};
+/** What of `person` a version says. */
+const by = ({ id, name }: UserSummary) => ({ authorId: id, authorName: name });
+/** An update, new ones, one that came too late, an old version again, and the reader's own. */
+export const QUEUE: ReviewItem[] = [
+  inQueue('code-review', 23, {
+    ...by(AISHA),
+    message: LATEST_CHANGES[4]![2],
+    createdAt: '2026-12-20T11:00:00Z',
+  }),
+  inQueue('oncall-handover', 0, {
+    ...by(PERSON),
+    message: 'After the talk on Monday',
+    createdAt: '2026-12-22T14:30:00Z',
+  }),
+  inQueue('bug-triage', 0, { ...by(BEN), createdAt: '2026-12-22T16:00:00Z' }),
+  inQueue('a-skill-with-the-longest-name-that-the-gateway-would-ever-accept', 112, {
+    authorId: 'author-with-a-long-name',
+    authorName: LONG_NAME,
+    restoredFrom: 110,
+    createdAt: '2026-12-23T08:15:00Z',
+  }),
+  inQueue('clickhouse-guide', 3, { ...by(PERSON), message: WAITING_TEXT }),
+  inQueue('api-design', 1, {
+    authorId: ADMIN.userId,
+    authorName: ADMIN.name,
+    message: 'Errors have a code now',
+    createdAt: '2026-12-25T09:05:00Z',
+  }),
+];
+/** Something else was published after it had been sent. */
+export const TOO_LATE: ArtifactView = {
+  ...CODE_REVIEW,
+  hasPending: true,
+  pending: { ...QUEUE[0]!.pending, files: SEVERAL_FILES },
+};
+
+/** A text as a new file. */
+const asAdded = (path: string, text: string): FileDiff => {
+  const lines = text.trimEnd().split('\n');
+  return {
+    path,
+    status: 'added',
+    patch: `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join('')}`,
+  };
+};
+export const FIRST_TEXT: FileDiff[] = [
+  asAdded('SKILL.md', markdown('oncall-handover', FIRST_WAITS.description, SHORT_TEXT)),
+];
+/** The member's own version of `CODE_REVIEW`, which the administrator rejected. */
+export const REJECTED: ArtifactView = {
+  ...CODE_REVIEW,
+  rejected: rejectedVersion({
+    name: 'code-review',
+    description: CODE_REVIEW.description,
+    baseVersion: 24,
+    files: [{ ...SEVERAL_FILES[0]!, sha256: 'b'.repeat(64) }, ...SEVERAL_FILES.slice(1)],
+    authorId: MEMBER.userId,
+    authorName: MEMBER.name,
+    message: 'When a browser test is worth it',
+    createdAt: '2026-12-23T12:40:00Z',
+    reviewerId: ADMIN.userId,
+    reviewerName: ADMIN.name,
+    rejectedAt: '2026-12-24T10:20:00Z',
+    reviewNote:
+      'The part about browsers is too general. Say which ones we test, and what to do when a test fails in only one of them.',
+  }),
+};
+export const REJECTED_SILENTLY: ArtifactView = {
+  ...REJECTED,
+  rejected: { ...REJECTED.rejected!, reviewNote: null },
+};
+export const REJECTED_TEXT: FileDiff[] = [
+  asAdded(
+    'SKILL.md',
+    `${CODE_REVIEW.entry!.content}\nA change of a page needs a look in the browsers that we test.\n`,
+  ),
 ];

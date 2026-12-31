@@ -1,15 +1,13 @@
-import type { Page, Route } from '@playwright/test';
+import type { Route } from '@playwright/test';
 import {
   ADMIN,
   API_DESIGN,
   CHANGED_FILES,
-  CLEAN,
   clickhouse,
   CODE_REVIEW,
   CODE_REVIEW_LATER,
   CODE_REVIEW_WITH_FINDINGS,
   CODE_REVIEWER,
-  FILE_TEXT,
   FIRST_WAITS,
   FTP_UPLOAD,
   LARGE_CHANGES,
@@ -17,7 +15,8 @@ import {
   LIBRARY_SET,
   MANUAL_RELEASE,
   MANY_FOUND,
-  MEMBER,
+  REJECTED,
+  REJECTED_SILENTLY,
   RELEASE_NOTES,
   SAME_CONTENT,
   SECRETS,
@@ -27,61 +26,22 @@ import {
   WAITING_CHANGES,
   withRules,
 } from '../../apps/web/visual/data.ts';
+import {
+  AT_ONCE,
+  LIGHT,
+  PARTS,
+  PHONE,
+  REVIEWED,
+  SENT_FOR_REVIEW,
+  shown,
+  world,
+  type Artifact,
+  type World,
+} from './artifact.ts';
 import { broken, expect, expectNoOverflow, LOOKS, send, test, type Api } from './page.ts';
 
-// The page of a skill or subagent, its history, the comparison of two versions and the review.
-const LIGHT = { theme: 'light', width: 1280 } as const;
-const PHONE = { theme: 'dark', width: 390 } as const;
-
-// The page, its cards and bars, and what a long word could push out of its place.
-const PARTS =
-  'html, body, #root, #root > *, #root > * > *, section, header, aside, li, [role="group"], [role="region"], [role="alert"]';
-
-const reads = { canPublish: false, canReview: false } as const;
-const ENGINEERING = 'engineering';
-/** The folder of most skills here, for who may only read, and for who may publish or review. */
-const READ_ONLY = withRules(ENGINEERING, reads);
-const AT_ONCE = withRules(ENGINEERING, { canPublish: true });
-const REVIEWED = withRules(ENGINEERING, { review: 'required', canPublish: true, canReview: true });
-
-const NO_CHOICES = { skills: [], folders: [], hidden: [] };
-const onlyAdded = (slug: string) => ({ ...NO_CHOICES, skills: [slug] });
-
-type Artifact = typeof CODE_REVIEW;
-
-interface World {
-  view: Artifact;
-  me?: typeof MEMBER;
-  folders?: typeof READ_ONLY;
-  /** What the person has added; it is what their agents get. */
-  added?: string;
-  more?: Api;
-}
-
-/** What the pages of one skill or subagent ask for. */
-function world({ view, me = MEMBER, folders = READ_ONLY, added, more = {} }: World): Api {
-  const path = `/api/artifacts/${view.kind}/${view.slug}`;
-  const set = LIBRARY_SET.filter(({ slug }) => slug === added).map((entry) =>
-    Object.assign({}, entry, { required: false }),
-  );
-  return {
-    'GET /api/auth/me': send(me),
-    'GET /api/folders': send(folders),
-    [`GET ${path}`]: send(view),
-    [`GET ${path}/checks`]: send(CLEAN),
-    [`GET ${path}/file`]: (route) => {
-      const asked = new URL(route.request().url()).searchParams.get('path');
-      const body = asked === view.entry?.path ? view.entry?.content : FILE_TEXT;
-      return route.fulfill({ contentType: 'text/plain', body: body ?? '' });
-    },
-    ...(view.kind === 'skill' && {
-      'GET /api/skill-set': send(set),
-      'GET /api/skill-set/choices': send(added === undefined ? NO_CHOICES : onlyAdded(added)),
-    }),
-    ...more,
-  };
-}
-
+// The page of a skill or subagent, its history and the comparison of two versions.
+const READS = { canPublish: false, canReview: false } as const;
 const SKILL = '/skills/code-review';
 const API = '/api/artifacts/skill/code-review';
 const HISTORY: Api = { [`GET ${API}/history`]: send(VERSIONS) };
@@ -108,13 +68,6 @@ const reviewer: World = {
 const CLICKHOUSE = '/skills/clickhouse-guide';
 const waitingDiff: Api = {
   'GET /api/artifacts/skill/clickhouse-guide/diff': send(WAITING_CHANGES),
-};
-
-/** Every part of the page has come. */
-const shown = async (page: Page, text: string) => {
-  await expect(page.getByText(text, { exact: true }).first()).toBeVisible();
-  await expect(page.getByText('Loading…')).toHaveCount(0);
-  await expect(page.locator('[data-slot="skeleton"]')).toHaveCount(0);
 };
 
 // Both themes, on a desktop and on a phone.
@@ -166,6 +119,14 @@ interface State extends World {
 const failing = (path: string): Api => ({ [`GET ${path}`]: broken });
 const missing = send({ error: { code: 'not_found', message: 'not found' } }, 404);
 
+const rejected = (name: string, view: Artifact) => ({
+  name,
+  view,
+  added: 'code-review',
+  folders: SENT_FOR_REVIEW,
+  path: SKILL,
+});
+
 const STATES: State[] = [
   // What the agents of the person get.
   { name: 'add', view: API_DESIGN, path: '/skills/api-design', text: 'Add' },
@@ -191,7 +152,7 @@ const STATES: State[] = [
   {
     name: 'findings',
     view: SECRETS,
-    folders: withRules('security', reads),
+    folders: withRules('security', READS),
     path: '/skills/secrets-handling',
     text: 'secret',
     more: { 'GET /api/artifacts/skill/secrets-handling/checks': send(TWO_FOUND) },
@@ -215,6 +176,15 @@ const STATES: State[] = [
   { ...reviewer, name: 'waiting-reviewer', path: CLICKHOUSE, text: 'Review' },
   { ...requested, name: 'waiting-author', path: CLICKHOUSE, text: 'Withdraw' },
   { ...requested, name: 'waiting-author', path: CLICKHOUSE, text: 'Withdraw', look: PHONE },
+  // One that was rejected: to its author.
+  { ...rejected('rejected', REJECTED), text: 'Change it and send again' },
+  { ...rejected('rejected', REJECTED), text: 'Change it and send again', look: PHONE },
+  { ...rejected('rejected-no-note', REJECTED_SILENTLY), text: 'Change it and send again' },
+  {
+    ...rejected('rejected-no-note', REJECTED_SILENTLY),
+    text: 'Change it and send again',
+    look: PHONE,
+  },
   {
     name: 'waiting-first',
     view: FIRST_WAITS,
@@ -249,7 +219,7 @@ const STATES: State[] = [
   {
     name: 'folder-archived',
     view: FTP_UPLOAD,
-    folders: withRules('legacy-playbooks', reads),
+    folders: withRules('legacy-playbooks', READS),
     path: '/skills/ftp-upload',
     text: 'The folder Legacy playbooks is archived: agents do not get what is in it.',
   },
@@ -359,26 +329,6 @@ for (const { name, path, text, look = LIGHT, ...of } of STATES) {
   });
 }
 
-for (const theme of ['light', 'dark'] as const) {
-  test(`the review of a version, ${theme}`, async ({ page, visual }) => {
-    await visual.open('/reviews/skill/clickhouse-guide', {
-      theme,
-      width: 1280,
-      api: world({
-        ...reviewer,
-        more: {
-          ...waitingDiff,
-          'GET /api/artifacts/skill/clickhouse-guide/checks': send(TWO_FOUND),
-        },
-      }),
-    });
-    await shown(page, '1 file changed');
-    await expect(page.getByText('looks like a GitHub token')).toBeVisible();
-    await visual.expectPicture(`review-${theme}-1280`, { fullPage: true });
-    await expectNoOverflow(page, PARTS);
-  });
-}
-
 test('the text of a file where the clipboard cannot be used', async ({ page, visual }) => {
   // As over plain http on another computer.
   await page.addInitScript(() =>
@@ -418,11 +368,7 @@ test('two versions ticked in the history', async ({ page, visual }) => {
 });
 
 // The questions, over the page as it is seen.
-/** Who may not review is not told of a version that waits. */
-const byReview: World = {
-  ...member,
-  folders: withRules(ENGINEERING, { review: 'required', canPublish: true, canReview: false }),
-};
+const byReview: World = { ...member, folders: SENT_FOR_REVIEW };
 const replaced: Artifact = {
   ...CODE_REVIEW,
   hasPending: true,

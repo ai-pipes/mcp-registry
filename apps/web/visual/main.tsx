@@ -28,6 +28,7 @@ import { HistoryPage } from '@/artifacts/HistoryPage.tsx';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { RequireAuth } from '@/auth/RequireAuth.tsx';
 import { Toaster } from '@/components/Toaster.tsx';
+import { EditorPage } from '@/editor/EditorPage.tsx';
 import { FoldersPage } from '@/folders/FoldersPage.tsx';
 import { HomePage } from '@/home/HomePage.tsx';
 import { applyTheme } from '@/lib/theme.ts';
@@ -35,6 +36,7 @@ import { OverviewPage } from '@/overview/OverviewPage.tsx';
 import { ReviewPage } from '@/reviews/ReviewPage.tsx';
 import { ReviewsPage } from '@/reviews/ReviewsPage.tsx';
 import { MySkillsPage } from '@/skillset/MySkillsPage.tsx';
+import { SubagentEditorPage } from '@/subagents/SubagentEditorPage.tsx';
 import { TokensPage } from '@/tokens/TokensPage.tsx';
 import { ToolsPage } from '@/tools/ToolsPage.tsx';
 import { Gallery } from './Gallery.tsx';
@@ -82,10 +84,13 @@ const pages: RouteObject[] = [
           { path: '/', element: <HomePage /> },
           { path: '/tokens', element: <TokensPage /> },
           { path: '/folders', element: <FoldersPage /> },
+          { path: '/skills/new', element: <EditorPage /> },
+          { path: '/skills/:slug/edit', element: <EditorPage /> },
           { path: '/skills/:slug', element: <ArtifactPage kind="skill" /> },
           { path: '/skills/:slug/access', element: <AccessPage kind="skill" /> },
           { path: '/skills/:slug/history', element: <HistoryPage kind="skill" /> },
           { path: '/skills/:slug/diff', element: <DiffPage kind="skill" /> },
+          { path: '/subagents/:slug/edit', element: <SubagentEditorPage /> },
           { path: '/subagents/:slug', element: <ArtifactPage kind="subagent" /> },
           { path: '/subagents/:slug/access', element: <AccessPage kind="subagent" /> },
           { path: '/reviews', element: <ReviewsPage /> },
