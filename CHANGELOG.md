@@ -58,6 +58,7 @@ All notable changes to this project are documented in this file. The format foll
 - **In the lists of Skills and My skills and on the page of a skill, adding and removing a skill is one step.** "Add" on a skill you had taken out brings it back, and "Remove" on one that you added and an administrator also gives takes both away.
 - **An archived folder, skill or subagent is "restored"** instead of "unarchived". For a folder, the question before it says that the skills and subagents in it stay archived.
 - **New words for the state of a person**: "Turn off" and "Turn on" instead of "Disable" and "Enable", "Access refused" instead of "Suspended", "Managed by the provider" instead of "Managed by IdP". The REST API, the CLI and the audit log keep their names.
+- **New words in the editors of skills and subagents**: "Name" instead of "Slug", and "What changed" instead of "Change message". The REST API and the client CLI keep theirs.
 - **The call log names the outcomes in plain words**: "No answer from the server" instead of "Transport error", "The server answered with an error" instead of "Server error", "Sign-in to the service expired" instead of "Denied: connection expired", and so on. The codes in `GET /api/calls` and in the metrics are the same as before.
 
 ### Fixed

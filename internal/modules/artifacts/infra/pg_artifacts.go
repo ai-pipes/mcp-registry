@@ -306,6 +306,8 @@ func (r *pgArtifacts) AuthoredAmong(ctx context.Context, artifactIDs []string, u
 
 // LastRejected takes the user's newest version, whatever became of it, and only then asks whether it
 // is one to show: asked the other way round, a withdrawn version would uncover an older rejection.
+// Both times it compares come from the clocks of the replicas that wrote them: within their skew a
+// version published right after the rejection may not count, or one from right before it may.
 func (r *pgArtifacts) LastRejected(ctx context.Context, artifactID, userID string) (*domain.Version, error) {
 	if !isUUID(artifactID) || !isUUID(userID) {
 		return nil, nil
