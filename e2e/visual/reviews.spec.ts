@@ -82,6 +82,7 @@ for (const { theme, width } of [LIGHT, PHONE]) {
     test(`the review of a version: ${name}, ${look}`, async ({ page, visual }) => {
       await visual.open(path, { theme, width, api: world(of) });
       await shown(page, text);
+      await shown(page, 'Content checks found nothing');
       await visual.expectPicture(`review-${name}-${look}`, { fullPage: true });
       await expectNoOverflow(page, PARTS);
     });
@@ -111,6 +112,7 @@ for (const { theme, width } of [LIGHT, PHONE]) {
     await comeBack(page);
     await shown(page, 'Daniel Okafor sent a newer version while you were reading');
     await shown(page, '1 file changed');
+    await expect(page.getByText('looks like a GitHub token')).toBeVisible();
     await page.mouse.move(0, 0);
     await visual.expectPicture(`review-replaced-${look}`, { fullPage: true });
     await expectNoOverflow(page, PARTS);

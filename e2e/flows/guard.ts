@@ -29,7 +29,8 @@
 //
 //   T10  asked for, and not answered when the verdict begins: the answer is awaited within the same
 //        grace as the reads of T8, with whatever the page asks for meanwhile, also a moment after
-//        the last answer. None by then is a FAILURE that names the request. Not awaited: what a closed page or a left document asked for.
+//        the last answer. None by then is a FAILURE that names the request. Not awaited: what a
+//        closed page or a left document asked for.
 //
 // What does NOT excuse a failed read:
 //   N2  a same-document (history API) route change, or a document's own commit (the baseline for its

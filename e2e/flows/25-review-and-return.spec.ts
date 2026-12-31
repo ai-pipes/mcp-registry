@@ -89,12 +89,15 @@ test('a rejected skill goes back to its author, who goes on from its text, and i
   await expect(page.getByText(reviews.rejected)).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: reviews.title })).toBeVisible();
 
-  // Who rejected it does not get the note again, nor the text.
+  // Who rejected it still sees the skill, but neither the note nor the text again.
   const administrators = await page.evaluate(async (path) => {
     const res = await fetch(path);
     return { status: res.status, body: await res.text() };
   }, `/api/artifacts/skill/${slug}`);
+  expect(administrators.status).toBe(200);
+  expect(administrators.body).toContain(slug);
   expect(administrators.body).not.toContain(NOTE);
+  expect(administrators.body).not.toContain(FIRST);
   expect(administrators.body).not.toContain('"rejected"');
 
   // The member reads why, and finds the text as it was sent.
