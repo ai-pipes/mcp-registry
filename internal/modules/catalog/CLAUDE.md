@@ -30,6 +30,7 @@ Servers and the snapshots of their tools. Schema `catalog.*`.
 - A server of an agent of the agents registry: its tools are the agent's skills, its address comes from the agent card only. Open to groups only, never to the ecosystem, and an administrator is a member there: judge a tool with `Server.CanUseTool` (a stored rule alone with `AllowsToolRule`), never `Tool.CanBeUsedBy` or `ToolRuleAllows` with the raw actor.
 - The address gets a person's token (`Server.ApplyAgentCard`): one on another host than the card's or the one in effect waits for an administrator. While it waits the server is unusable, the tools stay, and `ServerCallTarget` keeps the address in effect.
 - `protocol_version` of an a2a server is written with its address (`Save`), never by the sync state.
+- The bridge's needs are the visible tools of a2a servers; a server with none is left out. There is no server delete use case.
 - `bridge_needs_changed` is added by the tool repository under the server's kind, so no path that changes tools can forget it.
 
 ## Sync

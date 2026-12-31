@@ -62,6 +62,17 @@ Link and feed decisions (2026-12-25; flows in OPERATIONS.md):
 - A refused or missing cursor is a **resync** (head, link threshold floor(now)+2): missed polls cannot be told from a new link. Link, unlink and reset raise the threshold too, as does an event without a usable `not_before`.
 - Link attempts and feed writes compare-and-set the **generation** (a sequence, never reused). `retired` is terminal. Thresholds are capped a few minutes ahead; the sweep forgets `active` agents 121 min past theirs.
 
+## Bridge
+
+The gateway as an agent of the registry, calling agents for people (flows in OPERATIONS.md).
+
+- `/api/auth/callback` with a `dlg.` state is the delegation branch: it needs **no session** (the cross-site return sends none), judges by the pending row, the binding cookie and "ID token `sub` is the starter's", and never signs anybody in.
+- The ID token is exchanged once and never stored. `delegation_id` and `consent_request_id` are not secrets and are stored in clear; one of each per person.
+- The bridge's key is sealed like the resource key and re-sealed by `rotate-secrets-key`. A registration answer is written only for the thumbprint that was sent.
+- Only `auth_time` proves a fresh sign-in; `iat` stands in only with `BRIDGE_PRESENCE_FROM_IAT`.
+- The card is public: its `reason` is a fixed text and names no server.
+- Disabled people's rows are neither written nor read.
+
 ## Groups and access
 
 - `EffectiveGroups` = stored provider groups + local groups (+ the token's `ar:` groups under a call token). **Exception (owner decision):** a person the directory owns (linked and directory mode on) gets no local group and no grant by name. The identity provider is the one source of their access; the memberships are kept for when they are unlinked.
