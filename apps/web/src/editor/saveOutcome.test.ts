@@ -45,7 +45,7 @@ describe('savedMessage', () => {
     );
   });
 
-  it('a pending version is "Submitted for review", never a version number', () => {
+  it('a pending version is "Sent for review", never a version number', () => {
     const pending = versionView({ number: null, state: 'pending', publishedAt: null });
     expect(savedMessage(pending, true, 'Created')).toBe(strings.artifacts.submittedForReview);
     expect(savedMessage(pending, false, 'Created')).toBe(strings.artifacts.submittedForReview);

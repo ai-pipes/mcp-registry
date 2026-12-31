@@ -6,7 +6,7 @@ import { codePoints, utf8Size } from '@/lib/text.ts';
 import { strings } from '@/strings.ts';
 
 // The server's SUBAGENT.md rules (`internal/modules/artifacts/domain/kind_subagent.go`,
-// `frontmatter.go`), copied here rather than into `packages/contracts` (Controller call 8). The
+// `frontmatter.go`), copied here rather than into `packages/contracts`. The
 // server stays the authority; the messages (`strings.subagentEditor.refusals`) are its wording.
 export const SUBAGENT_MODELS = ['inherit', 'sonnet', 'opus', 'haiku'] as const;
 export const BUILTIN_TOOL = /^[A-Z][A-Za-z0-9]*$/;
