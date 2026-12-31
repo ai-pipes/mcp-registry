@@ -27,6 +27,10 @@
 //     |       document or the close had affected it, otherwise a FAILURE naming the stage
 //     `-- T9  Playwright saw the response on a page and no record of that page exists .. FAILURE
 //
+//   T10  asked for, and not answered when the verdict begins: the answer is awaited within the same
+//        grace as the reads of T8, with whatever the page asks for meanwhile. None by then is a
+//        FAILURE that names the request. Not awaited: what a closed page or a left document asked for.
+//
 // What does NOT excuse a failed read:
 //   N2  a same-document (history API) route change, or a document's own commit (the baseline for its
 //       own read): only a LATER cross-document commit of the main frame (`Page.frameNavigated`) counts;
@@ -121,8 +125,8 @@ interface PageState {
   docNavs: number;
   committed: Set<string>;
   open: Map<string, Rec>;
-  /** The `/api/` requests of the current document that are not finished, answered or not. */
-  asked: Map<string, { loaderId: string; what: string }>;
+  /** The requests of the current document that are not finished. */
+  asked: Map<string, { loaderId: string; what: string; api: boolean; answered: boolean }>;
   /** When an `/api/` request last started or ended. */
   apiAt: number;
   cached: Set<string>;
@@ -462,13 +466,14 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
     }
     st.methods.set(e.requestId, e.request.method);
     settleAsked(st, e.requestId); // a hop may lead away from /api/
-    if (isApi(e.request.url)) {
-      st.asked.set(e.requestId, {
-        loaderId: e.loaderId ?? '',
-        what: `${e.request.method} ${e.request.url}`,
-      });
-      st.apiAt = Date.now();
-    }
+    const api = isApi(e.request.url);
+    st.asked.set(e.requestId, {
+      loaderId: e.loaderId ?? '',
+      what: `${e.request.method} ${e.request.url}`,
+      api,
+      answered: false,
+    });
+    if (api) st.apiAt = Date.now();
   });
   cdp.on('Network.requestServedFromCache', (e: { requestId: string }) => {
     st.cached.add(e.requestId);
@@ -499,6 +504,8 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
   });
   cdp.on('Network.responseReceived', (e: CdpResponseReceived) => {
     const isDocument = e.type === 'Document';
+    const asked = st.asked.get(e.requestId);
+    if (asked) asked.answered = true;
     const rec = makeRec(page, st, {
       requestId: e.requestId,
       method: st.methods.get(e.requestId) ?? 'GET',
@@ -559,7 +566,8 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
 const isApi = (url: string): boolean => new URL(url).pathname.startsWith('/api/');
 
 function settleAsked(st: PageState, requestId: string): void {
-  if (st.asked.delete(requestId)) st.apiAt = Date.now();
+  if (st.asked.get(requestId)?.api === true) st.apiAt = Date.now();
+  st.asked.delete(requestId);
 }
 
 /**
@@ -577,7 +585,7 @@ export async function answersRead(page: Page, withinMs = ANSWERS_MS): Promise<vo
     // Everything the browser emitted before this round trip has reached the session.
     await st.cdp.send('Page.getFrameTree');
     const waiting = [
-      ...[...st.asked.values()].map((a) => `${a.what} (not finished)`),
+      ...[...st.asked.values()].filter((a) => a.api).map((a) => `${a.what} (not finished)`),
       ...w.records
         .filter((r) => r.page === page && r.outcome === null && r.affected === null && isApi(r.url))
         .map((r) => `${r.method} ${r.url} (${r.stage})`),
@@ -654,6 +662,34 @@ async function withDeadline(work: Promise<unknown>, ms: number): Promise<boolean
   return ok;
 }
 
+/** What the open pages have asked for and got no response to: one with a response has a record. */
+const unanswered = (w: Watched): string[] =>
+  [...w.states.values()]
+    .filter((st) => !st.closed)
+    .flatMap((st) => [...st.asked.values()].filter((a) => !a.answered).map((a) => a.what));
+
+/**
+ * Waits until nothing the browser has begun is open: every request has its answer and every answer
+ * is read (T8, T10). What begins meanwhile is waited for too. What is still open at the end of
+ * `graceMs` is for the caller to judge.
+ */
+async function nothingOpen(w: Watched, graceMs: number): Promise<void> {
+  const deadline = Date.now() + graceMs;
+  const look = async (): Promise<void> => {
+    const left = Math.max(0, deadline - Date.now());
+    // Everything the browser emitted before this round trip has reached the sessions.
+    await withDeadline(
+      Promise.allSettled([...w.states.values()].map((st) => st.cdp.send('Page.getFrameTree'))),
+      left,
+    );
+    if (w.records.every((r) => r.outcome !== null) && unanswered(w).length === 0) return;
+    if (Date.now() >= deadline) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await look();
+  };
+  await look();
+}
+
 /** Where a secret or a shape was found, for the message. */
 function scanPart(
   problems: string[],
@@ -675,8 +711,8 @@ const never = (): boolean => false;
 
 /**
  * The verdict so far. At the end of the test (`final`) it also waits, within `graceMs`, for the
- * captures and reads still in flight, settles the ones that do not finish (T8), and cross-checks
- * Playwright's responses against the records (T9).
+ * captures, the answers and the reads still in flight, settles the ones that do not finish (T8, T10),
+ * and cross-checks Playwright's responses against the records (T9).
  */
 export async function verdict(w: Watched, final: boolean, graceMs = GRACE_MS): Promise<Verdict> {
   const problems = [...w.problems];
@@ -692,12 +728,12 @@ export async function verdict(w: Watched, final: boolean, graceMs = GRACE_MS): P
         }),
       ),
     );
-    // Everything the browser emitted before this round trip has reached the sessions.
-    await withDeadline(
-      Promise.allSettled([...w.states.values()].map((st) => st.cdp.send('Page.getFrameTree'))),
-      graceMs,
-    );
-    await withDeadline(Promise.all(w.records.map((r) => r.done)), graceMs);
+    await nothingOpen(w, graceMs);
+    for (const what of unanswered(w)) {
+      problems.push(
+        `no answer to ${what} had come when the test ended (${graceMs} ms were given), so it could not be scanned: make the flow wait for it`,
+      );
+    }
     for (const rec of w.records) {
       if (rec.outcome !== null) continue;
       rec.finish(

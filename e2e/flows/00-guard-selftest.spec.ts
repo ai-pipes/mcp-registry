@@ -7,7 +7,7 @@ import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { Page } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { classifyFailure, crossCheck, type BodyRead } from './guard.ts';
+import { classifyFailure, crossCheck, type BodyRead, type Verdict } from './guard.ts';
 import {
   answersRead,
   expect,
@@ -163,6 +163,10 @@ interface Tiny {
   releaseDoc: (status: 200 | 204) => void;
   /** Ends the held /api/held body with the secret in it. */
   finishHeldBody: () => void;
+  /** Resolves when the browser asked for /api/silent, which gets no answer before `breakSilence`. */
+  silentRequested: Promise<void>;
+  /** Answers it, with the secret. */
+  breakSilence: () => void;
 }
 
 const nothing = (): void => undefined;
@@ -171,7 +175,12 @@ async function tinyServer(): Promise<Tiny> {
   const held: ServerResponse[] = [];
   let heldBody: ServerResponse | null = null;
   let heldDoc: ServerResponse | null = null;
+  let silent: ServerResponse | null = null;
   let markDocRequested: () => void = nothing;
+  let markSilentRequested: () => void = nothing;
+  const silentRequested = new Promise<void>((resolve) => {
+    markSilentRequested = resolve;
+  });
   const docRequested = new Promise<void>((resolve) => {
     markDocRequested = resolve;
   });
@@ -220,6 +229,9 @@ async function tinyServer(): Promise<Tiny> {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.write('first chunk ');
       heldBody = res;
+    } else if (url === '/api/silent') {
+      silent = res;
+      markSilentRequested();
     } else if (url === '/hold-doc') {
       heldDoc = res;
       markDocRequested();
@@ -262,6 +274,9 @@ async function tinyServer(): Promise<Tiny> {
       heldDoc?.end('<!doctype html><title>held</title><p>held document</p>');
     },
     finishHeldBody: () => heldBody?.end(`then the secret ${SECRET}`),
+    silentRequested,
+    breakSilence: () =>
+      silent?.writeHead(200, { 'Content-Type': 'text/plain' }).end(`late ${SECRET}`),
   };
 }
 
@@ -684,6 +699,99 @@ test('T8 a read that has not finished when the test ends is a failure naming the
     expect(problems.join('\n')).toContain(
       `unreadable: GET ${origin}/slow -> 200 — its body had not finished when the test ended; it was waiting for the browser to report the request finished`,
     );
+    guard.reset();
+  });
+});
+
+// --- T10: what the browser has asked for when the verdict begins ------------------------------------
+/** Asks for `target` and does not wait for the answer. */
+const askFor = (page: Page, target: string) =>
+  page.evaluate((p) => {
+    void fetch(p)
+      .then((r) => r.text())
+      .catch(() => 'cut');
+  }, target);
+
+/** Begins the verdict and says whether it has been given, once the browser has answered it. */
+async function beginVerdict(page: Page, guard: { settle: (ms: number) => Promise<Verdict> }) {
+  let given = false;
+  const verdict = guard.settle(5000).finally(() => {
+    given = true;
+  });
+  // The verdict asks the browser before this does, and the answers come in that order.
+  await page.evaluate(() => 0);
+  await page.evaluate(() => 0);
+  return { verdict, given: () => given };
+}
+
+test('T10 an answer that comes while the verdict is given is waited for and scanned', async ({
+  page,
+  guard,
+}) => {
+  await withTiny(async ({ origin, silentRequested, breakSilence }) => {
+    await page.goto(`${origin}/ok`);
+    guard.secret(SECRET, 'the probe secret');
+    await askFor(page, '/api/silent');
+    await silentRequested;
+    const { verdict, given } = await beginVerdict(page, guard);
+    expect(given(), 'the verdict was given without the answer').toBe(false);
+    breakSilence();
+    const problems = (await verdict).problems.join('\n');
+    expect(problems).toContain(`the probe secret is in the response to GET ${origin}/api/silent`);
+    expect(problems).not.toContain('unreadable:');
+    guard.reset();
+  });
+});
+
+test('T10 a body that begins while the verdict waits for another one is waited for too', async ({
+  page,
+  guard,
+}) => {
+  await withTiny(async ({ origin, silentRequested, breakSilence, finishHeldBody }) => {
+    await page.goto(`${origin}/ok`);
+    guard.secret(SECRET, 'the probe secret');
+    await askFor(page, '/api/silent');
+    await silentRequested;
+    const { verdict, given } = await beginVerdict(page, guard);
+    await startSlow(page, origin, '/api/held');
+    const answered = page.waitForResponse((r) => r.url() === `${origin}/api/silent`);
+    breakSilence();
+    await (await answered).finished();
+    await page.evaluate(() => 0);
+    expect(given(), 'the verdict was given without the second answer').toBe(false);
+    finishHeldBody();
+    const problems = (await verdict).problems.join('\n');
+    expect(problems).toContain(`the probe secret is in the response to GET ${origin}/api/silent`);
+    expect(problems).toContain(`the probe secret is in the response to GET ${origin}/api/held`);
+    expect(problems).not.toContain('unreadable:');
+    guard.reset();
+  });
+});
+
+test('T10 a request without an answer when the test ends is a failure that names it', async ({
+  page,
+  guard,
+}) => {
+  await withTiny(async ({ origin, silentRequested }) => {
+    await page.goto(`${origin}/ok`);
+    await askFor(page, '/api/silent');
+    await silentRequested;
+    const { problems } = await guard.settle(300);
+    expect(problems).toEqual([
+      `no answer to GET ${origin}/api/silent had come when the test ended (300 ms were given), so it could not be scanned: make the flow wait for it`,
+    ]);
+    guard.reset();
+  });
+});
+
+test('T10 a request of a page that was closed is not waited for', async ({ page, guard }) => {
+  await withTiny(async ({ origin, silentRequested }) => {
+    const tab = await guard.newTab(page);
+    await tab.goto(`${origin}/ok`);
+    await askFor(tab, '/api/silent');
+    await silentRequested;
+    await tab.close();
+    expect((await guard.settle(300)).problems).toEqual([]);
     guard.reset();
   });
 });
