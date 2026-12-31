@@ -1,5 +1,5 @@
 import { PlusIcon } from 'lucide-react';
-import { useState, type ReactElement, type ReactNode } from 'react';
+import { useId, useState, type ReactElement, type ReactNode } from 'react';
 import { Field } from '@/components/Field.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { Button } from '@/components/ui/button';
@@ -47,11 +47,15 @@ function FileDialog({
 const Cancel = () => <DialogClose render={<Button variant="outline">{t.cancel}</Button>} />;
 
 /** Said when it comes, which the text under a field is not. */
-const Refusal = ({ text }: { text: string | null }) => (
-  <div role="alert" className="text-sm wrap-anywhere text-destructive empty:absolute">
+const Refusal = ({ id, text }: { id: string; text: string | null }) => (
+  <div id={id} role="alert" className="text-sm wrap-anywhere text-destructive empty:absolute">
     {text !== null && <VisibleText text={text} />}
   </div>
 );
+
+/** The field that is refused also reads out why, before its hint. */
+const withRefusal = (error: string | null, refusal: string, hint: string | undefined) =>
+  error === null ? hint : [refusal, hint].filter(Boolean).join(' ');
 
 function NewFileForm({
   taken,
@@ -62,6 +66,7 @@ function NewFileForm({
 }) {
   const [path, setPath] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const refusal = useId();
 
   function add() {
     if (path.trim() === '') return setError(t.pathRequired);
@@ -89,7 +94,7 @@ function NewFileForm({
             spellCheck={false}
             autoComplete="off"
             aria-invalid={error !== null || undefined}
-            aria-describedby={describedBy}
+            aria-describedby={withRefusal(error, refusal, describedBy)}
             onChange={(e) => {
               setPath(e.target.value);
               setError(null);
@@ -97,7 +102,7 @@ function NewFileForm({
           />
         )}
       </Field>
-      <Refusal text={error} />
+      <Refusal id={refusal} text={error} />
       <DialogFooter>
         <Cancel />
         <Button type="submit">{t.newFile.add}</Button>
@@ -158,6 +163,7 @@ function UploadForm({
 }) {
   const [folder, setFolder] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const refusal = useId();
   return (
     <>
       <Field label={t.upload.folder} hint={t.upload.folderHint(entry)}>
@@ -183,7 +189,7 @@ function UploadForm({
             type="file"
             multiple
             aria-invalid={error !== null || undefined}
-            aria-describedby={describedBy}
+            aria-describedby={withRefusal(error, refusal, describedBy)}
             onChange={(e) => {
               const picked = [...(e.target.files ?? [])];
               // Refused, the same file can be chosen again.
@@ -196,7 +202,7 @@ function UploadForm({
           />
         )}
       </Field>
-      <Refusal text={error} />
+      <Refusal id={refusal} text={error} />
       <DialogFooter>
         <Cancel />
       </DialogFooter>

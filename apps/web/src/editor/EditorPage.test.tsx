@@ -63,6 +63,12 @@ const addedSkill = (text: string): FileDiff[] => [
   },
 ];
 
+/** What a screen reader reads after the name of the field. */
+const describedBy = (field: HTMLElement) =>
+  (field.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .map((id) => document.getElementById(id));
+
 const save = () => screen.getByRole('button', { name: 'Publish' });
 /** Chooses `name` in the folder list of a new skill. */
 async function chooseFolder(user: User, name: string) {
@@ -346,7 +352,9 @@ describe('EditorPage: editing', () => {
     const path = within(dialog).getByLabelText<HTMLInputElement>('Path');
     const refused = async (text: string) => {
       await user.click(within(dialog).getByRole('button', { name: 'Add the file' }));
-      expect(within(dialog).getByRole('alert').textContent).toBe(text);
+      const refusal = within(dialog).getByRole('alert');
+      expect(refusal.textContent).toBe(text);
+      expect(describedBy(path)).toContain(refusal);
     };
     await refused(strings.editor.pathRequired);
     await user.type(path, './scripts//run.sh');
@@ -357,12 +365,48 @@ describe('EditorPage: editing', () => {
     await user.type(path, 'docs/../x.md');
     await refused(strings.editor.paths.dotSegment);
     await user.clear(path);
+    expect(describedBy(path)).not.toContain(within(dialog).getByRole('alert'));
     await user.type(path, 'docs\\notes.md');
     await user.click(within(dialog).getByRole('button', { name: 'Add the file' }));
     const added = await screen.findByRole('button', { name: 'docs/notes.md New' });
     expect(added.getAttribute('aria-current')).toBe('true');
     typeInEditor(await findEditor(), 'x');
     expect(screen.getByRole('button', { name: 'docs/notes.md New' })).toBeTruthy();
+  });
+
+  it('a file that is refused is told of at the field it was chosen in', async () => {
+    signIn();
+    setupEdit();
+    const { user } = renderWithApp(routes, { route: EDIT });
+    await findEditor();
+    await user.click(screen.getByRole('button', { name: 'Upload' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Upload files' });
+    await user.type(within(dialog).getByLabelText('Into the folder'), '..');
+    const files = within(dialog).getByLabelText('Files');
+    await user.upload(files, new File(['x'], 'x.md'));
+    const refusal = within(dialog).getByRole('alert');
+    expect(refusal.textContent).toMatch(/^x\.md: /);
+    expect(describedBy(files)).toContain(refusal);
+  });
+
+  it('shows a hidden character of a path also after a folder', async () => {
+    signIn();
+    const path = 'docs/\uFEFFnotes.md';
+    setupEdit(
+      artifactView({
+        current: published(1, {
+          files: ['SKILL.md', path].map((p) => ({
+            path: p,
+            size: 9,
+            binary: false,
+            sha256: 'a'.repeat(64),
+          })),
+        }),
+      }),
+    );
+    renderWithApp(routes, { route: EDIT });
+    await findEditor();
+    expect(screen.getByRole('button', { name: 'docs/U+FEFFnotes.md' })).toBeTruthy();
   });
 
   it('a binary kept file is not editable', async () => {
