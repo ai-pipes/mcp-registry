@@ -194,9 +194,7 @@ func RegisterBridge(ctx context.Context, d Deps, agentID string, actor *string) 
 	if !created {
 		return none, errBridgeExists
 	}
-	if b, err = withNeeds(ctx, d, b); err != nil {
-		return none, err
-	}
+	b = withNeeds(ctx, d, b)
 	c, ok := credentialsFor(d, b, link)
 	if !ok {
 		return none, errors.New("bridge: the sealed key cannot be opened")
@@ -226,20 +224,24 @@ func RegisterBridge(ctx context.Context, d Deps, agentID string, actor *string) 
 }
 
 // withNeeds asks for the needs of the new bridge b before it is registered, so that the first card
-// the registry reads carries them, and returns the bridge as stored then. A failure to publish them
-// is left to the composition's job.
-func withNeeds(ctx context.Context, d Deps, b *Bridge) (*Bridge, error) {
+// the registry reads carries them, and returns the bridge as stored then. The row exists by now, so
+// no failure here ends the registration: it is logged and left to the jobs.
+func withNeeds(ctx context.Context, d Deps, b *Bridge) *Bridge {
 	if d.BridgeNeedsSource == nil {
-		return b, nil
+		return b
 	}
 	if err := d.BridgeNeedsSource.RepublishBridgeNeeds(ctx); err != nil {
 		warnBridge(d, "needs_not_published")
 	}
 	stored, err := d.Bridge.Get(ctx)
-	if err != nil || stored == nil || stored.Thumbprint != b.Thumbprint {
-		return b, err
+	if err != nil {
+		warnBridge(d, "needs_not_read")
+		return b
 	}
-	return stored, nil
+	if stored == nil || stored.Thumbprint != b.Thumbprint {
+		return b
+	}
+	return stored
 }
 
 // GetBridgeStatus reads the bridge.

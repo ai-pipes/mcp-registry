@@ -510,23 +510,6 @@ func TestCallAgentInvalidArgs(t *testing.T) {
 	}
 }
 
-// Until the composition wires the bridge an agent gets nothing, above all no MCP request.
-func TestCallAgentWithoutTheBridgeSendsNothing(t *testing.T) {
-	for name, unset := range map[string]func(*app.Deps){
-		"bridge":  func(d *app.Deps) { d.Bridge = nil },
-		"agents":  func(d *app.Deps) { d.Agents = nil },
-		"tracing": func(d *app.Deps) { d.Tracing = nil },
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newAgentHarness()
-			unset(&h.d)
-			wantText(t, h.ask(t, `{"text":"hi"}`), domain.TextTransport("Extractor"))
-			h.wantOneRow(t, domain.OutcomeTransportError)
-			h.nothingUpstream(t)
-		})
-	}
-}
-
 // No task of an agent is ever issued; a taskId that names one reaches nothing.
 func TestTaskOfAnAgentServerIsNotFound(t *testing.T) {
 	h := newAgentHarness()

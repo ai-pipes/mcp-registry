@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +28,7 @@ const (
 	brBridgeID = "1d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f02"
 	brAgent    = "2d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f03"
 	brDelegID  = "3d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f04"
+	brUnlisted = "4d6e3f9a-1b2c-4d3e-8f4a-5b6c7d8e9f05" // an http agent nobody allowed
 	brSub      = "alice"
 )
 
@@ -33,9 +36,10 @@ const (
 // bridge from its second registration on.
 type bridgeRegistry struct {
 	*stubRegistry
-	agentURL string
 
 	mu            sync.Mutex
+	agentURL      string
+	unlistedURL   string
 	registrations int
 	exchanges     []url.Values
 	issued        []string // the access tokens of the exchanges that succeeded
@@ -70,22 +74,66 @@ func (r *bridgeRegistry) serveBridge(w http.ResponseWriter, req *http.Request) {
 		_ = req.ParseForm()
 		r.token(req.PostForm, answer)
 	case "/api/v1/agents/" + brAgent:
-		answer(200, map[string]any{
-			"id": brAgent, "label": "Extractor", "lifecycle": "active",
-			"agent_card_url": r.agentURL + "/.well-known/agent-card.json",
-			"card":           map[string]any{"protocol": "1.0", "accepts_delegated": true},
-		})
+		r.agent(brAgent, r.at(&r.agentURL), answer)
 	case "/api/v1/agents/" + brAgent + "/card":
-		answer(200, map[string]any{
-			"name": "Extractor",
-			"supportedInterfaces": []any{map[string]any{
-				"url": r.agentURL + "/a2a", "protocolBinding": "JSONRPC", "protocolVersion": "1.0",
-			}},
-			"skills": []any{map[string]any{"id": "extract-content", "name": "Extract", "description": "Extracts."}},
-		})
+		r.card(r.at(&r.agentURL), answer)
+	case "/api/v1/agents/" + brUnlisted:
+		r.agent(brUnlisted, r.at(&r.unlistedURL), answer)
+	case "/api/v1/agents/" + brUnlisted + "/card":
+		r.card(r.at(&r.unlistedURL), answer)
 	default:
 		r.serve(w, req)
 	}
+}
+
+func (r *bridgeRegistry) at(address *string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return *address
+}
+
+// move makes the agent's card name another address.
+func (r *bridgeRegistry) move(address string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.agentURL = address
+}
+
+func (r *bridgeRegistry) agent(id, address string, answer func(int, any)) {
+	answer(200, map[string]any{
+		"id": id, "label": "Extractor", "lifecycle": "active",
+		"agent_card_url": address + "/.well-known/agent-card.json",
+		"card":           map[string]any{"protocol": "1.0", "accepts_delegated": true},
+	})
+}
+
+func (r *bridgeRegistry) card(address string, answer func(int, any)) {
+	answer(200, map[string]any{
+		"name": "Extractor",
+		"supportedInterfaces": []any{map[string]any{
+			"url": address + "/a2a", "protocolBinding": "JSONRPC", "protocolVersion": "1.0",
+		}},
+		"skills": []any{map[string]any{"id": "extract-content", "name": "Extract", "description": "Extracts."}},
+	})
+}
+
+// untouched is a server that counts the connections made to it.
+func untouched(t *testing.T, tls bool) (string, *atomic.Int32) {
+	t.Helper()
+	n := &atomic.Int32{}
+	s := httptest.NewUnstartedServer(http.NotFoundHandler())
+	s.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			n.Add(1)
+		}
+	}
+	if tls {
+		s.StartTLS()
+	} else {
+		s.Start()
+	}
+	t.Cleanup(s.Close)
+	return s.URL, n
 }
 
 // token is the token service: the ID token opens a consent, which the first poll finds given.
@@ -315,7 +363,6 @@ func TestBridgeWiringEndToEnd(t *testing.T) {
 	bearer, last := "Bearer "+reg.issued[len(reg.issued)-1], reg.exchanges[len(reg.exchanges)-1]
 	reg.mu.Unlock()
 	agent.mu.Lock()
-	defer agent.mu.Unlock()
 	if len(agent.calls) != 1 || agent.calls[0].Get("Authorization") != bearer || last.Get("scope") != "extract-content" ||
 		!strings.Contains(agent.calls[0].Get("Traceparent"), last.Get("txn")) || last.Get("txn") == "" {
 		t.Fatalf("agent saw %v", agent.calls)
@@ -324,6 +371,48 @@ func TestBridgeWiringEndToEnd(t *testing.T) {
 	    and txn = $1 and jti is not null and delegation_id = $2`, last.Get("txn"), brDelegID); n != 1 {
 		t.Fatalf("call log rows: %d", n)
 	}
+	sent := len(agent.calls)
+	agent.mu.Unlock()
+
+	// A card that moves to another host waits for review: nothing is called, there or here.
+	sync := jobOf(t, jobs.cat.module(), "catalog-sync")
+	moved, movedConns := untouched(t, true)
+	reg.move(moved)
+	if err := sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if held := admin("GET", "/api/servers/extractor", nil, 200); !strings.Contains(held, `"reviewUrl":"`+moved+`/a2a"`) {
+		t.Fatalf("after the card moved: %s", held)
+	}
+	if got := g.callTool(tok, "extractor.extract-content", args); !got.IsError || !strings.Contains(got.Text, "is not available") {
+		t.Fatalf("call of a held agent: %+v", got)
+	}
+	reg.move(agent.URL)
+	if err := sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// An http agent that is not allowed gets no address, so nothing is sent to it.
+	unlisted, unlistedConns := untouched(t, false)
+	reg.mu.Lock()
+	reg.unlistedURL = unlisted
+	reg.mu.Unlock()
+	plain := admin("POST", "/api/servers", map[string]any{
+		"slug": "plain", "name": "Plain", "description": "d", "kind": "a2a", "agentId": brUnlisted,
+		"access": map[string]any{"kind": "groups", "groups": []string{"mcp-users"}},
+	}, 201)
+	if !strings.Contains(plain, "must use https") || strings.Contains(plain, unlisted) {
+		t.Fatalf("unlisted http agent: %s", plain)
+	}
+	if got := g.callTool(tok, "plain.extract-content", args); !got.IsError {
+		t.Fatalf("call of an unlisted http agent: %+v", got)
+	}
+	agent.mu.Lock()
+	if len(agent.calls) != sent || movedConns.Load() != 0 || unlistedConns.Load() != 0 {
+		t.Fatalf("sent: agent %d of %d, moved %d, unlisted %d", len(agent.calls), sent, movedConns.Load(), unlistedConns.Load())
+	}
+
+	agent.mu.Unlock()
 
 	// A bridge made anew asks for the needs, so its first card carries them.
 	admin("DELETE", "/api/ecosystem/bridge", nil, 204)

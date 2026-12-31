@@ -27,9 +27,15 @@ type fakeBridgeRepo struct {
 	app.BridgeRepository
 	row   *app.Bridge
 	audit []kernel.AuditEntry
+	// getErr fails the next Get, once.
+	getErr error
 }
 
 func (r *fakeBridgeRepo) Get(context.Context) (*app.Bridge, error) {
+	if err := r.getErr; err != nil {
+		r.getErr = nil
+		return nil, err
+	}
 	if r.row == nil {
 		return nil, nil
 	}
@@ -556,5 +562,33 @@ func TestRegisterBridgeSurvivesNoNeeds(t *testing.T) {
 	e.f.Deps.BridgeNeedsSource = republisher{err: errors.New("no catalog")}
 	if s := e.register(t); !s.Configured || len(e.br.registered) != 1 {
 		t.Fatalf("%+v, registrations %v", s, e.br.registered)
+	}
+}
+
+// unreadableAfterRepublish publishes the needs and makes the read that follows fail.
+type unreadableAfterRepublish struct{ republisher }
+
+func (r unreadableAfterRepublish) RepublishBridgeNeeds(ctx context.Context) error {
+	err := r.republisher.RepublishBridgeNeeds(ctx)
+	r.e.repo.getErr = errors.New("database gone")
+	return err
+}
+
+// The row is stored by then, so a failed read is logged and the registration goes on; the job sends
+// the needs that were not read.
+func TestRegisterBridgeSurvivesAnUnreadableRow(t *testing.T) {
+	e := newBridgeEnv()
+	var records strings.Builder
+	e.f.Deps.Logger = ecoLogger{b: &records}
+	e.f.Deps.BridgeNeedsSource = unreadableAfterRepublish{republisher{t: t, e: e}}
+	if s := e.register(t); !s.Configured || len(e.br.registered) != 1 {
+		t.Fatalf("%+v, registrations %v", s, e.br.registered)
+	}
+	if !strings.Contains(records.String(), "needs_not_read") || strings.Contains(records.String(), "database gone") {
+		t.Fatalf("records %s", records.String())
+	}
+	e.sync(t)
+	if len(e.br.registered) != 2 || *e.repo.row.RegisteredVersion != e.repo.row.NeedsVersion {
+		t.Fatalf("registrations %v, version %v of %d", e.br.registered, *e.repo.row.RegisteredVersion, e.repo.row.NeedsVersion)
 	}
 }

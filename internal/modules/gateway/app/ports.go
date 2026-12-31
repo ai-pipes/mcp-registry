@@ -170,8 +170,7 @@ type Deps struct {
 	// Envelopes seals the state the agent carries between requests (input exchanges, tasks). Nil
 	// means none can be issued: an upstream's input request or task is answered as unsupported.
 	Envelopes Envelopes
-	// Bridge, Agents and Tracing serve calls to agents (a2a servers). Without all three such a
-	// call is answered as unavailable and nothing is sent.
+	// Bridge, Agents and Tracing serve calls to agents (a2a servers); gateway.New requires all three.
 	Bridge  BridgeTokens
 	Agents  AgentCaller
 	Tracing Tracing

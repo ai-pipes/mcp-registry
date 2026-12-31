@@ -54,9 +54,6 @@ type agentCall struct {
 // callAgent runs the tool of an a2a server. The server's timeout, from start, bounds the whole
 // call: the tokens, the requests and the waits between them.
 func callAgent(ctx context.Context, d Deps, c CallToolCommand, server *catalog.ServerCallTarget, tool catalog.ToolView, args json.RawMessage, start time.Time, log *bridgeLog) (ended, error) {
-	if d.Bridge == nil || d.Agents == nil || d.Tracing == nil {
-		return failed(domain.OutcomeTransportError, domain.TextTransport(server.Name)), nil
-	}
 	txn, traceparent := d.Tracing.NewTrace()
 	log.txn = txn
 	if tc, ok := kernel.TraceContextOf(ctx); ok {
