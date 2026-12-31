@@ -154,7 +154,7 @@ function Changes({
 
 /**
  * Whether the version on the screen took the place of one that was read here. One is read once its
- * changes came, or did not, or a note was begun; one left from a visit before is not.
+ * changes came, or did not, or a note was begun; one left from a visit before only by a note.
  */
 function useReplaced(pendingId: string | undefined, read: boolean): boolean {
   const [last, setLast] = useState<{ id: string | null; replaced: boolean }>({
@@ -213,7 +213,7 @@ function Review({
     useDiff(kind, slug, from, 'pending', { ...waiting, enabled: pending !== null }),
     [from, pending?.id].join('/'),
   );
-  const replaced = useReplaced(pending?.id, confirmed && (!diff.loading || note !== ''));
+  const replaced = useReplaced(pending?.id, note !== '' || (confirmed && !diff.loading));
   // Another version may be on the screen by now: the refusal is not about that one.
   const refused = refusal && (
     <ErrorAlert

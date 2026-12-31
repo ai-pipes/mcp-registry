@@ -756,6 +756,36 @@ describe('ReviewPage', () => {
       expect(screen.queryByText(SWAPPED)).toBeNull();
     });
 
+    it('a note begun for one that is only remembered counts as reading it', async () => {
+      signIn('member', 'u2');
+      const { load, replace } = replaceable();
+      load();
+      const { router, user } = open();
+      await screen.findByText(PENDING_ID);
+      await act(() => router.navigate('/reviews'));
+      await screen.findByRole('heading', { level: 1, name: 'Reviews' });
+      let answer!: () => void;
+      const slow = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      server.use(
+        http.get('/api/artifacts/skill/deploy-docker', async () => {
+          await slow;
+          return HttpResponse.json(artifactView({ hasPending: true, pending: next }));
+        }),
+      );
+      replace();
+      await act(() => router.navigate('/reviews/skill/deploy-docker'));
+      await user.type(await noteField(), 'Keep the example');
+      expect(screen.queryByText(SWAPPED)).toBeNull();
+      answer();
+      expect(await screen.findByText(SWAPPED)).toBeTruthy();
+      expect(
+        screen.getByText('This is the newer one, with its own changes. Your note is still here.'),
+      ).toBeTruthy();
+      expect((await noteField()).value).toBe('Keep the example');
+    });
+
     it('has a place that a screen reader knows before anything is said in it', async () => {
       signIn('member', 'u2');
       replaceable();
