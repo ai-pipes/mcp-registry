@@ -768,6 +768,28 @@ test('T10 a body that begins while the verdict waits for another one is waited f
   });
 });
 
+test('T10 the request that an answer leads to a moment later is waited for too', async ({
+  page,
+  guard,
+}) => {
+  await withTiny(async ({ origin, silentRequested, breakSilence }) => {
+    await page.goto(`${origin}/ok`);
+    guard.secret(SECRET, 'the probe secret');
+    await page.evaluate(() => {
+      void fetch('/api/silent')
+        .then((r) => r.text())
+        .then(() => setTimeout(() => void fetch('/api/tokens').then((r) => r.text()), 200));
+    });
+    await silentRequested;
+    const { verdict } = await beginVerdict(page, guard);
+    breakSilence();
+    expect((await verdict).problems.join('\n')).toContain(
+      `the probe secret is in the response to GET ${origin}/api/tokens`,
+    );
+    guard.reset();
+  });
+});
+
 test('T10 a request without an answer when the test ends is a failure that names it', async ({
   page,
   guard,

@@ -28,8 +28,8 @@
 //     `-- T9  Playwright saw the response on a page and no record of that page exists .. FAILURE
 //
 //   T10  asked for, and not answered when the verdict begins: the answer is awaited within the same
-//        grace as the reads of T8, with whatever the page asks for meanwhile. None by then is a
-//        FAILURE that names the request. Not awaited: what a closed page or a left document asked for.
+//        grace as the reads of T8, with whatever the page asks for meanwhile, also a moment after
+//        the last answer. None by then is a FAILURE that names the request. Not awaited: what a closed page or a left document asked for.
 //
 // What does NOT excuse a failed read:
 //   N2  a same-document (history API) route change, or a document's own commit (the baseline for its
@@ -68,8 +68,9 @@ const CREATES_TOKEN = /^\/api\/(tokens(\/[^/]+\/rotate)?|users\/[^/]+\/tokens)$/
 const GRACE_MS = 5000;
 
 /**
- * How long a page must ask for nothing before it may be left (`answersRead`): one answer leads to
- * the next request (who is signed in, then the folders, then the reviews). As `networkidle` has it.
+ * How long a page must ask for nothing before it may be left (`answersRead`) and before the verdict:
+ * one answer leads to the next request (who is signed in, then the folders, then the reviews). As
+ * `networkidle` has it.
  */
 const QUIET_MS = 500;
 /** The upper bound of that wait. */
@@ -129,6 +130,8 @@ interface PageState {
   asked: Map<string, { loaderId: string; what: string; api: boolean; answered: boolean }>;
   /** When an `/api/` request last started or ended. */
   apiAt: number;
+  /** When any request last started, was answered or ended. */
+  activeAt: number;
   cached: Set<string>;
   methods: Map<string, string>;
   closed: boolean;
@@ -432,6 +435,7 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
     open: new Map(),
     asked: new Map(),
     apiAt: 0,
+    activeAt: 0,
     cached: new Set(),
     methods: new Map(),
     closed: false,
@@ -473,7 +477,8 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
       api,
       answered: false,
     });
-    if (api) st.apiAt = Date.now();
+    st.activeAt = Date.now();
+    if (api) st.apiAt = st.activeAt;
   });
   cdp.on('Network.requestServedFromCache', (e: { requestId: string }) => {
     st.cached.add(e.requestId);
@@ -506,6 +511,7 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
     const isDocument = e.type === 'Document';
     const asked = st.asked.get(e.requestId);
     if (asked) asked.answered = true;
+    st.activeAt = Date.now();
     const rec = makeRec(page, st, {
       requestId: e.requestId,
       method: st.methods.get(e.requestId) ?? 'GET',
@@ -566,7 +572,8 @@ async function doAttach(context: BrowserContext, page: Page, w: Watched): Promis
 const isApi = (url: string): boolean => new URL(url).pathname.startsWith('/api/');
 
 function settleAsked(st: PageState, requestId: string): void {
-  if (st.asked.get(requestId)?.api === true) st.apiAt = Date.now();
+  st.activeAt = Date.now();
+  if (st.asked.get(requestId)?.api === true) st.apiAt = st.activeAt;
   st.asked.delete(requestId);
 }
 
@@ -670,8 +677,8 @@ const unanswered = (w: Watched): string[] =>
 
 /**
  * Waits until nothing the browser has begun is open: every request has its answer and every answer
- * is read (T8, T10). What begins meanwhile is waited for too. What is still open at the end of
- * `graceMs` is for the caller to judge.
+ * is read (T8, T10), and no page has asked for anything more for `QUIET_MS`. What is still open at the
+ * end of `graceMs` is for the caller to judge.
  */
 async function nothingOpen(w: Watched, graceMs: number): Promise<void> {
   const deadline = Date.now() + graceMs;
@@ -682,7 +689,9 @@ async function nothingOpen(w: Watched, graceMs: number): Promise<void> {
       Promise.allSettled([...w.states.values()].map((st) => st.cdp.send('Page.getFrameTree'))),
       left,
     );
-    if (w.records.every((r) => r.outcome !== null) && unanswered(w).length === 0) return;
+    const last = Math.max(0, ...[...w.states.values()].map((st) => (st.closed ? 0 : st.activeAt)));
+    const quiet = Date.now() - last >= QUIET_MS;
+    if (quiet && w.records.every((r) => r.outcome !== null) && unanswered(w).length === 0) return;
     if (Date.now() >= deadline) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
     await look();
