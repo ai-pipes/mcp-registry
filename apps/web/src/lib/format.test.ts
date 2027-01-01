@@ -6,6 +6,7 @@ import {
   formatShortDate,
   formatShortDateTime,
   formatWeekday,
+  unbroken,
 } from './format.ts';
 
 const at = (now: string) => vi.useFakeTimers({ now: new Date(now), toFake: ['Date'] });
@@ -53,6 +54,15 @@ it.each([
   vi.stubEnv('TZ', 'America/New_York');
   at('2026-12-26T10:00:00Z');
   expect(formatShortDate(iso)).toBe(text);
+});
+
+it.each([
+  ['Jan 4', 'Jan\u00A04'],
+  ['Mar 10, 2027', 'Mar\u00A010,\u00A02027'],
+  ['Dec 24, 9:15 PM', 'Dec\u00A024, 9:15\u00A0PM'],
+  ['Dec 24, 2025, 10:15 PM', 'Dec\u00A024,\u00A02025, 10:15\u00A0PM'],
+])('unbroken lets a line end only before the time: %s', (text, kept) => {
+  expect(unbroken(text)).toBe(kept);
 });
 
 describe('formatLogTime', () => {

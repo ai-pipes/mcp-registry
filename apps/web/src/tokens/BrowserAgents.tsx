@@ -4,7 +4,6 @@ import { useRef, useState, type RefObject } from 'react';
 import { api } from '@/api/client.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
-import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { Panel, PANEL_ALERT, PANEL_HINT, PanelLoading } from '@/components/Panel.tsx';
 import { PartAlert } from '@/components/PartAlert.tsx';
 import {
@@ -22,6 +21,7 @@ import { visibleText } from '@/lib/hiddenText.ts';
 import { notify } from '@/lib/notify.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
+import { RevokeButton } from './RevokeButton.tsx';
 
 const t = strings.oauth.agents;
 
@@ -75,7 +75,7 @@ export function BrowserAgents({
       )}
       {agents.data && agents.data.length > 0 && (
         <div className="@container">
-          <Table className="@max-[760px]:table-stacked">
+          <Table className="@max-[760px]:table-stacked @max-[760px]:border-t">
             <TableHeader>
               <TableRow>
                 <TableHead>{t.name}</TableHead>
@@ -100,18 +100,14 @@ export function BrowserAgents({
                   </TableCell>
                   <TableCell>
                     <div className="flex justify-end @max-[760px]:justify-start">
-                      <HandOverButton
+                      <RevokeButton
                         heir={panel}
-                        variant="ghost"
-                        className="text-destructive"
-                        aria-label={visibleText(t.revokeAria(agent.clientName))}
+                        label={t.revokeAria(agent.clientName)}
                         onClick={() => {
                           setRevoking(agent);
                           setAsking(true);
                         }}
-                      >
-                        {t.revoke}
-                      </HandOverButton>
+                      />
                     </div>
                   </TableCell>
                 </TableRow>

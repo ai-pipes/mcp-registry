@@ -42,6 +42,9 @@ export function formatDay(iso: string): string {
   return new Intl.DateTimeFormat(LOCALE, { month: 'short', day: 'numeric' }).format(new Date(iso));
 }
 
+/** A date or a time of the above that a line does not end inside of, only between the two. */
+export const unbroken = (text: string): string => text.replace(/ (?!\d{1,2}:)/g, '\u00A0');
+
 /** The weekday of a calendar day (YYYY-MM-DD), which is the same day in every zone. */
 export function formatWeekday(day: string, weekday: 'short' | 'long'): string {
   return new Intl.DateTimeFormat(LOCALE, { weekday, timeZone: 'UTC' }).format(

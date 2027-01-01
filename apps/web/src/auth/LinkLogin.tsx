@@ -192,11 +192,11 @@ function LinksOff({ signedIn, onBack }: { signedIn: boolean; onBack: () => void 
   return (
     <SoloPage title={t.linksDisabledTitle}>
       <p>{t.linksDisabled}</p>
-      <div>
+      <SoloActions>
         <Button ref={back} variant="outline" onClick={onBack}>
           {signedIn ? t.linksDisabledHome : t.linksDisabledBack}
         </Button>
-      </div>
+      </SoloActions>
     </SoloPage>
   );
 }

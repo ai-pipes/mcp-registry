@@ -11,8 +11,8 @@ export const PANEL_ROW =
 
 export const CARD = 'overflow-hidden rounded-xl border bg-card';
 export const PANEL_TITLE = 'text-lg leading-[1.3] font-semibold tracking-[-0.02em]';
-/** What the list of a panel is, under its title. */
-export const PANEL_HINT = 'px-4 pb-4 text-[0.8125rem] text-muted-foreground md:px-6';
+/** What the list of a panel is, close under its title. */
+export const PANEL_HINT = '-mt-2 px-4 pb-4 text-[0.8125rem] text-muted-foreground md:px-6';
 /** An alert between the title of a panel and its content. */
 export const PANEL_ALERT = 'mx-4 mb-5 w-auto md:mx-6';
 /** In a narrow place of a wide window: the button stays under the text, as on a phone. */

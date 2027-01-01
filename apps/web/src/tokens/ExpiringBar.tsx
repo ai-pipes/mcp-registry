@@ -2,7 +2,7 @@ import type { TokenSummary } from '@mcp/contracts';
 import type { ReactNode, RefObject } from 'react';
 import { Bar } from '@/components/Bar.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
-import { formatDay } from '@/lib/format.ts';
+import { formatDay, unbroken } from '@/lib/format.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
 import { toRenew } from './lifetime.ts';
@@ -29,7 +29,7 @@ export function ExpiringBar({
   if (first && soon.length === 1) {
     bar = (
       <Bar
-        title={visibleText(t.expiresOn(first.name, formatDay(first.expiresAt)))}
+        title={visibleText(t.expiresOn(first.name, unbroken(formatDay(first.expiresAt))))}
         actions={
           <HandOverButton
             // The button of another token is another one: the focus does not go over to it unseen.

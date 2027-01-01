@@ -4,7 +4,7 @@ import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { queryKeys } from '@/api/queries.ts';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
-import { formatDay, formatShortDate, formatShortDateTime } from '@/lib/format.ts';
+import { formatDay, formatShortDate, formatShortDateTime, unbroken } from '@/lib/format.ts';
 import { cached } from '../../test/cached.ts';
 import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
@@ -88,6 +88,7 @@ describe('the bar about tokens that expire soon', () => {
     );
     const { user, queryClient } = open();
     const text = await screen.findByText(`Token “ci” expires on ${formatDay(expiresAt)}`);
+    expect(text.textContent).toContain(unbroken(formatDay(expiresAt)));
     const status = text.closest<HTMLElement>('[role="status"]')!;
     await user.click(within(status).getByRole('button', { name: 'Renew token ci' }));
     const dialog = await screen.findByRole('dialog', { name: 'Renew token “ci”?' });
@@ -143,8 +144,8 @@ describe('agents that signed in through the browser', () => {
     const { user } = open();
     const revoke = await button('Revoke Claude');
     const cells = within(screen.getByRole('row', { name: /Claude/ })).getAllByRole('cell');
-    expect(cells[1]?.textContent).toBe('Dec 1, 2025');
-    expect(cells[2]?.textContent).toMatch(/^Dec 4, 2025/);
+    expect(cells[1]?.textContent).toBe(unbroken('Dec 1, 2025'));
+    expect(cells[2]?.textContent).toMatch(/^Dec\s4,\s2025/);
     await user.click(revoke);
     expect(await screen.findByRole('alertdialog', { name: 'Revoke Claude?' })).toBeTruthy();
     await confirm(user, 'Cancel');
@@ -315,8 +316,8 @@ describe('the list of tokens', () => {
     const [today, later] = [inDays(0.5), inDays(3)];
     serveTokens([token('today', { expiresAt: today }), token('later', { expiresAt: later })]);
     open();
-    expect(await expires('today')).toBe(formatShortDateTime(today));
-    expect(await expires('later')).toBe(formatShortDate(later));
+    expect(await expires('today')).toBe(unbroken(formatShortDateTime(today)));
+    expect(await expires('later')).toBe(unbroken(formatShortDate(later)));
   });
 
   it('keeps the focus when the last one is revoked', async () => {

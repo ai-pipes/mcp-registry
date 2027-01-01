@@ -4,6 +4,7 @@ import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { queryKeys } from '@/api/queries.ts';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
+import { unbroken } from '@/lib/format.ts';
 import { cached } from '../../../test/cached.ts';
 import { userSummary } from '../../../test/fixtures.ts';
 import { errorResponse, server, signIn } from '../../../test/msw/handlers.ts';
@@ -244,7 +245,7 @@ describe('TokensPanel without the latest answer', () => {
     expect(await state('laptop')).toBe('Active');
     // It may have been used since: "never" would be a reason to revoke it.
     expect(await lastUsed('laptop')).toBe('Not known');
-    expect(await lastUsed('ci')).toContain('Dec 25, 2025');
+    expect(await lastUsed('ci')).toContain(unbroken('Dec 25, 2025'));
     answer([REVOKED]);
     await refetch(view);
     expect(await screen.findByText('No tokens that work')).toBeTruthy();

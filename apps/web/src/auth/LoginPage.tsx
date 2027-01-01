@@ -2,7 +2,7 @@ import { useSearchParams } from 'react-router';
 import { useAuthMethods } from '@/api/queries.ts';
 import { Bar } from '@/components/Bar.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { SoloLoading, SoloPage } from '@/components/SoloPage.tsx';
+import { SoloActions, SoloLoading, SoloPage } from '@/components/SoloPage.tsx';
 import { buttonVariants } from '@/components/ui/button';
 import { CopyBlock, CopyGroup } from '@/home/CopyBlock.tsx';
 import { strings } from '@/strings.ts';
@@ -59,11 +59,11 @@ export function LoginPage({
       {way === 'sso' && (
         <>
           <p className="text-muted-foreground">{t.hint}</p>
-          <div>
+          <SoloActions>
             <a href={href} className={buttonVariants()}>
               {t.submit}
             </a>
-          </div>
+          </SoloActions>
         </>
       )}
       {way === 'link' && (

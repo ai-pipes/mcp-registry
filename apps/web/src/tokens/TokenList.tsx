@@ -20,6 +20,7 @@ import { visibleText } from '@/lib/hiddenText.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
 import { daysLeft, isLive, toRenew } from './lifetime.ts';
+import { RevokeButton } from './RevokeButton.tsx';
 import { useTokenRotation } from './RotateTokenDialog.tsx';
 
 const t = strings.tokens;
@@ -118,12 +119,13 @@ export function TokenList({
   const stateOf = (token: TokenSummary) => {
     if (token.revokedAt !== null) {
       return (
-        <>
+        // In a card on one line: below it is the line of another date.
+        <div className="@max-[760px]:flex @max-[760px]:items-center @max-[760px]:gap-1.5">
           <StatusLabel tone="muted">{t.revoked}</StatusLabel>
           <div className="text-[0.8125rem] text-muted-foreground">
             <When iso={token.revokedAt} />
           </div>
-        </>
+        </div>
       );
     }
     if (!isLive(token, now)) return <StatusLabel tone="muted">{t.expired}</StatusLabel>;
@@ -143,7 +145,7 @@ export function TokenList({
       {shown.length > 0 && (
         <div className="@container">
           {/* Narrower gaps than a table has: both buttons of a row must fit. */}
-          <Table className="@max-[760px]:table-stacked @min-[760px]:[&_:is(td,th):not(:first-child)]:pl-2">
+          <Table className="@max-[760px]:table-stacked @max-[760px]:border-t @min-[760px]:[&_:is(td,th):not(:first-child)]:pl-2">
             <TableHeader>
               <TableRow>
                 <TableHead>{t.columns.name}</TableHead>
@@ -167,18 +169,14 @@ export function TokenList({
                     <>
                       {rotation.actions(token)}
                       {token.revokedAt === null && (
-                        <HandOverButton
+                        <RevokeButton
                           heir={heir}
-                          variant="ghost"
-                          className="text-destructive"
-                          aria-label={visibleText(t.revokeAria(token.name))}
+                          label={t.revokeAria(token.name)}
                           onClick={() => {
                             setRevoking(token);
                             setAsking(true);
                           }}
-                        >
-                          {t.revoke}
-                        </HandOverButton>
+                        />
                       )}
                     </>
                   }
