@@ -160,10 +160,15 @@ export function Guide({
   // Lives only here: gone when the person dismisses it, or with the page.
   const [created, setCreated] = useState<CreateTokenResponse | null>(null);
   const [typing, setTyping] = useState(false);
-  const create = useCreateToken('/api/tokens', queryKeys.tokens, (answer) => {
-    setCreated(answer);
-    setTyping(false);
-  });
+  const create = useCreateToken(
+    '/api/tokens',
+    queryKeys.tokens,
+    (answer) => {
+      setCreated(answer);
+      setTyping(false);
+    },
+    true, // no dialog that could close
+  );
   const creating = create.isPending && created === null;
   // Step 1 tells it itself, when it is open. Once the person went on with an agent, the form is gone.
   const failedAway = create.isError && !open.includes('agent') && !(leftSetup && hasAgent);

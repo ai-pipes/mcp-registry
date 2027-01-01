@@ -82,7 +82,7 @@ export function CreateTokenDialog({
   const [opening, setOpening] = useState(0);
   // Lives only in this component: gone when the dialog closes or the page is left.
   const [created, setCreated] = useState<CreateTokenResponse | null>(null);
-  const create = useCreateToken(path, listKey, setCreated);
+  const create = useCreateToken(path, listKey, setCreated, open);
 
   function change(next: boolean) {
     // Only the request itself blocks closing: once the token is shown, Done always closes.

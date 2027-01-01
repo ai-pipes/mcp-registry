@@ -46,11 +46,14 @@ function BrowserSetup({
 }
 
 function Content({
+  open,
   browser,
   creating,
   onHolding,
   onClose,
 }: {
+  /** False while the dialog fades out. */
+  open: boolean;
   browser: boolean;
   /** Told whether a token is being created: the dialog does not close then. */
   creating: RefObject<boolean>;
@@ -62,7 +65,7 @@ function Content({
   const [prefersToken, setPrefersToken] = useState(false);
   // Lives only here: gone with the dialog.
   const [created, setCreated] = useState<CreateTokenResponse | null>(null);
-  const create = useCreateToken('/api/tokens', queryKeys.tokens, setCreated);
+  const create = useCreateToken('/api/tokens', queryKeys.tokens, setCreated, open);
   const agents = useRef<HTMLFieldSetElement>(null);
   const steps = useRef<HTMLDivElement>(null);
 
@@ -185,6 +188,7 @@ export function ConnectAgentDialog({
       <DialogContent showCloseButton={false} finalFocus={finalFocus}>
         <Content
           key={shown.opening}
+          open={open}
           browser={shown.browser ?? true}
           creating={creating}
           onHolding={setHolding}

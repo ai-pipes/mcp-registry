@@ -16,11 +16,13 @@ export function useCreateToken(
   path: string,
   listKey: QueryKey,
   onCreated: (created: CreateTokenResponse) => void,
+  open: boolean,
 ) {
   return useNewToken(
     (body: CreateTokenRequest) => api.post(path, body, CreateTokenResponse),
     listKey,
     onCreated,
+    open,
   );
 }
 

@@ -29,21 +29,26 @@ const DEFAULT_GRACE_HOURS = '24';
 const MAX_GRACE_HOURS = 720;
 
 /** `POST /api/tokens/:id/rotate`. */
-function useRotateToken(listKey: QueryKey, onRotated: (created: CreateTokenResponse) => void) {
+function useRotateToken(
+  listKey: QueryKey,
+  onRotated: (created: CreateTokenResponse) => void,
+  open: boolean,
+) {
   return useNewToken(
     ({ id, body }: { id: string; body: RotateTokenRequest }) =>
       api.post(`/api/tokens/${encodeURIComponent(id)}/rotate`, body, CreateTokenResponse),
     listKey,
     onRotated,
+    open,
   );
 }
 
 /**
- * The rotation dialog for `token`, which it still names while it fades out: how long the old token keeps working
- * (hours, default 24), then the new token with the same name, shown only here and only once.
- * It lives on the page, not in the token's row: the list refresh after a rotation may show the
- * old token dead and drop its row's actions, which must not take the one-time value with it. Nor does
- * a press outside of the dialog.
+ * The rotation dialog for `token`, which it still names while it fades out: how long the old token
+ * keeps working (hours, default 24), then the new token with the same name, shown only here and only
+ * once. It lives on the page, not in the token's row: the list refresh after a rotation may show the
+ * old token dead and drop its row's actions, which must not take the one-time value with it. Nor
+ * does a press outside of the dialog.
  */
 function RotateTokenDialog({
   open,
@@ -66,7 +71,7 @@ function RotateTokenDialog({
   const [graceError, setGraceError] = useState<string>();
   // Lives only in this component: gone when the dialog closes or the page is left.
   const [rotated, setRotated] = useState<CreateTokenResponse | null>(null);
-  const rotate = useRotateToken(listKey, setRotated);
+  const rotate = useRotateToken(listKey, setRotated, open);
 
   function change(next: boolean) {
     if (next) return;
@@ -80,7 +85,7 @@ function RotateTokenDialog({
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (token === null) return;
+    if (!open || token === null) return;
     const trimmed = grace.trim();
     const value = Number(trimmed);
     if (!/^\d+$/.test(trimmed) || value > MAX_GRACE_HOURS) {

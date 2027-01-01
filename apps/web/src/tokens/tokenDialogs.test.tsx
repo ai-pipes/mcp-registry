@@ -2,12 +2,14 @@ import type { TokenSummary } from '@mcp/contracts';
 import { onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http, type HttpResponseResolver } from 'msw';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
-import { queryKeys } from '@/api/queries.ts';
+import { queryKeys, useTokens } from '@/api/queries.ts';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { cached } from '../../test/cached.ts';
 import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
+import { CreateTokenDialog } from './CreateTokenDialog.tsx';
 import { TokensPage } from './TokensPage.tsx';
 
 const SECRET = 'sk_newSECRETSECRET';
@@ -335,4 +337,119 @@ describe('a dialog that fades out still says what it was about', () => {
     expect(question.textContent).toContain('Revoke token “laptop”?');
     expect(question.textContent).toContain('stops working at once');
   });
+});
+
+/** Sends the form of a dialog that has been closed and is still on the page. */
+const submitFading = (fading: HTMLElement, name?: string) => {
+  expect(fading.dataset).toHaveProperty('closed');
+  if (name !== undefined) {
+    fireEvent.change(within(fading).getByLabelText('Name'), { target: { value: name } });
+  }
+  fireEvent.submit(fading.querySelector('form')!);
+};
+const count = (path: string) => {
+  const calls = { made: 0 };
+  server.use(
+    http.post(path, () => {
+      calls.made += 1;
+      return created();
+    }),
+  );
+  return calls;
+};
+
+describe('a form that fades out sends nothing', () => {
+  it('the renewal, after Done: the next one begins with its own question', async () => {
+    serveTokens(LAPTOP, { ...LAPTOP, id: 'b', name: 'ci' });
+    const calls = count('/api/tokens/:id/rotate');
+    const app = open();
+    await app.user.click(await screen.findByRole('button', { name: 'Renew token laptop' }));
+    await screen.findByRole('dialog');
+    await press(app.user, 'Renew');
+    await dialog().findByText('The token is shown only once');
+    const fading = screen.getByRole('dialog');
+    fireEvent.click(within(fading).getByRole('button', { name: 'Done' }));
+    submitFading(fading);
+    await closed();
+    await waitFor(() => expect(app.queryClient.isMutating()).toBe(0));
+    await app.user.click(screen.getByRole('button', { name: 'Renew token ci' }));
+    expect(await screen.findByRole('dialog', { name: 'Renew token “ci”?' })).toBeTruthy();
+    expect(isKept(app)).toBe(false);
+    expect(calls.made).toBe(1);
+  });
+
+  it.each(['Done', 'Cancel', 'Escape', 'a press outside'])('a new token, after %s', async (how) => {
+    const calls = count('/api/tokens');
+    const app = open();
+    await app.user.click(await screen.findByRole('button', { name: 'Create a token' }));
+    const fading = await screen.findByRole('dialog');
+    await app.user.type(dialog().getByLabelText('Name'), 'ci');
+    if (how === 'Done') {
+      await press(app.user, 'Create');
+      await dialog().findByText('The token is shown only once');
+    }
+    if (how === 'Escape') fireEvent.keyDown(fading, { key: 'Escape' });
+    else if (how === 'a press outside') {
+      fireEvent.click(document.querySelector('[data-slot="dialog-overlay"]')!);
+    } else fireEvent.click(within(fading).getByRole('button', { name: how }));
+    submitFading(fading, 'late');
+    await closed();
+    await waitFor(() => expect(app.queryClient.isMutating()).toBe(0));
+    await app.user.click(screen.getByRole('button', { name: 'Create a token' }));
+    await screen.findByRole('dialog');
+    expect(dialog().getByLabelText('Name')).toBeTruthy();
+    expect(isKept(app)).toBe(false);
+    expect(calls.made).toBe(how === 'Done' ? 1 : 0);
+  });
+});
+
+/** Closes the dialog whatever it does, as a page may. */
+function Page() {
+  const [shown, setShown] = useState(true);
+  const tokens = useTokens();
+  return (
+    <>
+      <p>{tokens.data?.map(({ name }) => name)}</p>
+      <button type="button" onClick={() => setShown(!shown)}>
+        Turn
+      </button>
+      <CreateTokenDialog
+        open={shown}
+        onOpenChange={setShown}
+        path="/api/tokens"
+        listKey={queryKeys.tokens}
+      />
+    </>
+  );
+}
+const turn = () => act(() => screen.getByText('Turn').click());
+
+it('a value that comes for a closed dialog is not kept, and the list is read again', async () => {
+  let send!: () => void;
+  const held = new Promise<void>((resolve) => (send = resolve));
+  server.use(
+    http.post('/api/tokens', async () => {
+      await held;
+      serveTokens({ ...LAPTOP, name: 'made-late' });
+      return created();
+    }),
+  );
+  const app = renderWithApp(
+    <AuthProvider>
+      <Page />
+    </AuthProvider>,
+  );
+  await screen.findByRole('dialog');
+  await app.user.type(dialog().getByLabelText('Name'), 'ci');
+  await press(app.user, 'Create');
+  await dialog().findByRole('button', { name: 'Creating…' });
+  turn();
+  await closed();
+  // Opened again before the answer: it is still not the opening that asked.
+  turn();
+  await screen.findByRole('dialog');
+  send();
+  expect(await screen.findByText('made-late')).toBeTruthy();
+  expect(dialog().getByLabelText('Name')).toBeTruthy();
+  expect(isKept(app)).toBe(false);
 });

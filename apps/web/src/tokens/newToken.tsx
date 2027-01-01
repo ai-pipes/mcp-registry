@@ -1,6 +1,6 @@
 import { CreateTokenResponse } from '@mcp/contracts';
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { isAnswerLost, isApiError } from '@/api/errors.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { visibleText } from '@/lib/hiddenText.ts';
@@ -12,18 +12,31 @@ const t = strings.tokens;
  * A request that answers with the value of a token. The value must not sit in the shared
  * MutationCache (it would outlive the dialog), so it goes to `onCreated` and the mutation itself
  * holds no data; `gcTime: 0` drops the finished mutation as soon as nothing observes it.
+ *
+ * `open` is that of the dialog. Its form is still on the page while it fades out, and sends nothing
+ * then; a value that was asked for in another opening is dropped, or the next one would show it.
  */
 export function useNewToken<Variables>(
   request: (variables: Variables) => Promise<CreateTokenResponse>,
   listKey: QueryKey,
   onCreated: (created: CreateTokenResponse) => void,
+  open: boolean,
 ) {
   const client = useQueryClient();
   // `isPending` is known only after the next render: a double press would make two tokens.
   const running = useRef(false);
+  const opening = useRef<object | null>(null);
+  const askedIn = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    opening.current = open ? {} : null;
+    return () => {
+      opening.current = null;
+    };
+  }, [open]);
   const mutation = useMutation({
     mutationFn: async (variables: Variables): Promise<void> => {
-      onCreated(await request(variables));
+      const created = await request(variables);
+      if (opening.current !== null && opening.current === askedIn.current) onCreated(created);
     },
     gcTime: 0,
     networkMode: 'always', // a token asked for offline must not be made later by itself
@@ -42,8 +55,9 @@ export function useNewToken<Variables>(
   return {
     ...mutation,
     mutate: (variables: Variables) => {
-      if (running.current) return;
+      if (running.current || opening.current === null) return;
       running.current = true;
+      askedIn.current = opening.current;
       mutation.mutate(variables);
     },
   };

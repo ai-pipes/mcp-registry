@@ -1,5 +1,5 @@
 import { CreateTokenRequest, type TokenSummary } from '@mcp/contracts';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { useRef, useState } from 'react';
 import { describe, expect, it } from 'vite-plus/test';
@@ -483,6 +483,23 @@ describe('with a token', () => {
     expect(await screen.findByText('made-anyway')).toBeTruthy();
     expect(value('Name')).toBe('laptop');
   });
+
+  it.each(['Cancel', 'Escape', 'a press outside'])(
+    'is not made by the form that fades out after %s',
+    async (how) => {
+      const { user, posted, queryClient } = await openDialog({ browser: false });
+      const fading = screen.getByRole('dialog');
+      await user.type(dialog().getByLabelText('Name'), 'laptop');
+      if (how === 'Escape') fireEvent.keyDown(fading, { key: 'Escape' });
+      else if (how === 'Cancel') fireEvent.click(dialog().getByRole('button', { name: how }));
+      else fireEvent.click(document.querySelector('[data-slot="dialog-overlay"]')!);
+      expect(fading.dataset).toHaveProperty('closed');
+      fireEvent.submit(fading.querySelector('form')!);
+      await closed();
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      expect(posted).toEqual([]);
+    },
+  );
 
   it('closes without a question, and opens empty the next time', async () => {
     const { user } = await openDialog();
