@@ -17,7 +17,7 @@ import {
 const c = strings.connections;
 const CALLBACK = '/api/connections/callback';
 
-/** Deviation connect-any-site: the reference (2.4.0) refuses at once. */
+/** Deviation connect-any-site: the reference (3.0.1) refuses at once. */
 const anySite = process.env['E2E_CONNECT_ANY_SITE'] !== 'false';
 const REFERENCE = 'the reference refuses a provider on another site (deviation connect-any-site)';
 

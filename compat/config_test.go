@@ -435,7 +435,7 @@ func TestConfigNetworkAndRetention(t *testing.T) {
 		if r := admin.Do(t, "GET", "/api/auth/me", nil); r.Status != 200 {
 			t.Fatalf("the admin session on the other port: %d", r.Status)
 		}
-		if got := cliToolNames(t, led.session(token)); !slices.Equal(got, cliMetaTools(s)) {
+		if got := cliToolNames(t, led.session(token)); !slices.Equal(got, cliMetaTools()) {
 			t.Fatalf("tools on the other port: %v", got)
 		}
 	})

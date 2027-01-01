@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Deviation names one behaviour of the reference image (the published 2.4.0) that the image under
+// Deviation names one behaviour of the reference image (the published 3.0.1) that the image under
 // test deliberately does NOT reproduce (an owner decision). A scenario that touches it has two
 // expectations: the reference behaviour, asserted as before, and the decided behaviour, asserted
 // when the stack reports Fixed(deviation):
@@ -22,8 +22,8 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds eight deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
-// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers and connect-any-site.
+// The registry holds three deviations, decided against 3.0.1: migrations-3-1, tool-access and
+// connect-any-site.
 // The earlier ones are the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
@@ -35,8 +35,9 @@ import (
 // disable-deletes-connections, suspend-on-refused-login, max-login-age, service-accounts,
 // token-rotation, login-links-setting, logout-all, host-cookie-prefix), the seven 2.3.0 decided
 // against 2.2.1 (migrations-2-3, audit-context, audit-login-changes, local-groups, access-users,
-// ready-live-probes, metrics-endpoint) and the two 2.4.0 decided against 2.3.0 (mcp-oauth,
-// migrations-2-4).
+// ready-live-probes, metrics-endpoint), the two 2.4.0 decided against 2.3.0 (mcp-oauth,
+// migrations-2-4) and the seven 3.0.1 has over 2.4.0 (migration-sets, ee-downgrade-guard,
+// migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers).
 type Deviation string
 
 // DeviationInfo is one registry entry.
@@ -49,32 +50,8 @@ type DeviationInfo struct {
 // AllDeviations lists every deviation; a test checks that each is used by a scenario.
 var AllDeviations = []DeviationInfo{
 	{
-		ID:          DevMigrationSets,
-		Description: "a database holding another edition's migration (ee_0001_platform.sql): the reference refuses it as migrated by a newer version (exit 1, one fatal record) -> the image under test starts and leaves the row alone",
-	},
-	{
-		ID:          DevMigrations26,
-		Description: "a database the image under test migrated (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql, 0030_tool_access.sql) taken over by the reference, and a database the reference left taken over by the image under test: the reference takes the first and the image under test applies nothing -> the image under test applies exactly the migrations of this tree the reference lacks (0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql), and the reference refuses a database it did not migrate as migrated by a newer version (exit 1, one fatal record)",
-	},
-	{
-		ID:          DevEEDowngradeGuard,
-		Description: "a database whose enterprise restrictions are active (ee_platform.restrictions.active): the reference does not look at the table and starts -> the image under test refuses (exit 1, one fatal record) unless ALLOW_EE_DOWNGRADE=true, then starts with one warn record",
-	},
-	{
-		ID:          DevCLIOwnUsage,
-		Description: "a known command given wrong arguments (exit 2): the reference prints the usage of every command after the error line -> the image under test prints only that command's usage and the line `Run \"mcp-registry help\" to see every command.`; help, --help and -h: the reference refuses them as an unknown command (exit 2; without the configuration exit 1) -> the image under test prints every command's usage on stdout, exit 0, with or without the configuration",
-	},
-	{
-		ID:          DevMCP2026,
-		Description: "the inbound /mcp and the upstream client of MCP 2026-07-28 (design 2026-12-10): the reference serves JSON-RPC batches under every classic revision, answers an invalid initialize with -32603, subscriptions/listen with 404 -32601 and ignores a logLevel that is no level -> the image under test refuses a batch whose MCP-Protocol-Version names 2025-06-18 or later (400, -32600), answers an invalid initialize with -32602 acknowledges subscriptions/listen with an empty filter and ends it at once, and refuses a logLevel that is no level (400, -32602); and the reference speaks only the classic era to upstreams (initialize, so a modern-only upstream fails to sync), shows no protocol version and accepts Mcp-Method, Mcp-Name and Mcp-Param-* as the auth header name -> the image under test detects the era with server/discover and reaches modern upstreams in the 2026-07-28 era (re-probing a cached era that stops working, Mcp-Param-* from x-mcp-header), relays an upstream's input_required result to a modern agent as resultType input_required with a sealed requestState and the retry's inputResponses back to the upstream (a classic agent gets a text; the reference answers {\"content\":[]} and logs ok), relays an upstream's task to an agent declaring io.modelcontextprotocol/tasks (advertised by server/discover) under a sealed taskId and serves tasks/get, tasks/update and tasks/cancel (-32021 without the extension, also for a subscriptions/listen asking for taskIds; the reference projects the task as {\"content\":[]} and answers tasks/* 404 -32601), stores and shows the version (ServerView protocolVersion) and refuses those header names; and the reference forwards no trace context, logs no trace id and accepts traceparent, tracestate and baggage as the auth header name -> the image under test forwards an agent's traceparent and tracestate (from a 2026-07-28 _meta, else from the headers) to the upstream of the call (headers in both eras, _meta in the modern one; never baggage), names traceId in the access record and refuses those header names; and the reference advertises no client ID metadata documents -> the image under test adds client_id_metadata_document_supported: true to the authorization server metadata and refuses a URL client_id whose document is on a private address without connecting to it; and the reference opens no change stream to an upstream -> the image under test keeps one open on the leader to each upstream that announced tools.listChanged (subscriptions/listen in the 2026-07-28 era, the session's GET stream before it) and syncs the server as the scheduler about 10 s after a notifications/tools/list_changed (catalog sync record via list_changed)",
-	},
-	{
-		ID:          DevArtifactsMCP,
-		Description: "/mcp of the 3.0.0 artifacts (spec 2026-12-13 sections 5 and 7, approved by the owner): the reference lists four tools, capabilities {\"tools\":{\"listChanged\":false}} and the gateway's instructions -> the image under test lists the four tools unchanged and then search_skills, list_folders, get_skill, adds \"resources\":{\"listChanged\":false} and \"extensions\":{\"io.modelcontextprotocol/skills\":{}} to the capabilities of initialize and server/discover, appends the skills sentence to the instructions, and serves skills/list, skills/get, resources/list, resources/templates/list and resources/read",
-	},
-	{
-		ID:          DevSecurityHeaders,
-		Description: "the security headers of every response (owner decision of 2026-12-16): the reference sends Strict-Transport-Security max-age=15552000; includeSubDomains and a Content-Security-Policy without object-src -> the image under test sends max-age=31536000; includeSubDomains and adds object-src 'none' before form-action, and answers of /api/** carry Cache-Control: no-store",
+		ID:          DevMigrations31,
+		Description: "a database one image migrated and the other takes over: with the reference on both sides no migration is applied and none is unknown -> the image under test applies exactly the migration of this tree the reference lacks (0030_tool_access.sql), and the reference refuses a database the image under test migrated as migrated by a newer version (exit 1, one fatal record)",
 	},
 	{
 		ID:          DevToolAccess,
@@ -86,42 +63,13 @@ var AllDeviations = []DeviationInfo{
 	},
 }
 
-// DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
+// The deviations.
 const (
-	DevMigrationSets Deviation = "migration-sets"
-	// DevEEDowngradeGuard is the deviation of the downgrade guard: the core refuses active enterprise restrictions.
-	DevEEDowngradeGuard Deviation = "ee-downgrade-guard"
-	// DevMigrations26: this tree adds the migrations 0020_replicas.sql, 0021_directory.sql,
-	// 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql and 0030_tool_access.sql, which 2.4.0 lacks. The
-	// image under test applies exactly them to a database the reference left (upgrade, forward hand-over), and the
-	// reference refuses a database the image under test migrated (exit 1, one fatal record): going back
-	// means restoring the dump taken before the upgrade.
-	DevMigrations26 Deviation = "migrations-2-6"
-	// DevCLIOwnUsage: owner decision of 2026-12-07 (asked for directly by the owner): a known command
-	// given wrong arguments prints only its own usage and one hint line, not every command's. An
-	// unknown command or none still prints every command's usage. Exit codes are unchanged. help,
-	// --help and -h print every command's usage on stdout, exit 0, before the configuration.
-	DevCLIOwnUsage Deviation = "cli-own-usage"
-	// DevMCP2026: MCP revision 2026-07-28 and the classic-era fixes (design 2026-12-10, approved by
-	// the owner 2026-12-10; Parts B and G on /mcp, Part A on the upstream client: the era detected
-	// per upstream, the version stored and shown, the protocol header names reserved for the auth
-	// header; Part E, Client ID Metadata Documents for MCP OAuth; Part F, the W3C trace context
-	// forwarded to the upstream of a call, its trace id in the access record and its header names
-	// reserved; Part H, the leader's change streams to upstreams that announce tools.listChanged
-	// and the sync a notification triggers).
-	DevMCP2026 Deviation = "mcp-2026"
-	// DevArtifactsMCP: the artifacts of 3.0.0 on /mcp (spec 2026-12-13 sections 5 and 7, approved by
-	// the owner): three tools after the gateway's four, the resources capability and the SEP-2640
-	// skills extension, a sentence appended to the instructions, and the skills/* and resources/*
-	// methods. A deviation, not a rewritten golden: goldens are never recorded from the image under test.
-	DevArtifactsMCP Deviation = "artifacts-mcp"
-	// DevSecurityHeaders: the security headers of 3.0.0 (owner decision of 2026-12-16, commit
-	// "fix(security): tighten OAuth errors, sign-in sessions and unstorable claims"):
-	// Strict-Transport-Security lasts a year (the reference: 180 days), the Content-Security-Policy
-	// names object-src 'none', and answers of /api/** carry Cache-Control: no-store (a handler
-	// that wants its answer cached sets its own value). Judged by assertSecurityHeaders in every
-	// TestPlatform* scenario that calls it, and by TestPlatformSecurityHeaders for no-store.
-	DevSecurityHeaders Deviation = "security-headers"
+	// DevMigrations31: this tree adds the migration 0030_tool_access.sql, which 3.0.1 lacks. The
+	// image under test applies exactly it to a database the reference left (forward hand-over), and
+	// the reference refuses a database the image under test migrated (exit 1, one fatal record):
+	// going back means restoring the dump taken before the upgrade.
+	DevMigrations31 Deviation = "migrations-3-1"
 	// DevToolAccess: an administrator narrows single tools of a server to groups and people, edits
 	// several tools with one request and may keep tools a server adds later hidden (newTools).
 	// Judged by TestCatalogToolAccess.

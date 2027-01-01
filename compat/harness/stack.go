@@ -35,16 +35,16 @@ import (
 // inspect pgvector/pgvector:pg17`). Dependabot does not watch a Go constant: bump it by hand.
 const dbImage = "pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061"
 
-// defaultReferenceImage is the reference implementation: the published image 2.4.0, pinned by the
+// defaultReferenceImage is the reference implementation: the published image 3.0.1, pinned by the
 // digest of its multi-arch index (linux/amd64 and linux/arm64; resolved with
-// `docker buildx imagetools inspect ghcr.io/ai-pipes/mcp-registry:2.4.0`). The harness never pulls
+// `docker buildx imagetools inspect ghcr.io/ai-pipes/mcp-registry:3.0.1`). The harness never pulls
 // it: `make compat-reference` does (and checks the digest), CI runs that target. The Makefile
 // (REFERENCE_IMAGE) and compat/selfcheck/Dockerfile repeat the value; a test keeps them equal.
 // Dependabot does not watch a Go constant (nor that Makefile line): a new reference is pinned by hand,
 // in all three places, only by the rules for a release of the reference (CONTRIBUTING.md).
 // referenceCLI is how its CLI is invoked.
 const (
-	defaultReferenceImage = "ghcr.io/ai-pipes/mcp-registry:2.4.0@sha256:ed63c544271d7d011774b141124025baf9a0913f04ec486d36451d23505b3c1d"
+	defaultReferenceImage = "ghcr.io/ai-pipes/mcp-registry:3.0.1@sha256:f5c5f2b2fb79d630eb78e5d5ed9f556aa47283e9406f7bc9c4479a03d1117c6f"
 	referenceCLI          = "mcp-registry"
 )
 

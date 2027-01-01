@@ -2,11 +2,10 @@
 
 package compat_test
 
-// W3C trace context (design 2026-12-10, Part F; deviation mcp-2026): the image under test reads an
+// W3C trace context (design 2026-12-10, Part F): the gateway reads an
 // agent's traceparent and tracestate (from the _meta of a 2026-07-28 request, else from the HTTP
 // headers), forwards them to the upstream of the call (headers in both eras, _meta towards a modern
-// upstream), never forwards baggage, and names the trace id in the access record. The reference
-// (2.4.0) forwards nothing and logs no trace id. Each decided branch has the reference's beside it.
+// upstream), never forwards baggage, and names the trace id in the access record.
 
 import (
 	"encoding/json"
@@ -49,7 +48,6 @@ func TestGatewayTraceContext(t *testing.T) {
 	anon := s.Anonymous()
 	token := s.Member(t, harness.Unique("trace")).Token(t, "trace")
 	led.note(token)
-	decided := s.Fixed(harness.DevMCP2026)
 
 	t.Run("a modern agent's trace context reaches a modern upstream", func(t *testing.T) {
 		v, up, _ := erasServer(t, admin, fakes.EraDual, nil)
@@ -69,23 +67,15 @@ func TestGatewayTraceContext(t *testing.T) {
 		if h.Get("baggage") != "" || meta["baggage"] != nil {
 			t.Fatalf("baggage forwarded: header %q, _meta %v", h.Get("baggage"), meta["baggage"])
 		}
-		if decided {
-			if h.Get("traceparent") != traceParent || h.Get("tracestate") != traceState {
-				t.Fatalf("headers traceparent %q tracestate %q, want the agent's", h.Get("traceparent"), h.Get("tracestate"))
-			}
-			if meta["traceparent"] != traceParent || meta["tracestate"] != traceState {
-				t.Fatalf("_meta %v: want the agent's traceparent and tracestate", meta)
-			}
-		} else if h.Get("traceparent") != "" || h.Get("tracestate") != "" || meta["traceparent"] != nil {
-			t.Fatalf("reference: forwarded a trace context: header %q, _meta %v", h.Get("traceparent"), meta)
+		if h.Get("traceparent") != traceParent || h.Get("tracestate") != traceState {
+			t.Fatalf("headers traceparent %q tracestate %q, want the agent's", h.Get("traceparent"), h.Get("tracestate"))
+		}
+		if meta["traceparent"] != traceParent || meta["tracestate"] != traceState {
+			t.Fatalf("_meta %v: want the agent's traceparent and tracestate", meta)
 		}
 		rec := traceAccessRecord(t, s, r.Header.Get("X-Request-Id"))
-		if decided {
-			if rec["traceId"] != traceID {
-				t.Fatalf("access record traceId %v, want %s", rec["traceId"], traceID)
-			}
-		} else if _, ok := rec["traceId"]; ok {
-			t.Fatalf("reference: the access record has traceId: %v", rec)
+		if rec["traceId"] != traceID {
+			t.Fatalf("access record traceId %v, want %s", rec["traceId"], traceID)
 		}
 	})
 
@@ -104,22 +94,14 @@ func TestGatewayTraceContext(t *testing.T) {
 		if h.Get("baggage") != "" || h.Get("tracestate") != "" {
 			t.Fatalf("baggage %q / tracestate %q forwarded", h.Get("baggage"), h.Get("tracestate"))
 		}
-		if decided {
-			for _, req := range up.Requests() {
-				if req.Method != "" && req.Header.Get("traceparent") != traceParent {
-					t.Fatalf("%s: traceparent %q, want the agent's on every request of the call", req.Method, req.Header.Get("traceparent"))
-				}
+		for _, req := range up.Requests() {
+			if req.Method != "" && req.Header.Get("traceparent") != traceParent {
+				t.Fatalf("%s: traceparent %q, want the agent's on every request of the call", req.Method, req.Header.Get("traceparent"))
 			}
-		} else if h.Get("traceparent") != "" {
-			t.Fatalf("reference: forwarded traceparent %q", h.Get("traceparent"))
 		}
 		rec := traceAccessRecord(t, s, r.Header.Get("X-Request-Id"))
-		if decided {
-			if rec["traceId"] != traceID {
-				t.Fatalf("access record traceId %v, want %s", rec["traceId"], traceID)
-			}
-		} else if _, ok := rec["traceId"]; ok {
-			t.Fatalf("reference: the access record has traceId: %v", rec)
+		if rec["traceId"] != traceID {
+			t.Fatalf("access record traceId %v, want %s", rec["traceId"], traceID)
 		}
 	})
 

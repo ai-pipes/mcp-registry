@@ -15,15 +15,15 @@ import (
 // Without a licence key the enterprise image answers as the core, except where the editions differ
 // by design: it applies its own migration set `ee` (ee/migrations: ee_0001_platform.sql with
 // ee_platform.restrictions, and the files after it), it has no downgrade guard (it IS the edition
-// the guard protects), the reference 2.4.0 refuses a database it migrated, and every start logs
+// the guard protects), and every start logs
 // one `licence none` warning. The few scenarios that touch these differences have an enterprise
 // branch (`if harness.EE()`), next to the core's and the reference's, which stay as strict as
 // before.
 //
 // The edition is declared, not guessed: COMPAT_EDITION is `core` (unset or empty: the default, the
 // core image and the reference) or `ee` (make compat-ee). Every start of the image under test is
-// then checked against the `edition` field of its `starting` record (absent in the reference 2.4.0,
-// which is the core), so a run that names the enterprise image but declares the core (or the other
+// then checked against the `edition` field of its `starting` record (absent before 2.5.0,
+// which knew only the core), so a run that names the enterprise image but declares the core (or the other
 // way round) fails at the first boot instead of passing through the wrong branches.
 const (
 	editionVar   = "COMPAT_EDITION"
@@ -90,7 +90,7 @@ func FixedInEnv(t *testing.T, d Deviation) bool {
 }
 
 // editionOfLog returns the edition the first `starting` record of an app log names: its `edition`
-// field, or the core when the record has none (the reference 2.4.0 logs no edition). Lines that are
+// field, or the core when the record has none (a release before 2.5.0). Lines that are
 // not JSON are skipped. A log without a `starting` record is an error.
 func editionOfLog(logs string) (string, error) {
 	for _, line := range strings.Split(logs, "\n") {

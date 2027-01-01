@@ -70,8 +70,7 @@ func requireTheEESet(t *testing.T, names []string) {
 }
 
 // TestPlatformIgnoresAnotherEditionsMigrations judges a database that another edition migrated:
-// the core skips the rows of a set it does not ship (decided migration-sets), where the reference
-// refuses the database as one migrated by a newer version.
+// the core skips the rows of a set it does not ship and leaves them alone.
 //
 // The enterprise image ships the set `ee`, so for it the row is its own: it recorded the row at its
 // first start, and a row of the `ee` set it does not ship is refused like any newer migration.
@@ -87,38 +86,23 @@ func TestPlatformIgnoresAnotherEditionsMigrations(t *testing.T) {
 
 	execSQL(t, s, `insert into platform.schema_migrations (name) values ($1)`, editionRow)
 
-	if s.Fixed(harness.DevMigrationSets) {
-		s.SwapImage(t, image, cli)
-		s.Answers(t)
-		recs, _ := logRecords(t, s.Logs(t))
-		if fatal := recordsAt(recs, "fatal"); len(fatal) != 0 {
-			t.Fatalf("fatal records on a database with another edition's migration: %v", fatal)
-		}
-		if n := countSQL(t, s, "select count(*) from platform.schema_migrations where name = $1", editionRow); n != 1 {
-			t.Fatalf("the row %s is not kept untouched: %d rows by that name", editionRow, n)
-		}
-		var core []string
-		for _, name := range migrationNames(t, s) {
-			if name != editionRow {
-				core = append(core, name)
-			}
-		}
-		if !slices.Equal(core, before) {
-			t.Fatalf("the core migrations changed: %v, want %v", core, before)
-		}
-		return
+	s.SwapImage(t, image, cli)
+	s.Answers(t)
+	recs, _ := logRecords(t, s.Logs(t))
+	if fatal := recordsAt(recs, "fatal"); len(fatal) != 0 {
+		t.Fatalf("fatal records on a database with another edition's migration: %v", fatal)
 	}
-	code, logs := s.SwapImageExpectingExit(t, image, cli, nil)
-	if code != 1 {
-		t.Fatalf("exit code %d, logs: %s", code, logs)
+	if n := countSQL(t, s, "select count(*) from platform.schema_migrations where name = $1", editionRow); n != 1 {
+		t.Fatalf("the row %s is not kept untouched: %d rows by that name", editionRow, n)
 	}
-	recs, _ := logRecords(t, logs)
-	fatal := recordsAt(recs, "fatal")
-	if len(fatal) != 1 {
-		t.Fatalf("fatal records: %v", fatal)
+	var core []string
+	for _, name := range migrationNames(t, s) {
+		if name != editionRow {
+			core = append(core, name)
+		}
 	}
-	if msg, _ := fatal[0]["msg"].(string); !strings.Contains(msg, "unknown migration: "+editionRow+")") {
-		t.Fatalf("fatal message: %q", msg)
+	if !slices.Equal(core, before) {
+		t.Fatalf("the core migrations changed: %v, want %v", core, before)
 	}
 }
 
@@ -131,8 +115,7 @@ update ee_platform.restrictions set active = true`
 const eeRestrictionsFatal = "this database carries restrictions of the enterprise edition; the core edition would lift them. Start mcp-registry-ee, or set ALLOW_EE_DOWNGRADE=true to start without them"
 
 // TestPlatformRefusesToLiftEERestrictions judges a database whose enterprise restrictions are
-// active (decided ee-downgrade-guard): the core refuses to start on it unless ALLOW_EE_DOWNGRADE=true,
-// where the reference does not look at the table and starts.
+// active: the core refuses to start on it unless ALLOW_EE_DOWNGRADE=true.
 //
 // The enterprise image is the edition that sets the mark: its first migration created the table
 // (one row, inactive), and it starts on the database with the mark active, without the variable.
@@ -147,15 +130,6 @@ func TestPlatformRefusesToLiftEERestrictions(t *testing.T) {
 	}
 	execSQL(t, s, eeRestrictionsDDL)
 
-	if !s.Fixed(harness.DevEEDowngradeGuard) {
-		s.SwapImage(t, image, cli)
-		s.Answers(t)
-		recs, _ := logRecords(t, s.Logs(t))
-		if fatal := recordsAt(recs, "fatal"); len(fatal) != 0 {
-			t.Fatalf("fatal records on a database with active restrictions: %v", fatal)
-		}
-		return
-	}
 	code, logs := s.SwapImageExpectingExit(t, image, cli, nil)
 	if code != 1 {
 		t.Fatalf("exit code %d, logs: %s", code, logs)
@@ -267,17 +241,17 @@ func eeStartsOnActiveRestrictions(t *testing.T, s *harness.Stack, image, cli str
 // then, with the restrictions mark active, the core refuses to start (the guard's one fatal record)
 // and the enterprise image still starts.
 //
-// It judges the core built from this tree (decided migration-sets and ee-downgrade-guard): with
-// COMPAT_FIXED not selecting migration-sets (the reference under test) it is skipped, since the
-// reference refuses the enterprise database by design (TestPlatformReverseHandOver judges that); in
+// It judges the core built from this tree: with COMPAT_FIXED not selecting migrations-3-1 (the
+// reference under test) it is skipped, since the reference refuses a database that holds this
+// tree's migrations by design (TestPlatformReverseHandOver judges that); in
 // the enterprise run (COMPAT_EDITION=ee) it is skipped, since the core run already judges both
 // directions between the same two images.
 func TestPlatformEditionHandOver(t *testing.T) {
 	if harness.EE() {
 		t.Skip("COMPAT_EDITION=ee: the hand-over between the editions is judged by the core run, which boots both images")
 	}
-	if !harness.FixedInEnv(t, harness.DevMigrationSets) {
-		t.Skip("COMPAT_FIXED does not select migration-sets: the image under test is the reference, which refuses a database of the enterprise edition (TestPlatformReverseHandOver)")
+	if !harness.FixedInEnv(t, harness.DevMigrations31) {
+		t.Skip("COMPAT_FIXED does not select migrations-3-1: the image under test is the reference, which refuses a database with this tree's migrations (TestPlatformReverseHandOver)")
 	}
 	eeImage := harness.RequireEEImage(t)
 	key := newKey(t)
@@ -319,7 +293,7 @@ func TestPlatformEditionHandOver(t *testing.T) {
 		s.SwapImage(t, core, coreCLI)
 		unchanged(t, "the core")
 		checkHandOverPeople(t, s, people)
-		checkHandOverServer(t, s, people, server)
+		checkHandOverServer(t, people, server)
 		checkHandOverConnections(t, s, people, conns)
 		if r := identityMCPInitialize(t, s.Anonymous(), people.tokenValue); r.Status != 200 {
 			t.Fatalf("the enterprise image's token on the core: %d %.200s", r.Status, r.Body)
@@ -339,9 +313,6 @@ func TestPlatformEditionHandOver(t *testing.T) {
 	})
 
 	t.Run("active restrictions: the core refuses with one fatal record, the enterprise image starts", func(t *testing.T) {
-		if !harness.FixedInEnv(t, harness.DevEEDowngradeGuard) {
-			t.Skip("COMPAT_FIXED does not select ee-downgrade-guard: the core's refusal is that deviation's decided behaviour")
-		}
 		execSQL(t, s, `update ee_platform.restrictions set active = true`)
 		kept.keep(t, s)
 		code, logs := s.SwapImageExpectingExit(t, core, coreCLI, nil)

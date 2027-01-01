@@ -2,11 +2,10 @@
 
 package compat_test
 
-// The tasks relay of MCP 2026-07-28 (design 2026-12-10, Part D; deviation mcp-2026): an upstream
+// The tasks relay of MCP 2026-07-28 (design 2026-12-10, Part D): an upstream
 // that answers call_tool with a task reaches an agent that declared io.modelcontextprotocol/tasks
 // as that task under a taskId of the gateway's own; tasks/get, tasks/update and tasks/cancel are
-// relayed to the upstream with its own id. The reference (2.4.0) projects the task as any result
-// (no content becomes []) and knows no tasks/* method (404, -32601).
+// relayed to the upstream with its own id.
 
 import (
 	"encoding/json"
@@ -59,7 +58,6 @@ func TestGatewayTasksRelay(t *testing.T) {
 	led := newMCPLedger(t, s)
 	alice := gwNewPerson(t, s, led)
 	bob := gwNewPerson(t, s, led)
-	decided := s.Fixed(harness.DevMCP2026)
 
 	v, up, _ := erasServer(t, admin, fakes.EraDual, nil)
 	erasExpectSynced(t, v, 1)
@@ -80,27 +78,6 @@ func TestGatewayTasksRelay(t *testing.T) {
 		t.Fatalf("creation: %d %.400s", created.Status, created.Body)
 	}
 	got := created.Msg.Result
-	if !decided {
-		if _, has := caps["extensions"]; has {
-			t.Fatalf("reference: server/discover advertises extensions %v", caps)
-		}
-		delete(got, "_meta")
-		if want := map[string]any{"content": []any{}, "resultType": "complete"}; !reflect.DeepEqual(got, want) {
-			t.Fatalf("reference: creation %v, want %v", got, want)
-		}
-		r := tasksPost(t, led, s, alice.token, "tasks/get", map[string]any{"taskId": "up-7"}, tasksExtension)
-		if r.Status != 404 || r.Msg.Error == nil || r.Msg.Error.Code != -32601 {
-			t.Fatalf("reference: tasks/get %d %.300s", r.Status, r.Body)
-		}
-		if rows := gwOutcomes(gwRows(t, s, v.Slug)); !slices.Equal(rows, []string{"ok"}) {
-			t.Fatalf("reference: call log %v, want [ok]", rows)
-		}
-		l := tasksPost(t, led, s, alice.token, "subscriptions/listen", map[string]any{"notifications": map[string]any{"taskIds": []string{"up-7"}}}, nil)
-		if l.Status != 404 || l.Msg.Error == nil || l.Msg.Error.Code != -32601 {
-			t.Fatalf("reference: subscriptions/listen %d %.300s", l.Status, l.Body)
-		}
-		return
-	}
 
 	if _, has := extensions["io.modelcontextprotocol/tasks"]; !has {
 		t.Fatalf("server/discover advertises %v, want the tasks extension", caps)

@@ -82,7 +82,7 @@ type catalogView struct {
 	LastSyncError *string        `json:"lastSyncError"`
 	ToolCount     int            `json:"toolCount"`
 	// ProtocolVersion is the MCP version the upstream spoke at the last successful sync; absent
-	// before one and in the reference (deviation mcp-2026).
+	// before one.
 	ProtocolVersion *string `json:"protocolVersion"`
 }
 
@@ -1662,21 +1662,12 @@ func TestCatalogValidation(t *testing.T) {
 		}
 	})
 
-	// The header names of MCP 2026-07-28 (Mcp-Method, Mcp-Name and the prefix Mcp-Param-): the
-	// reference accepts them as the auth header (decided mcp-2026: refused like the other reserved
-	// names, in any case, on create and on a change of the header name; a server stored with one
-	// saves unchanged).
+	// The header names of MCP 2026-07-28 (Mcp-Method, Mcp-Name and the prefix Mcp-Param-): they
+	// are refused as the auth header like the other reserved names, in any case, on create and on a
+	// change of the header name; a server stored with one saves unchanged.
 	t.Run("a protocol header name of MCP 2026-07-28", func(t *testing.T) {
 		names := []string{"Mcp-Method", "mcp-name", "MCP-PARAM-Region"}
-		if !s.Fixed(harness.DevMCP2026) {
-			for _, name := range names {
-				v := catalogRegister(t, admin, fakes.ServerInput(up, harness.Unique("protohdr"), "shared_secret", fakes.WithHeader(name, "{secret}")))
-				if v.Auth["header"] != name {
-					t.Fatalf("reference: created with the header %q, the view says %v", name, v.Auth["header"])
-				}
-			}
-			return
-		}
+
 		for _, name := range names {
 			cslug := harness.Unique("protohdr")
 			create := admin.Do(t, "POST", "/api/servers", fakes.ServerInput(up, cslug, "shared_secret", fakes.WithHeader(name, "{secret}")))
@@ -1709,15 +1700,7 @@ func TestCatalogValidation(t *testing.T) {
 	// header names are reserved; a server stored with one keeps saving.
 	t.Run("a trace context header name", func(t *testing.T) {
 		names := []string{"traceparent", "Tracestate", "BAGGAGE"}
-		if !s.Fixed(harness.DevMCP2026) {
-			for _, name := range names {
-				v := catalogRegister(t, admin, fakes.ServerInput(up, harness.Unique("tracehdr"), "shared_secret", fakes.WithHeader(name, "{secret}")))
-				if v.Auth["header"] != name {
-					t.Fatalf("reference: created with the header %q, the view says %v", name, v.Auth["header"])
-				}
-			}
-			return
-		}
+
 		for _, name := range names {
 			cslug := harness.Unique("tracehdr")
 			create := admin.Do(t, "POST", "/api/servers", fakes.ServerInput(up, cslug, "shared_secret", fakes.WithHeader(name, "{secret}")))

@@ -2,14 +2,12 @@
 
 package compat_test
 
-// The upstream client of MCP 2026-07-28 (design 2026-12-10, Part A; deviation mcp-2026): the image
-// under test detects the era of each upstream with server/discover, speaks 2026-07-28 to a modern
+// The upstream client of MCP 2026-07-28 (design 2026-12-10, Part A): the gateway
+// detects the era of each upstream with server/discover, speaks 2026-07-28 to a modern
 // one and the classic protocol to a legacy one, stores the version at sync (ServerView
 // protocolVersion), re-probes when a cached era stops working, mirrors x-mcp-header arguments
 // into Mcp-Param-* headers and answers an input_required result for a classic agent with a text
-// (the relay to a modern agent is TestGatewayInputRelay). The reference (2.4.0)
-// speaks only the classic protocol (initialize) and shows no version. Each decided branch has the
-// reference's beside it.
+// (the relay to a modern agent is TestGatewayInputRelay).
 
 import (
 	"encoding/json"
@@ -58,14 +56,10 @@ func erasExpectSynced(t *testing.T, v catalogView, tools int) {
 
 // erasExpectVersion checks the version the stack is expected to show (none for the reference). The
 // subtests check it last, so that each decided branch is first judged on its own behaviour.
-func erasExpectVersion(t *testing.T, s *harness.Stack, v catalogView, decidedVersion string) {
+func erasExpectVersion(t *testing.T, v catalogView, decidedVersion string) {
 	t.Helper()
-	if s.Fixed(harness.DevMCP2026) {
-		if v.ProtocolVersion == nil || *v.ProtocolVersion != decidedVersion {
-			t.Fatalf("protocolVersion %v, want %q", erasDeref(v.ProtocolVersion), decidedVersion)
-		}
-	} else if v.ProtocolVersion != nil {
-		t.Fatalf("protocolVersion %q: the reference has no such field", *v.ProtocolVersion)
+	if v.ProtocolVersion == nil || *v.ProtocolVersion != decidedVersion {
+		t.Fatalf("protocolVersion %v, want %q", erasDeref(v.ProtocolVersion), decidedVersion)
 	}
 }
 
@@ -90,7 +84,6 @@ func TestCatalogUpstreamEras(t *testing.T) {
 	admin := s.Admin(t)
 	led := newMCPLedger(t, s)
 	alice := gwNewPerson(t, s, led)
-	decided := s.Fixed(harness.DevMCP2026)
 
 	t.Run("legacy-only: syncs and serves a call in the classic era", func(t *testing.T) {
 		v, up, _ := erasServer(t, admin, fakes.EraLegacyOnly, nil)
@@ -99,12 +92,8 @@ func TestCatalogUpstreamEras(t *testing.T) {
 		if !slices.Contains(methods, "initialize") || !slices.Contains(methods, "tools/list") {
 			t.Fatalf("the sync's requests %v: a classic upstream is reached through initialize", methods)
 		}
-		if decided {
-			if len(methods) == 0 || methods[0] != "server/discover" || slices.Index(methods, "server/discover") >= slices.Index(methods, "initialize") {
-				t.Fatalf("the sync's requests %v: the era is detected with server/discover first", methods)
-			}
-		} else if slices.Contains(methods, "server/discover") {
-			t.Fatalf("the sync's requests %v: the reference never sends server/discover", methods)
+		if len(methods) == 0 || methods[0] != "server/discover" || slices.Index(methods, "server/discover") >= slices.Index(methods, "initialize") {
+			t.Fatalf("the sync's requests %v: the era is detected with server/discover first", methods)
 		}
 		up.Reset()
 		erasCallEcho(t, led, alice, v.Slug)
@@ -116,19 +105,15 @@ func TestCatalogUpstreamEras(t *testing.T) {
 				t.Fatalf("a classic request %q carries a modern header: Mcp-Method %q, MCP-Protocol-Version %q", r.Method, r.Header.Get("Mcp-Method"), r.Header.Get("MCP-Protocol-Version"))
 			}
 		}
-		erasExpectVersion(t, s, v, "2025-11-25")
+		erasExpectVersion(t, v, "2025-11-25")
 	})
 
 	t.Run("dual-era: syncs and serves a call", func(t *testing.T) {
 		v, up, _ := erasServer(t, admin, fakes.EraDual, nil)
 		erasExpectSynced(t, v, 1)
 		methods := erasMethods(up)
-		if decided {
-			if !slices.Equal(methods, []string{"server/discover", "tools/list"}) {
-				t.Fatalf("the sync's requests %v, want server/discover then tools/list (no initialize)", methods)
-			}
-		} else if !slices.Contains(methods, "initialize") || slices.Contains(methods, "server/discover") {
-			t.Fatalf("the sync's requests %v: the reference speaks the classic era only", methods)
+		if !slices.Equal(methods, []string{"server/discover", "tools/list"}) {
+			t.Fatalf("the sync's requests %v, want server/discover then tools/list (no initialize)", methods)
 		}
 		up.Reset()
 		erasCallEcho(t, led, alice, v.Slug)
@@ -137,38 +122,25 @@ func TestCatalogUpstreamEras(t *testing.T) {
 			t.Fatalf("the upstream saw %d tools/call, want 1", len(calls))
 		}
 		h := calls[0].Header
-		if decided {
-			if h.Get("MCP-Protocol-Version") != "2026-07-28" || h.Get("Mcp-Method") != "tools/call" || h.Get("Mcp-Name") != "echo" {
-				t.Fatalf("modern tools/call headers: MCP-Protocol-Version %q, Mcp-Method %q, Mcp-Name %q", h.Get("MCP-Protocol-Version"), h.Get("Mcp-Method"), h.Get("Mcp-Name"))
-			}
-			if methods := erasMethods(up); !slices.Equal(methods, []string{"tools/call"}) {
-				t.Fatalf("the call's requests %v, want only tools/call (era cached, no session)", methods)
-			}
-		} else if h.Get("MCP-Protocol-Version") == "2026-07-28" || h.Get("Mcp-Method") != "" {
-			t.Fatalf("the reference sent a modern header: MCP-Protocol-Version %q, Mcp-Method %q", h.Get("MCP-Protocol-Version"), h.Get("Mcp-Method"))
+		if h.Get("MCP-Protocol-Version") != "2026-07-28" || h.Get("Mcp-Method") != "tools/call" || h.Get("Mcp-Name") != "echo" {
+			t.Fatalf("modern tools/call headers: MCP-Protocol-Version %q, Mcp-Method %q, Mcp-Name %q", h.Get("MCP-Protocol-Version"), h.Get("Mcp-Method"), h.Get("Mcp-Name"))
 		}
-		erasExpectVersion(t, s, v, "2026-07-28")
+		if methods := erasMethods(up); !slices.Equal(methods, []string{"tools/call"}) {
+			t.Fatalf("the call's requests %v, want only tools/call (era cached, no session)", methods)
+		}
+		erasExpectVersion(t, v, "2026-07-28")
 	})
 
 	t.Run("modern-only", func(t *testing.T) {
 		v, up, _ := erasServer(t, admin, fakes.EraModernOnly, nil)
-		if !decided {
-			// The reference's initialize is refused with 400: the sync fails as an unreachable upstream.
-			if v.ToolCount != 0 || v.LastSyncError == nil || *v.LastSyncError != catalogMsgUnreachable || v.ProtocolVersion != nil {
-				t.Fatalf("reference: toolCount %d, lastSyncError %q, protocolVersion %v, want 0 tools and %q", v.ToolCount, v.syncError(), erasDeref(v.ProtocolVersion), catalogMsgUnreachable)
-			}
-			if methods := erasMethods(up); len(methods) == 0 || methods[0] != "initialize" || slices.Contains(methods, "server/discover") {
-				t.Fatalf("reference: requests %v", methods)
-			}
-			return
-		}
+
 		erasExpectSynced(t, v, 1)
 		if methods := erasMethods(up); slices.Contains(methods, "initialize") {
 			t.Fatalf("the sync's requests %v: a modern upstream gets no initialize", methods)
 		}
 		up.Reset()
 		erasCallEcho(t, led, alice, v.Slug)
-		erasExpectVersion(t, s, v, "2026-07-28")
+		erasExpectVersion(t, v, "2026-07-28")
 	})
 
 	t.Run("era switch: a cached era that stops working is probed again", func(t *testing.T) {
@@ -178,24 +150,20 @@ func TestCatalogUpstreamEras(t *testing.T) {
 		up.SetEra(fakes.EraLegacyOnly)
 		erasCallEcho(t, led, alice, v.Slug)
 		methods := erasMethods(up)
-		if decided {
-			// The cached modern call is refused, one server/discover finds the classic era and the
-			// call is sent again in it.
-			discover := slices.Index(methods, "server/discover")
-			if n := erasCountOf(methods, "server/discover"); n != 1 || discover < 1 || methods[0] != "tools/call" ||
-				!slices.Contains(methods[discover:], "initialize") || methods[len(methods)-1] != "tools/call" {
-				t.Fatalf("the call's requests %v, want the refused modern tools/call, one server/discover, initialize, tools/call", methods)
-			}
-		} else if slices.Contains(methods, "server/discover") || !slices.Contains(methods, "initialize") {
-			t.Fatalf("reference: the call's requests %v (classic all along)", methods)
+		// The cached modern call is refused, one server/discover finds the classic era and the
+		// call is sent again in it.
+		discover := slices.Index(methods, "server/discover")
+		if n := erasCountOf(methods, "server/discover"); n != 1 || discover < 1 || methods[0] != "tools/call" ||
+			!slices.Contains(methods[discover:], "initialize") || methods[len(methods)-1] != "tools/call" {
+			t.Fatalf("the call's requests %v, want the refused modern tools/call, one server/discover, initialize, tools/call", methods)
 		}
 		if got := gwOutcomes(gwRows(t, s, v.Slug)); !slices.Equal(got, []string{"ok"}) {
 			t.Fatalf("call log outcomes %v, want [ok]", got)
 		}
 		// A call writes nothing: the version changes at the next sync.
-		erasExpectVersion(t, s, catalogGet(t, admin, v.Slug), "2026-07-28")
+		erasExpectVersion(t, catalogGet(t, admin, v.Slug), "2026-07-28")
 		catalogSyncOK(t, admin, v.Slug)
-		erasExpectVersion(t, s, catalogGet(t, admin, v.Slug), "2025-11-25")
+		erasExpectVersion(t, catalogGet(t, admin, v.Slug), "2025-11-25")
 	})
 
 	t.Run("x-mcp-header: the argument rides in Mcp-Param-*", func(t *testing.T) {
@@ -219,14 +187,10 @@ func TestCatalogUpstreamEras(t *testing.T) {
 			t.Fatalf("the upstream saw %d tools/call, want 1", len(calls))
 		}
 		got := calls[0].Header.Values("Mcp-Param-Region")
-		if decided {
-			if !slices.Equal(got, []string{"eu-west"}) {
-				t.Fatalf("Mcp-Param-Region %q, want [eu-west]", got)
-			}
-		} else if len(got) != 0 {
-			t.Fatalf("reference: Mcp-Param-Region %q, want none", got)
+		if !slices.Equal(got, []string{"eu-west"}) {
+			t.Fatalf("Mcp-Param-Region %q, want [eu-west]", got)
 		}
-		erasExpectVersion(t, s, v, "2026-07-28")
+		erasExpectVersion(t, v, "2026-07-28")
 	})
 
 	t.Run("input_required", func(t *testing.T) {
@@ -236,16 +200,11 @@ func TestCatalogUpstreamEras(t *testing.T) {
 		got := mcpToolsCall(t, led, s.Anonymous(), alice.token, "call_tool", map[string]any{"tool": v.Slug + ".echo", "arguments": map[string]any{"text": "hi"}})
 		delete(got, "_meta")
 		rows := gwOutcomes(gwRows(t, s, v.Slug))
-		if decided {
-			want := map[string]any{"content": []any{map[string]any{"type": "text", "text": name + " asked for user input, which your client's protocol version does not support."}}, "isError": true}
-			if !reflect.DeepEqual(got, want) || !slices.Equal(rows, []string{"upstream_error"}) {
-				t.Fatalf("result %v (call log %v), want %v and [upstream_error]", got, rows, want)
-			}
-		} else if want := map[string]any{"content": []any{}}; !reflect.DeepEqual(got, want) || !slices.Equal(rows, []string{"ok"}) {
-			// The reference projects the result as any other: no content becomes [], the rest is dropped.
-			t.Fatalf("reference: result %v (call log %v), want %v and [ok]", got, rows, want)
+		want := map[string]any{"content": []any{map[string]any{"type": "text", "text": name + " asked for user input, which your client's protocol version does not support."}}, "isError": true}
+		if !reflect.DeepEqual(got, want) || !slices.Equal(rows, []string{"upstream_error"}) {
+			t.Fatalf("result %v (call log %v), want %v and [upstream_error]", got, rows, want)
 		}
-		erasExpectVersion(t, s, v, "2026-07-28")
+		erasExpectVersion(t, v, "2026-07-28")
 	})
 }
 

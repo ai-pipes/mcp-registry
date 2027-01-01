@@ -17,7 +17,7 @@
 // It is not part of `make compat`: run it with `make compat-selfcheck` (tag selfcheck).
 //
 // SELFCHECK_BASE is the image the derived one is built from (default: the reference image,
-// harness.ReferenceImage, i.e. the published 2.4.0 pinned by digest; make compat-selfcheck pulls it).
+// harness.ReferenceImage, i.e. the published 3.0.1 pinned by digest; make compat-selfcheck pulls it).
 // The proxy is the Go program compat/cmd/selfcheck-proxy, built by compat/selfcheck/Dockerfile.
 package selfcheck
 
@@ -79,7 +79,7 @@ var distortions = []distortion{
 	},
 	{
 		"mcp-desc",
-		[]string{"TestMCPSurface/the_golden_holds_the_four_tools,_the_instructions,_the_server_info_and_the_capabilities"},
+		[]string{"TestMCPSurface/the_golden_holds_the_tools,_the_instructions,_the_server_info_and_the_capabilities"},
 		regexp.MustCompile(`(?s)golden mcp-surface\.json differs.*\(distorted\)`),
 	},
 	{

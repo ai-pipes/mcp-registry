@@ -11,10 +11,9 @@ package compat_test
 // of the old image's CLI) to the CLI of the image under test (COMPAT_CLI, see harness.DefaultCLI).
 // With the default (the same image on both sides) this is a RESTART test: the app is
 // stopped and started again on its database. It is the real upgrade test when COMPAT_UPGRADE_FROM
-// names an older release: make compat sets the reference (the published 2.4.0, REFERENCE_IMAGE in
-// the Makefile, CLI mcp-registry) with the image built from this tree under test, so every new
-// migration of 2.x is judged on the data the last release wrote; under make compat-reference-run
-// both sides are the reference and it is a restart test. The scenario assumes nothing about the old
+// names an older release: make compat and make compat-reference-run set a 2.x
+// release (UPGRADE_FROM_IMAGE in the Makefile, CLI mcp-registry), since an upgrade from any 2.x is
+// promised: every migration since is judged on the data that release wrote. The scenario assumes nothing about the old
 // image beyond its CLI invocation: what it creates goes through the CLI, REST, MCP and the fakes.
 //
 // What the old image creates: a shared_secret server with a secret, a pat_user server with a
@@ -34,8 +33,8 @@ package compat_test
 //     row), the quota counter goes on counting;
 //   - the pending link still signs in, a NEW sign-in works, and the web sessions of before the swap go
 //     on working (the compatibility requirements would allow them to be lost; the images keep them,
-//     which is pinned); schema_migrations and the key check are unchanged (decided migrations-2-6: the
-//     migrations of this tree the old database lacks, 0020_replicas.sql, 0021_directory.sql, 0022_server_protocol.sql, 0023_call_outcomes.sql, 0024_oauth_client_metadata.sql, 0025_upstream_list_changed.sql, 0026_artifacts.sql, 0027_search_sources.sql, 0028_artifacts_imported_authors.sql, 0029_search_gin_pending.sql and 0030_tool_access.sql, are added, nothing else),
+//     which is pinned); schema_migrations and the key check are unchanged (the
+//     migrations the old database lacks are added, nothing else),
 //     and the old image's tokens keep working
 //     (the enterprise image, COMPAT_EDITION=ee, applies the first migration of its own set and
 //     nothing else);
@@ -276,11 +275,11 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	quotaBefore := gwQuotaCount(t, s, member.id, shared.slug)
-	// Decided migrations-2-6: the new image applies the migrations of this tree the old database
-	// lacks (none on a restart).
-	wantMigrations := before.migrations
-	if s.Fixed(harness.DevMigrations26) {
-		wantMigrations = withTreeMigrations(t, before.migrations)
+	// The new image applies the migrations the old database lacks (none on a restart): this tree's, or
+	// the reference's, which end before 0030 (decided migrations-3-1).
+	wantMigrations := withTreeMigrations(t, before.migrations)
+	if !s.Fixed(harness.DevMigrations31) && !slices.Contains(before.migrations, referenceLacks) {
+		wantMigrations = slices.DeleteFunc(wantMigrations, func(n string) bool { return n == referenceLacks })
 	}
 
 	// ---- the swap ----
@@ -317,7 +316,7 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 
 	t.Run("the token works and the person sees their connections", func(t *testing.T) {
 		sess := led.session(member.token)
-		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools(s)) {
+		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools()) {
 			t.Fatalf("tools of the old token's session: %v", names)
 		}
 		listed := catalogListServers(t, sess)
@@ -431,7 +430,7 @@ func TestUpgradeKeepsEverything(t *testing.T) {
 		token := strings.SplitN(out.Stdout, "\n", 2)[0]
 		led.note(token)
 		sess := led.session(token)
-		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools(s)) {
+		if names := cliToolNames(t, sess); !slices.Equal(names, cliMetaTools()) {
 			t.Fatalf("tools of the new token: %v", names)
 		}
 		up := fakes.StartUpstream(t, fakes.UpstreamOptions{Tools: fakes.Tools("echo")})

@@ -1,6 +1,6 @@
 # Compatibility suite
 
-Black-box scenarios that judge an IMAGE against the **reference**: a published release, now 2.4.0, pinned by digest. How to run it, its variables, area patterns and goldens: `CONTRIBUTING.md`, "The compatibility suite".
+Black-box scenarios that judge an IMAGE against the **reference**: a published release, now 3.0.1, pinned by digest. The upgrade scenario starts from a 2.x release with a pin of its own (`UPGRADE_FROM_IMAGE` in the `Makefile`): an upgrade from any 2.x stays promised, so it does not move with the reference. How to run it, its variables, area patterns and goldens: `CONTRIBUTING.md`, "The compatibility suite".
 
 ## Rules
 
