@@ -27,6 +27,16 @@ function SlugProbe() {
   return <p>slug={slug ?? 'none'}</p>;
 }
 
+describe('the clock', () => {
+  it('starts on the day the fixtures are written for, whatever the day of the run, and goes on', async () => {
+    const start = Date.now();
+    expect(new Date().getFullYear()).toBe(2026);
+    await expect.poll(() => Date.now()).toBeGreaterThan(start);
+    expect(new Date('2030-05-06T07:08:09Z').toISOString()).toBe('2030-05-06T07:08:09.000Z');
+    expect(new Date()).toBeInstanceOf(Date);
+  });
+});
+
 describe('renderWithApp', () => {
   it('mounts an element at `path`, so it receives route params', () => {
     renderWithApp(<SlugProbe />, { route: '/servers/gitea', path: '/servers/:slug' });

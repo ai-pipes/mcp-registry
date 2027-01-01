@@ -254,8 +254,8 @@ const artifactAccess = {
 const stubs: Record<string, unknown> = {
   '/api/auth/me': { userId: 'u1', name: 'Anna', role: 'admin', groups: ['mcp-admins'] },
   '/api/version': { version: '3.1.0' },
-  // Home's heading depends on whether the person has an agent. A program has no expiry; the token
-  // below has one, and once the real date passes it, it is no agent any more.
+  // Home's heading counts a token that expires soon, and the browser has the real date: the token
+  // below stays a year ahead of it.
   '/api/oauth/grants': [
     {
       id: 'g1',
@@ -278,7 +278,7 @@ const stubs: Record<string, unknown> = {
       createdAt: '2026-10-30T10:00:00Z',
       lastUsedAt: null,
       revokedAt: null,
-      expiresAt: '2027-01-28T10:00:00.000Z',
+      expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
     },
   ],
   // A bar of a day and one of a service, drawn without a style attribute.

@@ -14,6 +14,22 @@ import { server } from './msw/handlers.ts';
 // test and of `expect.poll` are in vite.config.ts; use this `waitFor`, not `vi.waitFor` (always 1 s).
 configure({ asyncUtilTimeout: 5_000 });
 
+// --- the clock -------------------------------------------------------------------------------
+
+// The fixtures have fixed dates, and a page leaves the year out of a date of the current one: every
+// run starts on the same day (that of the screenshots, e2e/visual/page.ts) and goes on from there.
+// Fake timers set up later take this clock over, and `vi.useRealTimers()` brings it back.
+const RealDate = Date;
+const ahead = RealDate.parse('2026-12-25T18:16:00Z') - RealDate.now();
+const now = () => RealDate.now() + ahead;
+globalThis.Date = new Proxy(RealDate, {
+  construct: (target, args, newTarget) =>
+    Reflect.construct(target, args.length > 0 ? args : [now()], newTarget),
+  apply: () => new RealDate(now()).toString(),
+  get: (target, key, receiver) =>
+    key === 'now' ? now : (Reflect.get(target, key, receiver) as unknown),
+});
+
 // --- jsdom polyfills -------------------------------------------------------------------------
 
 if (!('ResizeObserver' in globalThis)) {
