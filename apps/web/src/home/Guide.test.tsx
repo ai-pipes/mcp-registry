@@ -1196,6 +1196,20 @@ describe('polling', () => {
   const SEEN_TEXT = { ignore: '.sr-only, [hidden] *' };
   const STOPPED = 'This page stopped looking after 10 minutes in which nobody used it.';
 
+  /**
+   * Nobody uses the page until it stops looking. The tab is hidden but for the last minute: to answer
+   * every request of ten minutes, hundreds of them, takes too long on a busy machine.
+   */
+  const passUnused = async () => {
+    act(() => focusManager.setFocused(false));
+    await pass(IDLE - 60_000);
+    act(() => focusManager.setFocused(true));
+    asked = [];
+    await pass(50_000);
+    expect(asked).not.toEqual([]);
+    await pass(16_000);
+  };
+
   it('stops when nobody uses the page for ten minutes, and "Check now" goes on at once', async () => {
     const app = await start();
     await app.user.click(button(USE_TOKEN));
@@ -1228,7 +1242,7 @@ describe('polling', () => {
   it('a token on the screen stays when the page stops looking', async () => {
     const app = await start();
     await createToken(app);
-    await pass(IDLE + 6_000);
+    await passUnused();
     await screen.findByText(STOPPED, SEEN_TEXT);
     expect(hasToken()).toBe(true);
     expect(await polled()).toEqual({});
@@ -1242,13 +1256,13 @@ describe('polling', () => {
     serve({ connections: [connection('Jira', 'ready')] });
     const app = await start();
     await app.user.click(step(3));
-    await pass(IDLE + 6_000);
+    await passUnused();
     await screen.findByText(STOPPED, SEEN_TEXT);
     expect(screen.getByText('Step 1 comes first: connect your agent there.')).toBeTruthy();
     serve({ grants: [grant('Claude Code')] });
     await app.user.click(button('Check now'));
     await waitFor(() => expect(screen.queryByText(/^Step 1 comes first/)).toBeNull());
-    await pass(IDLE + 6_000);
+    await passUnused();
     await screen.findByText(STOPPED, SEEN_TEXT);
     expect(await polled()).toEqual({});
     serve({ usage: usage([{}]) });

@@ -1,7 +1,7 @@
 import type { ArtifactView, FileDiff, FolderView } from '@mcp/contracts';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { z } from 'zod';
 import { routes } from '@/app/routes.tsx';
 import { formatShortDate } from '@/lib/format.ts';
@@ -79,7 +79,14 @@ function setup(
   return calls;
 }
 
-const open = (path = '/reviews/skill/deploy-docker') => renderWithApp(routes, { route: path });
+let app: ReturnType<typeof renderWithApp> | undefined;
+const open = (path = '/reviews/skill/deploy-docker') =>
+  (app = renderWithApp(routes, { route: path }));
+// A request that is still under way would be answered, and counted, by the handlers of the next test.
+afterEach(async () => {
+  await waitFor(() => expect(app?.queryClient.isFetching() ?? 0).toBe(0));
+  app = undefined;
+});
 
 const APPROVE = { name: 'Approve' };
 const REJECT = { name: 'Reject' };
