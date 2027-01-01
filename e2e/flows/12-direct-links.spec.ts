@@ -22,15 +22,11 @@ test('a reload on /admin/servers/new and /connections serves the app, /api/unkno
 
   await openDocument(page, `${base}/admin/servers/new`);
   await shellReady(page);
-  await expect(
-    page.getByRole('heading', { level: 1, name: strings.servers.createTitle }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: strings.servers.create })).toBeVisible();
   await shellReady(page);
   await reloadDocument(page);
   await shellReady(page);
-  await expect(
-    page.getByRole('heading', { level: 1, name: strings.servers.createTitle }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: strings.servers.create })).toBeVisible();
   await shellReady(page);
   await expect(page).toHaveURL(`${base}/admin/servers/new`);
 

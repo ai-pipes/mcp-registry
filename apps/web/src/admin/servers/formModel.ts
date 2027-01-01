@@ -91,6 +91,11 @@ export const isAuthKind = (v: unknown): v is AuthKind => AUTH_KINDS.some((k) => 
 /** How a key or a token is sent unless somebody says otherwise. */
 export const DEFAULT_HEADER = { header: 'Authorization', template: 'Bearer {secret}' };
 
+export const PREFIX_MAX = 32;
+/** What the server takes for a prefix, as `ParseSlug` has it. */
+const PREFIX = /^[a-z][a-z0-9-]{1,31}$/;
+export const isPrefix = (text: string) => PREFIX.test(text.trim());
+
 /** What the server takes for no timeout. */
 const DEFAULT_TIMEOUT_MS = 120_000;
 
@@ -143,7 +148,7 @@ export function initialState(server?: ServerView): FormState {
 }
 
 /** A typed address as it is saved: none keeps a tab or a line break, and a pasted one may have them. */
-const addressOf = (typed: string) => typed.replaceAll(/[\t\n\r]/g, '').trim();
+export const addressOf = (typed: string) => typed.replaceAll(/[\t\n\r]/g, '').trim();
 
 /**
  * Why the secret of a server with the settings `from` would go to another place with `to`: another
@@ -259,10 +264,13 @@ export function build(
   // The server would refuse it after it has saved the settings.
   const blank = secret?.trim() === '';
   const nameless = f.kind === 'oauth_user' && f.params.some(isNameless);
-  if (parsed.success && !blank && !nameless) return { ok: true, body: parsed.data, secret };
+  const badPrefix = mode === 'create' && !isPrefix(f.slug);
+  if (parsed.success && !blank && !nameless && !badPrefix)
+    return { ok: true, body: parsed.data, secret };
   const errors: FieldErrors = {
     ...(blank && { secret: strings.form.secretBlank }),
     ...(nameless && { params: strings.form.paramNameless }),
+    ...(badPrefix && { slug: strings.form.slugInvalid }),
   };
   for (const issue of parsed.error?.issues ?? []) {
     const field = fieldOf(issue.path);

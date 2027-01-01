@@ -243,7 +243,7 @@ function RulesForm({ folder, known, given, waiting, onClose, busy, onBusy }: For
       <AccessFieldset
         legend={rules.approves}
         idPrefix="rules-reviewers"
-        nobody={{
+        first={{
           label: rules.nobody,
           selected: form.review === 'none',
           onSelect: () => edit('reviewers', { review: 'none' }),

@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { ChangedMeanwhile } from './ChangedMeanwhile.tsx';
 import { differing, SETTINGS, type FieldErrors, type FormState } from './formModel.ts';
-import { LimitFields } from './LimitFields.tsx';
+import { LimitFields, NewToolsField } from './LimitFields.tsx';
 import { SettingsPart } from './SettingsPart.tsx';
 import { SignInFields } from './SignInFields.tsx';
 import { TextField } from './TextField.tsx';
@@ -158,7 +158,8 @@ export function SettingsTab({
           />
         </SettingsPart>
         <SettingsPart title={t.limits}>
-          <LimitFields f={value} errors={errors} onChange={change} creating={false} />
+          <LimitFields f={value} errors={errors} onChange={change} />
+          <NewToolsField f={value} onChange={change} hint={f.newToolsHint} />
         </SettingsPart>
         <div ref={message} className="flex flex-col gap-4 empty:hidden">
           {waits && (

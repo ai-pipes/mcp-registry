@@ -13,7 +13,10 @@ export function TextField({
 }: Pick<ComponentProps<typeof Field>, 'label' | 'labelNote' | 'hint' | 'error'> & {
   value: string;
   onChange: (value: string) => void;
-} & Pick<ComponentProps<typeof Input>, 'type' | 'maxLength' | 'inputMode' | 'autoComplete'>) {
+} & Pick<
+    ComponentProps<typeof Input>,
+    'type' | 'maxLength' | 'inputMode' | 'autoComplete' | 'placeholder'
+  >) {
   return (
     <Field label={label} labelNote={labelNote} hint={hint} error={error}>
       {({ id, invalid, describedBy }) => (

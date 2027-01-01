@@ -133,7 +133,7 @@ For all modes except `none` you set a header name and a template containing `{se
 
 **Order matters:** add the server, then connect your own account in **My work > Tools**, then press **Update tools** on the server's page. For `oauth_user` and `pat_user` servers the first sync right after creation reports that an admin connection is needed; that is expected. Scheduled syncs use the connection of the last admin who synced the server successfully; if that person loses the admin role, another admin with a connection must press **Update tools** once.
 
-An OAuth provider may be on any site. Register the callback URL the server form shows, `https://<host>/api/connections/callback` (the origin of `PUBLIC_URL`), as the redirect URI of an OAuth application there; the gateway authenticates at the token endpoint with the client ID and secret in HTTP Basic.
+An OAuth provider may be on any site. Register the callback URL that **Add a server** shows on its step **Sign-in**, `https://<host>/api/connections/callback` (the origin of `PUBLIC_URL`), as the redirect URI of an OAuth application there; the gateway authenticates at the token endpoint with the client ID and secret in HTTP Basic.
 
 ### Gitea (`oauth_user`)
 

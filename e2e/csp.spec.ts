@@ -480,7 +480,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/connections?connected=gitea', 'Tools', 'Tools'],
   ['/admin', 'Overview', '1 problem in the gateway', '10 did not work'],
   ['/admin/servers', 'Servers', 'Servers'],
-  ['/admin/servers/new', 'Servers', 'New server'],
+  ['/admin/servers/new', 'Servers', 'Add a server', 'Where is the server?'],
   ['/admin/servers/gitea', 'Servers', 'Gitea', 'The tools could not be updated'],
   ['/admin/servers/gitea?tab=access', 'Servers', 'Gitea', 'Only some groups and people'],
   ['/admin/servers/gitea?tab=settings', 'Servers', 'Gitea', 'More OAuth settings'],
@@ -679,6 +679,23 @@ test('the settings of a server open and are edited under the strict CSP', async 
   await expect(page.getByText('You have unsaved changes.')).toBeVisible();
   await page.getByRole('radio', { name: 'A shared key' }).click();
   await expect(page.getByLabel('Key', { exact: true })).toBeVisible();
+  await checkCsp();
+});
+
+test('the steps of adding a server work under the strict CSP', async ({ page }) => {
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
+  await page.goto('/admin/servers/new');
+  await page.getByLabel('Address', { exact: true }).fill('https://yt.example.com/mcp');
+  await page.getByLabel('Name', { exact: true }).fill('YouTrack');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('button', { name: 'More OAuth settings' }).click();
+  await page.getByRole('radio', { name: 'No sign-in' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('button', { name: 'Limits' }).click();
+  await page.getByRole('radio', { name: 'Only some groups and people' }).click();
+  await page.getByRole('combobox', { name: 'Groups' }).fill('mcp');
+  await expect(page.getByRole('option', { name: 'mcp-users' })).toBeVisible();
   await checkCsp();
 });
 

@@ -11,6 +11,7 @@ import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
 import { FolderPage } from '@/admin/folders/FolderPage.tsx';
 import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
+import { AddServerPage } from '@/admin/servers/AddServerPage.tsx';
 import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
 import { TeamSkillsPage } from '@/admin/teamSkills/TeamSkillsPage.tsx';
@@ -95,6 +96,7 @@ const pages: RouteObject[] = [
           { path: '/subagents/:slug/access', element: <AccessPage kind="subagent" /> },
           { path: '/reviews', element: <ReviewsPage /> },
           { path: '/reviews/:kind/:slug', element: <ReviewPage /> },
+          { path: '/admin/servers/new', element: <AddServerPage /> },
           { path: '/admin/folders/new', element: <FolderPage /> },
           { path: '/admin/folders/:slug', element: <FolderPage /> },
           { path: '/admin/users/:id', element: <PersonPage /> },

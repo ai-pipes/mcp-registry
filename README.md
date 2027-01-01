@@ -151,18 +151,18 @@ curl -fsSL https://raw.githubusercontent.com/ai-pipes/mcp-registry/v3.1.0/script
 The example uses [DeepWiki](https://deepwiki.com), a public MCP server for questions about GitHub repositories. It needs no key. It is a third-party service: the questions your agent asks through it are sent to that server and leave your machine. Any other MCP server that speaks Streamable HTTP is added the same way (see [Adding upstream servers](CONFIGURATION.md#adding-upstream-servers) for the ones that need credentials).
 
 1. In the web UI, press **Add a server** on **Home**. Later the button is on **Manage > Overview** and **Manage > Servers**: switch from **My work** to **Manage** at the top.
-2. Fill in the form. The slug is the prefix of the tool names (`deepwiki.ask_wiki_question`) and cannot be changed later.
+2. Fill in the three steps. Nothing is sent before **Add the server** on the last one. The prefix starts the names of the tools (`deepwiki.ask_wiki_question`) and cannot be changed later; it is made from the name unless you type another.
 
-   | Field         | Value                                                  |
-   | ------------- | ------------------------------------------------------ |
-   | Slug          | `deepwiki`                                             |
-   | Name          | `DeepWiki`                                             |
-   | Description   | `Documentation and Q&A for public GitHub repositories` |
-   | URL           | `https://mcp.deepwiki.com/mcp`                         |
-   | Authorization | No authorization                                       |
-   | Access        | Everyone                                               |
+   | Step    | Field       | Value                                                  |
+   | ------- | ----------- | ------------------------------------------------------ |
+   | Address | Address     | `https://mcp.deepwiki.com/mcp`                         |
+   | Address | Name        | `DeepWiki`                                             |
+   | Address | Prefix      | `deepwiki`                                             |
+   | Address | Description | `Documentation and Q&A for public GitHub repositories` |
+   | Sign-in |             | No sign-in                                             |
+   | Access  |             | Everyone who can sign in                               |
 
-   Leave the call timeout and the daily limit as they are, and press **Save**.
+   Access starts with **Only me and other administrators, for now**, which is right for trying a server out before you open it to others on its **Access** tab.
 
 3. The gateway creates the server and reads its tools at once. The server page lists them, and **My work > Tools** shows them too when you press **3 tools**; as of writing they are `deepwiki.ask_wiki_question`, `deepwiki.read_wiki_contents` and `deepwiki.read_wiki_structure`. If no tools appear, the server page says why the tools could not be updated; fix the cause (for example the URL, on the **Settings** tab) and press **Update tools**. The gateway then re-reads this server's tool list on its sync schedule (every 6 hours by default) until the server is disabled.
 

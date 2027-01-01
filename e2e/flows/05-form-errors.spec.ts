@@ -1,5 +1,6 @@
-// Scenario 5: the server refuses a slug and a header name the form let through (the form only
-// checks that they are present); each error is shown under its own field and nothing is created.
+// Scenario 5: a prefix that cannot be one is refused on its step; a prefix that is taken and a bad
+// header name are refused by the server at the end: each time the page goes back to the step with the
+// field, the error is under it, and nothing is created.
 import {
   expect,
   strings,
@@ -14,22 +15,19 @@ import {
 
 const f = strings.form;
 
-// The texts of the domain rules (catalog/domain), which the UI shows as the server wrote them.
-const SLUG_REFUSED =
-  'server slug must be 2-32 characters: lowercase letters, digits and dashes, starting with a letter';
-const HEADER_REFUSED = 'header name may contain letters, digits and dashes';
+const a = strings.servers.add;
 
-test('a bad slug and a bad header name are shown under their own fields and create nothing', async ({
+// The text of the domain rule (catalog/domain), which the UI shows as the server wrote it.
+const HEADER_REFUSED = 'header name may contain letters, digits and dashes';
+const KEY = 'a-secret-value';
+
+test('a bad or taken prefix and a bad header name are shown under their own fields and create nothing', async ({
   page,
   guard,
 }) => {
   const stacks = await getStacks();
-  guard.excuseRefusal(
-    422,
-    /^\/api\/servers$/,
-    'the refusals of the bad slug and the bad header name',
-    page,
-  );
+  guard.excuseRefusal(409, /^\/api\/servers$/, 'the refusal of the taken prefix', page);
+  guard.excuseRefusal(422, /^\/api\/servers$/, 'the refusal of the bad header name', page);
   const base = stacks.plain.baseURL;
   const upstream = await control.registerServer('plain', 'none');
   const suffix = Math.random().toString(36).slice(2, 8);
@@ -39,45 +37,60 @@ test('a bad slug and a bad header name are shown under their own fields and crea
   await openDocument(page, `${base}/admin/servers/new`);
   await shellReady(page);
 
-  const slug = page.getByLabel(f.slug);
-  const header = page.getByLabel(f.header, { exact: true });
-  const invalid = async (field: typeof slug) => field.getAttribute('aria-invalid');
+  const field = (label: string) => page.getByLabel(label, { exact: true });
+  const go = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  const heading = (title: string) => page.getByRole('heading', { level: 2, name: title });
+  const slug = field(f.slug);
+  const header = field(f.header);
   // The text of the error shown for a field: what its aria-describedby points to, first entry.
-  const errorOf = async (field: typeof slug) => {
-    const id = (await field.getAttribute('aria-describedby'))?.split(' ')[0];
+  const errorOf = async (of: typeof slug) => {
+    await expect(of).toHaveAttribute('aria-invalid', 'true');
+    await expect(of).toBeFocused();
+    const id = (await of.getAttribute('aria-describedby'))?.split(' ')[0];
     return id === undefined ? null : page.locator(`[id="${id}"]`).innerText();
   };
 
+  await field(f.url).fill(upstream.url);
+  await field(f.name).fill(formName);
   await slug.fill('Bad Slug!');
-  await page.getByLabel(f.name, { exact: true }).fill(formName);
-  await page.getByLabel(f.url, { exact: true }).fill(upstream.url);
+  await go(a.next);
+  expect(await errorOf(slug)).toBe(f.slugInvalid);
+  await expect(field(f.name)).not.toHaveAttribute('aria-invalid');
+  await expect(field(f.url)).not.toHaveAttribute('aria-invalid');
+
+  // The prefix of another server, and a header name only the server judges.
+  await slug.fill(upstream.slug);
+  await go(a.next);
   await page.getByRole('radio', { name: strings.servers.list.signIn.shared_secret }).click();
-  await page.getByLabel(f.sharedKey.label, { exact: true }).fill('a-secret-value');
-  await page.getByRole('button', { name: f.sent.key.title }).click();
-  await page.getByRole('button', { name: strings.common.save }).click();
-
-  // The slug is refused, and the error sits under the slug field and no other.
-  await expect(slug).toHaveAttribute('aria-invalid', 'true');
-  expect(await errorOf(slug)).toBe(SLUG_REFUSED);
-  expect(await invalid(page.getByLabel(f.name, { exact: true }))).toBeNull();
-  expect(await invalid(page.getByLabel(f.url, { exact: true }))).toBeNull();
-  expect(await invalid(header)).toBeNull();
-  await expect(page.getByText(strings.servers.created)).toHaveCount(0);
-
-  // A good slug and a bad header name: now the error is under the header field.
-  await slug.fill(`never-${suffix}`);
+  await field(f.sharedKey.label).fill(KEY);
+  await go(f.sent.key.title);
   await header.fill('Bad Header!');
-  await page.getByRole('button', { name: strings.common.save }).click();
-  await expect(header).toHaveAttribute('aria-invalid', 'true');
-  expect(await errorOf(header)).toBe(HEADER_REFUSED);
-  await expect(slug).not.toHaveAttribute('aria-invalid', 'true');
-  expect(await invalid(page.getByLabel(f.template, { exact: true }))).toBeNull();
-  await expect(page).toHaveURL(`${base}/admin/servers/new`);
+  await go(a.next);
+  await go(a.submit);
 
-  // Negative control: with both fixed the same form creates the server.
+  // Which of the two the server refuses first is its own matter: the header, before it looks for others.
+  await expect(heading(a.titles.signIn)).toBeVisible();
+  expect(await errorOf(header)).toBe(HEADER_REFUSED);
+  await expect(field(f.template)).not.toHaveAttribute('aria-invalid');
+  await expect(page).toHaveURL(`${base}/admin/servers/new`);
+  // The key that was sent is gone from its field, and the page says so.
+  await expect(field(f.sharedKey.label)).toHaveValue('');
+  await expect(page.getByText(a.secretGone.shared)).toBeVisible();
+
   await header.fill('X-Api-Key');
-  await page.getByRole('button', { name: strings.common.save }).click();
-  await expect(page.getByText(strings.servers.created)).toBeVisible();
+  await field(f.sharedKey.label).fill(KEY);
+  await go(a.next);
+  await go(a.submit);
+  await expect(heading(a.titles.address)).toBeVisible();
+  expect(await errorOf(slug)).toBe(f.slugTaken);
+
+  // Negative control: with both fixed the same page creates the server.
+  await slug.fill(`never-${suffix}`);
+  await go(a.next);
+  await field(f.sharedKey.label).fill(KEY);
+  await go(a.next);
+  await go(a.submit);
+  await expect(page.getByText(a.added(formName))).toBeVisible();
   // The page of the new server shows its name once the server's answer is in; wait for that before
   // navigating on, so the answer is consumed (a navigation drops an unfinished body).
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(formName) })).toBeVisible();

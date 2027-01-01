@@ -1,7 +1,7 @@
 import type { AccessInput, AdminTool, ServerView } from '@mcp/contracts';
 import { useId, useRef, type FormEvent, type RefObject } from 'react';
 import { AccessFieldset } from '@/admin/access/AccessFieldset.tsx';
-import { useKnownGroups, useUsers } from '@/api/queries.ts';
+import { useUsers } from '@/api/queries.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
@@ -9,14 +9,13 @@ import { CARD, Part, PANEL_TITLE } from '@/components/Panel.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { put, useAddress } from '@/lib/address.ts';
-import { useLoaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { ChangedMeanwhile } from './ChangedMeanwhile.tsx';
-import { Notice } from './Notice.tsx';
 import { serverPath } from './serverList.ts';
 import { ServerPersonCheck } from './ServerPersonCheck.tsx';
 import { hasOwnAccess } from './toolList.ts';
+import { UnknownGroups } from './UnknownGroups.tsx';
 import type { AccessEdit } from './useAccessEdit.ts';
 import { useShowProblem } from './useProblem.ts';
 
@@ -25,13 +24,6 @@ const t = strings.servers.page.access;
 type Heir = RefObject<HTMLElement | null>;
 
 const SECTION = cn(CARD, 'flex flex-col gap-4 px-4 py-5 md:px-6');
-
-/** Under the groups that are picked: those nobody is known to be in. They can be saved. */
-function UnknownGroups({ picked }: { picked: string[] }) {
-  const { known } = useLoaded(useKnownGroups());
-  const unknown = known ? picked.filter((group) => !known.includes(group)) : [];
-  return <Notice>{unknown.length > 0 && <VisibleText text={t.knowsNobody(unknown)} />}</Notice>;
-}
 
 /** All the names, however many: what was changed must not be among those left out. */
 function NowOpenTo({ access }: { access: AccessInput }) {

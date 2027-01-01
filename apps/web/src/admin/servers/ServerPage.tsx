@@ -1,6 +1,6 @@
 import type { ServerView } from '@mcp/contracts';
 import { useRef, type ReactNode, type RefObject } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { isApiError } from '@/api/errors.ts';
 import { useServer, useTools } from '@/api/queries.ts';
 import { BackLink } from '@/components/BackLink.tsx';
@@ -16,7 +16,6 @@ import { strings } from '@/strings.ts';
 import { AccessTab } from './AccessTab.tsx';
 import { useUpdateTools } from './serverActions.ts';
 import { ServerBars } from './ServerBars.tsx';
-import { ServerForm } from './ServerForm.tsx';
 import { ServerHead } from './ServerHead.tsx';
 import { SERVER_TABS, serverPath, type ServerTab } from './serverList.ts';
 import { SettingsTab } from './SettingsTab.tsx';
@@ -158,21 +157,8 @@ function ServerGate({ slug }: { slug: string }) {
   );
 }
 
-function NewServer() {
-  const navigate = useNavigate();
-  return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
-      <Link to={LIST} className="text-sm text-muted-foreground hover:underline">
-        ← {strings.servers.back}
-      </Link>
-      <h1 className="text-2xl font-semibold">{strings.servers.createTitle}</h1>
-      <ServerForm onSaved={(created) => void navigate(serverPath(created.slug))} />
-    </div>
-  );
-}
-
-/** `/admin/servers/:slug` (one server: its tools, access and settings) and `/admin/servers/new`. */
+/** `/admin/servers/:slug`: one server with its tools, access and settings. */
 export function ServerPage() {
-  const { slug } = useParams();
-  return slug === undefined ? <NewServer /> : <ServerGate key={slug} slug={slug} />;
+  const { slug = '' } = useParams();
+  return <ServerGate key={slug} slug={slug} />;
 }

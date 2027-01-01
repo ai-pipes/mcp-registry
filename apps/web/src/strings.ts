@@ -1858,8 +1858,6 @@ export const strings = {
   servers: {
     title: 'Servers',
     create: 'Add a server',
-    createTitle: 'New server',
-    back: 'Back to servers',
     empty: 'No servers yet',
     emptyHint: 'Add your first MCP server.',
     columns: {
@@ -2053,7 +2051,64 @@ export const strings = {
         notRead: 'The page could not check that the address is still the same. Enter it again.',
       },
     },
-    created: 'Server created',
+    /** The page that adds one, in three steps. */
+    add: {
+      steps: 'Steps',
+      names: { address: 'Address', signIn: 'Sign-in', access: 'Access' },
+      titles: {
+        address: 'Where is the server?',
+        signIn: 'How do people sign in to it?',
+        access: 'Who can use it?',
+      },
+      /** For a screen reader, before the title of a step. */
+      stepOf: (n: number, of: number) => `Step ${n} of ${of}:`,
+      server: 'Server',
+      urlExample: 'https://mcp.example.com/mcp',
+      nameExample: 'YouTrack',
+      descriptionExample: 'Issues and boards',
+      descriptionHint: 'Optional. People see it on the Tools page.',
+      /** Without a prefix there is no example. */
+      prefixHint: (prefix: string | null) =>
+        `Starts the name of every tool${prefix === null ? '' : `: ${prefix}.get_issue`}. It cannot be changed later.`,
+      me: 'Only me and other administrators, for now',
+      meHint: 'Try it first, then open it on the Access tab.',
+      someHint: 'Administrators can use it too.',
+      newToolsHint: 'The first ones too: agents see nothing until you show the tools.',
+      limits: 'Limits',
+      back: 'Back',
+      next: 'Continue',
+      submit: 'Add the server',
+      adding: 'Adding and loading tools…',
+      takesTime: 'This can take a minute.',
+      added: (server: string) => `${server} added`,
+      notAdded: 'The server was not added',
+      stillHere: 'What you entered is still here.',
+      /** The answer was lost, or the gateway failed after it may have added the server. */
+      notConfirmed: 'The gateway did not confirm that it added the server',
+      there: (prefix: string) =>
+        `A server with the prefix “${prefix}” is there now. It may be the one you were adding, or somebody else’s.`,
+      open: (prefix: string) => `Open ${prefix}`,
+      notThere: (prefix: string) =>
+        `There was no server with the prefix “${prefix}” when this page asked again. Try once more.`,
+      notKnown:
+        'It may or may not be added: this page could not ask again. Look at the list of servers before you try once more.',
+      /** What became of the secret that was sent, by what it is. */
+      secretGone: {
+        shared: 'The key you typed is not kept after an attempt. Enter it again.',
+        oauth: 'The client secret you typed is not kept after an attempt. Enter it again.',
+      },
+      /** The same on the other steps. */
+      secretGoneThere: {
+        shared:
+          'What you entered is still here, but not the key. Enter it again on the Sign-in step.',
+        oauth:
+          'What you entered is still here, but not the client secret. Enter it again on the Sign-in step.',
+      },
+      secretAgain: 'Type it, or press “Continue” to go on without it',
+      leaveTitle: 'Leave while the server is being added?',
+      leaveHint:
+        'The gateway goes on with it. Look at the list of servers later to see whether it was added.',
+    },
   },
   tools: {
     columns: {
@@ -2157,8 +2212,7 @@ export const strings = {
     accessSaved: 'Tool access updated',
   },
   form: {
-    slug: 'Slug',
-    slugHint: 'Prefix of tool names; cannot be changed later.',
+    slug: 'Prefix',
     name: 'Name',
     description: 'Description',
     descriptionHint: 'People see it on the Tools page.',
@@ -2228,7 +2282,6 @@ export const strings = {
     paramKey: (n: number) => `Name ${n}`,
     paramValue: (n: number) => `Value ${n}`,
     removeParam: (n: number) => `Remove parameter ${n}`,
-    access: 'Access',
     groupsPlaceholder: 'e.g. mcp-users or local:ops',
     useGroup: (name: string) => `Add "${name}"`,
     removeGroup: (name: string) => `Remove group ${name}`,
@@ -2240,18 +2293,14 @@ export const strings = {
     dailyLimitHint: 'Empty means no limit.',
     newTools: 'Hide new tools until I check them',
     newToolsHint: 'A tool the server adds later stays hidden until you show it.',
-    newToolsHintCreate:
-      'A tool the server adds later stays hidden until you show it. This includes the first sync: the server starts with no visible tools.',
     dailyLimitRange: 'Enter a whole number from 1 to 100,000',
-    errorTitle: 'Could not save the server',
-    /** The answer was lost, or it was a failure of the gateway after which it could not be read. */
-    maybeSaved: 'The gateway did not confirm the change: the server may or may not be saved',
     required: 'Required field',
     invalidUrl: 'Enter a valid http(s) address',
     tooSmall: 'Value is too small',
     tooBig: 'Value is too large',
     invalid: 'Invalid value',
-    slugTaken: 'A server with this slug already exists',
+    slugTaken: 'Another server has this prefix',
+    slugInvalid: '2 to 32 lowercase letters, digits and dashes, starting with a letter',
   },
   users: {
     title: 'People',

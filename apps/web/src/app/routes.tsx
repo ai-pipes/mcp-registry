@@ -7,6 +7,7 @@ import { CallsPage } from '@/admin/calls/CallsPage.tsx';
 import { FolderPage } from '@/admin/folders/FolderPage.tsx';
 import { TeamSkillsPage } from '@/admin/teamSkills/TeamSkillsPage.tsx';
 import { GroupsPage } from '@/admin/groups/GroupsPage.tsx';
+import { AddServerPage } from '@/admin/servers/AddServerPage.tsx';
 import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { ServersPage } from '@/admin/servers/ServersPage.tsx';
 import { PersonPage } from '@/admin/users/PersonPage.tsx';
@@ -109,7 +110,7 @@ export const routes: RouteObject[] = [
                   { path: 'folders/new', element: <FolderPage /> },
                   { path: 'folders/:slug', element: <FolderPage /> },
                   { path: 'servers', element: <ServersPage /> },
-                  { path: 'servers/new', element: <ServerPage /> },
+                  { path: 'servers/new', element: <AddServerPage /> },
                   { path: 'servers/:slug', element: <ServerPage /> },
                   { path: 'users', element: <UsersPage /> },
                   { path: 'users/:id', element: <PersonPage /> },

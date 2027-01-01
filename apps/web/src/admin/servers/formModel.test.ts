@@ -75,6 +75,26 @@ describe('build: access', () => {
   });
 });
 
+const createErrors = (slug: string) => {
+  const f = { ...initialState(), slug, name: 'Gitea', url: 'https://gitea.example/mcp' };
+  const built = build(f, 'create');
+  return built.ok ? null : built.errors;
+};
+
+describe('build: the prefix', () => {
+  it.each(['gt', 'a1', 'my-server', 'a'.repeat(32), ' gitea '])('takes %j', (slug) =>
+    expect(createErrors(slug)).toBeNull(),
+  );
+
+  it.each(['', 'g', 'My Server', '1c', '-a', 'a_b', 'a.b', 'a'.repeat(33)])(
+    'refuses %j as the server does',
+    (slug) =>
+      expect(createErrors(slug)).toEqual({
+        slug: '2 to 32 lowercase letters, digits and dashes, starting with a letter',
+      }),
+  );
+});
+
 const sameSettings = (a: ServerView, b: ServerView) =>
   SETTINGS.same(SETTINGS.read(a), SETTINGS.read(b));
 

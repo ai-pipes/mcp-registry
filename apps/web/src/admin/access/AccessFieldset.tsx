@@ -20,8 +20,10 @@ export interface AccessFieldsetProps {
   /** The label of the choice of groups and people, and what is said under it. */
   groupsLabel?: string | undefined;
   groupsHint?: string | undefined;
-  /** A choice before the others: nobody at all. While it is selected, `value` does not count. */
-  nobody?: { label: string; selected: boolean; onSelect: () => void } | undefined;
+  /** A choice before the others, such as nobody at all. While it is selected, `value` does not count. */
+  first?:
+    | { label: string; hint?: string | undefined; selected: boolean; onSelect: () => void }
+    | undefined;
   /** Prefix of the ids of the groups and people inputs, unique on the page. */
   idPrefix: string;
   value: AccessValue;
@@ -39,7 +41,7 @@ export function AccessFieldset({
   allHint,
   groupsLabel = t.groupsOnly,
   groupsHint,
-  nobody,
+  first,
   idPrefix,
   value,
   onChange,
@@ -57,17 +59,17 @@ export function AccessFieldset({
     <fieldset className="flex flex-col gap-3">
       <legend className={legendHidden ? 'sr-only' : 'mb-1 text-sm font-medium'}>{legend}</legend>
       <RadioGroup
-        value={nobody?.selected ? 'nobody' : value.kind}
+        value={first?.selected ? 'first' : value.kind}
         onValueChange={(v) => {
-          if (v === 'nobody') nobody?.onSelect();
+          if (v === 'first') first?.onSelect();
           else if (v === 'all' || v === 'groups') change({ kind: v });
         }}
       >
-        {nobody && <RadioChoice value="nobody" label={nobody.label} />}
+        {first && <RadioChoice value="first" label={first.label} hint={first.hint} />}
         <RadioChoice value="all" label={allLabel} hint={allHint} />
         <RadioChoice value="groups" label={groupsLabel} hint={groupsHint} />
       </RadioGroup>
-      {value.kind === 'groups' && !nobody?.selected && (
+      {value.kind === 'groups' && !first?.selected && (
         <>
           <Field
             label={t.groups}
