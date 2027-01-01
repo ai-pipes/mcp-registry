@@ -50,6 +50,10 @@ test('a tool given to one person leaves the catalog of everyone else', async ({ 
   await reloadDocument(page);
   await shellReady(page);
   await expect(page.getByRole('row', { name: /issue_drop/ })).toContainText(t.people(1));
+  // The address keeps the search: the tool without a rule is there again once it is cleared.
+  await expect(page.getByRole('searchbox', { name: t.search })).toHaveValue('drop');
+  await expect(page.getByRole('row', { name: /issue_list/ })).toHaveCount(0);
+  await page.getByRole('searchbox', { name: t.search }).fill('');
   await expect(page.getByRole('row', { name: /issue_list/ })).toContainText(t.accessInherit);
 
   const sees = async (person: typeof page, all: number, tool: string, times: number) => {
