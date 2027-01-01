@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -215,6 +216,17 @@ func TestUpdateServer(t *testing.T) {
 		wantError(t, err, "server_conflict", `server "gitea" was changed meanwhile; reload it and try again`)
 		if h.servers.row(t, "gitea").Name != "Theirs" || len(h.audit.entries) != 0 || len(*h.outbox) != 0 {
 			t.Fatalf("a lost write left traces: row=%+v audit=%v events=%v", h.servers.row(t, "gitea"), h.audit.entries, *h.outbox)
+		}
+	})
+
+	t.Run("an answer that cannot be read after the save names no version", func(t *testing.T) {
+		h := newHarness()
+		h.mustCreate(t, "gitea", nil)
+		failed := errors.New("database is gone")
+		h.servers.failList = failed
+		v, err := app.UpdateServer(ctx, h.deps, app.UpdateServerCommand{Principal: admin, Slug: "gitea", Fields: fields()})
+		if !errors.Is(err, failed) || v.Version != 0 {
+			t.Fatalf("version = %d, err = %v", v.Version, err)
 		}
 	})
 

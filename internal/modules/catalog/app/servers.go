@@ -135,10 +135,13 @@ func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (Serv
 		return ServerView{}, err
 	}
 	view, err := viewWithCount(ctx, deps, server)
+	if err != nil {
+		return ServerView{}, err
+	}
 	// Save bumped the row, not the aggregate. Reading the row again could give the version of a
 	// later write, and an edit made from this answer would then undo that write unnoticed.
 	view.Version++
-	return view, err
+	return view, nil
 }
 
 // SetSecretCommand sets the server's secret; an unset Secret clears it.

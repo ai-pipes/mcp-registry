@@ -83,6 +83,7 @@ type fakeServers struct {
 	failFind func(slug string) error
 	// failSyncState, if set, makes SaveSyncState fail.
 	failSyncState error
+	failList      error
 }
 
 func state(s *domain.Server, version int64) domain.ServerState {
@@ -110,6 +111,9 @@ func (r *fakeServers) FindBySlug(_ context.Context, slug string) (*domain.Server
 }
 
 func (r *fakeServers) List(context.Context) ([]app.ServerListing, error) {
+	if r.failList != nil {
+		return nil, r.failList
+	}
 	r.mu.Lock()
 	slugs := make([]string, 0, len(r.rows))
 	for slug := range r.rows {
