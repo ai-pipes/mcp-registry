@@ -57,7 +57,6 @@ const rulesGroups = (n: number, names: string) =>
 const membersOf = (groups: string[]) =>
   `Members of the ${plural(groups.length, { one: 'group', other: 'groups' })} ${groups.join(', ')}`;
 
-/** Every user-facing string of the web UI (the UI is English-only). */
 /** What is said of the secret a server keeps for everyone; `what` names it. */
 const secretTexts = (what: string) => ({
   saved: `The ${what} is saved`,
@@ -70,8 +69,10 @@ const secretTexts = (what: string) => ({
   noneSaved: `The server had no saved ${what} when this page asked again. Enter it again and save.`,
   notKnown: `The ${what} you typed may or may not be saved. To be sure, enter it again and save.`,
   notSent: `The ${what} you typed was not sent`,
+  movedMeanwhile: `Somebody else changed where the ${what} goes, so the one you typed was not sent. Enter it again if it is meant for the new place.`,
 });
 
+/** Every user-facing string of the web UI (the UI is English-only). */
 export const strings = {
   app: {
     title: 'MCP Registry',
@@ -2221,7 +2222,8 @@ export const strings = {
     revokeUrl: 'Revoke address',
     revokeUrlHint: 'Optional. Called when a person disconnects.',
     extraParams: 'Extra parameters of the authorize address',
-    extraParamsHint: 'For example access_type = offline. One without a name is left out.',
+    extraParamsHint: 'For example access_type = offline. One that is empty is left out.',
+    paramNameless: 'Enter a name or remove it',
     addParam: 'Add a parameter',
     paramKey: (n: number) => `Name ${n}`,
     paramValue: (n: number) => `Value ${n}`,

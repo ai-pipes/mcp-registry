@@ -281,6 +281,23 @@ describe('ServerForm', () => {
     expect(keys.map((key) => queryClient.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
   });
 
+  it('sends what becomes of new tools', async () => {
+    let body: unknown;
+    server.use(
+      http.post('/api/servers', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(serverView({}), { status: 201 });
+      }),
+    );
+    const { user } = renderWithApp(<ServerForm onSaved={noop} />);
+    await user.type(screen.getByLabelText('Slug'), 'gitea');
+    await user.type(screen.getByLabelText('Name'), 'Gitea');
+    await user.type(screen.getByLabelText('Address'), 'https://gitea.example/mcp');
+    await user.click(screen.getByRole('switch', { name: 'Hide new tools until I check them' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(body).toMatchObject({ newTools: 'hide' }));
+  });
+
   it('a secret is in no cache once the server was refused, with the form still open', async () => {
     server.use(http.post('/api/servers', () => errorResponse(409, 'slug_taken', 'slug is taken')));
     const { user, queryClient } = renderWithApp(<ServerForm onSaved={noop} />);

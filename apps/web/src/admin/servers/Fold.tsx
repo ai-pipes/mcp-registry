@@ -4,19 +4,22 @@ import { cn } from '@/lib/utils.ts';
 import type { FieldErrors, FieldName } from './formModel.ts';
 
 /**
- * Settings few need, under a button. It opens by itself when one of them is not the usual one or is
- * refused; only the person closes it.
+ * Settings few need, under a button. It opens by itself when one of them is not the usual one, and
+ * once for each refusal of one; only the person closes it.
  */
 export function Fold({
   title,
   unusual,
   errors,
+  refusal,
   fields,
   children,
 }: {
   title: string;
   unusual: boolean;
   errors: FieldErrors;
+  /** Another one with each refusal: `errors` also changes when one of them is dealt with. */
+  refusal: unknown;
   /** The ones inside. */
   fields: readonly FieldName[];
   children: ReactNode;
@@ -24,10 +27,10 @@ export function Fold({
   const id = useId();
   const refused = fields.some((name) => errors[name] !== undefined);
   const [open, setOpen] = useState(unusual || refused);
-  const [seen, setSeen] = useState({ unusual, errors });
-  if (seen.unusual !== unusual || seen.errors !== errors) {
-    setSeen({ unusual, errors });
-    if ((unusual && !seen.unusual) || (refused && seen.errors !== errors)) setOpen(true);
+  const [seen, setSeen] = useState({ unusual, refusal });
+  if (seen.unusual !== unusual || seen.refusal !== refusal) {
+    setSeen({ unusual, refusal });
+    if ((unusual && !seen.unusual) || (refused && seen.refusal !== refusal)) setOpen(true);
   }
   return (
     <div className="flex flex-col gap-4">

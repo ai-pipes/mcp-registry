@@ -143,25 +143,26 @@ export function initialState(server?: ServerView): FormState {
 }
 
 /**
- * Why the secret of `from` would be sent to another place with the settings `to`: another way of
- * signing in, another URL of a shared key, another token URL, revoke URL or client ID of OAuth. A
- * mirror of the server's rule, which clears the secret then.
+ * Why the secret of a server with the settings `from` would go to another place with `to`: another
+ * way of signing in, another URL of a shared key, another token URL, revoke URL or client ID of
+ * OAuth. A mirror of the server's rule, which clears the secret then.
  */
-export function secretMoves(from: ServerView, to: FormState): 'kind' | 'url' | 'oauth' | null {
-  const { auth } = from;
-  if (auth.kind !== to.kind) return 'kind';
-  if (auth.kind === 'shared_secret') return from.url !== to.url.trim() ? 'url' : null;
-  if (auth.kind !== 'oauth_user') return null;
-  const moved =
-    auth.oauth.tokenUrl !== to.tokenUrl.trim() ||
-    (auth.oauth.revokeUrl ?? '') !== to.revokeUrl.trim() ||
-    auth.oauth.clientId !== to.clientId.trim();
-  return moved ? 'oauth' : null;
+export function secretMoves(from: FormState, to: FormState): 'kind' | 'url' | 'oauth' | null {
+  if (from.kind !== to.kind) return 'kind';
+  const differ = (name: 'url' | 'tokenUrl' | 'revokeUrl' | 'clientId') =>
+    from[name].trim() !== to[name].trim();
+  if (to.kind === 'shared_secret') return differ('url') ? 'url' : null;
+  if (to.kind !== 'oauth_user') return null;
+  return differ('tokenUrl') || differ('revokeUrl') || differ('clientId') ? 'oauth' : null;
 }
 
 /** Why saving `f` over `server` clears the secret that is saved; null when it does not. */
 export const secretResetReason = (server: ServerView | undefined, f: FormState) =>
-  server?.secretSet ? secretMoves(server, f) : null;
+  server?.secretSet ? secretMoves(initialState(server), f) : null;
+
+/** A parameter with a value that nothing can be done with. Wholly empty ones are left out. */
+export const isNameless = ({ key, value }: FormState['params'][number]) =>
+  key.trim() === '' && value !== '';
 
 const words = (s: string) => s.split(/[\s,]+/).filter((w) => w !== '');
 
@@ -252,8 +253,12 @@ export function build(
   const parsed = schema.safeParse({ ...body, ...(secret === undefined ? {} : { secret }) });
   // The server would refuse it after it has saved the settings.
   const blank = secret?.trim() === '';
-  if (parsed.success && !blank) return { ok: true, body: parsed.data, secret };
-  const errors: FieldErrors = blank ? { secret: strings.form.secretBlank } : {};
+  const nameless = f.kind === 'oauth_user' && f.params.some(isNameless);
+  if (parsed.success && !blank && !nameless) return { ok: true, body: parsed.data, secret };
+  const errors: FieldErrors = {
+    ...(blank && { secret: strings.form.secretBlank }),
+    ...(nameless && { params: strings.form.paramNameless }),
+  };
   for (const issue of parsed.error?.issues ?? []) {
     const field = fieldOf(issue.path);
     if (field && errors[field] === undefined) errors[field] = describeIssue(issue);
@@ -331,7 +336,8 @@ function labelled(f: FormState): Record<string, unknown> {
     [t.tokenUrl]: f.tokenUrl.trim(),
     [t.scopes]: words(f.scopes).join(' '),
     [t.revokeUrl]: f.revokeUrl.trim(),
-    [t.extraParams]: JSON.stringify(params),
+    // One without a name is a change too: it is refused, not passed over.
+    [t.extraParams]: JSON.stringify([params, f.params.filter(isNameless)]),
   };
 }
 

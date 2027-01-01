@@ -15,6 +15,7 @@ import {
   tabLink,
   type ServerApp,
 } from '../../../test/serverGateway.tsx';
+import { silentConnections } from '../../../test/silentConnections.ts';
 
 const SECRET = `${PATH}/secret`;
 const TYPED = 'typed-value-1';
@@ -120,14 +121,14 @@ describe('the settings of a server', () => {
     await screen.findByRole('alertdialog');
   });
 
-  it('"Undo" shows what is saved, drops the typed key, and the focus stays in the page', async () => {
+  it('"Undo" shows what is saved, drops the typed key, and the settings take the focus', async () => {
     const app = mount(shared());
     await fill(app, 'Name', 'Gitea two');
     await fill(app, 'Key', TYPED);
     await app.user.click(await button('Undo'));
     expect((await field('Name')).value).toBe('Gitea');
     expect((await field('Key')).value).toBe('');
-    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole('form', { name: 'Settings' }));
     await isClean();
   });
 
@@ -145,6 +146,20 @@ describe('the settings of a server', () => {
         true,
       ]),
     );
+  });
+
+  it.each([
+    ['saved', undefined, 'Settings saved'],
+    ['refused', () => errorResponse(500, 'internal'), 'The settings were not saved'],
+  ])('%s: it does not wait for the connections of the menu', async (_, answer, told) => {
+    const app = mountServer({ search: '?tab=settings', beside: silentConnections() });
+    await fill(app, 'Name', 'Gitea two');
+    if (answer) answerPut(answer);
+    await press(app);
+    await screen.findByText(told);
+    await waitFor(() => expect(screen.queryByText('Saving…')).toBeNull());
+    await fill(app, 'Name', 'Gitea three');
+    expect(isOff(await save())).toBe(false);
   });
 });
 
@@ -194,19 +209,17 @@ describe('the fields of the way to sign in', () => {
     await isClean();
   });
 
-  it('a whole OAuth application is sent: scopes, revoke address and named parameters', async () => {
+  it('a whole OAuth application is sent: scopes, revoke address and parameters, an empty one left out', async () => {
     const app = mount(oauth({}, { secretSet: false }));
     await fill(app, 'Scopes', 'YouTrack, Hub  x');
     await app.user.click(await button('More OAuth settings'));
     await fill(app, 'Revoke address', ' https://idp.example/revoke ');
-    const add = async (n: number) => {
-      await app.user.click(await button('Add a parameter'));
-      await fill(app, `Value ${n}`, `v${n}`);
-    };
-    await add(1);
-    await add(2);
-    await add(3);
+    const more = await button('Add a parameter');
+    await app.user.click(more);
+    await app.user.click(more);
+    await app.user.click(more);
     await fill(app, 'Name 1', 'access_type');
+    await fill(app, 'Value 1', 'v1');
     await fill(app, 'Name 3', 'prompt');
     await app.user.click(await button('Remove parameter 3'));
     expect(screen.queryByLabelText('Name 3')).toBeNull();
@@ -218,6 +231,24 @@ describe('the fields of the way to sign in', () => {
         revokeUrl: 'https://idp.example/revoke',
         extraAuthorizeParams: { access_type: 'v1' },
       },
+    });
+  });
+
+  it('a parameter with a value and no name is refused at its name', async () => {
+    const app = mount(oauth({ extraAuthorizeParams: { access_type: 'offline' } }));
+    await app.user.click(await button('Add a parameter'));
+    await fill(app, 'Value 2', 'consent');
+    await press(app);
+    const name = await field('Name 2');
+    await waitFor(() => expect(errorOf(name)).toBe('Enter a name or remove it'));
+    expect(errorOf(await field('Name 1'))).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(name));
+    expect(app.sent).toEqual([]);
+    await fill(app, 'Name 2', 'prompt');
+    await press(app);
+    await saved();
+    expect(app.sent[0]?.auth).toMatchObject({
+      oauth: { extraAuthorizeParams: { access_type: 'offline', prompt: 'consent' } },
     });
   });
 });
@@ -256,6 +287,13 @@ describe('the folded settings', () => {
     const header = await field('Header');
     expect(errorOf(header)).toBe('header name Host is reserved');
     await waitFor(() => expect(document.activeElement).toBe(header));
+    // Folded by hand, it opens again for another refusal only, not for an edit elsewhere.
+    await app.user.click(await button('How the key is sent'));
+    await fill(app, 'Name', 'Gitea two');
+    expect(await expanded('How the key is sent')).toBe('false');
+    answerPut(() => errorResponse(422, 'invalid_auth', 'header name Host is reserved'));
+    await press(app);
+    await field('Header');
   });
 });
 
@@ -539,6 +577,35 @@ describe('the key', () => {
     expect(app.log).not.toContain('secret');
     expect((await field('Key')).value).toBe('');
     expect((await field('Name')).value).toBe('Gitea two');
+    await fill(app, 'Key', TYPED);
+    expect(screen.queryByText(/was not sent/)).toBeNull();
+  });
+
+  it('that was not sent is not called a client secret once another way is chosen', async () => {
+    const app = mount(shared());
+    await fill(app, 'Name', 'Gitea two');
+    await fill(app, 'Key', TYPED);
+    answerPut(() => errorResponse(500, 'internal'));
+    await press(app);
+    await screen.findByText('The key you typed was not sent');
+    await choose(app, 'Their own account');
+    expect(screen.queryByText(/was not sent/)).toBeNull();
+    // What is told of the settings stays.
+    expect(await alertText()).toContain('The settings were not saved');
+  });
+
+  it('after a failure the lists are read again too: the settings were saved', async () => {
+    const app = mount(shared());
+    const keys = [queryKeys.servers, queryKeys.failingServers, queryKeys.connections];
+    await fill(app, 'Name', 'Gitea two');
+    await fill(app, 'Key', TYPED);
+    for (const key of keys) app.queryClient.setQueryData(key, []);
+    server.use(http.put(SECRET, () => errorResponse(500, 'internal')));
+    await press(app);
+    await alertText();
+    await waitFor(() =>
+      expect(keys.every((key) => app.queryClient.getQueryState(key)?.isInvalidated)).toBe(true),
+    );
   });
 });
 
@@ -588,6 +655,28 @@ describe('a key that a save clears', () => {
     await waitFor(() => expect(screen.queryByText(/The saved one was cleared/)).toBeNull());
   });
 
+  it('is not told of another way of signing in than the one that is saved', async () => {
+    const app = mount(shared());
+    await choose(app, 'No sign-in');
+    await press(app);
+    await saved();
+    await choose(app, 'A shared key');
+    await field('Key');
+    expect(screen.queryByText(/The saved one was cleared/)).toBeNull();
+  });
+
+  it('a key cleared by a new address says nothing of the client secret', async () => {
+    const app = mount(shared());
+    await fill(app, 'Address', OWN);
+    await press(app);
+    await saved();
+    await screen.findByText(/The saved one was cleared/);
+    await choose(app, 'Their own account');
+    await fill(app, 'Client ID', 'cid');
+    expect(screen.queryByText(/The saved one was cleared/)).toBeNull();
+    expect(screen.getByText(/^Go on without one/)).toBeTruthy();
+  });
+
   it('a missing client secret is no alarm, only a hint', async () => {
     mount(oauth({}, { secretSet: false }));
     expect(
@@ -595,6 +684,169 @@ describe('a key that a save clears', () => {
     ).toBeTruthy();
     expect(screen.queryByText(/was cleared|clears/)).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+const A = 'https://gitea.example.com/mcp';
+const THEIRS = 'https://theirs.example/mcp';
+const OWN = 'https://own.example/mcp';
+const LOST = /Somebody else changed where the key goes, so the one you typed was not sent/;
+
+describe('a typed key and where it goes', () => {
+  it('is dropped, and that is said, when somebody else moves the address under it', async () => {
+    const app = mount(shared());
+    await fill(app, 'Key', TYPED);
+    app.gateway.change({ url: THEIRS });
+    await app.refresh();
+    expect(await screen.findByText(LOST)).toBeTruthy();
+    expect((await field('Address')).value).toBe(THEIRS);
+    expect((await field('Key')).value).toBe('');
+    expect(screen.getByText('The key you typed was not sent')).toBeTruthy();
+    // It was nobody's press: who types elsewhere stays there.
+    expect(document.activeElement).not.toBe(screen.getByRole('form', { name: 'Settings' }));
+    await fill(app, 'Name', 'Gitea two');
+    await press(app);
+    await saved();
+    expect(app.log).not.toContain('secret');
+    // Typed for the new address, it goes.
+    await fill(app, 'Key', TYPED);
+    expect(screen.queryByText(LOST)).toBeNull();
+    await press(app);
+    await screen.findByText('The key is saved');
+  });
+
+  it('does not become the client secret when somebody else goes over to OAuth', async () => {
+    const app = mount(shared());
+    await fill(app, 'Key', TYPED);
+    app.gateway.change(oauth());
+    await app.refresh();
+    expect((await field('Client secret')).value).toBe('');
+    expect(screen.getByText(LOST)).toBeTruthy();
+    await fill(app, 'Name', 'Gitea two');
+    await press(app);
+    await saved();
+    expect(app.log).not.toContain('secret');
+  });
+
+  it('is told as lost also where the new way has no field for it', async () => {
+    const app = mount(shared());
+    await fill(app, 'Key', TYPED);
+    app.gateway.change({ auth: { kind: 'none' }, secretSet: false });
+    await app.refresh();
+    expect(await screen.findByText(LOST)).toBeTruthy();
+    expect(screen.queryByLabelText('Key')).toBeNull();
+  });
+
+  it('goes to the own new address, typed after it', async () => {
+    const app = mount(shared());
+    await fill(app, 'Key', TYPED);
+    await fill(app, 'Address', OWN);
+    await app.refresh();
+    await press(app);
+    await saved();
+    expect(app.log).toContain('secret');
+    expect(app.gateway.view).toMatchObject({ url: OWN, secretSet: true });
+  });
+
+  it('goes back to the address it was typed for with "Save over it"', async () => {
+    const app = mount(shared());
+    await fill(app, 'Name', 'Gitea two');
+    await fill(app, 'Key', TYPED);
+    app.gateway.change({ url: THEIRS });
+    await app.refresh();
+    const bar = await changedBar();
+    expect((await field('Key')).value).toBe(TYPED);
+    await app.user.click(bar.getByRole('button', { name: 'Save over it' }));
+    await saved();
+    expect(app.log).toContain('secret');
+    expect(app.gateway.view).toMatchObject({ url: A, secretSet: true });
+  });
+
+  it.each([
+    ['the own address it was typed for', OWN],
+    ['the saved address, chosen again since', A],
+  ])('goes to %s with "Save over it"', async (_, to) => {
+    const app = mount(shared());
+    await fill(app, 'Name', 'Gitea two');
+    await fill(app, 'Address', OWN);
+    await fill(app, 'Key', TYPED);
+    await fill(app, 'Address', to);
+    app.gateway.change({ url: THEIRS });
+    await app.refresh();
+    const bar = await changedBar();
+    await app.user.click(bar.getByRole('button', { name: 'Save over it' }));
+    await saved();
+    expect(app.log).toContain('secret');
+    expect(app.gateway.view).toMatchObject({ url: to, secretSet: true });
+  });
+
+  it('nothing is sent when both the address and where it was meant for are others now', async () => {
+    const app = mount(shared());
+    await fill(app, 'Key', TYPED);
+    await fill(app, 'Address', OWN);
+    app.gateway.change({ url: THEIRS });
+    await app.refresh();
+    const bar = await changedBar();
+    await app.user.click(bar.getByRole('button', { name: 'Save over it' }));
+    expect(await screen.findByText(LOST)).toBeTruthy();
+    expect((await field('Key')).value).toBe('');
+    expect(app.sent).toEqual([]);
+    expect(app.log).not.toContain('secret');
+    // Typed while that is on the screen, it goes to the own address.
+    await fill(app, 'Key', TYPED);
+    await app.user.click(bar.getByRole('button', { name: 'Save over it' }));
+    await saved();
+    expect(app.gateway.view).toMatchObject({ url: OWN, secretSet: true });
+  });
+
+  it('is not sent when a refused version turns out to have another address', async () => {
+    const app = mount(shared());
+    await fill(app, 'Name', 'Gitea two');
+    await fill(app, 'Key', TYPED);
+    app.gateway.change({ url: THEIRS });
+    await press(app);
+    await changedBar();
+    expect(app.log).not.toContain('secret');
+    expect(app.gateway.view.url).toBe(THEIRS);
+  });
+
+  it('is not sent when the server that was saved has another address', async () => {
+    const app = mount(shared());
+    await fill(app, 'Name', 'Gitea two');
+    await fill(app, 'Key', TYPED);
+    answerPut(() => {
+      app.gateway.change({ name: 'Gitea two', url: THEIRS });
+      return HttpResponse.json(app.gateway.view);
+    });
+    await press(app);
+    expect(await alertText()).toContain('The key you typed was not sent');
+    expect(app.log).not.toContain('secret');
+  });
+
+  it('typed while the own new address is saved, is not taken for one that somebody moved', async () => {
+    const app = mount(shared());
+    await fill(app, 'Key', 'first');
+    await fill(app, 'Address', OWN);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.put(PATH, async ({ request }) => {
+        const body = UpdateServerRequest.parse(await request.json());
+        await held;
+        return app.gateway.save(body);
+      }),
+    );
+    await press(app);
+    await app.user.type(await field('Key'), '-and-more', { initialSelectionStart: 5 });
+    release();
+    await saved();
+    await waitFor(() => expect(screen.queryByText('Saving…')).toBeNull());
+    expect((await field('Key')).value).toBe('first-and-more');
+    expect(screen.queryByText(LOST)).toBeNull();
+    app.log.length = 0;
+    await press(app);
+    await screen.findByText('The key is saved');
+    expect(app.log).toContain('secret');
   });
 });
 
@@ -617,6 +869,21 @@ describe('the settings and the changes of others', () => {
     await isClean();
   });
 
+  it('a change that comes with a refresh while one types is told, and nothing typed is lost', async () => {
+    const app = mount(shared());
+    const description = await field('Description');
+    await app.user.clear(description);
+    await app.user.type(description, 'Mi');
+    app.gateway.change({ name: 'Theirs' });
+    await app.refresh();
+    expect((await changedBar()).getByText(/Different now: Name\./)).toBeTruthy();
+    expect(document.activeElement).toBe(description);
+    await app.user.keyboard('ne');
+    expect((await field('Description')).value).toBe('Mine');
+    expect(isOff(await save())).toBe(true);
+    expect(app.sent).toEqual([]);
+  });
+
   it('"Save over it" warns of the key by the latest server, and then saves over it', async () => {
     const { app, bar } = await meetChange({ url: 'https://theirs.example/mcp' });
     expect(screen.getByText(/saving clears the key/)).toBeTruthy();
@@ -637,7 +904,7 @@ describe('the settings and the changes of others', () => {
     expect((await field('Name')).value).toBe('Theirs');
     expect((await field('Description')).value).toBe('Git hosting');
     expect(app.sent).toHaveLength(before);
-    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole('form', { name: 'Settings' }));
   });
 
   it('a key typed for the save that met them was not sent, and the bar says so', async () => {

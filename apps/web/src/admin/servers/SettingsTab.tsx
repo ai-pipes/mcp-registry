@@ -28,11 +28,12 @@ const secretTexts = ({ kind }: FormState) => t.secret[kind === 'oauth_user' ? 'o
 
 /** The bar with the buttons, which stays in sight while there is something to save. */
 function SaveBar({ edit, heir }: { edit: SettingsEdit; heir: RefObject<HTMLElement | null> }) {
-  const { value, dirty, saving, changed, problem } = edit;
+  const { value, dirty, saving, changed, problem, moved } = edit;
   const stays = dirty || saving;
   let state = problem ? '' : t.clean;
   if (dirty) state = changed ? t.decide : t.unsaved;
   if (dirty && !changed && problem?.secretNotSent) state = secretTexts(value).notSent;
+  if (!changed && moved) state = t.secret[moved].notSent;
   if (saving) state = strings.common.saving;
   return (
     <div
@@ -94,9 +95,10 @@ export function SettingsTab({
     }
   }, [waits]);
 
-  const lost = problem?.secretNotSent
-    ? `${secretTexts(value).notSent}. ${t.enterSecretAgain}`
-    : undefined;
+  const lost =
+    problem?.secretNotSent || (changed && edit.moved)
+      ? `${secretTexts(value).notSent}. ${t.enterSecretAgain}`
+      : undefined;
   const differs = changed ? differing(SETTINGS.read(base), SETTINGS.read(changed)) : [];
 
   function submit(e: FormEvent) {
@@ -109,6 +111,7 @@ export function SettingsTab({
       <form
         ref={form}
         tabIndex={-1}
+        aria-label={strings.servers.page.tabs.settings}
         noValidate
         onSubmit={submit}
         className="flex flex-col gap-4 outline-none"
@@ -148,6 +151,8 @@ export function SettingsTab({
             errors={errors}
             onChange={change}
             secretCleared={edit.secretCleared}
+            secretLost={edit.moved ? t.secret[edit.moved].movedMeanwhile : undefined}
+            refusal={problem?.n}
           />
         </SettingsPart>
         <SettingsPart title={t.limits}>

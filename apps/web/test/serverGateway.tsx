@@ -8,6 +8,7 @@ import {
 } from '@mcp/contracts';
 import { screen, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
+import type { ReactNode } from 'react';
 import { ServerPage } from '@/admin/servers/ServerPage.tsx';
 import { queryKeys } from '@/api/queries.ts';
 import { serverView, userSummary } from './fixtures.ts';
@@ -31,10 +32,13 @@ export function mountServer({
   view = {},
   tools = [],
   search,
+  beside,
 }: {
   view?: Partial<ServerView>;
   tools?: AdminTool[];
   search: string;
+  /** What else of the product is on the screen. */
+  beside?: ReactNode;
 }) {
   const sent: UpdateServerRequest[] = [];
   /** What was asked for, in turn. */
@@ -87,7 +91,7 @@ export function mountServer({
   );
   const app = renderWithApp(
     [
-      { path: '/admin/servers/:slug', element: <ServerPage /> },
+      { path: '/admin/servers/:slug', element: [beside, <ServerPage key="page" />] },
       { path: '/admin/servers', element: <h1>The list</h1> },
     ],
     { route: `/admin/servers/gitea${search}` },

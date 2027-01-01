@@ -39,9 +39,26 @@ interface Problem {
 /** A secret that is typed and not sent yet. */
 interface Typed {
   text: string;
-  /** The server as the page showed it when the typing began: it was meant for that one. */
-  over: ServerView;
+  what: SecretKind;
+  /** The settings that were saved when the typing began. */
+  over: FormState;
+  /** The form as it was then. */
+  seen: FormState;
 }
+
+type SecretKind = 'shared' | 'oauth';
+const secretKindOf = ({ kind }: FormState): SecretKind =>
+  kind === 'oauth_user' ? 'oauth' : 'shared';
+
+/**
+ * Whether a secret would go where nobody here meant it to, with the settings `value` over `now`:
+ * somebody else has moved it since the typing began, and `value` is neither where it went then nor
+ * what the person had before them.
+ */
+const strays = ({ over, seen }: Typed, now: FormState, value: FormState) =>
+  secretMoves(over, now) !== null &&
+  secretMoves(over, value) !== null &&
+  secretMoves(seen, value) !== null;
 
 const isOwn = (error: unknown) => isApiError(error) && error.code.startsWith('invalid_');
 
@@ -78,10 +95,19 @@ export function useSettingsEdit(server: ServerView) {
   const [clearing, setClearing] = useState<FormState | null>(null);
   const { problem, tell, amend, clear } = useProblem<Problem>();
   const [saving, setSaving] = useState(false);
+  // Which secret was dropped because somebody else changed where it goes.
+  const [moved, setMoved] = useState<SecretKind | null>(null);
   const busy = useRef(false);
   const savePart = useSavePart(slug);
   const readServer = useReadServer(slug);
   const refresh = useRefreshServers();
+
+  // The form follows an answer of the server by itself; what was typed for another place must not.
+  const saved = SETTINGS.read(server);
+  if (typed && !saving && secretMoves(saved, value) === null && strays(typed, saved, value)) {
+    setTyped(null);
+    setMoved(typed.what);
+  }
 
   const settingsSave = useMutation({
     mutationFn: ({ from, chosen, body }: { from: ServerView; chosen: FormState; body: Settings }) =>
@@ -97,9 +123,9 @@ export function useSettingsEdit(server: ServerView) {
     gcTime: 0, // it holds the secret; `sendSecret` resets it after the answer
   });
 
-  const words = t.secret[value.kind === 'oauth_user' ? 'oauth' : 'shared'];
+  const words = t.secret[secretKindOf(value)];
 
-  /** True when the settings are stored. */
+  /** True when the settings are stored, and a secret may go after them. */
   async function saveSettings(from: ServerView, body: Settings): Promise<boolean> {
     const secretNotSent = typed !== null;
     if (changed) overwrite();
@@ -107,7 +133,14 @@ export function useSettingsEdit(server: ServerView) {
     if (secretResetReason(server, value) !== null) setClearing(value);
     try {
       const outcome = await settingsSave.mutateAsync({ from, chosen: value, body });
-      if (outcome.is === 'saved') return true;
+      if (outcome.is === 'saved') {
+        const stored = SETTINGS.read(outcome.server);
+        // What is typed by now was typed over this.
+        setTyped((now) => (now && now !== typed ? { ...now, over: stored } : now));
+        if (!typed || secretMoves(stored, value) === null) return true;
+        setMoved(typed.what);
+        return false;
+      }
       const told = toldOf(outcome, { sending, contest }, t);
       if (told || secretNotSent) tell({ about: 'settings', ...told, secretNotSent });
     } catch (error) {
@@ -117,12 +150,12 @@ export function useSettingsEdit(server: ServerView) {
     return false;
   }
 
-  /** Whether the secret alone may go: the server is still the one it was typed for. */
-  async function mayGo({ over }: Typed): Promise<boolean> {
+  /** Whether the secret alone may go: the server still sends it where the page says. */
+  async function mayGo(): Promise<boolean> {
     let text: string;
     try {
       const now = await readServer();
-      if (secretMoves(over, SETTINGS.read(now)) === null) return true;
+      if (secretMoves(SETTINGS.read(now), value) === null) return true;
       text = t.movedMeanwhile;
     } catch {
       text = t.notRead;
@@ -174,14 +207,22 @@ export function useSettingsEdit(server: ServerView) {
 
   async function save(from: ServerView) {
     if (busy.current) return;
+    // Also here, whatever has been drawn since.
+    if (typed && strays(typed, SETTINGS.read(from), value)) {
+      clear();
+      setTyped(null);
+      setMoved(typed.what);
+      return;
+    }
     const built = build({ ...value, secret: typed?.text ?? '' }, 'edit');
     if (!built.ok) return tell({ about: 'settings', fields: built.errors });
     clear();
+    setMoved(null);
     busy.current = true;
     setSaving(true);
     const withSettings = part.dirty;
     try {
-      if (!(withSettings ? await saveSettings(from, built.body) : typed && (await mayGo(typed)))) {
+      if (!(withSettings ? await saveSettings(from, built.body) : typed && (await mayGo()))) {
         return;
       }
       if (typed && !(await sendSecret(typed, withSettings))) return;
@@ -205,11 +246,22 @@ export function useSettingsEdit(server: ServerView) {
     problem: problem && (problem.about === 'secret' || dirty) ? problem : null,
     /** A save has cleared the secret of this server, and there is none since. */
     secretCleared:
-      !saving && clearing !== null && !server.secretSet && secretMoves(server, clearing) === null,
+      !saving &&
+      clearing !== null &&
+      !server.secretSet &&
+      saved.kind === value.kind &&
+      secretMoves(saved, clearing) === null,
+    moved,
     change: ({ secret, ...settings }: Partial<FormState>) => {
       if (secret !== undefined) {
-        setTyped((now) => (secret === '' ? null : { text: secret, over: now?.over ?? server }));
+        setTyped((now) => {
+          if (secret === '') return null;
+          const began = now ?? { what: secretKindOf(value), over: saved, seen: value };
+          return { ...began, text: secret };
+        });
       }
+      const again = secret !== undefined || settings.kind !== undefined;
+      if (again) setMoved(null);
       if (Object.keys(settings).length > 0) set({ ...value, ...settings });
       // The error of a field goes with its next change, and all of them with another way to sign in.
       const changedField = (name: string) =>
@@ -217,7 +269,10 @@ export function useSettingsEdit(server: ServerView) {
         name in settings ||
         (name === 'secret' && secret !== undefined) ||
         (name === 'timeoutMs' && settings.timeoutSeconds !== undefined);
-      amend(({ fields, ...rest }) => {
+      amend(({ fields, ...before }) => {
+        // What was told of a secret is over when it is typed again, or another one is asked for.
+        if (again && before.about === 'secret') return null;
+        const rest = again ? { ...before, secretNotSent: false } : before;
         const left: FieldErrors = Object.fromEntries(
           Object.entries(fields ?? {}).filter(([name]) => !changedField(name)),
         );
@@ -228,6 +283,7 @@ export function useSettingsEdit(server: ServerView) {
     },
     undo: () => {
       clear();
+      setMoved(null);
       setTyped(null);
       undo();
     },

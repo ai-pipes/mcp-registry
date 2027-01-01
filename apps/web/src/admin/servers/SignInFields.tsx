@@ -27,9 +27,20 @@ interface SignInFieldsProps {
   onChange: (patch: Partial<FormState>) => void;
   /** A save has cleared the secret, and none is saved since. */
   secretCleared: boolean;
+  /** What became of a secret that was typed here, when it did not go. */
+  secretLost?: string | undefined;
+  /** Another one with each refusal; by default `errors` is. */
+  refusal?: unknown;
 }
 
-function SecretField({ f, server, errors, onChange, secretCleared }: SignInFieldsProps) {
+function SecretField({
+  f,
+  server,
+  errors,
+  onChange,
+  secretCleared,
+  secretLost,
+}: SignInFieldsProps) {
   const oauth = f.kind === 'oauth_user';
   const texts = oauth ? t.clientSecret : t.sharedKey;
   const typed = f.secret !== '';
@@ -51,6 +62,7 @@ function SecretField({ f, server, errors, onChange, secretCleared }: SignInField
       {oauth && !kept && !typed && !secretCleared && f.clientId.trim() !== '' && (
         <p className="text-[0.8125rem] text-muted-foreground">{t.clientSecretMissing}</p>
       )}
+      <Notice>{secretLost}</Notice>
       <Notice>
         {moves ? texts.cleared : secretCleared && !kept && !typed && texts.wasCleared}
       </Notice>
@@ -63,18 +75,20 @@ const keepKeys = (e: KeyboardEvent) => e.stopPropagation();
 
 /** How people sign in to a server: the choice, and under it what that way needs. */
 export function SignInFields(props: SignInFieldsProps) {
-  const { f, server, errors, onChange } = props;
+  const { f, server, errors, onChange, secretLost, refusal = errors } = props;
   const errorId = useId();
   const choices = strings.servers.list.signIn;
   const clears = secretResetReason(server, f) === 'kind';
   const sent = f.kind === 'shared_secret' ? t.sent.key : t.sent.token;
   const secret = <SecretField {...props} />;
+  const hasSecret = f.kind === 'oauth_user' || f.kind === 'shared_secret';
   return (
     <fieldset className="flex min-w-0 flex-col gap-3">
       <legend className="sr-only">{t.signIn}</legend>
       <Notice>
         {clears && (server?.auth.kind === 'oauth_user' ? t.kindClearsSecret : t.kindClearsKey)}
       </Notice>
+      <Notice>{!hasSecret && secretLost}</Notice>
       <RadioGroup
         aria-label={t.signIn}
         value={f.kind}
@@ -95,7 +109,13 @@ export function SignInFields(props: SignInFieldsProps) {
                 className="ml-2 flex min-w-0 flex-col gap-4 border-l-2 pb-1 pl-4 md:pl-5"
               >
                 {kind === 'oauth_user' && (
-                  <OAuthFields f={f} errors={errors} onChange={onChange} secret={secret} />
+                  <OAuthFields
+                    f={f}
+                    errors={errors}
+                    refusal={refusal}
+                    onChange={onChange}
+                    secret={secret}
+                  />
                 )}
                 {kind === 'shared_secret' && secret}
                 <Fold
@@ -104,6 +124,7 @@ export function SignInFields(props: SignInFieldsProps) {
                     f.header !== DEFAULT_HEADER.header || f.template !== DEFAULT_HEADER.template
                   }
                   errors={errors}
+                  refusal={refusal}
                   fields={['header', 'template']}
                 >
                   <div className="grid items-start gap-4 md:grid-cols-2">

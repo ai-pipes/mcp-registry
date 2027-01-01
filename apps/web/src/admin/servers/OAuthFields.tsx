@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { strings } from '@/strings.ts';
 import { Fold } from './Fold.tsx';
-import type { FieldErrors, FormState } from './formModel.ts';
+import { isNameless, type FieldErrors, type FormState } from './formModel.ts';
 import { TextField } from './TextField.tsx';
 
 const t = strings.form;
@@ -17,13 +17,17 @@ const callbackUrl = () => `${window.location.origin}/api/connections/callback`;
 interface OAuthFieldsProps {
   f: FormState;
   errors: FieldErrors;
+  /** Another one with each refusal. */
+  refusal: unknown;
   onChange: (patch: Partial<FormState>) => void;
 }
 
-function ExtraParams({ f: { params }, errors, onChange }: OAuthFieldsProps) {
+function ExtraParams({ f: { params }, errors, onChange }: Omit<OAuthFieldsProps, 'refusal'>) {
   const id = useId();
   const group = useRef<HTMLFieldSetElement>(null);
   const error = errors.params;
+  // Of the others when one lacks its name, nothing is wrong.
+  const nameless = params.some(isNameless);
   const edit = (at: number, patch: Partial<(typeof params)[number]>) =>
     onChange({ params: params.map((param, i) => (i === at ? { ...param, ...patch } : param)) });
   return (
@@ -32,34 +36,37 @@ function ExtraParams({ f: { params }, errors, onChange }: OAuthFieldsProps) {
       <p id={`${id}-hint`} className="text-[0.8125rem] text-muted-foreground">
         {t.extraParamsHint}
       </p>
-      {params.map(({ key, value }, i) => (
-        <div key={i} className="flex gap-2">
-          <Input
-            aria-label={t.paramKey(i + 1)}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? `${id}-error` : `${id}-hint`}
-            value={key}
-            maxLength={100}
-            onChange={(e) => edit(i, { key: e.target.value })}
-          />
-          <Input
-            aria-label={t.paramValue(i + 1)}
-            value={value}
-            maxLength={1000}
-            onChange={(e) => edit(i, { value: e.target.value })}
-          />
-          <HandOverButton
-            heir={group}
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={t.removeParam(i + 1)}
-            onClick={() => onChange({ params: params.filter((_, j) => j !== i) })}
-          >
-            <XIcon aria-hidden />
-          </HandOverButton>
-        </div>
-      ))}
+      {params.map(({ key, value }, i) => {
+        const refused = error !== undefined && (!nameless || isNameless({ key, value }));
+        return (
+          <div key={i} className="flex gap-2">
+            <Input
+              aria-label={t.paramKey(i + 1)}
+              aria-invalid={refused ? true : undefined}
+              aria-describedby={refused ? `${id}-error` : `${id}-hint`}
+              value={key}
+              maxLength={100}
+              onChange={(e) => edit(i, { key: e.target.value })}
+            />
+            <Input
+              aria-label={t.paramValue(i + 1)}
+              value={value}
+              maxLength={1000}
+              onChange={(e) => edit(i, { value: e.target.value })}
+            />
+            <HandOverButton
+              heir={group}
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t.removeParam(i + 1)}
+              onClick={() => onChange({ params: params.filter((_, j) => j !== i) })}
+            >
+              <XIcon aria-hidden />
+            </HandOverButton>
+          </div>
+        );
+      })}
       {error && (
         <p id={`${id}-error`} className="text-sm text-destructive">
           {error}
@@ -81,7 +88,7 @@ function ExtraParams({ f: { params }, errors, onChange }: OAuthFieldsProps) {
 
 /** The application at the service through which people sign in with their own accounts. */
 export function OAuthFields({ secret, ...props }: OAuthFieldsProps & { secret: ReactNode }) {
-  const { f, errors, onChange } = props;
+  const { f, errors, refusal, onChange } = props;
   return (
     <>
       <div className="flex flex-col gap-2">
@@ -125,6 +132,7 @@ export function OAuthFields({ secret, ...props }: OAuthFieldsProps & { secret: R
         title={t.moreOauth}
         unusual={f.revokeUrl !== '' || f.params.length > 0}
         errors={errors}
+        refusal={refusal}
         fields={['revokeUrl', 'params']}
       >
         <TextField
@@ -134,7 +142,7 @@ export function OAuthFields({ secret, ...props }: OAuthFieldsProps & { secret: R
           value={f.revokeUrl}
           onChange={(revokeUrl) => onChange({ revokeUrl })}
         />
-        <ExtraParams {...props} />
+        <ExtraParams f={f} errors={errors} onChange={onChange} />
       </Fold>
     </>
   );
