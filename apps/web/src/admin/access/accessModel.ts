@@ -1,4 +1,5 @@
 import type { AccessInput } from '@mcp/contracts';
+import { isApiError } from '@/api/errors.ts';
 
 /** An access as edited in `AccessFieldset`: the lists are kept when "everyone" is picked. */
 export interface AccessValue {
@@ -33,4 +34,24 @@ export function accessInputOf(v: AccessValue): AccessInput {
 export function accessFieldOf(code: string, message: string): 'groups' | 'users' | undefined {
   if (code !== 'invalid_access') return undefined;
   return /\b(user|people)\b/i.test(message) ? 'users' : 'groups';
+}
+
+/** An access that names nobody: the server does not take it. */
+export const isNobody = (access: AccessInput): boolean =>
+  access.kind === 'groups' && access.groups.length + (access.users?.length ?? 0) === 0;
+
+export interface AccessErrors {
+  groups?: string;
+  users?: string;
+  /** About neither of the two. */
+  form?: unknown;
+}
+
+/** Where to show what an edit of an access failed with. */
+export function accessErrorsOf(error: unknown): AccessErrors {
+  if (!isApiError(error)) return { form: error };
+  const sub = /^access\.(groups|users)(?:\.\d+)?: (.*)$/s.exec(error.message);
+  if (sub) return sub[1] === 'users' ? { users: sub[2] ?? '' } : { groups: sub[2] ?? '' };
+  const field = accessFieldOf(error.code, error.message);
+  return field ? { [field]: error.message } : { form: error };
 }

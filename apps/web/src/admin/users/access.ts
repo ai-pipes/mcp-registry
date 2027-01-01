@@ -1,5 +1,6 @@
-import type { PersonServers } from '@mcp/contracts';
+import type { LocalGroup, PersonServers, UserSummary } from '@mcp/contracts';
 import { strings } from '@/strings.ts';
+import { groupsOf } from './people.ts';
 
 const t = strings.users.why;
 
@@ -40,4 +41,35 @@ export function whyText(
     return t.providerOnly;
   }
   return groups.length > 0 ? t.notIn(groups) : t.notNamed;
+}
+
+/**
+ * `whyText` by what is known: who manages the person decides which groups count, and only the groups
+ * of the gateway tell who is in them. Without that a denial has no reason of its own.
+ */
+export function whyOf(
+  server: PersonServers[number],
+  user: UserSummary,
+  {
+    userKnown,
+    groups,
+  }: {
+    /** `user` is of the latest answer. */
+    userKnown: boolean;
+    /** The groups of the gateway, unless they are out of date. */
+    groups: LocalGroup[] | undefined;
+  },
+): string {
+  const { access, allowed, status } = server;
+  const managed = user.directoryManaged === true;
+  const certain =
+    allowed ||
+    status === 'disabled' ||
+    (userKnown &&
+      (!managed ||
+        groups !== undefined ||
+        access.kind === 'all' ||
+        !access.groups.some((group) => group.startsWith('local:'))));
+  if (!certain) return t.noAccess;
+  return whyText(server, { managed, id: user.id, local: groupsOf(user, groups ?? []).local });
 }

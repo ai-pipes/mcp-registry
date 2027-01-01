@@ -27,6 +27,8 @@ A list has filters and pages: `useListState` (`src/lib/listState.ts`) keeps them
 
 A failed refresh keeps the earlier answer on the page: `useLoaded` gives it as `data`, and the latest one as `known`. What the page denies ("None", "Never", "Nothing found", "Cannot use") rests on `known` only. Who may use a server is decided by the server (`GET /api/users/{id}/servers`); `admin/users/access.ts` only puts its answer into words.
 
+A part of a server is edited through `useServerPart` and saved through `useSavePart` (`admin/servers`). The version moves with the other parts, the secret and the status too, so a new version alone is never told as somebody else's change: only another value of the same part is. The request takes the other parts from the latest answer.
+
 A log has no total and is read by a cursor: `useLogPages`, `LogResults` and `TimeFilter` (`src/admin/log`). A new action of the audit log needs its words in `strings.audit.actions` and its place in `GROUPS`, and in `CHANGE_ACTIONS` when it is a change (`src/admin/audit/actions.ts`); no test compares them with the server, and without them the page shows the code and "All changes" and Overview leave the record out.
 
 ## Screenshots

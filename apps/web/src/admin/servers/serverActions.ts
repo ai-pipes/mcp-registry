@@ -11,7 +11,8 @@ const t = strings.servers.page;
 
 const pathOf = (slug: string) => `/api/servers/${encodeURIComponent(slug)}`;
 
-function useRefresh() {
+/** Makes out of date what an edit of a server changes. */
+export function useRefreshServers() {
   const client = useQueryClient();
   return () => {
     // Which services wait for the administrator: the number in the menu. The buttons do not wait for it.
@@ -23,7 +24,7 @@ function useRefresh() {
 
 /** Turns the server on or off. */
 export function useSetStatus(slug: string) {
-  const refresh = useRefresh();
+  const refresh = useRefreshServers();
   return useMutation({
     mutationFn: (status: ServerView['status']) => api.post(`${pathOf(slug)}/status`, { status }),
     onSuccess: async (_, status) => {
@@ -65,7 +66,7 @@ export function useUpdateTools(
   updatedAt: number,
 ) {
   const client = useQueryClient();
-  const refresh = useRefresh();
+  const refresh = useRefreshServers();
   const [last, setLast] = useState<LastFailure | null>(null);
   if (last?.pageFrom !== undefined && updatedAt > last.pageFrom) {
     // A record of a failure is shown in its place at once.

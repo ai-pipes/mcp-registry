@@ -1,8 +1,8 @@
-import type { UserSummary } from '@mcp/contracts';
+import { UpdateServerRequest, type ServerView, type UserSummary } from '@mcp/contracts';
 import { act, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
-import { queryKeys } from '@/api/queries.ts';
+import { queryKeys, useServer } from '@/api/queries.ts';
 import { cached } from '../../../test/cached.ts';
 import { serverView } from '../../../test/fixtures.ts';
 import { errorResponse, server } from '../../../test/msw/handlers.ts';
@@ -11,6 +11,12 @@ import { silentConnections } from '../../../test/silentConnections.ts';
 import { ServerForm } from './ServerForm.tsx';
 
 const noop = () => {};
+
+/** The form over the latest answer, as on its page. */
+function Loaded() {
+  const { data } = useServer('gitea');
+  return data ? <ServerForm server={data} onSaved={noop} /> : null;
+}
 
 const sharedView = () =>
   serverView({
@@ -32,6 +38,22 @@ const oauthView = () =>
     },
     secretSet: true,
   });
+
+/** A gateway with the server as it is now: an edit of another version is refused. */
+function gateway(now: ServerView) {
+  const sent: unknown[] = [];
+  server.use(
+    http.get('/api/servers/gitea', () => HttpResponse.json(now)),
+    http.put('/api/servers/gitea', async ({ request }) => {
+      const body = UpdateServerRequest.parse(await request.json());
+      sent.push(body);
+      return body.version === now.version
+        ? HttpResponse.json({ ...now, ...body, version: (now.version ?? 0) + 1 })
+        : errorResponse(409, 'server_conflict', 'server "gitea" was changed meanwhile');
+    }),
+  );
+  return sent;
+}
 
 describe('ServerForm', () => {
   it('auth kind decides the fields: oauth vs shared/pat vs none', async () => {
@@ -312,16 +334,72 @@ describe('ServerForm', () => {
     await waitFor(() => expect(queryClient.getMutationCache().getAll()).toEqual([]));
   });
 
-  it('a server changed by another admin meanwhile (409 server_conflict) asks to reload', async () => {
+  describe('over a version that is not the latest', () => {
+    it('settings changed by another are not written over: it asks to reload', async () => {
+      const sent = gateway(serverView({ version: 1, description: 'Theirs' }));
+      const { user } = renderWithApp(
+        <ServerForm server={serverView({ version: 0 })} onSaved={noop} />,
+      );
+      await user.type(screen.getByLabelText('Name'), ' two');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain('This server was changed by someone else');
+      expect(sent).toHaveLength(1);
+      expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Gitea two');
+    });
+
+    it('the access changed by another is kept, and the settings are saved', async () => {
+      const access = { kind: 'groups' as const, groups: ['analytics'] };
+      const sent = gateway(serverView({ version: 1, access }));
+      const { user } = renderWithApp(
+        <ServerForm server={serverView({ version: 0 })} onSaved={noop} />,
+      );
+      await user.type(screen.getByLabelText('Name'), ' two');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await screen.findByText('Server saved');
+      expect(sent.at(-1)).toMatchObject({ name: 'Gitea two', access, version: 1 });
+    });
+
+    it('settings that another changed while the form was open are not written over', async () => {
+      const now = serverView({ version: 1, description: 'Theirs' });
+      const sent = gateway(now);
+      server.use(
+        http.get('/api/servers/gitea', () => HttpResponse.json(serverView({ version: 0 })), {
+          once: true,
+        }),
+      );
+      const { user, queryClient } = renderWithApp(<Loaded />);
+      await user.type(await screen.findByLabelText('Name'), ' two');
+      await queryClient.refetchQueries({ queryKey: queryKeys.server('gitea') });
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      expect((await screen.findByRole('alert')).textContent).toContain('changed by someone else');
+      expect(sent).toMatchObject([{ version: 0 }]);
+    });
+
+    it('nor when the server tells no version', async () => {
+      const sent = gateway(serverView({ description: 'Theirs' }));
+      server.use(
+        http.get('/api/servers/gitea', () => HttpResponse.json(serverView()), { once: true }),
+      );
+      const { user, queryClient } = renderWithApp(<Loaded />);
+      await user.type(await screen.findByLabelText('Name'), ' two');
+      await queryClient.refetchQueries({ queryKey: queryKeys.server('gitea') });
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      expect((await screen.findByRole('alert')).textContent).toContain('changed by someone else');
+      expect(sent).toEqual([]);
+    });
+  });
+
+  it('a save whose answer was lost is not said to have failed', async () => {
     server.use(
-      http.put('/api/servers/gitea', () =>
-        errorResponse(409, 'server_conflict', 'server "gitea" was changed meanwhile'),
-      ),
+      http.get('/api/servers/gitea', () => HttpResponse.error()),
+      http.put('/api/servers/gitea', () => HttpResponse.error()),
     );
     const { user } = renderWithApp(<ServerForm server={serverView()} onSaved={noop} />);
     await user.click(screen.getByRole('button', { name: 'Save' }));
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('This server was changed by someone else');
+    expect(alert.textContent).toContain('the server may or may not be saved');
+    expect(alert.textContent).not.toContain('Could not save');
   });
 
   it('the server rejection of a reserved header name is shown under the header field', async () => {
@@ -387,21 +465,35 @@ describe('ServerForm', () => {
       sub: 'anna',
     };
 
-    function capturePut() {
+    /** Takes the edit of the server and a new one. */
+    function capture() {
       const sent: { body?: unknown } = {};
+      const take = async ({ request }: { request: Request }) => {
+        sent.body = await request.json();
+        return HttpResponse.json(serverView());
+      };
       server.use(
         http.get('/api/groups/known', () => HttpResponse.json(['local:ops', 'mcp-users'])),
         http.get('/api/users', () => HttpResponse.json([anna])),
-        http.put('/api/servers/gitea', async ({ request }) => {
-          sent.body = await request.json();
-          return HttpResponse.json(serverView());
-        }),
+        http.put('/api/servers/gitea', take),
+        http.post('/api/servers', take),
       );
       return sent;
     }
 
+    /** The form of a new server with all but the access. */
+    async function create() {
+      const sent = capture();
+      const { user } = renderWithApp(<ServerForm onSaved={noop} />);
+      await user.type(screen.getByLabelText('Slug'), 'gitea');
+      await user.type(screen.getByLabelText('Name'), 'Gitea');
+      await user.type(screen.getByLabelText('URL'), 'https://gitea.example/mcp');
+      await user.click(screen.getByRole('radio', { name: 'Groups and people only' }));
+      return { user, sent };
+    }
+
     it('shows and sends what happens to new tools', async () => {
-      const sent = capturePut();
+      const sent = capture();
       const { user } = renderWithApp(
         <ServerForm server={serverView({ newTools: 'hide' })} onSaved={noop} />,
       );
@@ -419,9 +511,7 @@ describe('ServerForm', () => {
     });
 
     it('sends only groups when nobody is named: no users key', async () => {
-      const sent = capturePut();
-      const { user } = renderWithApp(<ServerForm server={serverView()} onSaved={noop} />);
-      await user.click(screen.getByRole('radio', { name: 'Groups and people only' }));
+      const { user, sent } = await create();
       await user.click(screen.getByRole('combobox', { name: 'Groups' }));
       await user.click(await screen.findByRole('option', { name: 'local:ops' }));
       await user.keyboard('{Escape}');
@@ -434,20 +524,20 @@ describe('ServerForm', () => {
     });
 
     it.each(['Groups', 'People'])('Escape in %s takes nobody out', async (name) => {
-      const person = '99999999-9999-4999-8999-999999999999';
-      server.use(http.get('/api/users', () => HttpResponse.json([])));
-      const access = { kind: 'groups' as const, groups: ['dev'], users: [person] };
-      const { user } = renderWithApp(<ServerForm server={serverView({ access })} onSaved={noop} />);
-      act(() => screen.getByRole('combobox', { name }).focus());
+      const { user } = await create();
+      await user.type(screen.getByRole('combobox', { name: 'Groups' }), 'dev{Enter}');
       await user.keyboard('{Escape}');
+      await user.type(screen.getByRole('combobox', { name: 'People' }), 'An');
+      await user.click(await screen.findByRole('option', { name: /Anna/ }));
+      await user.keyboard('{Escape}');
+      act(() => screen.getByRole('combobox', { name }).focus());
+      await user.keyboard('{Escape}{Escape}');
       expect(screen.getByRole('button', { name: 'Remove group dev' })).toBeTruthy();
-      expect(screen.getByRole('button', { name: `Remove ${person}` })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Remove Anna' })).toBeTruthy();
     });
 
     it('keeps a group typed freely (an IdP group nobody has yet)', async () => {
-      const sent = capturePut();
-      const { user } = renderWithApp(<ServerForm server={serverView()} onSaved={noop} />);
-      await user.click(screen.getByRole('radio', { name: 'Groups and people only' }));
+      const { user, sent } = await create();
       const groups = screen.getByRole('combobox', { name: 'Groups' });
       // Typed and deleted again: not a group.
       await user.type(groups, 'x{Backspace}');
@@ -465,9 +555,7 @@ describe('ServerForm', () => {
     });
 
     it('sends the people picked as access.users, with or without groups', async () => {
-      const sent = capturePut();
-      const { user } = renderWithApp(<ServerForm server={serverView()} onSaved={noop} />);
-      await user.click(screen.getByRole('radio', { name: 'Groups and people only' }));
+      const { user, sent } = await create();
       await user.type(screen.getByRole('combobox', { name: 'People' }), 'An');
       await user.click(await screen.findByRole('option', { name: /Anna/ }));
       await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -479,43 +567,53 @@ describe('ServerForm', () => {
       });
     });
 
-    it('shows the people and groups a server grants when editing', async () => {
-      capturePut();
-      renderWithApp(
+    it('is not in the form of a server that exists, which sends the latest one with its version', async () => {
+      const sent = capture();
+      const { user } = renderWithApp(
         <ServerForm
           server={serverView({
             access: { kind: 'groups', groups: ['mcp-users'], users: [anna.id] },
+            version: 0,
           })}
           onSaved={noop}
         />,
       );
-      expect(screen.getByText('mcp-users')).toBeTruthy();
-      expect(await screen.findByText('Anna')).toBeTruthy();
+      expect(screen.queryByRole('radio', { name: 'Groups and people only' })).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(sent.body).toBeDefined());
+      expect(sent.body).toMatchObject({
+        access: { kind: 'groups', groups: ['mcp-users'], users: [anna.id] },
+        version: 0,
+      });
+    });
+
+    it('a refusal about the access of a server that exists is told over the form', async () => {
+      server.use(
+        http.put('/api/servers/gitea', () =>
+          errorResponse(422, 'invalid_access', 'list at most 100 people'),
+        ),
+      );
+      const { user } = renderWithApp(<ServerForm server={serverView()} onSaved={noop} />);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      expect((await screen.findByRole('alert')).textContent).toContain('list at most 100 people');
     });
 
     it('refuses neither groups nor people before sending', async () => {
-      capturePut();
-      const { user } = renderWithApp(<ServerForm server={serverView()} onSaved={noop} />);
-      await user.click(screen.getByRole('radio', { name: 'Groups and people only' }));
+      const { user } = await create();
       await user.click(screen.getByRole('button', { name: 'Save' }));
       expect(await screen.findByText('List at least one group or person')).toBeTruthy();
     });
 
     it('the server refusing an unknown person is shown under the people field', async () => {
       const ghost = '22222222-2222-4222-8222-222222222222';
+      const { user } = await create();
       server.use(
-        http.get('/api/groups/known', () => HttpResponse.json([])),
-        http.get('/api/users', () => HttpResponse.json([anna])),
-        http.put('/api/servers/gitea', () =>
+        http.post('/api/servers', () =>
           errorResponse(422, 'invalid_access', `unknown user ${ghost}`),
         ),
       );
-      const { user } = renderWithApp(
-        <ServerForm
-          server={serverView({ access: { kind: 'groups', groups: [], users: [ghost] } })}
-          onSaved={noop}
-        />,
-      );
+      await user.type(screen.getByRole('combobox', { name: 'Groups' }), 'dev{Enter}');
+      await user.keyboard('{Escape}');
       await user.click(screen.getByRole('button', { name: 'Save' }));
       const people = screen.getByRole('combobox', { name: 'People' });
       await waitFor(() => expect(people.getAttribute('aria-invalid')).toBe('true'));
@@ -566,6 +664,7 @@ describe('ServerForm', () => {
 
   it('a refusal does not wait for the connections of the menu', async () => {
     server.use(
+      http.get('/api/servers/gitea', () => HttpResponse.json(serverView())),
       http.put('/api/servers/gitea', () => errorResponse(409, 'server_conflict', 'changed')),
     );
     const { user } = renderWithApp(

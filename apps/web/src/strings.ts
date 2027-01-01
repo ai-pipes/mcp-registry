@@ -1950,6 +1950,60 @@ export const strings = {
       notFound: 'Server not found',
       notFoundHint: 'The address is wrong, or the server is gone.',
       all: 'All servers',
+      unsaved: 'unsaved changes',
+      /** Somebody else changed what is edited here. */
+      changed: {
+        title: 'Someone else changed this server meanwhile',
+        overwrite: 'Save over it',
+        drop: 'Drop my changes',
+      },
+      access: {
+        title: (server: string) => `Who can use ${server}`,
+        hint: 'For anyone else the server does not exist: agents do not find its tools.',
+        legend: 'Who can use it',
+        all: 'Everyone who can sign in',
+        some: 'Only some groups and people',
+        admins: 'Administrators can use every server that is turned on.',
+        knowsNobody: (groups: string[]) =>
+          `The gateway knows nobody in ${groups.map((group) => `“${group}”`).join(' or ')} yet. Check the spelling.`,
+        save: 'Save access',
+        undo: 'Undo',
+        saved: 'Access saved',
+        nowOpenTo: (names: string[]) =>
+          `Now it is open to ${names.join(', ')}. Saving replaces that with what you chose here.`,
+        everyone: 'everyone',
+        notSaved: 'The access was not saved',
+        /** The version was refused, and then the server could not be read. */
+        conflictUnread:
+          'The server was changed meanwhile, and its new state could not be loaded. What you chose is still here.',
+        noAnswer: 'No answer came to the change',
+        notStored:
+          'The server still had the earlier access when this page asked again. Save once more.',
+        notKnown:
+          'The access may or may not be saved: the page could not ask again. What you chose is still here.',
+        own: (n: number) =>
+          `${formatCount(n)} ${plural(n, { one: 'tool has its', other: 'tools have their' })} own access`,
+        ownHint: 'A tool can be narrower than the server, never wider: a person needs both.',
+        showOwn: (n: number) => plural(n, { one: 'Show it', other: 'Show them' }),
+      },
+      check: {
+        title: 'Check one person',
+        field: 'A person or a service account',
+        hint: 'The gateway says whether the server is open to them, and why.',
+        can: 'Can use it',
+        cannot: 'Cannot use it',
+        /** The same once the account is let in again; `when` is "With access back". */
+        later: (when: string, can: boolean) => `${when}: ${can ? 'can' : 'cannot'} use it`,
+        /** The account is turned off, blocked or refused by the provider. */
+        accountOff: 'The gateway lets this account in nowhere now',
+        nothing: 'The gateway said nothing about this server',
+        tools: (n: number, of: number) => {
+          const tools = `${formatCount(of)} ${plural(of, { one: 'tool', other: 'tools' })} that agents see`;
+          if (n < of) return `${formatCount(n)} of the ${tools}`;
+          return of === 1 ? `The ${tools}` : `All ${tools}`;
+        },
+        bySaved: 'By the saved access, not by your changes here.',
+      },
     },
     saved: 'Server saved',
     created: 'Server created',
@@ -2109,6 +2163,8 @@ export const strings = {
       'A tool the server adds later stays hidden until you show it. This includes the first sync: the server starts with no visible tools.',
     invalidNumber: 'Enter a whole number',
     errorTitle: 'Could not save the server',
+    /** The answer was lost. */
+    maybeSaved: 'No answer came: the server may or may not be saved',
     required: 'Required field',
     invalidUrl: 'Enter a valid http(s) address',
     tooSmall: 'Value is too small',

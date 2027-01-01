@@ -4,7 +4,7 @@ import {
   type AuthInput,
   type ServerView,
 } from '@mcp/contracts';
-import type { ZodIssue } from 'zod';
+import type { z, ZodIssue } from 'zod';
 import { strings } from '@/strings.ts';
 import {
   accessFieldOf,
@@ -12,6 +12,7 @@ import {
   accessValueOf,
   type AccessValue,
 } from '../access/accessModel.ts';
+import type { PartOf } from './useServerPart.ts';
 
 export type AuthKind = AuthInput['kind'];
 
@@ -197,25 +198,35 @@ function fieldOf(path: readonly PropertyKey[]): FieldName | undefined {
   return path.toReversed().find(isFieldName);
 }
 
-export type Built =
-  | { ok: true; body: Record<string, unknown>; secret: string | undefined }
+const SettingsSchema = UpdateServerRequest.omit({ access: true, version: true });
+export type Settings = z.infer<typeof SettingsSchema>;
+
+export type Built<T> =
+  | { ok: true; body: T; secret: string | undefined }
   | { ok: false; errors: FieldErrors };
 
-/** The request body for the form, or the schema errors keyed by field. */
-export function build(f: FormState, mode: 'create' | 'edit'): Built {
+/**
+ * What the form sends, or the schema errors keyed by field: a new server whole, of one that exists
+ * the settings alone.
+ */
+export function build(f: FormState, mode: 'create'): Built<CreateServerRequest>;
+export function build(f: FormState, mode: 'edit'): Built<Settings>;
+export function build(
+  f: FormState,
+  mode: 'create' | 'edit',
+): Built<CreateServerRequest | Settings> {
   const body: Record<string, unknown> = {
-    ...(mode === 'create' ? { slug: f.slug.trim() } : {}),
+    ...(mode === 'create' ? { slug: f.slug.trim(), access: accessInputOf(accessOf(f)) } : {}),
     name: f.name.trim(),
     description: f.description.trim(),
     url: f.url.trim(),
     auth: authOf(f),
-    access: accessInputOf(accessOf(f)),
     timeoutMs: f.timeoutMs.trim() === '' ? undefined : Number(f.timeoutMs),
     dailyLimit: f.dailyLimit.trim() === '' ? null : Number(f.dailyLimit),
     newTools: f.hideNewTools ? 'hide' : 'show',
   };
   const secret = f.secret === '' ? undefined : f.secret;
-  const schema = mode === 'create' ? CreateServerRequest : UpdateServerRequest;
+  const schema = mode === 'create' ? CreateServerRequest : SettingsSchema;
   const parsed = schema.safeParse({ ...body, ...(secret === undefined ? {} : { secret }) });
   if (parsed.success) return { ok: true, body: parsed.data, secret };
   const errors: FieldErrors = {};
@@ -250,3 +261,36 @@ export function serverErrorField(
   if (/slug/i.test(message)) return { field: 'slug', text: message };
   return undefined;
 }
+
+/** The edit of a server that changes nothing: what is saved, with the version it has. */
+export function bodyOf(server: ServerView): UpdateServerRequest {
+  const { name, description, url, auth, access, timeoutMs, dailyLimit, newTools, version } = server;
+  return {
+    name,
+    description,
+    url,
+    auth,
+    access,
+    timeoutMs,
+    dailyLimit,
+    ...(newTools !== undefined && { newTools }),
+    ...(version !== undefined && { version }),
+  };
+}
+
+/** JSON in which the order of names does not count. */
+const canonical = (value: unknown) =>
+  JSON.stringify(value, (_, part: unknown) =>
+    typeof part === 'object' && part !== null && !Array.isArray(part)
+      ? Object.fromEntries(Object.entries(part).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+      : part,
+  );
+
+/** The settings of a server: everything that is edited but the access and the secret. */
+export const SETTINGS: PartOf<Settings> = {
+  read: (server) => {
+    const { access: _access, version: _version, ...settings } = bodyOf(server);
+    return settings;
+  },
+  same: (a, b) => canonical(a) === canonical(b),
+};

@@ -1,13 +1,8 @@
-// Scenario 7: two tabs edit one server. PARTIALLY COVERED. The brief's path, "the second tab gets
-// a conflict message", cannot be reached today: the UI sends no version, so the image only guards
-// races inside a single request and a stale tab overwrites silently (a lost update; Findings of the
-// Task 13 report, "optimistic concurrency not reachable from the UI"). This flow therefore asserts
-// only what a correct server plus this UI must do, whichever way the conflict is handled later:
-//   - the first tab's save succeeds and survives a reload;
-//   - the stale tab's save either succeeds or shows the `server_conflict` text;
-//   - the stored server afterwards equals exactly one of the two tabs' complete forms, never a
-//     mixture of fields that neither tab submitted;
-//   - if the conflict text was shown, the first tab's change is still there.
+// Scenario 7: two tabs edit the access of one server. The tab that was opened before the other saved
+// is told that the server was changed meanwhile, whatever it does next:
+//   - nothing is written by its save, and the change of the first tab stays;
+//   - "Drop my changes" shows what the first tab saved and sends nothing;
+//   - "Save over it" writes its own access, and the settings saved meanwhile stay.
 import {
   expect,
   strings,
@@ -20,56 +15,82 @@ import {
   openDocument,
   reloadDocument,
 } from './fixtures.ts';
+import type { Page } from '@playwright/test';
 
 const f = strings.form;
+const t = strings.servers.page;
+const a = strings.accessField;
 
-test('two tabs edit one server: both saves end in a consistent state, or the second is told of a conflict', async ({
-  page,
-  guard,
-}) => {
-  const stacks = await getStacks();
-  const base = stacks.plain.baseURL;
-  const server = await control.registerServer('plain', 'none');
-  const admin = await newPerson('plain', 'Concurrent Editor', true);
-  await signInWith(page, admin.link);
-  const second = await guard.newTab(page); // another tab of the same session
+const radio = (page: Page, name: string) => page.getByRole('radio', { name });
+const group = (page: Page, name: string) =>
+  page.getByRole('button', { name: f.removeGroup(name), exact: true });
+const save = (page: Page) => page.getByRole('button', { name: t.access.save });
 
-  const url = `${base}/admin/servers/${server.slug}?tab=settings`;
-  await openDocument(page, url);
-  await shellReady(page);
-  await openDocument(second, url);
-  await shellReady(second);
-  const name = (p: typeof page) => p.getByLabel(f.name, { exact: true });
-  const description = (p: typeof page) => p.getByLabel(f.description);
-  await expect(name(second)).toHaveValue(server.name);
-  const originalDescription = await description(second).inputValue();
+async function chooseGroup(page: Page, name: string) {
+  await radio(page, t.access.some).click();
+  await page.getByRole('combobox', { name: a.groups }).fill(name);
+  await page.getByRole('combobox', { name: a.groups }).press('Enter');
+  await page.keyboard.press('Escape'); // the open list hides the rest of the page
+  await expect(group(page, name)).toBeVisible();
+}
 
-  // Tab one, opened first, saves a new name and sees it after a reload.
-  await name(page).fill('Name from tab one');
-  await page.getByRole('button', { name: strings.common.save }).click();
-  await expect(page.getByText(strings.servers.saved)).toBeVisible();
-  await reloadDocument(page);
-  await shellReady(page);
-  await expect(name(page)).toHaveValue('Name from tab one');
+for (const branch of ['drop', 'overwrite'] as const) {
+  test(`two tabs edit the access of one server: the second is told and may ${branch}`, async ({
+    page,
+    guard,
+  }) => {
+    const stacks = await getStacks();
+    const server = await control.registerServer('plain', 'none');
+    const admin = await newPerson('plain', 'Concurrent Editor', true);
+    await signInWith(page, admin.link);
+    const second = await guard.newTab(page); // another tab of the same session
 
-  // Tab two, opened before that save, saves a different field.
-  await description(second).fill('Description from tab two');
-  await second.getByRole('button', { name: strings.common.save }).click();
-  const saved = second.getByText(strings.servers.saved);
-  const conflict = second.getByText(strings.errors.codes['server_conflict']!);
-  await saved.or(conflict).waitFor();
-  const conflictShown = await conflict.isVisible();
+    const url = `${stacks.plain.baseURL}/admin/servers/${server.slug}?tab=access`;
+    await openDocument(page, url);
+    await shellReady(page);
+    await openDocument(second, url);
+    await shellReady(second);
+    await chooseGroup(second, 'tab-two');
 
-  // The stored state is one tab's complete form.
-  await reloadDocument(page);
-  await shellReady(page);
-  const stored = {
-    name: await name(page).inputValue(),
-    description: await description(page).inputValue(),
-  };
-  expect([
-    { name: 'Name from tab one', description: originalDescription }, // tab one's form
-    { name: server.name, description: 'Description from tab two' }, // tab two's form
-  ]).toContainEqual(stored);
-  if (conflictShown) expect(stored.name).toBe('Name from tab one');
-});
+    // Tab one saves an access and a new name.
+    await chooseGroup(page, 'tab-one');
+    await save(page).click();
+    await expect(page.getByText(t.access.saved)).toBeVisible();
+    await page.getByRole('link', { name: t.tabs.settings, exact: true }).click();
+    await page.getByLabel(f.name, { exact: true }).fill('Name from tab one');
+    await page.getByRole('button', { name: strings.common.save }).click();
+    await expect(page.getByText(strings.servers.saved)).toBeVisible();
+
+    // Tab two is told before or at its save: coming to the front it may read the server again. The
+    // bar takes the button away.
+    const bar = second.getByRole('alert').filter({ hasText: t.changed.title });
+    await second.bringToFront();
+    await expect(async () => {
+      if (!(await bar.isVisible())) await save(second).click({ timeout: 1_000 });
+      await expect(bar).toBeVisible({ timeout: 3_000 });
+    }).toPass();
+    await expect(bar).toContainText('tab-one');
+    await expect(group(second, 'tab-two')).toBeVisible();
+    await expect(save(second)).toBeDisabled();
+    await reloadDocument(page);
+    await shellReady(page);
+    await expect(page.getByLabel(f.name, { exact: true })).toHaveValue('Name from tab one');
+    await openDocument(page, url);
+    await shellReady(page);
+    await expect(group(page, 'tab-one')).toBeVisible();
+
+    const [kept, gone] = branch === 'drop' ? ['tab-one', 'tab-two'] : ['tab-two', 'tab-one'];
+    await bar.getByRole('button', { name: t.changed[branch] }).click();
+    if (branch === 'overwrite') await expect(second.getByText(t.access.saved)).toBeVisible();
+    await expect(bar).toBeHidden();
+    await expect(group(second, kept)).toBeVisible();
+    await expect(group(second, gone)).toHaveCount(0);
+
+    await reloadDocument(page);
+    await shellReady(page);
+    await expect(group(page, kept)).toBeVisible();
+    await expect(group(page, gone)).toHaveCount(0);
+    await page.getByRole('link', { name: t.tabs.settings, exact: true }).click();
+    await expect(page.getByLabel(f.name, { exact: true })).toHaveValue('Name from tab one');
+  });
+}

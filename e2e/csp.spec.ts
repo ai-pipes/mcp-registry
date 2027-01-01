@@ -482,7 +482,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/admin/servers', 'Servers', 'Servers'],
   ['/admin/servers/new', 'Servers', 'New server'],
   ['/admin/servers/gitea', 'Servers', 'Gitea', 'The tools could not be updated'],
-  ['/admin/servers/gitea?tab=access', 'Servers', 'Gitea', 'Groups and people only'],
+  ['/admin/servers/gitea?tab=access', 'Servers', 'Gitea', 'Only some groups and people'],
   ['/admin/servers/gitea?tab=settings', 'Servers', 'Gitea', 'Turn off the server'],
   ['/admin/users', 'People', 'People', 'local:ops'],
   ['/admin/users/u1', 'People', 'Anna', 'Can use 1 of 1'],
@@ -670,12 +670,12 @@ test('the filters of the call log work under the strict CSP', async ({ page }) =
 });
 
 // The group and people pickers are Base UI Combobox popups positioned by script: opening them in
-// the server form and in the panel of a group must not trip the policy either.
+// the access of a server and in the panel of a group must not trip the policy either.
 test('the group and people pickers open under the strict CSP', async ({ page }) => {
   const checkCsp = await watchCsp(page);
   await stubApi(page);
   await page.goto('/admin/servers/gitea?tab=access');
-  await page.getByRole('radio', { name: 'Groups and people only' }).click();
+  await page.getByRole('radio', { name: 'Only some groups and people' }).click();
   await page.getByRole('combobox', { name: 'Groups' }).fill('mcp');
   await expect(page.getByRole('option', { name: 'mcp-users' })).toBeVisible();
   await page.keyboard.press('Escape');

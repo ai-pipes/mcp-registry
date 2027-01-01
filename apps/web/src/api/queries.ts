@@ -17,7 +17,7 @@ import {
   UsageResponse,
   UserSummary,
 } from '@mcp/contracts';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { z, type ZodType } from 'zod';
 import { api } from './client.ts';
 import { strings } from '../strings.ts';
@@ -72,9 +72,10 @@ export const useUserConnections = (id: string, { enabled = true }: { enabled?: b
   });
 
 /** What one person or service account can use, and why (admin). */
-export const useUserServers = (id: string) =>
+export const useUserServers = (id: string, { enabled = true }: { enabled?: boolean } = {}) =>
   useQuery({
     queryKey: queryKeys.userServers(id),
+    enabled,
     queryFn: () => api.get(`/api/users/${encodeURIComponent(id)}/servers`, PersonServers),
   });
 
@@ -206,11 +207,12 @@ export const useServers = ({ enabled = true }: { enabled?: boolean } = {}) =>
     queryFn: () => api.get('/api/servers', ServerList),
     enabled,
   });
-export const useServer = (slug: string) =>
-  useQuery({
+export const serverQuery = (slug: string) =>
+  queryOptions({
     queryKey: queryKeys.server(slug),
     queryFn: () => api.get(`/api/servers/${encodeURIComponent(slug)}`, ServerView),
   });
+export const useServer = (slug: string) => useQuery(serverQuery(slug));
 export const useTools = (slug: string) =>
   useQuery({
     queryKey: queryKeys.tools(slug),
@@ -222,8 +224,12 @@ export const useUsers = () =>
     queryFn: () => api.get('/api/users', z.array(UserSummary)),
   });
 /** The local groups with their members (admin). */
-export const useGroups = () =>
-  useQuery({ queryKey: queryKeys.groups, queryFn: () => api.get('/api/groups', LocalGroupList) });
+export const useGroups = ({ enabled = true }: { enabled?: boolean } = {}) =>
+  useQuery({
+    queryKey: queryKeys.groups,
+    queryFn: () => api.get('/api/groups', LocalGroupList),
+    enabled,
+  });
 /** The group names worth suggesting in the server form: local ones and those people have (admin). */
 export const useKnownGroups = () =>
   useQuery({

@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { PlusIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { api } from '@/api/client.ts';
-import { isApiError } from '@/api/errors.ts';
+import { ApiError, isAnswerLost, isApiError } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { CopyField } from '@/components/CopyField.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -20,16 +20,20 @@ import { strings } from '@/strings.ts';
 import {
   AUTH_KINDS,
   accessOf,
+  bodyOf,
   build,
   initialState,
   isAuthKind,
   secretResetReason,
   serverErrorField,
+  SETTINGS,
   type FieldErrors,
   type FieldName,
   type FormState,
+  type Settings,
   withAccess,
 } from './formModel.ts';
+import { useSavePart } from './saveServer.ts';
 
 const t = strings.form;
 
@@ -42,7 +46,10 @@ export interface ServerFormProps {
   onSaved: (server: ServerView) => void;
 }
 
-/** Create / edit form of an upstream server (auth mode decides the fields shown). */
+/**
+ * A new upstream server, or the settings of one that exists: its access is edited apart from them. The
+ * auth mode decides the fields shown.
+ */
 export function ServerForm({ server, onSaved }: ServerFormProps) {
   const editing = server !== undefined;
   const formId = useId();
@@ -58,20 +65,38 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
   // Which services wait for the administrator: the number in the menu. Nothing here waits for it.
   const refreshMenu = () => void client.invalidateQueries({ queryKey: queryKeys.connections });
 
+  // What the settings are saved over. Its version is the latest one as long as these are the same.
+  const [base, setBase] = useState(server);
+  if (
+    server &&
+    base &&
+    base !== server &&
+    SETTINGS.same(SETTINGS.read(server), SETTINGS.read(base))
+  )
+    setBase(server);
+  const savePart = useSavePart(server?.slug ?? '');
+
+  async function saveSettings(from: ServerView, settings: Settings, secret: string | undefined) {
+    // Without a version nothing else would stop an edit over settings known to be changed.
+    if (from.version === undefined && server !== from) {
+      throw new ApiError(409, 'server_conflict', strings.errors.codes['server_conflict'] ?? '');
+    }
+    const saved = await savePart(from, {
+      ...SETTINGS,
+      value: settings,
+      body: (latest) => ({ ...bodyOf(latest), ...settings }),
+    });
+    if (saved.is !== 'saved') throw saved.error;
+    setBase(saved.server);
+    if (secret !== undefined) {
+      await api.put(`/api/servers/${encodeURIComponent(from.slug)}/secret`, { secret });
+    }
+    return saved.server;
+  }
+
   const save = useMutation({
-    mutationFn: async ({
-      body,
-      secret,
-    }: {
-      body: Record<string, unknown>;
-      secret: string | undefined;
-    }) => {
-      if (!server) return api.post('/api/servers', body, ServerView);
-      const base = `/api/servers/${encodeURIComponent(server.slug)}`;
-      const updated = await api.put(base, body, ServerView);
-      if (secret !== undefined) await api.put(`${base}/secret`, { secret });
-      return updated;
-    },
+    mutationFn: ({ send }: { send: () => Promise<ServerView>; secret: string | undefined }) =>
+      send(),
     gcTime: 0, // it holds the typed secret; `submit` resets it after the answer
     onSuccess: async (saved, { secret }) => {
       // `saved` is the PUT's answer: a secret entered in the same save is set right after it.
@@ -98,6 +123,11 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
       }
       if (isApiError(e)) {
         const mapped = serverErrorField(e.code, e.message);
+        // The access has no fields here when the server exists.
+        if (editing && (mapped?.field === 'groups' || mapped?.field === 'users')) {
+          setFormError(e.message);
+          return;
+        }
         if (mapped) {
           setErrors({ [mapped.field]: mapped.text });
           return;
@@ -115,16 +145,21 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
     e.preventDefault();
     setFormError(null);
     setSecretCleared(false);
-    const built = build(f, editing ? 'edit' : 'create');
-    if (!built.ok) {
-      setErrors(built.errors);
-      return;
+    let send: () => Promise<ServerView>;
+    let secret: string | undefined;
+    if (base) {
+      const built = build(f, 'edit');
+      if (!built.ok) return setErrors(built.errors);
+      secret = built.secret;
+      send = () => saveSettings(base, built.body, built.secret);
+    } else {
+      const built = build(f, 'create');
+      if (!built.ok) return setErrors(built.errors);
+      secret = built.secret;
+      send = () => api.post('/api/servers', built.body, ServerView);
     }
     setErrors({});
-    save.mutate(
-      { body: built.body, secret: built.secret },
-      { onSettled: () => save.reset() }, // it holds the secret
-    );
+    save.mutate({ send, secret }, { onSettled: () => save.reset() }); // it holds the secret
   }
 
   const err = (name: FieldName) => errors[name];
@@ -161,7 +196,7 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
     <form className="flex max-w-2xl flex-col gap-5" noValidate onSubmit={submit}>
       {formError !== null && (
         <ErrorAlert
-          title={t.errorTitle}
+          title={isAnswerLost(formError) ? t.maybeSaved : t.errorTitle}
           {...(typeof formError === 'string' ? { message: formError } : { error: formError })}
         />
       )}
@@ -326,13 +361,15 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
         </p>
       )}
 
-      <AccessFieldset
-        legend={t.access}
-        idPrefix={`${formId}-access`}
-        value={accessOf(f)}
-        onChange={(v) => setF((prev) => withAccess(prev, v))}
-        errors={{ groups: err('groups'), users: err('users') }}
-      />
+      {!editing && (
+        <AccessFieldset
+          legend={t.access}
+          idPrefix={`${formId}-access`}
+          value={accessOf(f)}
+          onChange={(v) => setF((prev) => withAccess(prev, v))}
+          errors={{ groups: err('groups'), users: err('users') }}
+        />
+      )}
 
       <Field label={t.newTools} hint={editing ? t.newToolsHint : t.newToolsHintCreate}>
         {({ id, describedBy }) => (

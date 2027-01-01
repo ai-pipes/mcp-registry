@@ -15,6 +15,7 @@ import {
 } from './fixtures.ts';
 
 const { nav, users: u, groups: g, accessField: a } = strings;
+const { tabs, access } = strings.servers.page;
 
 /** The person's page, found in the list of people by their name. */
 async function openPerson(page: Page, name: string) {
@@ -54,12 +55,13 @@ test('the page of a person says why they cannot use a server, and what their age
   await openPage(page, nav.servers);
   await page.getByRole('searchbox', { name: strings.servers.list.search }).fill(server.slug);
   await page.getByRole('link', { name: server.name, exact: true }).click();
-  await page.getByRole('radio', { name: a.groupsOnly }).click();
+  await page.getByRole('link', { name: tabs.access, exact: true }).click();
+  await page.getByRole('radio', { name: access.some }).click();
   await page.getByRole('combobox', { name: a.groups }).fill(group);
   await page.getByRole('option', { name: group, exact: true }).click();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: strings.common.save }).click();
-  await expect(page.getByText(strings.servers.saved)).toBeVisible();
+  await page.getByRole('button', { name: access.save }).click();
+  await expect(page.getByText(access.saved)).toBeVisible();
 
   // Cannot, and why; the other server they can use, as their agent does.
   await openPerson(page, person.name);

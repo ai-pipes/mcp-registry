@@ -134,7 +134,8 @@ describe('the tabs', () => {
     expect(current()).toEqual([name]);
     const isTools = name === 'Tools 2';
     expect(screen.queryByRole('searchbox') !== null).toBe(isTools);
-    expect(screen.queryByRole('textbox', { name: 'Name' }) !== null).toBe(!isTools);
+    expect(screen.queryByRole('textbox', { name: 'Name' }) !== null).toBe(name === 'Settings');
+    expect(screen.queryByRole('button', { name: 'Save access' }) !== null).toBe(name === 'Access');
   });
 
   it('keeps what is typed in the form while the tools are looked at', async () => {
@@ -144,6 +145,9 @@ describe('the tabs', () => {
     await screen.findByText('create_issue');
     expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
     await user.click(screen.getByRole('link', { name: 'Access' }));
+    await screen.findByRole('button', { name: 'Save access' });
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+    await user.click(screen.getByRole('link', { name: 'Settings' }));
     const name = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Name' });
     expect(name.value).toBe('Gitea two');
   });

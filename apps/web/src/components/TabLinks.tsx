@@ -3,6 +3,8 @@ import { Link } from 'react-router';
 export interface TabLink {
   to: string;
   label: string;
+  /** Marks the page with a dot; a screen reader says this after its name. */
+  mark?: string | undefined;
   current: 'page' | 'true' | undefined;
 }
 
@@ -24,6 +26,15 @@ export function TabLinks({ label, links }: { label: string; links: TabLink[] }) 
           className="relative shrink-0 px-0.5 py-2.5 whitespace-nowrap text-muted-foreground transition-colors after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-foreground after:opacity-0 hover:text-foreground focus-visible:-outline-offset-2 aria-[current]:font-semibold aria-[current]:text-foreground aria-[current]:after:opacity-100"
         >
           {link.label}
+          {link.mark && (
+            <>
+              <span className="sr-only">, {link.mark}</span>
+              <span
+                aria-hidden
+                className="ml-1.5 inline-block size-1.5 rounded-full bg-brand-text align-middle"
+              />
+            </>
+          )}
         </Link>
       ))}
     </nav>

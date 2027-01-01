@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Field } from '@/components/Field.tsx';
 import { RadioChoice } from '@/components/RadioChoice.tsx';
 import { RadioGroup } from '@/components/ui/radio-group';
@@ -11,6 +11,8 @@ const t = strings.accessField;
 
 export interface AccessFieldsetProps {
   legend: string;
+  /** For a screen reader only: a heading over the choices says it already. */
+  legendHidden?: boolean;
   /** The label of the first choice, kind `all`; "Everyone" unless given. */
   allLabel?: string | undefined;
   /** Under the first choice. */
@@ -25,11 +27,14 @@ export interface AccessFieldsetProps {
   value: AccessValue;
   onChange: (v: AccessValue) => void;
   errors?: { groups?: string | undefined; users?: string | undefined } | undefined;
+  /** Under the groups: what to know about those picked. */
+  groupsNote?: ReactNode;
 }
 
 /** Who an access lets in: everyone, or the groups (`GroupsInput`) and people (`PeoplePicker`) named. */
 export function AccessFieldset({
   legend,
+  legendHidden = false,
   allLabel = t.all,
   allHint,
   groupsLabel = t.groupsOnly,
@@ -39,6 +44,7 @@ export function AccessFieldset({
   value,
   onChange,
   errors,
+  groupsNote,
 }: AccessFieldsetProps) {
   // `GroupsInput` changes the groups and the draft in one event: each change builds on the last.
   const latest = useRef(value);
@@ -49,7 +55,7 @@ export function AccessFieldset({
   };
   return (
     <fieldset className="flex flex-col gap-3">
-      <legend className="mb-1 text-sm font-medium">{legend}</legend>
+      <legend className={legendHidden ? 'sr-only' : 'mb-1 text-sm font-medium'}>{legend}</legend>
       <RadioGroup
         value={nobody?.selected ? 'nobody' : value.kind}
         onValueChange={(v) => {
@@ -81,6 +87,7 @@ export function AccessFieldset({
               />
             )}
           </Field>
+          {groupsNote}
           <Field
             label={t.people}
             id={`${idPrefix}-people`}

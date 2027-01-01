@@ -1,11 +1,13 @@
 import type { AccessInput, AdminTool } from '@mcp/contracts';
 import { useState, type FormEvent, type RefObject } from 'react';
-import { isAnswerLost, isApiError } from '@/api/errors.ts';
+import { isAnswerLost } from '@/api/errors.ts';
 import { AccessFieldset } from '@/admin/access/AccessFieldset.tsx';
 import {
-  accessFieldOf,
+  accessErrorsOf,
   accessInputOf,
   accessValueOf,
+  isNobody,
+  type AccessErrors,
   type AccessValue,
 } from '@/admin/access/accessModel.ts';
 import { Bar } from '@/components/Bar.tsx';
@@ -26,20 +28,6 @@ import { groupsWithoutServer, rulesDiffer } from './toolRules.ts';
 
 const t = strings.tools;
 
-interface Errors {
-  groups?: string;
-  users?: string;
-  form?: unknown;
-}
-
-function errorsOf(error: unknown): Errors {
-  if (!isApiError(error)) return { form: error };
-  const sub = /^access\.(groups|users)(?:\.\d+)?: (.*)$/s.exec(error.message);
-  if (sub) return sub[1] === 'users' ? { users: sub[2] ?? '' } : { groups: sub[2] ?? '' };
-  const field = accessFieldOf(error.code, error.message);
-  return field ? { [field]: error.message } : { form: error };
-}
-
 interface Props {
   tools: AdminTool[];
   open: boolean;
@@ -56,14 +44,14 @@ function AccessForm({ tools, serverAccess, onSave, onClose }: Omit<Props, 'open'
   const [value, setValue] = useState<AccessValue>(() =>
     accessValueOf(mixed ? undefined : tools[0]?.access),
   );
-  const [errors, setErrors] = useState<Errors>({});
+  const [errors, setErrors] = useState<AccessErrors>({});
   const [saving, setSaving] = useState(false);
   const access = accessInputOf(value);
   const outside = groupsWithoutServer(access, serverAccess);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (access.kind === 'groups' && access.groups.length + (access.users?.length ?? 0) === 0) {
+    if (isNobody(access)) {
       setErrors({ groups: strings.form.accessEmpty });
       return;
     }
@@ -73,7 +61,7 @@ function AccessForm({ tools, serverAccess, onSave, onClose }: Omit<Props, 'open'
       await onSave(access.kind === 'all' ? null : access);
       onClose();
     } catch (error) {
-      setErrors(errorsOf(error));
+      setErrors(accessErrorsOf(error));
       setSaving(false);
     }
   }

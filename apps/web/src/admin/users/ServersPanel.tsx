@@ -21,8 +21,8 @@ import { paginate } from '@/lib/listState.ts';
 import { useLoaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
-import { whyText } from './access.ts';
-import { groupsOf, personState } from './people.ts';
+import { whyOf } from './access.ts';
+import { personState } from './people.ts';
 
 const t = strings.users.servers;
 const list = strings.servers.list;
@@ -122,22 +122,8 @@ export function ServersPanel({
   const count =
     later === undefined ? t.count(usable, all.length) : t.countLater(later, usable, all.length);
 
-  const managed = user.directoryManaged === true;
-  const person = { managed, id: user.id, local: groupsOf(user, groups.data ?? []).local };
-  const why = (server: PersonServers[number]) => {
-    const { access: rule, allowed, status } = server;
-    // Who manages the person decides which groups count, and only the groups of the gateway tell
-    // who is in them.
-    const certain =
-      allowed ||
-      status === 'disabled' ||
-      (userKnown &&
-        (!managed ||
-          groups.known !== undefined ||
-          rule.kind === 'all' ||
-          !rule.groups.some((group) => group.startsWith('local:'))));
-    return certain ? whyText(server, person) : strings.users.why.noAccess;
-  };
+  const why = (server: PersonServers[number]) =>
+    whyOf(server, user, { userKnown, groups: groups.known });
 
   const text = q.trim().toLowerCase();
   const cannotTell = access === CANNOT && !known;

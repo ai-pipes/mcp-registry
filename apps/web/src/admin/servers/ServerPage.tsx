@@ -16,14 +16,17 @@ import { formatCount } from '@/lib/count.ts';
 import { useReturnFocus } from '@/lib/focus.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { together, useLoaded } from '@/lib/useLoaded.ts';
+import { useLeaveGuard } from '@/lib/useLeaveGuard.tsx';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
+import { AccessTab } from './AccessTab.tsx';
 import { useSetStatus, useUpdateTools } from './serverActions.ts';
 import { ServerBars } from './ServerBars.tsx';
 import { ServerForm } from './ServerForm.tsx';
 import { ServerHead } from './ServerHead.tsx';
 import { SERVER_TABS, serverPath, type ServerTab } from './serverList.ts';
 import { ToolsTab } from './ToolsTab.tsx';
+import { useAccessEdit } from './useAccessEdit.ts';
 import { useChangeTools } from './useChangeTools.ts';
 
 const t = strings.servers.page;
@@ -92,9 +95,11 @@ function ExistingServer({
   const { update, updating, failure } = useUpdateTools(server, updatedAt);
   // Here, not in the tab: a change goes on, and may fail, while another tab is open.
   const change = useChangeTools(server.slug);
-  // The form stays once it was opened: what is typed in it must outlive a look at the tools.
-  const [formOpened, setFormOpened] = useState(tab !== 'tools');
-  if (tab !== 'tools' && !formOpened) setFormOpened(true);
+  const access = useAccessEdit(server);
+  const guard = useLeaveGuard({ dirty: access.dirty, doneRef: useRef(false) });
+  // The form stays once it was opened: what is typed in it must outlive a look at another tab.
+  const [formOpened, setFormOpened] = useState(tab === 'settings');
+  if (tab === 'settings' && !formOpened) setFormOpened(true);
   const count = tools.data?.length ?? 0;
   return (
     <>
@@ -119,18 +124,23 @@ function ExistingServer({
           to: serverPath(server.slug, name === 'tools' ? undefined : name),
           label:
             name === 'tools' && count > 0 ? `${t.tabs.tools} ${formatCount(count)}` : t.tabs[name],
+          mark: name === 'access' && access.dirty ? t.unsaved : undefined,
           current: name === tab ? 'page' : undefined,
         }))}
       />
       {tab === 'tools' && (
         <ToolsTab server={server} known={known} tools={tools} change={change} heir={heir} />
       )}
+      {tab === 'access' && (
+        <AccessTab server={server} edit={access} tools={tools.known} heir={heir} />
+      )}
       {formOpened && (
-        <div hidden={tab === 'tools'} className={SECTION}>
+        <div hidden={tab !== 'settings'} className={SECTION}>
           <ServerForm server={server} onSaved={() => undefined} />
         </div>
       )}
       {tab === 'settings' && <TurnOff server={server} heir={heir} />}
+      {guard}
     </>
   );
 }

@@ -18,6 +18,7 @@ import type { Page } from '@playwright/test';
 
 const f = strings.form;
 const a = strings.accessField;
+const access = strings.servers.page.access;
 const g = strings.groups;
 
 /** Whether `who`'s catalog lists the server, read after narrowing it to the slug. */
@@ -75,12 +76,12 @@ test('a server open to a local group is in the catalog of its member, and of a p
   // The server, open to the group alone.
   await openDocument(page, `${base}/admin/servers/${server.slug}?tab=access`);
   await shellReady(page);
-  await page.getByRole('radio', { name: a.groupsOnly }).click();
+  await page.getByRole('radio', { name: access.some }).click();
   await page.getByRole('combobox', { name: a.groups }).fill(group);
   await page.getByRole('option', { name: group, exact: true }).click();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: strings.common.save }).click();
-  await expect(page.getByText(strings.servers.saved)).toBeVisible();
+  await page.getByRole('button', { name: access.save }).click();
+  await expect(page.getByText(access.saved)).toBeVisible();
 
   // The member sees it; the other member does not.
   const memberPage = await guard.newPage();
@@ -97,8 +98,8 @@ test('a server open to a local group is in the catalog of its member, and of a p
   await page.getByRole('combobox', { name: a.people }).fill(outsider.name);
   await page.getByRole('option', { name: new RegExp(outsider.name) }).click();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: strings.common.save }).click();
-  await expect(page.getByText(strings.servers.saved)).toBeVisible();
+  await page.getByRole('button', { name: access.save }).click();
+  await expect(page.getByText(access.saved)).toBeVisible();
   await catalogShows(outsiderPage, base, server.slug, server.name, true);
   await catalogShows(memberPage, base, server.slug, server.name, true);
 
