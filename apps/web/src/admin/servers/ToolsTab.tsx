@@ -1,6 +1,15 @@
 import type { AdminTool, ServerView } from '@mcp/contracts';
 import { EyeOffIcon, TriangleAlertIcon } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type RefObject,
+  type SetStateAction,
+} from 'react';
 import { isAnswerLost } from '@/api/errors.ts';
 import { Bar } from '@/components/Bar.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
@@ -208,14 +217,22 @@ interface Editing {
   open: boolean;
 }
 
+/** The names of the selected tools. The page holds them: they outlive a look at another tab. */
+interface Selection {
+  picked: ReadonlySet<string>;
+  setPicked: Dispatch<SetStateAction<ReadonlySet<string>>>;
+}
+
 /** Only tools the list has can be selected, so nothing unseen changes. */
 function ToolList({
   server,
   tools,
   known,
   change,
+  picked,
+  setPicked,
   heir,
-}: {
+}: Selection & {
   server: ServerView;
   tools: AdminTool[];
   change: ReturnType<typeof useChangeTools>;
@@ -224,22 +241,22 @@ function ToolList({
   heir: Heir;
 }) {
   const list = useListState(TOOL_LIST_FILTERS);
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const found = filterTools(tools, list.q, list.filters);
+  const { rows, ...paged } = paginate(found, list.page);
+  const selected = found.filter((tool) => picked.has(tool.name));
+  useLayoutEffect(() => {
+    // What the search and the filters leave out is not selected any more, also when it comes back.
+    if (selected.length < picked.size) setPicked(new Set(namesOf(selected)));
+  });
   const { error, told } = change;
   useLayoutEffect(() => {
     // Once, be it at the return from another tab.
     if (!(error instanceof PartlyChanged) || told.current === error) return;
     told.current = error;
     setPicked(new Set(error.rest));
-  }, [error, told]);
+  }, [error, told, setPicked]);
   const [editing, setEditing] = useState<Editing | null>(null);
   const results = useRef<HTMLDivElement>(null);
-
-  const found = filterTools(tools, list.q, list.filters);
-  const { rows, ...paged } = paginate(found, list.page);
-  const selected = found.filter((tool) => picked.has(tool.name));
-  // What the search and the filters leave out is not selected any more, also when it comes back.
-  if (selected.length < picked.size) setPicked(new Set(namesOf(selected)));
 
   const pick = (names: string[], on: boolean) =>
     setPicked((before) => {
@@ -396,7 +413,8 @@ export function ToolsTab({
   tools,
   change,
   heir,
-}: {
+  ...selection
+}: Selection & {
   server: ServerView;
   /** The server, when it is not out of date. */
   known: ServerView | undefined;
@@ -424,6 +442,7 @@ export function ToolsTab({
       known={tools.known !== undefined}
       change={change}
       heir={heir}
+      {...selection}
     />
   );
 }

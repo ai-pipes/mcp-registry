@@ -373,6 +373,63 @@ describe('the selection', () => {
   });
 });
 
+const toTab = async (user: ReturnType<typeof mount>['user'], name: RegExp) =>
+  user.click(screen.getByRole('link', { name }));
+
+describe('a look at another tab', () => {
+  it('leaves the search, the filters, the page and the selection as they were', async () => {
+    const { user, router } = mount(many(45), { search: '?q=tool&seen=visible&page=2' });
+    await loaded();
+    await user.click(pick('tool_021'));
+    await user.click(pick('tool_022'));
+    await toTab(user, /^Access/);
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=access'));
+    await toTab(user, /^Settings/);
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=settings'));
+    await toTab(user, /^Tools/);
+    await loaded();
+    expect(router.state.location.search).toBe('?q=tool&seen=visible&page=2');
+    expect(shown()[0]).toBe('tool_021');
+    expect(screen.getByText('2 selected')).toBeTruthy();
+  });
+
+  it('does not keep what is no longer among the tools, also when it comes back', async () => {
+    const { user, state, queryClient } = mount(many(3));
+    const set = async (tools: AdminTool[]) => {
+      state.tools = tools;
+      await queryClient.invalidateQueries({ queryKey: queryKeys.tools('gitea') });
+    };
+    await loaded();
+    await user.click(pick('tool_001'));
+    await user.click(pick('tool_002'));
+    await toTab(user, /^Access/);
+    await set(many(1));
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Tools 1' })).toBeTruthy());
+    await set(many(3));
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Tools 3' })).toBeTruthy());
+    await toTab(user, /^Tools/);
+    await loaded();
+    expect(screen.getByText('1 selected')).toBeTruthy();
+    await set([]);
+    await screen.findByText('This server has no tools');
+    await set(many(3));
+    await loaded();
+    expect(screen.queryByText(/selected$/)).toBeNull();
+  });
+
+  it('a link to some of the tools leaves the earlier search and the rest of the selection', async () => {
+    const { user, router } = mount(TOOLS, { search: '?q=issue' });
+    await loaded();
+    await user.click(pick('issue_list'));
+    await toTab(user, /^Access/);
+    await user.click(await screen.findByRole('link', { name: 'Show it' }));
+    await loaded();
+    expect(router.state.location.search).toBe('?rule=own');
+    expect(shown()).toEqual(['repo_drop']);
+    expect(screen.queryByText(/selected$/)).toBeNull();
+  });
+});
+
 it('a change that failed while another tab was open is told at the return', async () => {
   const release: (() => void)[] = [];
   const held = new Promise<void>((resolve) => {

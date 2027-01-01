@@ -1,5 +1,5 @@
 import type { ServerView } from '@mcp/contracts';
-import { useRef, type ReactNode, type RefObject } from 'react';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { isNotFound } from '@/api/errors.ts';
 import { useServer, useTools } from '@/api/queries.ts';
@@ -45,13 +45,28 @@ function ExistingServer({
   tools: ReturnType<typeof useLoadedTools>;
   heir: Heir;
 }) {
-  const asked = useSearchParams()[0].get('tab');
+  const [params] = useSearchParams();
+  const asked = params.get('tab');
   const tab = isTab(asked) ? asked : 'tools';
   const { update, updating, failure } = useUpdateTools(server, updatedAt);
-  // These here, not in the tabs: what is typed, and a change that runs, outlive a look at another tab.
+  // These here, not in the tabs: what is typed or selected, and a change that runs, outlive a look at another tab.
   const change = useChangeTools(server.slug);
   const access = useAccessEdit(server);
   const settings = useSettingsEdit(server);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const names = tools.data && new Set(tools.data.map(({ name }) => name));
+  // Also while another tab is open: a tool that went is not selected when it comes back.
+  if (names && [...picked].some((name) => !names.has(name))) {
+    setPicked(new Set([...picked].filter((name) => names.has(name))));
+  }
+  // The search, the filters and the page of the tools, for the way back to them.
+  const [toolsQuery, setToolsQuery] = useState('');
+  const query = params.toString();
+  if (asked === null && query !== toolsQuery) setToolsQuery(query);
+  const pathTo = (name: ServerTab) => {
+    if (name !== 'tools') return serverPath(server.slug, name);
+    return `${serverPath(server.slug)}${toolsQuery && `?${toolsQuery}`}`;
+  };
   const unsaved = { tools: false, access: access.dirty, settings: settings.dirty };
   const guard = useLeaveGuard({
     dirty: unsaved.access || unsaved.settings,
@@ -78,7 +93,8 @@ function ExistingServer({
       <TabLinks
         label={t.tabsLabel}
         links={SERVER_TABS.map((name) => ({
-          to: serverPath(server.slug, name === 'tools' ? undefined : name),
+          id: name,
+          to: pathTo(name),
           label:
             name === 'tools' && count > 0 ? `${t.tabs.tools} ${formatCount(count)}` : t.tabs[name],
           mark: unsaved[name] ? t.unsaved : undefined,
@@ -86,7 +102,15 @@ function ExistingServer({
         }))}
       />
       {tab === 'tools' && (
-        <ToolsTab server={server} known={known} tools={tools} change={change} heir={heir} />
+        <ToolsTab
+          server={server}
+          known={known}
+          tools={tools}
+          change={change}
+          picked={picked}
+          setPicked={setPicked}
+          heir={heir}
+        />
       )}
       {tab === 'access' && (
         <AccessTab server={server} edit={access} tools={tools.known} heir={heir} />
