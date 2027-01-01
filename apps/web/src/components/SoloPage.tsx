@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { BrandMark } from '@/app/BrandMark.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { strings } from '@/strings.ts';
@@ -17,13 +17,37 @@ function SoloCard({ busy, children }: { busy?: boolean; children: ReactNode }) {
   );
 }
 
-/** A page without the menu: the mark and the name of the product, and one card with its only `<h1>`. */
-export function SoloPage({ title, children }: { title: ReactNode; children: ReactNode }) {
+/**
+ * A page without the menu: the mark and the name of the product, and one card with its only `<h1>`.
+ * `notice` is why the person is here although they did not ask for it: it stands under the title,
+ * which takes the focus and is read out together with it.
+ */
+export function SoloPage({
+  title,
+  notice,
+  children,
+}: {
+  title: ReactNode;
+  notice?: ReactNode;
+  children: ReactNode;
+}) {
+  const noticeId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const noticed = Boolean(notice);
+  useEffect(() => {
+    if (noticed) heading.current?.focus();
+  }, [noticed]);
   return (
     <SoloCard>
-      <h1 className="text-[1.625rem] leading-[1.15] font-light tracking-[-0.035em] text-balance md:text-3xl md:leading-[1.15]">
+      <h1
+        ref={heading}
+        tabIndex={noticed ? -1 : undefined}
+        aria-describedby={noticed ? noticeId : undefined}
+        className="text-[1.625rem] leading-[1.15] font-light tracking-[-0.035em] text-balance outline-none md:text-3xl md:leading-[1.15]"
+      >
         {title}
       </h1>
+      {noticed && <div id={noticeId}>{notice}</div>}
       {children}
     </SoloCard>
   );

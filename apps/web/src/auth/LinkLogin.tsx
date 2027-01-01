@@ -120,12 +120,16 @@ export function LinkLogin() {
     if (session?.data != null) {
       forgetRequest(); // the consent request is not carried into a session that was only found
       // Who was signed in before is not who is signed in now, when that could not be read.
-      const name = session.status === 'success' ? visibleText(session.data.name) : null;
+      const name = !session.isInvalidated ? visibleText(session.data.name) : null;
       notify.error(isAnswerLost(failure) ? t.linkUnanswered(name) : t.linkRejected(name));
       finish('/');
       return;
     }
-    const error = isApiError(failure) ? failure.code : 'internal';
+    const error = isAnswerLost(failure)
+      ? 'no_answer'
+      : isApiError(failure)
+        ? failure.code
+        : 'internal';
     finish(`/?loginError=${encodeURIComponent(error)}`);
   });
 
@@ -145,7 +149,7 @@ export function LinkLogin() {
     setPhase('confirm');
   }, [phase, status, methods.isPending, linksOff]);
 
-  if (phase === 'disabled') return <LinksOff onBack={() => finish('/')} />;
+  if (phase === 'disabled') return <LinksOff signedIn={me !== null} onBack={() => finish('/')} />;
 
   if (phase === 'confirm' || phase === 'sending') {
     const session: Session = sessionUnknown ? 'unknown' : me === null ? 'none' : { name: me.name };
@@ -180,14 +184,14 @@ function useFirstFocus() {
   return button;
 }
 
-function LinksOff({ onBack }: { onBack: () => void }) {
+function LinksOff({ signedIn, onBack }: { signedIn: boolean; onBack: () => void }) {
   const back = useFirstFocus();
   return (
     <SoloPage title={t.linksDisabledTitle}>
       <p>{t.linksDisabled}</p>
       <div>
         <Button ref={back} variant="outline" onClick={onBack}>
-          {t.linksDisabledBack}
+          {signedIn ? t.linksDisabledHome : t.linksDisabledBack}
         </Button>
       </div>
     </SoloPage>
@@ -221,13 +225,17 @@ function ConfirmCard({
         </Bar>
       )}
       <SoloActions>
-        <Button disabled={sending} onClick={onConfirm}>
+        <Button disabled={sending} focusableWhenDisabled onClick={onConfirm}>
           {sending ? t.linkSending : t.switchConfirm}
         </Button>
         <Button ref={safe} variant="outline" disabled={sending} onClick={onCancel}>
           {session === 'none' ? t.linkCancel : t.switchCancel}
         </Button>
       </SoloActions>
+      {/* On the card from the start: a region that comes with its text may not be read out. */}
+      <p role="status" className="sr-only">
+        {sending && t.linkSending}
+      </p>
     </SoloPage>
   );
 }

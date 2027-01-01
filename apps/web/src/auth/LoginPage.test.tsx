@@ -82,6 +82,21 @@ describe('LoginPage', () => {
       expect(ended()).toBe('Your session ended. Sign in again to go on from this page.');
     });
 
+    it('is read out with the title, which takes the focus', async () => {
+      renderWithApp(<LoginPage returnTo="/tokens" sessionEnded />);
+      const title = await screen.findByRole('heading', {
+        level: 1,
+        description: 'Your session ended. Sign in again to go on from this page.',
+      });
+      expect(document.activeElement).toBe(title);
+    });
+
+    it('moves no focus on a first opening', async () => {
+      renderWithApp(<LoginPage returnTo="/tokens" />);
+      await screen.findByRole('link', { name: 'Sign in with SSO' });
+      expect(document.activeElement).toBe(document.body);
+    });
+
     it('promises no return where a link is the way in', async () => {
       server.use(
         http.get('/api/auth/methods', () => HttpResponse.json({ oidc: false, links: true })),
@@ -148,6 +163,10 @@ describe('LoginPage', () => {
     ],
     ['idp_unavailable', 'The sign-in provider does not answer. Try again later.'],
     ['invalid_link', 'This link is not valid, has expired or was already used. Ask for a new one.'],
+    [
+      'no_answer',
+      'The gateway did not answer. The link may have been used: open it again or ask for a new one.',
+    ],
     ['rate_limited', 'Too many failed attempts. Wait a minute and try again.'],
     ['oidc_not_configured', 'Single sign-on is not set up on this gateway.'],
     // POST /api/auth/link answers not_found only with LOGIN_LINKS=off.

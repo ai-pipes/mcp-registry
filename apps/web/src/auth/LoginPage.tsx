@@ -42,18 +42,15 @@ export function LoginPage({
   const code = params.get('loginError');
   const href = `/api/auth/login?returnTo=${encodeURIComponent(safeReturnTo(returnTo))}`;
   return (
-    <SoloPage title={t.title}>
-      {code !== null ? (
+    <SoloPage
+      title={t.title}
+      notice={code === null && sessionEnded && <Bar>{t.sessionEnded[way]}</Bar>}
+    >
+      {code !== null && (
         <ErrorAlert
           title={t.errorTitle}
           message={Object.hasOwn(t.errors, code) ? t.errors[code] : t.errors['unknown']}
         />
-      ) : (
-        sessionEnded && (
-          <div role="status">
-            <Bar>{t.sessionEnded[way]}</Bar>
-          </div>
-        )
       )}
       {way === 'sso' && (
         <>

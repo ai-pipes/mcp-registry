@@ -1,8 +1,9 @@
+import { onlineManager } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
 import { delay, HttpResponse, http } from 'msw';
 import { StrictMode } from 'react';
 import { Outlet } from 'react-router';
-import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { AuthProvider, useAuth } from './AuthProvider.tsx';
 import { LinkLogin } from './LinkLogin.tsx';
 import { routes } from '@/app/routes.tsx';
@@ -34,7 +35,10 @@ const toast = async () =>
 const home = () => screen.findByRole('group', { name: 'Home' });
 
 const card = () => screen.getByRole('main').textContent;
-const off = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name }).disabled;
+const off = (name: string) => {
+  const button = screen.getByRole<HTMLButtonElement>('button', { name });
+  return button.disabled || button.getAttribute('aria-disabled') === 'true';
+};
 
 describe('LinkLogin', () => {
   const bodies: unknown[] = [];
@@ -83,6 +87,7 @@ describe('LinkLogin', () => {
     const { router } = renderWithApp(routes, { route: '/login#link=ll_x' });
     expect(await screen.findByText(strings.login.linksDisabled)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Sign in with the link' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Back to sign-in' })).toBeTruthy();
     await new Promise((r) => setTimeout(r, 300));
     expect(bodies).toEqual([]);
     expect(router.state.location.hash).toBe('');
@@ -139,6 +144,17 @@ describe('LinkLogin', () => {
     expect(screen.queryByText(strings.login.errorTitle)).toBeNull();
   });
 
+  it('says that the link may be spent when its answer was lost and nobody is signed in', async () => {
+    signedOutWithLink(() => HttpResponse.error());
+    const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
+    await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(
+      'The gateway did not answer. The link may have been used: open it again or ask for a new one.',
+    );
+    expect(router.state.location.search).toBe('?loginError=no_answer');
+  });
+
   it('shows rate_limited text when the server answers 429', async () => {
     signedOutWithLink(() => errorResponse(429, 'rate_limited'));
     const { user } = renderWithApp(routes, { route: '/login#link=ll_x' });
@@ -192,7 +208,7 @@ describe('LinkLogin', () => {
         http.get('/api/auth/methods', () => HttpResponse.json({ oidc: true, links: false })),
       );
       const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
-      await user.click(await screen.findByRole('button', { name: 'Back to sign-in' }));
+      await user.click(await screen.findByRole('button', { name: 'Go to Home' }));
       await home();
       expect(router.state.location.pathname).toBe('/');
       expect(sessionBodies).toEqual([]);
@@ -290,6 +306,49 @@ describe('LinkLogin', () => {
         expect(await toast()).toBe(text);
       },
     );
+
+    describe('when the browser is offline', () => {
+      afterEach(() => onlineManager.setOnline(true));
+
+      it('names nobody after a link that was not answered', async () => {
+        signedIn(401);
+        const { user } = renderWithApp(routes, { route: '/login#link=ll_x' });
+        const confirm = await screen.findByRole('button', { name: 'Sign in with the link' });
+        server.use(
+          http.get('/api/auth/me', () => HttpResponse.error()),
+          http.post('/api/auth/link', () => HttpResponse.error()),
+        );
+        onlineManager.setOnline(false);
+        await user.click(confirm);
+        expect(await toast()).toBe(
+          'The gateway did not answer about the link. It could not check whether you are signed in now.',
+        );
+      });
+    });
+
+    it('says that the link is being sent, keeps the focus and sends it once', async () => {
+      signedIn(204);
+      let sent = 0;
+      server.use(
+        http.post('/api/auth/link', async () => {
+          sent += 1;
+          await delay(200);
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      const { user } = renderWithApp(routes, { route: '/login#link=ll_x' });
+      const confirm = await screen.findByRole('button', { name: 'Sign in with the link' });
+      const said = screen.getByRole('status');
+      expect(said.textContent).toBe('');
+      await user.click(confirm);
+      expect(screen.getByRole('status')).toBe(said); // filled, not put in anew
+      expect(said.textContent).toBe('Signing in…');
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Signing in…' }));
+      await user.keyboard('{Enter}');
+      await user.click(confirm);
+      await home();
+      expect(sent).toBe(1);
+    });
 
     it('keeps the card as it was while the link is sent, with both buttons off', async () => {
       signedIn(204);

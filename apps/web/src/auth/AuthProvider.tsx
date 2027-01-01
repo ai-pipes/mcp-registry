@@ -104,6 +104,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryKey: ME_KEY,
     queryFn: ({ client }) => fetchMe(client),
     staleTime: Infinity,
+    // Offline it fails instead of waiting: who is signed in is then unknown, not as it was before.
+    networkMode: 'always',
+    refetchOnReconnect: true, // which that mode turns off
   });
   const ended = useQuery({ queryKey: ENDED_KEY, queryFn: skipToken, initialData: false });
 

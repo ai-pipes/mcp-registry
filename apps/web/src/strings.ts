@@ -1281,6 +1281,7 @@ export const strings = {
     linksDisabledTitle: 'Sign-in links are turned off',
     linksDisabled: 'This gateway does not accept one-time links. Nothing was sent.',
     linksDisabledBack: 'Back to sign-in',
+    linksDisabledHome: 'Go to Home',
     errorTitle: 'You could not sign in',
     errors: {
       invalid_state: 'The sign-in took too long or was interrupted. Try again.',
@@ -1292,6 +1293,9 @@ export const strings = {
         'Your identity provider suspended your access. Ask your administrator to restore your groups there.',
       idp_unavailable: 'The sign-in provider does not answer. Try again later.',
       invalid_link: 'This link is not valid, has expired or was already used. Ask for a new one.',
+      // Of the page itself: the answer about a link was lost.
+      no_answer:
+        'The gateway did not answer. The link may have been used: open it again or ask for a new one.',
       rate_limited: 'Too many failed attempts. Wait a minute and try again.',
       oidc_not_configured: 'Single sign-on is not set up on this gateway.',
       // POST /api/auth/link answers not_found only when LOGIN_LINKS=off.
