@@ -1755,6 +1755,108 @@ export const CHECKED_TOOLS: AdminTool[] = [
   ),
   checkedTool('list_issues', 'Issues of a project, the newest first', { readOnlyHint: true }),
 ];
+
+const serverOf = (name: string, rest: Rest): ServerView => {
+  const found = SERVERS.find((server) => server.name === name)!;
+  return { ...found, secretSet: true, protocolVersion: '2026-07-28', version: 7, ...rest };
+};
+/** The pages of single servers, one for each way to sign in. */
+export const GITLAB = serverOf('GitLab', {
+  description: 'Repositories, merge requests and issues',
+  auth: {
+    kind: 'oauth_user',
+    ...header,
+    oauth: {
+      authorizeUrl: 'https://gitlab.example.com/oauth/authorize',
+      tokenUrl: 'https://gitlab.example.com/oauth/token',
+      clientId: 'mcp-gateway',
+      scopes: ['read_api', 'write_issues'],
+    },
+  },
+  dailyLimit: 500,
+});
+export const JIRA = serverOf('Jira', {
+  description: 'Issues and sprints',
+  secretSet: false,
+  access: { ...groups('developers', 'local:oncall'), users: [PERSON.id] },
+});
+export const GRAFANA = serverOf('Grafana', {
+  description: 'Dashboards, metrics and alerts',
+  access: groups('developers', 'local:oncall'),
+});
+export const CONTEXT7 = serverOf('Context7', {
+  description: 'Documentation of libraries',
+  secretSet: false,
+});
+/** Added and never updated: these wait for the sign-in of an administrator, or for the key. */
+export const GITLAB_WAITS: ServerView = {
+  ...GITLAB,
+  toolCount: 0,
+  lastSyncAt: TRIED,
+  lastSyncError: SYNC_NEEDS_CONNECTION,
+  protocolVersion: undefined,
+};
+export const GRAFANA_WITHOUT_KEY: ServerView = {
+  ...GRAFANA,
+  secretSet: false,
+  toolCount: 0,
+  lastSyncAt: TRIED,
+  lastSyncError: 'The server secret is not set',
+  protocolVersion: undefined,
+};
+
+const toolOf = (
+  server: ServerView,
+  name: string,
+  description: string,
+  annotations: AdminTool['annotations'] = {},
+  rest: Partial<AdminTool> = {},
+): AdminTool => ({
+  ...checkedTool(name, description, annotations),
+  ref: `${server.slug}.${name}`,
+  ...rest,
+});
+/** Three pages of tools, as a large server brings them. */
+export const GITLAB_TOOLS: AdminTool[] = [
+  ['merge_request', 'merge requests'],
+  ['issue', 'issues'],
+  ['pipeline', 'pipelines'],
+  ['branch', 'branches'],
+  ['release', 'releases'],
+  ['label', 'labels'],
+  ['milestone', 'milestones'],
+  ['snippet', 'snippets'],
+].flatMap(([one = '', many = '']) => [
+  toolOf(GITLAB, `create_${one}`, `Creates one of the ${many} of a project`),
+  toolOf(GITLAB, `delete_${one}`, `Deletes one of the ${many} for good`, DELETES),
+  toolOf(GITLAB, `get_${one}`, `Gets one of the ${many} with its details`, READS),
+  toolOf(GITLAB, `list_${one}s`, `Lists the ${many} of a project, the newest first`, READS),
+  toolOf(GITLAB, `search_${one}s`, `Finds ${many} by their text`, READS),
+  toolOf(GITLAB, `update_${one}`, `Changes one of the ${many}`, { readOnlyHint: false }),
+]);
+/** One is hidden and two have an access of their own. */
+export const JIRA_TOOLS: AdminTool[] = [
+  toolOf(JIRA, 'create_issue', 'Creates an issue in a project', {}, { hidden: true }),
+  toolOf(JIRA, 'delete_issue', 'Deletes an issue with its comments', DELETES, {
+    access: groups('local:oncall'),
+  }),
+  toolOf(JIRA, 'get_issue', 'Gets an issue with its comments and history', READS),
+  toolOf(JIRA, 'search_issues', 'Finds issues with a query in JQL', READS),
+  toolOf(
+    JIRA,
+    'transition_issue',
+    'Moves an issue to another status',
+    {},
+    {
+      access: { ...groups('developers'), users: [PERSON.id] },
+    },
+  ),
+];
+export const ALL_HIDDEN = JIRA_TOOLS.map(({ name, description, annotations }) =>
+  toolOf(JIRA, name, description, annotations, { hidden: true }),
+);
+export const GROUPS_KNOWN = ['analytics', 'design', 'developers', 'local:oncall', 'support'];
+
 /** `CODE_REVIEW` with every file that `MANY_FOUND` names. */
 export const CODE_REVIEW_WITH_FINDINGS: ArtifactView = {
   ...CODE_REVIEW,
