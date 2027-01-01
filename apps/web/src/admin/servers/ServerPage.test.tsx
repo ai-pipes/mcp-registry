@@ -147,7 +147,7 @@ describe('the tabs', () => {
     await user.click(screen.getByRole('link', { name: 'Access' }));
     await screen.findByRole('button', { name: 'Save access' });
     expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
-    await user.click(screen.getByRole('link', { name: 'Settings' }));
+    await user.click(screen.getByRole('link', { name: 'Settings, unsaved changes' }));
     const name = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Name' });
     expect(name.value).toBe('Gitea two');
   });
@@ -340,7 +340,9 @@ describe('"Update tools"', () => {
     answer(respond);
     await user.click(await button('Update tools'));
     // It still runs at the first re-read.
-    await screen.findByRole('alert');
+    const told = text(await screen.findByRole('alert'));
+    expect(told).toContain('The gateway did not confirm the update');
+    expect(told).not.toContain('could not be updated');
     await queryClient.invalidateQueries({ queryKey: queryKeys.servers });
     expect(screen.getByRole('alert')).toBeTruthy();
     state.view = { ...state.view, lastSyncAt: '2026-12-25T09:30:00Z' };

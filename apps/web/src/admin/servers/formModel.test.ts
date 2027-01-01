@@ -1,7 +1,17 @@
 import type { ServerView } from '@mcp/contracts';
 import { describe, expect, it } from 'vite-plus/test';
 import { serverView } from '../../../test/fixtures.ts';
-import { bodyOf, build, initialState, serverErrorField, SETTINGS } from './formModel.ts';
+import {
+  bodyOf,
+  build,
+  differing,
+  initialState,
+  secretResetReason,
+  serverErrorField,
+  SETTINGS,
+  timeoutMsOf,
+  type FormState,
+} from './formModel.ts';
 
 describe('build', () => {
   it('sends the OAuth endpoints and client ID trimmed, like the URL', () => {
@@ -141,5 +151,128 @@ describe('serverErrorField', () => {
       field: 'template',
       text: template,
     });
+  });
+});
+
+describe('the timeout in seconds', () => {
+  it.each([
+    ['120', 120_000],
+    ['1.5', 1500],
+    [' 1.001 ', 1001],
+    ['2.', 2000],
+    ['', undefined],
+    ['abc', NaN],
+    ['1,5', NaN],
+    ['1e2', NaN],
+    ['-5', NaN],
+    ['1.0001', NaN],
+  ])('"%s" is %s ms', (seconds, ms) => {
+    expect(timeoutMsOf(seconds)).toBe(ms);
+  });
+
+  it.each([
+    [120_000, '120'],
+    [1500, '1.5'],
+    [1001, '1.001'],
+    [600_000, '600'],
+  ])('%s ms are shown as %s, and nothing changes by that', (timeoutMs, seconds) => {
+    const view = serverView({ timeoutMs });
+    expect(initialState(view).timeoutSeconds).toBe(seconds);
+    const built = build(initialState(view), 'edit');
+    expect(built.ok && built.body.timeoutMs).toBe(timeoutMs);
+  });
+
+  it.each(['0.5', '601', 'abc', '1,5', '600.001'])('%s is refused in seconds', (timeoutSeconds) => {
+    const built = build({ ...initialState(serverView()), timeoutSeconds }, 'edit');
+    expect(built.ok ? null : built.errors).toEqual({
+      timeoutMs: 'From 1 to 600 seconds, with at most three decimals',
+    });
+  });
+
+  it.each([
+    ['invalid_request', 'timeoutMs: must be an integer from 1000 to 600000'],
+    ['invalid_server', 'timeout must be 1-3600000 ms'],
+  ])('a refusal of the server (%s) is in seconds too', (code, message) => {
+    expect(serverErrorField(code, message)).toEqual({
+      field: 'timeoutMs',
+      text: 'From 1 to 600 seconds, with at most three decimals',
+    });
+  });
+});
+
+describe('the other numbers and the secret', () => {
+  it.each(['0', '1.5', 'many', '100001', '0x10'])(
+    'a daily limit of %s is refused',
+    (dailyLimit) => {
+      const built = build({ ...initialState(serverView()), dailyLimit }, 'edit');
+      expect(built.ok ? null : built.errors).toEqual({
+        dailyLimit: 'Enter a whole number from 1 to 100,000',
+      });
+    },
+  );
+
+  it('a secret of spaces is refused before anything is sent', () => {
+    const built = build({ ...initialState(serverView()), secret: '  ' }, 'edit');
+    expect(built.ok ? null : built.errors).toHaveProperty('secret');
+  });
+});
+
+describe('a refusal about the OAuth application', () => {
+  it.each([
+    ['extra authorize parameter "scope" is not allowed', 'params'],
+    ['OAuth client id is required', 'clientId'],
+  ])('%s is under %s', (text, field) => {
+    expect(serverErrorField('invalid_auth', text)).toEqual({ field, text });
+  });
+});
+
+const of = (view: ServerView, over: Partial<FormState> = {}) => ({
+  ...initialState(view),
+  ...over,
+});
+const key = (over: Partial<ServerView> = {}) =>
+  serverView({
+    auth: { kind: 'shared_secret', header: 'Authorization', template: 'Bearer {secret}' },
+    secretSet: true,
+    ...over,
+  });
+
+describe('differing', () => {
+  it('names the settings by the labels of their fields', () => {
+    const view = key();
+    expect(differing(of(view), of(view, { name: ' Gitea ', secret: 'x', slug: 'y' }))).toEqual([]);
+    expect(
+      differing(
+        of(view),
+        of(view, { url: 'https://b.example', dailyLimit: '5', hideNewTools: true }),
+      ),
+    ).toEqual(['Address', 'Calls a day for each person', 'Hide new tools until I check them']);
+    expect(differing(of(view), of(view, { kind: 'none' }))).toEqual(['How people sign in']);
+    const app = oauth({ a: '1' });
+    expect(
+      differing(of(app), of(app, { params: [], revokeUrl: 'https://a.example/r', scopes: 'x' })),
+    ).toEqual(['Scopes', 'Revoke address', 'Extra parameters of the authorize address']);
+  });
+
+  it('takes what is not a number for a change', () => {
+    const view = key();
+    expect(SETTINGS.same(of(view), of(view, { dailyLimit: 'many' }))).toBe(false);
+    expect(SETTINGS.same(of(view), of(view, { timeoutSeconds: 'long' }))).toBe(false);
+  });
+});
+
+describe('secretResetReason', () => {
+  const app = { ...oauth({}), secretSet: true };
+  it.each<[string, ServerView, Partial<FormState>, string | null]>([
+    ['nothing', key(), { header: 'X', name: 'B' }, null],
+    ['the address of a shared key', key(), { url: 'https://b.example' }, 'url'],
+    ['the way of signing in', key(), { kind: 'none' }, 'kind'],
+    ['no secret', key({ secretSet: false }), { url: 'https://b.example' }, null],
+    ['the address of an OAuth server', app, { url: 'https://b.example', scopes: 'x' }, null],
+    ['the token address', app, { tokenUrl: 'https://b.example' }, 'oauth'],
+    ['the revoke address', app, { revokeUrl: 'https://b.example' }, 'oauth'],
+    ['the client ID', app, { clientId: 'other' }, 'oauth'],
+  ])('a change of %s', (_, view, over, reason) => {
+    expect(secretResetReason(view, of(view, over))).toBe(reason);
   });
 });

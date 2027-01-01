@@ -1,103 +1,34 @@
-import {
-  SetStatusRequest,
-  UpdateServerRequest,
-  type AccessInput,
-  type AdminTool,
-  type PersonServers,
-  type ServerView,
-} from '@mcp/contracts';
+import { UpdateServerRequest, type AccessInput, type PersonServers } from '@mcp/contracts';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { delay, HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { queryKeys } from '@/api/queries.ts';
-import { adminTool, serverView, userSummary } from '../../../test/fixtures.ts';
+import { adminTool, userSummary } from '../../../test/fixtures.ts';
 import { errorResponse, server } from '../../../test/msw/handlers.ts';
-import { renderWithApp } from '../../../test/setup.ts';
-import { ServerPage } from './ServerPage.tsx';
+import {
+  ANNA,
+  answerPut,
+  changedBar,
+  isOff,
+  mountServer,
+  PATH,
+  tabLink,
+  type ServerApp,
+} from '../../../test/serverGateway.tsx';
 
-const ANNA = '11111111-1111-4111-8111-111111111111';
-const PATH = '/api/servers/gitea';
 const SOMEONE = 'Someone else changed this server meanwhile';
 const open = (...groups: string[]): AccessInput => ({ kind: 'groups', groups });
 
-/** A gateway that keeps the server and refuses an edit of another version. */
-function mount({
-  view = {},
-  tools = [],
-  search = '?tab=access',
-}: { view?: Partial<ServerView>; tools?: AdminTool[]; search?: string } = {}) {
-  const sent: UpdateServerRequest[] = [];
-  const gateway = {
-    view: serverView({ version: 0, lastSyncAt: '2026-12-24T10:00:00Z', ...view }),
-    /** What somebody else does, or the gateway itself. */
-    change: (over: Partial<ServerView>) => {
-      const { version } = gateway.view;
-      gateway.view = {
-        ...gateway.view,
-        ...(version !== undefined && { version: version + 1 }),
-        ...over,
-      };
-    },
-    save: ({ version, ...fields }: UpdateServerRequest) => {
-      if (version !== undefined && version !== gateway.view.version) {
-        return errorResponse(409, 'server_conflict', 'server "gitea" was changed meanwhile');
-      }
-      gateway.change(fields);
-      return HttpResponse.json(gateway.view);
-    },
-  };
-  server.use(
-    http.get('/api/groups/known', () => HttpResponse.json(['dev', 'ops'])),
-    http.get('/api/groups', () => HttpResponse.json([])),
-    http.get('/api/users', () => HttpResponse.json([userSummary({ id: ANNA })])),
-    http.get(PATH, () => HttpResponse.json(gateway.view)),
-    http.get(`${PATH}/tools`, () => HttpResponse.json(tools)),
-    http.post(`${PATH}/status`, async ({ request }) => {
-      gateway.change(SetStatusRequest.parse(await request.json()));
-      return new HttpResponse(null, { status: 204 });
-    }),
-    http.put(PATH, async ({ request }) => {
-      const body = UpdateServerRequest.parse(await request.json());
-      sent.push(body);
-      return gateway.save(body);
-    }),
-  );
-  const app = renderWithApp(
-    [
-      { path: '/admin/servers/:slug', element: <ServerPage /> },
-      { path: '/admin/servers', element: <h1>The list</h1> },
-    ],
-    { route: `/admin/servers/gitea${search}` },
-  );
-  const refresh = () => app.queryClient.invalidateQueries({ queryKey: queryKeys.servers });
-  return { ...app, gateway, sent, refresh };
-}
-type App = ReturnType<typeof mount>;
-
-/** Answers the next edits of the server in turn; then the gateway does. */
-const answerPut = (...answers: (() => Response)[]) => {
-  const left = [...answers];
-  server.use(http.put(PATH, () => left.shift()?.()));
-};
+const mount = (of: Partial<Parameters<typeof mountServer>[0]> = {}) =>
+  mountServer({ search: '?tab=access', ...of });
 
 const save = (name = 'Save access') => screen.findByRole('button', { name, hidden: true });
-const isOff = (button: HTMLElement) =>
-  button.getAttribute('aria-disabled') === 'true' || button.hasAttribute('disabled');
-const pressSave = async ({ user }: App) => user.click(await save());
+const pressSave = async ({ user }: ServerApp) => user.click(await save());
 const chip = (group: string) => screen.queryByRole('button', { name: `Remove group ${group}` });
-async function add({ user }: App, group: string) {
+async function add({ user }: ServerApp, group: string) {
   await user.type(await screen.findByRole('combobox', { name: 'Groups' }), `${group}{Enter}`);
   await waitFor(() => expect(chip(group)).toBeTruthy());
 }
-const bar = async () => {
-  const alert = (await screen.findByText(SOMEONE)).closest<HTMLElement>('[role="alert"]');
-  return within(alert!);
-};
-const tab = (name: RegExp | string) =>
-  within(screen.getByRole('navigation', { name: 'Parts of the server' })).getByRole('link', {
-    name,
-  });
-
 const groupsField = () => screen.findByRole('combobox', { name: 'Groups' });
 
 describe('the access of a server', () => {
@@ -235,9 +166,9 @@ describe('the access of a server', () => {
     await app.user.click(await screen.findByRole('radio', { name: 'Only some groups and people' }));
     await pressSave(app);
     await waitFor(async () => expect(document.activeElement).toBe(await groupsField()));
-    await app.user.click(tab('Settings'));
+    await app.user.click(tabLink('Settings'));
     await screen.findByRole('textbox', { name: 'Name' });
-    await app.user.click(tab(/^Access/));
+    await app.user.click(tabLink(/^Access/));
     expect((await groupsField()).getAttribute('aria-invalid')).toBe('true');
     expect(document.activeElement).not.toBe(await groupsField());
     await pressSave(app);
@@ -268,9 +199,9 @@ async function told(group = 'analytics') {
   await add(app, 'ops');
   app.gateway.change({ access: open(group) });
   await pressSave(app);
-  return { app, theirs: await bar() };
+  return { app, theirs: await changedBar() };
 }
-const overButton = (theirs: Awaited<ReturnType<typeof bar>>) =>
+const overButton = (theirs: Awaited<ReturnType<typeof changedBar>>) =>
   theirs.getByRole('button', { name: 'Save over it', hidden: true });
 
 describe('the access and the changes of others', () => {
@@ -305,7 +236,7 @@ describe('the access and the changes of others', () => {
       description: 'Theirs',
     });
     await pressSave(app);
-    const theirs = await bar();
+    const theirs = await changedBar();
     expect(theirs.getByText(/Now it is open to/).textContent).toContain('analytics, Anna');
     expect(app.gateway.view.access).toMatchObject({ groups: ['analytics'] });
     expect(chip('ops')).toBeTruthy();
@@ -329,7 +260,7 @@ describe('the access and the changes of others', () => {
     await add(app, 'ops');
     app.gateway.change({ access: { kind: 'all' } });
     await app.refresh();
-    const theirs = await bar();
+    const theirs = await changedBar();
     expect(theirs.getByText(/Now it is open to/).textContent).toContain('everyone');
     await app.user.click(theirs.getByRole('button', { name: 'Drop my changes', hidden: true }));
     await waitFor(() => expect(screen.queryByText(SOMEONE)).toBeNull());
@@ -379,7 +310,7 @@ describe('the access and the changes of others', () => {
     await app.user.click(overButton(theirs));
     await screen.findByText(/Now it is open to finance/);
     expect(app.gateway.view.access).toEqual(open('finance'));
-    await app.user.click(overButton(await bar()));
+    await app.user.click(overButton(await changedBar()));
     await screen.findByText('Access saved');
     expect(app.gateway.view.access).toEqual(open('dev', 'ops'));
   });
@@ -422,7 +353,7 @@ describe('the access and the changes of others', () => {
         }),
       );
       await pressSave(app);
-      await app.user.click(overButton(await bar()));
+      await app.user.click(overButton(await changedBar()));
       await screen.findByText('Access saved');
       await waitFor(() => expect(screen.queryByText(SOMEONE)).toBeNull());
       expect(puts).toBe(3);
@@ -440,7 +371,7 @@ describe('the access and the changes of others', () => {
       }),
     );
     await pressSave(app);
-    await app.user.click(overButton(await bar()));
+    await app.user.click(overButton(await changedBar()));
     expect(await screen.findByText('The access was not saved')).toBeTruthy();
     expect(screen.queryByText(SOMEONE)).toBeNull();
     expect(isOff(await save())).toBe(false);
@@ -458,7 +389,7 @@ describe('the access and the changes of others', () => {
       }),
     );
     await pressSave(app);
-    await bar();
+    await changedBar();
     expect(puts).toBe(2);
     expect(isOff(await save())).toBe(true);
     // It is still there after one more answer.
@@ -510,7 +441,7 @@ describe('the access and the changes of others', () => {
   });
 });
 
-const lose = (app: App, stored: boolean, respond = () => HttpResponse.error() as Response) =>
+const lose = (app: ServerApp, stored: boolean, respond = () => HttpResponse.error() as Response) =>
   server.use(
     http.put(PATH, async ({ request }) => {
       if (stored) app.gateway.save(UpdateServerRequest.parse(await request.json()));
@@ -569,14 +500,14 @@ describe('what is not saved yet', () => {
   it('outlives a look at the tools; its tab says so, to screen readers too', async () => {
     const app = mount({ view: { access: open('dev') }, tools: [adminTool('create_issue')] });
     await add(app, 'ops');
-    expect(tab('Access, unsaved changes')).toBeTruthy();
-    await app.user.click(tab(/^Tools/));
+    expect(tabLink('Access, unsaved changes')).toBeTruthy();
+    await app.user.click(tabLink(/^Tools/));
     await screen.findByText('create_issue');
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    await app.user.click(tab('Access, unsaved changes'));
+    await app.user.click(tabLink('Access, unsaved changes'));
     await waitFor(() => expect(chip('ops')).toBeTruthy());
     await pressSave(app);
-    await waitFor(() => expect(tab('Access')).toBeTruthy());
+    await waitFor(() => expect(tabLink('Access')).toBeTruthy());
   });
 
   it('is asked about before the page is left', async () => {
@@ -598,20 +529,20 @@ describe('what is not saved yet', () => {
   it('is not sent with the settings, which take the latest access', async () => {
     const app = mount({ view: { access: open('dev') } });
     await add(app, 'ops');
-    await app.user.click(tab('Settings'));
+    await app.user.click(tabLink('Settings'));
     const name = await screen.findByRole('textbox', { name: 'Name' });
     await app.user.type(name, ' two');
     app.gateway.change({ access: open('analytics') });
-    await app.user.click(await screen.findByRole('button', { name: 'Save' }));
-    await screen.findByText('Server saved');
+    await app.user.click(await screen.findByRole('button', { name: 'Save settings' }));
+    await screen.findByText('Settings saved');
     expect(app.sent.at(-1)).toMatchObject({
       name: 'Gitea two',
       access: open('analytics'),
       version: 1,
     });
     // And the access still tells of the other's change.
-    await app.user.click(tab(/^Access/));
-    await bar();
+    await app.user.click(tabLink(/^Access/));
+    await changedBar();
   });
 });
 

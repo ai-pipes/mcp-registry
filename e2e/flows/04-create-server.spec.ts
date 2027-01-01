@@ -47,7 +47,7 @@ test('a server made in the form shows its synced tools on its page and in the ca
   await page.getByLabel(f.name, { exact: true }).fill(formName);
   await page.getByLabel(f.description).fill('Made in the form');
   await page.getByLabel(f.url, { exact: true }).fill(upstream.url);
-  await expect(page.getByRole('radio', { name: strings.servers.authKind.none })).toBeChecked();
+  await expect(page.getByRole('radio', { name: strings.servers.list.signIn.none })).toBeChecked();
   await page.getByRole('button', { name: strings.common.save }).click();
 
   // The server page: created, synced, with both tools.

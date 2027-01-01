@@ -17,14 +17,25 @@ export type PartSaved =
   /** The server could not be read after a failure. `stored` is false when the version was refused. */
   | { is: 'unread'; stored: false | 'maybe'; error: Error };
 
-const isConflict = (e: unknown) => isApiError(e) && e.code === 'server_conflict';
+export const isConflict = (e: unknown) => isApiError(e) && e.code === 'server_conflict';
 /** A 4xx wrote nothing. After any other failure the change may be stored all the same. */
-const isRefusal = (e: unknown) => isApiError(e) && e.status >= 400 && e.status < 500;
+export const isRefusal = (e: unknown) => isApiError(e) && e.status >= 400 && e.status < 500;
 
 interface PartToSave<V> extends PartOf<V> {
   value: V;
   /** The request for an edit of `server`, with its other parts and its version. */
   body: (server: ServerView) => UpdateServerRequest;
+}
+
+/** Reads a server again, past what the page holds. */
+export function useReadServer(slug: string) {
+  const client = useQueryClient();
+  const query = serverQuery(slug);
+  return async (): Promise<ServerView> => {
+    // A request that is under way may be older than the edit.
+    await client.cancelQueries({ queryKey: query.queryKey, exact: true });
+    return client.fetchQuery({ ...query, staleTime: 0 });
+  };
 }
 
 /**
@@ -36,11 +47,7 @@ export function useSavePart(slug: string) {
   const client = useQueryClient();
   const query = serverQuery(slug);
 
-  async function readAgain(): Promise<ServerView> {
-    // A request that is under way may be older than the edit.
-    await client.cancelQueries({ queryKey: query.queryKey, exact: true });
-    return client.fetchQuery({ ...query, staleTime: 0 });
-  }
+  const readAgain = useReadServer(slug);
 
   return async function save<V>(
     base: ServerView,
@@ -71,4 +78,29 @@ export function useSavePart(slug: string) {
       return again ? { is: 'contested', error: e } : save(now, part, true);
     }
   };
+}
+
+/** What a tab says of an edit that was not saved, or may not have been. */
+export interface EndTexts {
+  notConfirmed: string;
+  notStored: string;
+  notKnown: string;
+  notSaved: string;
+  conflictUnread: string;
+}
+
+/** Settles an edit that did not end well; the answer is what to tell, unless the bar of the change does. */
+export function toldOf(
+  outcome: Exclude<PartSaved, { is: 'saved' }>,
+  { sending, contest }: { sending: (value: undefined) => void; contest: () => void },
+  t: EndTexts,
+): { title: string; text: string } | undefined {
+  if (outcome.is === 'unanswered') return { title: t.notConfirmed, text: t.notStored };
+  if (outcome.is === 'unread' && outcome.stored === 'maybe') {
+    return { title: t.notConfirmed, text: t.notKnown };
+  }
+  // What was sent is not there: the same, when it comes, is somebody else's.
+  sending(undefined);
+  if (outcome.is === 'contested') contest();
+  return outcome.is === 'unread' ? { title: t.notSaved, text: t.conflictUnread } : undefined;
 }

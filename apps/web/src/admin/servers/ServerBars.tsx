@@ -1,7 +1,7 @@
 import { SYNC_NEEDS_CONNECTION, type ServerView } from '@mcp/contracts';
 import { MinusIcon, XIcon } from 'lucide-react';
 import { Fragment, type ReactNode, type RefObject } from 'react';
-import { isApiError } from '@/api/errors.ts';
+import { isAnswerLost, isApiError } from '@/api/errors.ts';
 import { Bar } from '@/components/Bar.tsx';
 import { describeError, ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
@@ -118,7 +118,7 @@ export function ServerBars({ server, known, failure, updating, onUpdate, heir }:
       <Bar
         tone="destructive"
         icon={XIcon}
-        title={t.updateFailed}
+        title={failure && isAnswerLost(failure.error) ? t.updateNotConfirmed : t.updateFailed}
         actions={actions[failureRemedy(text, auth.kind)]}
       >
         {/* Put in anew with each failure, or a screen reader says nothing about one more of them. */}

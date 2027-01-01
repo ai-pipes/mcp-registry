@@ -21,6 +21,7 @@ import {
 const h = strings.home;
 const g = h.guide;
 const c = strings.connections;
+const { settings } = strings.servers.page;
 const { signInAgainAria, states } = strings.catalog;
 
 const allowStart = (guard: Guard, page: Page) =>
@@ -100,10 +101,10 @@ test('"Sign in again" on Home comes back to Home', async ({ page, guard }) => {
   await signInWith(adminPage, admin.link);
   await openDocument(adminPage, `${base}/admin/servers/${slug}?tab=settings`);
   await shellReady(adminPage);
-  const authorizeUrl = adminPage.getByLabel(strings.form.authorizeUrl);
+  const authorizeUrl = adminPage.getByLabel(strings.form.authorizeUrl, { exact: true });
   await authorizeUrl.fill(`${await authorizeUrl.inputValue()}?changed=1`);
-  await adminPage.getByRole('button', { name: strings.common.save }).click();
-  await expect(adminPage.getByText(strings.servers.saved)).toBeVisible();
+  await adminPage.getByRole('button', { name: settings.save }).click();
+  await expect(adminPage.getByText(settings.saved)).toBeVisible();
 
   await openDocument(page, `${base}/`);
   await homeReady(page);

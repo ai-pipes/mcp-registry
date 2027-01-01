@@ -51,8 +51,9 @@ test('a bad slug and a bad header name are shown under their own fields and crea
   await slug.fill('Bad Slug!');
   await page.getByLabel(f.name, { exact: true }).fill(formName);
   await page.getByLabel(f.url, { exact: true }).fill(upstream.url);
-  await page.getByRole('radio', { name: strings.servers.authKind.shared_secret }).click();
-  await page.getByLabel(f.sharedSecret).fill('a-secret-value');
+  await page.getByRole('radio', { name: strings.servers.list.signIn.shared_secret }).click();
+  await page.getByLabel(f.sharedKey.label, { exact: true }).fill('a-secret-value');
+  await page.getByRole('button', { name: f.sent.key.title }).click();
   await page.getByRole('button', { name: strings.common.save }).click();
 
   // The slug is refused, and the error sits under the slug field and no other.

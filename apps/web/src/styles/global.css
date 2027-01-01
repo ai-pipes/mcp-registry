@@ -187,6 +187,13 @@
   [data-slot='top-bar'] :is(a, button) {
     scroll-margin-top: -6rem;
   }
+  /* The same at the other end, with room for the error under a field (admin/servers/SettingsTab.tsx). */
+  html:has([data-slot='save-bar']) {
+    scroll-padding-bottom: 11rem;
+  }
+  [data-slot='save-bar'] button {
+    scroll-margin-bottom: -11rem;
+  }
 }
 
 /*

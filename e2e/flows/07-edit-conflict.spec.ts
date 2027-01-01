@@ -58,8 +58,8 @@ for (const branch of ['drop', 'overwrite'] as const) {
     await expect(page.getByText(t.access.saved)).toBeVisible();
     await page.getByRole('link', { name: t.tabs.settings, exact: true }).click();
     await page.getByLabel(f.name, { exact: true }).fill('Name from tab one');
-    await page.getByRole('button', { name: strings.common.save }).click();
-    await expect(page.getByText(strings.servers.saved)).toBeVisible();
+    await page.getByRole('button', { name: t.settings.save }).click();
+    await expect(page.getByText(t.settings.saved)).toBeVisible();
 
     // Tab two is told before or at its save: coming to the front it may read the server again. The
     // bar takes the button away.

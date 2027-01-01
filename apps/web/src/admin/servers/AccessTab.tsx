@@ -1,6 +1,5 @@
 import type { AccessInput, AdminTool, ServerView } from '@mcp/contracts';
-import { TriangleAlertIcon } from 'lucide-react';
-import { useEffect, useId, useRef, type FormEvent, type RefObject } from 'react';
+import { useId, useRef, type FormEvent, type RefObject } from 'react';
 import { AccessFieldset } from '@/admin/access/AccessFieldset.tsx';
 import { useKnownGroups, useUsers } from '@/api/queries.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -14,10 +13,12 @@ import { useLoaded } from '@/lib/useLoaded.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { ChangedMeanwhile } from './ChangedMeanwhile.tsx';
+import { Notice } from './Notice.tsx';
 import { serverPath } from './serverList.ts';
 import { ServerPersonCheck } from './ServerPersonCheck.tsx';
 import { hasOwnAccess } from './toolList.ts';
 import type { AccessEdit } from './useAccessEdit.ts';
+import { useShowProblem } from './useProblem.ts';
 
 const t = strings.servers.page.access;
 
@@ -29,19 +30,7 @@ const SECTION = cn(CARD, 'flex flex-col gap-4 px-4 py-5 md:px-6');
 function UnknownGroups({ picked }: { picked: string[] }) {
   const { known } = useLoaded(useKnownGroups());
   const unknown = known ? picked.filter((group) => !known.includes(group)) : [];
-  return (
-    // There before its text, or a screen reader may not tell it. Empty, it takes no room.
-    <div role="status" className="empty:absolute">
-      {unknown.length > 0 && (
-        <p className="flex items-start gap-2 text-[0.8125rem] wrap-anywhere text-warning">
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span>
-            <VisibleText text={t.knowsNobody(unknown)} />
-          </span>
-        </p>
-      )}
-    </div>
-  );
+  return <Notice>{unknown.length > 0 && <VisibleText text={t.knowsNobody(unknown)} />}</Notice>;
 }
 
 /** All the names, however many: what was changed must not be among those left out. */
@@ -61,15 +50,7 @@ function AccessForm({ server, edit }: { server: ServerView; edit: AccessEdit }) 
   const { value, set, dirty, changed, saving, problem } = edit;
   const title = useId();
   const section = useRef<HTMLElement>(null);
-  // Not at a return to the tab, which shows an earlier refusal again.
-  const told = useRef(problem);
-  useEffect(() => {
-    if (told.current === problem) return;
-    told.current = problem;
-    if (problem?.fields) {
-      section.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-    }
-  }, [problem]);
+  useShowProblem(problem, section);
 
   function submit(e: FormEvent) {
     e.preventDefault();

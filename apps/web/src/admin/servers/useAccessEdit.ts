@@ -1,6 +1,5 @@
 import type { ServerView } from '@mcp/contracts';
 import { useMutation } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
 import {
   accessErrorsOf,
   accessInputOf,
@@ -15,8 +14,9 @@ import { describeError } from '@/components/ErrorAlert.tsx';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import { bodyOf } from './formModel.ts';
-import { useSavePart } from './saveServer.ts';
+import { toldOf, useSavePart } from './saveServer.ts';
 import { useRefreshServers } from './serverActions.ts';
+import { useProblem } from './useProblem.ts';
 import { useServerPart, type PartOf } from './useServerPart.ts';
 
 const t = strings.servers.page.access;
@@ -30,20 +30,13 @@ interface Problem {
   fields?: Omit<AccessErrors, 'form'>;
   title?: string;
   text?: string;
-  /** Which one it is: each is announced anew. */
-  n: number;
 }
 
 /** What is chosen in Access and not saved yet. The page holds it: it outlives a look at another tab. */
 export function useAccessEdit(server: ServerView) {
   const { sending, contest, overwrite, undo, set, ...part } = useServerPart(server, ACCESS);
   const { value, dirty, base, changed } = part;
-  const [problem, setProblem] = useState<Problem | null>(null);
-  const problems = useRef(0);
-  const tell = (found: Omit<Problem, 'n'>) => {
-    problems.current += 1;
-    setProblem({ ...found, n: problems.current });
-  };
+  const { problem, tell, clear } = useProblem<Problem>();
   const savePart = useSavePart(server.slug);
   const refresh = useRefreshServers();
 
@@ -55,30 +48,9 @@ export function useAccessEdit(server: ServerView) {
         body: (latest) => ({ ...bodyOf(latest), access: accessInputOf(chosen) }),
       }),
     onSuccess: (outcome) => {
-      switch (outcome.is) {
-        case 'saved':
-          notify.success(t.saved);
-          break;
-        // What was sent is not there: the same access, when it comes, is somebody else's.
-        case 'changed':
-          sending(undefined);
-          break;
-        case 'contested':
-          sending(undefined);
-          contest();
-          break;
-        case 'unanswered':
-          tell({ title: t.notConfirmed, text: t.notStored });
-          break;
-        case 'unread':
-          if (outcome.stored === 'maybe') {
-            tell({ title: t.notConfirmed, text: t.notKnown });
-          } else {
-            sending(undefined);
-            tell({ title: t.notSaved, text: t.conflictUnread });
-          }
-          break;
-      }
+      if (outcome.is === 'saved') return notify.success(t.saved);
+      const told = toldOf(outcome, { sending, contest }, t);
+      if (told) tell(told);
     },
     onError: (error) => {
       sending(undefined);
@@ -95,7 +67,7 @@ export function useAccessEdit(server: ServerView) {
     if (saving) return;
     if (isNobody(accessInputOf(value)))
       return tell({ fields: { groups: strings.form.accessEmpty } });
-    setProblem(null);
+    clear();
     if (changed) overwrite();
     sending(value);
     mutate({ from, value });
@@ -107,11 +79,11 @@ export function useAccessEdit(server: ServerView) {
     // Under the bar only what is wrong in a field: the bar says the rest.
     problem: dirty && (!changed || problem?.fields) ? problem : null,
     set: (next: AccessValue) => {
-      setProblem(null);
+      clear();
       set(next);
     },
     undo: () => {
-      setProblem(null);
+      clear();
       undo();
     },
     save: () => {

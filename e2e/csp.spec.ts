@@ -483,7 +483,7 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/admin/servers/new', 'Servers', 'New server'],
   ['/admin/servers/gitea', 'Servers', 'Gitea', 'The tools could not be updated'],
   ['/admin/servers/gitea?tab=access', 'Servers', 'Gitea', 'Only some groups and people'],
-  ['/admin/servers/gitea?tab=settings', 'Servers', 'Gitea', 'Turn off the server'],
+  ['/admin/servers/gitea?tab=settings', 'Servers', 'Gitea', 'More OAuth settings'],
   ['/admin/users', 'People', 'People', 'local:ops'],
   ['/admin/users/u1', 'People', 'Anna', 'Can use 1 of 1'],
   ['/admin/service-accounts', 'People', 'Service accounts', 'None expires soon'],
@@ -666,6 +666,19 @@ test('the filters of the call log work under the strict CSP', async ({ page }) =
   await page.getByLabel('From').fill('2026-12-01T09:30');
   await page.getByLabel('From').press('Enter');
   await expect(page).toHaveURL(/from=2026-12-01T/);
+  await checkCsp();
+});
+
+// The folded settings of a server open by script, and the bar with the buttons sticks to the window.
+test('the settings of a server open and are edited under the strict CSP', async ({ page }) => {
+  const checkCsp = await watchCsp(page);
+  await stubApi(page);
+  await page.goto('/admin/servers/gitea?tab=settings');
+  await page.getByRole('button', { name: 'How the token is sent' }).click();
+  await page.getByLabel('Header', { exact: true }).fill('X-Api-Key');
+  await expect(page.getByText('You have unsaved changes.')).toBeVisible();
+  await page.getByRole('radio', { name: 'A shared key' }).click();
+  await expect(page.getByLabel('Key', { exact: true })).toBeVisible();
   await checkCsp();
 });
 

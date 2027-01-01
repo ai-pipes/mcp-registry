@@ -58,6 +58,20 @@ const membersOf = (groups: string[]) =>
   `Members of the ${plural(groups.length, { one: 'group', other: 'groups' })} ${groups.join(', ')}`;
 
 /** Every user-facing string of the web UI (the UI is English-only). */
+/** What is said of the secret a server keeps for everyone; `what` names it. */
+const secretTexts = (what: string) => ({
+  saved: `The ${what} is saved`,
+  onlySettings: `The settings are saved, but the ${what} is not`,
+  /** It was sent alone. */
+  notSaved: `The ${what} you typed is not saved`,
+  /** The answer was lost: it may be stored. */
+  settingsAndMaybe: `The settings are saved, but the gateway did not confirm the ${what}`,
+  maybe: `The gateway did not confirm the ${what}`,
+  noneSaved: `The server had no saved ${what} when this page asked again. Enter it again and save.`,
+  notKnown: `The ${what} you typed may or may not be saved. To be sure, enter it again and save.`,
+  notSent: `The ${what} you typed was not sent`,
+});
+
 export const strings = {
   app: {
     title: 'MCP Registry',
@@ -1899,12 +1913,6 @@ export const strings = {
       nothingFoundHint: 'Nothing matches the search and filters.',
       clearFilters: 'Clear filters',
     },
-    authKind: {
-      none: 'No authorization',
-      shared_secret: 'Shared secret',
-      oauth_user: 'User OAuth',
-      pat_user: 'User token (PAT)',
-    },
     /** The page of one server. */
     page: {
       tabsLabel: 'Parts of the server',
@@ -1921,6 +1929,8 @@ export const strings = {
       updated: (added: number, changed: number, removed: number) =>
         `Tools updated: ${formatCount(added)} added, ${formatCount(changed)} changed, ${formatCount(removed)} removed`,
       updateFailed: 'The tools could not be updated',
+      /** The answer was lost: the update may have worked, or may still. */
+      updateNotConfirmed: 'The gateway did not confirm the update',
       tried: 'Tried',
       openSettings: 'Open settings',
       signInTitle: (server: string) => `Sign in to ${server} to load its tools`,
@@ -2005,8 +2015,43 @@ export const strings = {
         },
         bySaved: 'By the saved access, not by your changes here.',
       },
+      settings: {
+        about: 'About',
+        limits: 'Limits and new tools',
+        save: 'Save settings',
+        undo: 'Undo',
+        clean: 'Everything is saved.',
+        unsaved: 'You have unsaved changes.',
+        /** Instead of it, while somebody else's change waits for a decision. */
+        decide: 'Choose at the end of the settings what to keep.',
+        saved: 'Settings saved',
+        differs: (labels: string[]) =>
+          `Different now: ${labels.join(', ')}. “Save over it” replaces that with what you see here.`,
+        /** The version was refused twice, and the settings are the same. */
+        savedAgain:
+          'It was saved while your change was on its way. “Save over it” sends what you see here.',
+        notSaved: 'The settings were not saved',
+        conflictUnread:
+          'The server was changed meanwhile, and its new state could not be loaded. Your changes are still here.',
+        notConfirmed: 'The gateway did not confirm the change',
+        notStored:
+          'The server still had the earlier settings when this page asked again. Save once more.',
+        notKnown:
+          'The settings may or may not be saved: the page could not ask again. Your changes are still here.',
+        /** By what the server keeps for everyone: a shared key or the client secret of OAuth. */
+        secret: {
+          shared: secretTexts('key'),
+          oauth: secretTexts('client secret'),
+        },
+        enterSecretAgain: 'Enter it again.',
+        enterAgain: 'Enter it again and save.',
+        otherIsSaved: 'The one saved now is not the one you typed. Enter yours again and save.',
+        sameMoment: 'The server was changed at the same moment',
+        movedMeanwhile:
+          'Somebody else changed how people sign in here or the address. Look at the settings, then enter it again.',
+        notRead: 'The page could not check that the address is still the same. Enter it again.',
+      },
     },
-    saved: 'Server saved',
     created: 'Server created',
   },
   tools: {
@@ -2115,54 +2160,87 @@ export const strings = {
     slugHint: 'Prefix of tool names; cannot be changed later.',
     name: 'Name',
     description: 'Description',
-    url: 'URL',
-    urlHint: 'Address of the Streamable HTTP MCP server.',
-    authKind: 'Authorization',
+    descriptionHint: 'People see it on the Tools page.',
+    url: 'Address',
+    urlHint: 'The Streamable HTTP address of the MCP server.',
+    signIn: 'How people sign in',
+    signInHints: {
+      oauth_user: 'Each person signs in at the service. It knows who acts.',
+      pat_user: 'Each person pastes a token they made at the service.',
+      shared_secret: 'One key for everyone. The service cannot tell people apart.',
+      none: 'The gateway sends no key.',
+    },
+    /** How the gateway shows a server the key or the token of a person. */
+    sent: {
+      key: {
+        title: 'How the key is sent',
+        hint: 'It must contain {secret}, which stands for the key.',
+      },
+      token: {
+        title: 'How the token is sent',
+        hint: 'It must contain {secret}, which stands for the token.',
+      },
+    },
     header: 'Header',
-    template: 'Value template',
-    templateHint: 'Must contain {secret}, for example Bearer {secret}.',
-    sharedSecret: 'Secret value',
-    secretSet: 'set',
-    secretKeepHint: 'Leave empty to keep it unchanged.',
-    clientSecret: 'Client secret',
-    clientSecretMissing:
-      'No client secret: GitHub and most other providers will refuse every connection. Leave it empty only when the provider gave you none.',
-    callbackUrl: 'Callback URL',
-    callbackUrlHint:
-      'Register it at the provider as the redirect URI of the OAuth application, exactly as written.',
-    authorizeUrl: 'Authorize URL',
-    tokenUrl: 'Token URL',
-    revokeUrl: 'Revoke URL (optional)',
+    template: 'Value',
+    sharedKey: {
+      label: 'Key',
+      hint: 'Encrypted, and never shown again.',
+      cleared:
+        'The address changes, so saving clears the key: it is never sent to a new address. Enter it again here to keep the server working.',
+      wasCleared:
+        'The saved one was cleared, because the address or the way of signing in changed. Agents cannot use this server until you enter the key.',
+    },
+    clientSecret: {
+      label: 'Client secret',
+      hint: 'Most services refuse every sign-in without it.',
+      cleared:
+        'Where the client secret is sent changes, so saving clears it. Enter it again here to keep the sign-in working.',
+      wasCleared:
+        'The saved one was cleared, because the way of signing in or the place it is sent to changed. Enter it again and save.',
+    },
+    secretSet: 'Saved',
+    secretKeepHint: 'Leave empty to keep the saved one.',
+    secretBlank: 'It cannot be only spaces',
+    clientSecretMissing: 'Go on without one only if the service gave you none.',
+    kindClearsKey: 'Another way of signing in clears the saved key.',
+    kindClearsSecret: 'Another way of signing in clears the saved client secret.',
+    registerTitle: '1. Register the gateway at the service',
+    registerHint:
+      'Make an OAuth application there and give it this callback address, exactly as written.',
+    callbackUrl: 'Callback address',
+    copyTitle: '2. Copy what the service gives you',
     clientId: 'Client ID',
+    authorizeUrl: 'Authorize address',
+    authorizeUrlHint: 'Where people are sent to sign in.',
+    tokenUrl: 'Token address',
+    tokenUrlHint: 'Where the gateway gets and renews the sign-in.',
     scopes: 'Scopes',
-    scopesHint: 'Separated by spaces or commas. The openid scope is not supported.',
-    extraParams: 'Extra authorization parameters',
-    extraParamsHint: 'For example, access_type=offline for YouTrack Hub.',
-    addParam: 'Add parameter',
-    paramKey: (n: number) => `Parameter key ${n}`,
-    paramValue: (n: number) => `Parameter value ${n}`,
+    scopesHint: 'What agents may do there. Separated by spaces or commas; openid is not supported.',
+    moreOauth: 'More OAuth settings',
+    revokeUrl: 'Revoke address',
+    revokeUrlHint: 'Optional. Called when a person disconnects.',
+    extraParams: 'Extra parameters of the authorize address',
+    extraParamsHint: 'For example access_type = offline. One without a name is left out.',
+    addParam: 'Add a parameter',
+    paramKey: (n: number) => `Name ${n}`,
+    paramValue: (n: number) => `Value ${n}`,
     removeParam: (n: number) => `Remove parameter ${n}`,
-    secretResetWarning:
-      'Changing the authorization method resets the stored secret: enter a new one if needed.',
-    secretResetOnUrl:
-      'Changing the URL clears the stored secret, so it is never sent to a new address. Enter the secret again below to set it with this change.',
-    secretResetOnOauth:
-      'Changing the token URL, revoke URL or client ID clears the stored client secret, so it is never sent to a new address. Enter the client secret again below to set it with this change.',
-    secretClearedAfterSave:
-      'The stored secret was cleared because the address it is sent to changed. Enter the secret again and save.',
     access: 'Access',
     groupsPlaceholder: 'e.g. mcp-users or local:ops',
     useGroup: (name: string) => `Add "${name}"`,
     removeGroup: (name: string) => `Remove group ${name}`,
     accessEmpty: 'List at least one group or person',
-    timeoutMs: 'Call timeout, ms',
-    dailyLimit: 'Daily call limit per person',
+    timeout: 'Stop waiting for a call after, seconds',
+    timeoutHint: 'From 1 to 600. Empty means 120.',
+    timeoutRange: 'From 1 to 600 seconds, with at most three decimals',
+    dailyLimit: 'Calls a day for each person',
     dailyLimitHint: 'Empty means no limit.',
-    newTools: 'Hide new tools',
+    newTools: 'Hide new tools until I check them',
     newToolsHint: 'A tool the server adds later stays hidden until you show it.',
     newToolsHintCreate:
       'A tool the server adds later stays hidden until you show it. This includes the first sync: the server starts with no visible tools.',
-    invalidNumber: 'Enter a whole number',
+    dailyLimitRange: 'Enter a whole number from 1 to 100,000',
     errorTitle: 'Could not save the server',
     /** The answer was lost, or it was a failure of the gateway after which it could not be read. */
     maybeSaved: 'The gateway did not confirm the change: the server may or may not be saved',

@@ -38,7 +38,7 @@ export interface FormState {
   groupsDraft: string;
   /** The people (and service accounts) granted by id. */
   users: string[];
-  timeoutMs: string;
+  timeoutSeconds: string;
   dailyLimit: string;
   /** Keep a tool the server adds later hidden until an admin shows it. */
   hideNewTools: boolean;
@@ -86,9 +86,29 @@ const FIELD_NAMES: readonly FieldName[] = [
 ];
 const isFieldName = (p: PropertyKey): p is FieldName => FIELD_NAMES.some((n) => n === p);
 
-export const AUTH_KINDS: AuthKind[] = ['none', 'shared_secret', 'oauth_user', 'pat_user'];
+export const AUTH_KINDS: AuthKind[] = ['oauth_user', 'pat_user', 'shared_secret', 'none'];
 export const isAuthKind = (v: unknown): v is AuthKind => AUTH_KINDS.some((k) => k === v);
-const DEFAULT_HEADER = { header: 'Authorization', template: 'Bearer {secret}' };
+/** How a key or a token is sent unless somebody says otherwise. */
+export const DEFAULT_HEADER = { header: 'Authorization', template: 'Bearer {secret}' };
+
+/** What the server takes for no timeout. */
+const DEFAULT_TIMEOUT_MS = 120_000;
+
+/** '1.5' is 1500; '' is undefined, the usual one; what is not such a number is NaN. */
+export function timeoutMsOf(seconds: string): number | undefined {
+  const text = seconds.trim();
+  if (text === '') return undefined;
+  // Not by multiplication: 1.001 * 1000 is not whole.
+  const found = /^(\d+)(?:\.(\d{0,3}))?$/.exec(text);
+  return found ? Number(found[1]! + (found[2] ?? '').padEnd(3, '0')) : NaN;
+}
+
+/** '' is null, no limit; what is not a whole number is NaN. */
+function dailyLimitOf(text: string): number | null {
+  const digits = text.trim();
+  if (digits === '') return null;
+  return /^\d+$/.test(digits) ? Number(digits) : NaN;
+}
 
 export function initialState(server?: ServerView): FormState {
   const a = server?.auth;
@@ -116,34 +136,32 @@ export function initialState(server?: ServerView): FormState {
     groups: access.groups,
     groupsDraft: access.groupsDraft,
     users: access.users,
-    timeoutMs: String(server?.timeoutMs ?? 120_000),
+    timeoutSeconds: String((server?.timeoutMs ?? DEFAULT_TIMEOUT_MS) / 1000),
     dailyLimit: server?.dailyLimit === null || !server ? '' : String(server.dailyLimit),
     hideNewTools: server?.newTools === 'hide',
   };
 }
 
 /**
- * Whether saving `f` over `server` moves the place its stored secret is sent to, which makes the
- * server clear the secret: the URL of a shared-secret server, the token URL, revoke URL or client
- * ID of an OAuth one. `null` when nothing is stored or nothing moved. A mirror of the server's
- * rule, for the warning only (a change of auth kind has its own warning).
+ * Why the secret of `from` would be sent to another place with the settings `to`: another way of
+ * signing in, another URL of a shared key, another token URL, revoke URL or client ID of OAuth. A
+ * mirror of the server's rule, which clears the secret then.
  */
-export function secretResetReason(
-  server: ServerView | undefined,
-  f: FormState,
-): 'url' | 'oauth' | null {
-  if (!server?.secretSet || server.auth.kind !== f.kind) return null;
-  if (server.auth.kind === 'shared_secret') return server.url !== f.url.trim() ? 'url' : null;
-  if (server.auth.kind === 'oauth_user') {
-    const o = server.auth.oauth;
-    const moved =
-      o.tokenUrl !== f.tokenUrl.trim() ||
-      (o.revokeUrl ?? '') !== f.revokeUrl.trim() ||
-      o.clientId !== f.clientId.trim();
-    return moved ? 'oauth' : null;
-  }
-  return null;
+export function secretMoves(from: ServerView, to: FormState): 'kind' | 'url' | 'oauth' | null {
+  const { auth } = from;
+  if (auth.kind !== to.kind) return 'kind';
+  if (auth.kind === 'shared_secret') return from.url !== to.url.trim() ? 'url' : null;
+  if (auth.kind !== 'oauth_user') return null;
+  const moved =
+    auth.oauth.tokenUrl !== to.tokenUrl.trim() ||
+    (auth.oauth.revokeUrl ?? '') !== to.revokeUrl.trim() ||
+    auth.oauth.clientId !== to.clientId.trim();
+  return moved ? 'oauth' : null;
 }
+
+/** Why saving `f` over `server` clears the secret that is saved; null when it does not. */
+export const secretResetReason = (server: ServerView | undefined, f: FormState) =>
+  server?.secretSet ? secretMoves(server, f) : null;
 
 const words = (s: string) => s.split(/[\s,]+/).filter((w) => w !== '');
 
@@ -157,13 +175,17 @@ export function withAccess(f: FormState, v: AccessValue): FormState {
   return { ...f, accessKind: v.kind, groups: v.groups, groupsDraft: v.groupsDraft, users: v.users };
 }
 
+/** The parameters with a name, by the names. */
+const paramsOf = (f: FormState) =>
+  Object.fromEntries(
+    f.params.filter((p) => p.key.trim() !== '').map((p) => [p.key.trim(), p.value]),
+  );
+
 function authOf(f: FormState): unknown {
   if (f.kind === 'none') return { kind: 'none' };
   const header = { header: f.header, template: f.template };
   if (f.kind !== 'oauth_user') return { kind: f.kind, ...header };
-  const extra = Object.fromEntries(
-    f.params.filter((p) => p.key.trim() !== '').map((p) => [p.key.trim(), p.value]),
-  );
+  const extra = paramsOf(f);
   return {
     kind: 'oauth_user',
     ...header,
@@ -179,21 +201,21 @@ function authOf(f: FormState): unknown {
 }
 
 function describeIssue(issue: ZodIssue): string {
+  const field = fieldOf(issue.path);
+  if (field === 'timeoutMs') return strings.form.timeoutRange;
+  if (field === 'dailyLimit') return strings.form.dailyLimitRange;
   if (issue.code === 'custom' && issue.path.at(-1) === 'groups') return strings.form.accessEmpty;
   if (issue.code === 'too_small' && issue.minimum === 1) return strings.form.required;
   if (issue.code === 'too_small') return strings.form.tooSmall;
   if (issue.code === 'too_big') return strings.form.tooBig;
-  if (issue.code === 'invalid_type') {
-    const field = issue.path.at(-1);
-    return field === 'timeoutMs' || field === 'dailyLimit'
-      ? strings.form.invalidNumber
-      : strings.form.required;
-  }
+  if (issue.code === 'invalid_type') return strings.form.required;
   if (issue.code === 'invalid_format' || /http/.test(issue.message)) return strings.form.invalidUrl;
   return strings.form.invalid;
 }
 
 function fieldOf(path: readonly PropertyKey[]): FieldName | undefined {
+  // What follows is a name somebody typed.
+  if (path.includes('extraAuthorizeParams')) return 'params';
   // `access.groups.0` and `auth.oauth.scopes.2` end in an index; the field is the last name.
   return path.toReversed().find(isFieldName);
 }
@@ -221,16 +243,18 @@ export function build(
     description: f.description.trim(),
     url: f.url.trim(),
     auth: authOf(f),
-    timeoutMs: f.timeoutMs.trim() === '' ? undefined : Number(f.timeoutMs),
-    dailyLimit: f.dailyLimit.trim() === '' ? null : Number(f.dailyLimit),
+    timeoutMs: timeoutMsOf(f.timeoutSeconds),
+    dailyLimit: dailyLimitOf(f.dailyLimit),
     newTools: f.hideNewTools ? 'hide' : 'show',
   };
   const secret = f.secret === '' ? undefined : f.secret;
   const schema = mode === 'create' ? CreateServerRequest : SettingsSchema;
   const parsed = schema.safeParse({ ...body, ...(secret === undefined ? {} : { secret }) });
-  if (parsed.success) return { ok: true, body: parsed.data, secret };
-  const errors: FieldErrors = {};
-  for (const issue of parsed.error.issues) {
+  // The server would refuse it after it has saved the settings.
+  const blank = secret?.trim() === '';
+  if (parsed.success && !blank) return { ok: true, body: parsed.data, secret };
+  const errors: FieldErrors = blank ? { secret: strings.form.secretBlank } : {};
+  for (const issue of parsed.error?.issues ?? []) {
     const field = fieldOf(issue.path);
     if (field && errors[field] === undefined) errors[field] = describeIssue(issue);
   }
@@ -246,12 +270,18 @@ export function serverErrorField(
   if (code === 'server_exists') return { field: 'slug', text: strings.form.slugTaken };
   const prefix = /^([\w.]+): /.exec(message);
   const fromPath = prefix ? fieldOf(prefix[1]!.split('.')) : undefined;
+  // Its limits are in milliseconds.
+  if (fromPath === 'timeoutMs' || message.startsWith('timeout ')) {
+    return { field: 'timeoutMs', text: strings.form.timeoutRange };
+  }
   if (fromPath) return { field: fromPath, text: message.slice(prefix![0].length) };
   const access = accessFieldOf(code, message);
   if (access) return { field: access, text: message };
   if (code === 'invalid_auth') {
-    // Before the word tests: a header name may itself contain "secret" or "template".
+    // Before the word tests: these quote a name, which may itself contain "secret" or "scope".
     if (message.startsWith('header name ')) return { field: 'header', text: message };
+    if (message.startsWith('extra authorize ')) return { field: 'params', text: message };
+    if (message.startsWith('OAuth client id ')) return { field: 'clientId', text: message };
     if (/scope/i.test(message)) return { field: 'scopes', text: message };
     if (/template|secret/i.test(message)) return { field: 'template', text: message };
     if (/header/i.test(message)) return { field: 'header', text: message };
@@ -278,20 +308,42 @@ export function bodyOf(server: ServerView): UpdateServerRequest {
   };
 }
 
-/** JSON in which the order of names does not count. */
-const canonical = (value: unknown) =>
-  JSON.stringify(value, (_, part: unknown) =>
-    typeof part === 'object' && part !== null && !Array.isArray(part)
-      ? Object.fromEntries(Object.entries(part).toSorted(([a], [b]) => (a < b ? -1 : 1)))
-      : part,
-  );
+/** The settings that `f` sends, each under the label of its field. */
+function labelled(f: FormState): Record<string, unknown> {
+  const t = strings.form;
+  const all = {
+    [t.name]: f.name.trim(),
+    [t.description]: f.description.trim(),
+    [t.url]: f.url.trim(),
+    [t.signIn]: f.kind,
+    [t.dailyLimit]: dailyLimitOf(f.dailyLimit),
+    [t.timeout]: timeoutMsOf(f.timeoutSeconds) ?? DEFAULT_TIMEOUT_MS,
+    [t.newTools]: f.hideNewTools,
+  };
+  if (f.kind === 'none') return all;
+  const sent = { ...all, [t.header]: f.header, [t.template]: f.template };
+  if (f.kind !== 'oauth_user') return sent;
+  const params = Object.entries(paramsOf(f)).toSorted(([a], [b]) => (a < b ? -1 : 1));
+  return {
+    ...sent,
+    [t.clientId]: f.clientId.trim(),
+    [t.authorizeUrl]: f.authorizeUrl.trim(),
+    [t.tokenUrl]: f.tokenUrl.trim(),
+    [t.scopes]: words(f.scopes).join(' '),
+    [t.revokeUrl]: f.revokeUrl.trim(),
+    [t.extraParams]: JSON.stringify(params),
+  };
+}
+
+/** The labels of the settings in which two forms differ; of another way to sign in that label alone. */
+export function differing(a: FormState, b: FormState): string[] {
+  const [one, other] = [labelled(a), labelled(b)];
+  return Object.keys(one).filter((label) => label in other && !Object.is(one[label], other[label]));
+}
 
 /** The settings of a server: everything that is edited but the access and the secret. */
-export const SETTINGS: PartOf<Settings> = {
-  read: (server) => {
-    const { access: _access, version: _version, ...settings } = bodyOf(server);
-    // An older replica does not tell it, and always shows them.
-    return { ...settings, newTools: settings.newTools ?? 'show' };
-  },
-  same: (a, b) => canonical(a) === canonical(b),
+export const SETTINGS: PartOf<FormState> = {
+  // An older replica does not tell of new tools, and always shows them: `initialState` takes that.
+  read: initialState,
+  same: (a, b) => differing(a, b).length === 0,
 };

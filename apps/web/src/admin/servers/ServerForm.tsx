@@ -1,152 +1,54 @@
-import { ServerView } from '@mcp/contracts';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { PlusIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
+import { ServerView, type CreateServerRequest } from '@mcp/contracts';
+import { useMutation } from '@tanstack/react-query';
 import { useId, useState, type FormEvent } from 'react';
-import { api } from '@/api/client.ts';
-import { ApiError, isAnswerLost, isApiError } from '@/api/errors.ts';
-import { queryKeys } from '@/api/queries.ts';
-import { CopyField } from '@/components/CopyField.tsx';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Textarea } from '@/components/ui/textarea';
 import { AccessFieldset } from '@/admin/access/AccessFieldset.tsx';
+import { api } from '@/api/client.ts';
+import { isAnswerLost, isApiError } from '@/api/errors.ts';
+import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Field } from '@/components/Field.tsx';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
 import {
-  AUTH_KINDS,
   accessOf,
-  bodyOf,
   build,
   initialState,
-  isAuthKind,
-  secretResetReason,
   serverErrorField,
-  SETTINGS,
-  type FieldErrors,
-  type FieldName,
-  type FormState,
-  type Settings,
   withAccess,
+  type FieldErrors,
+  type FormState,
 } from './formModel.ts';
-import { useSavePart } from './saveServer.ts';
+import { LimitFields } from './LimitFields.tsx';
+import { useRefreshServers } from './serverActions.ts';
+import { SignInFields } from './SignInFields.tsx';
+import { TextField } from './TextField.tsx';
 
 const t = strings.form;
 
-/** Where an OAuth provider sends the browser back (the server's redirect_uri). */
-const callbackUrl = () => `${window.location.origin}/api/connections/callback`;
-
-/** The settings may be stored all the same; the cause is what came in place of an answer. */
-class NotConfirmed extends Error {
-  override readonly name = 'NotConfirmed';
-  constructor(cause: Error) {
-    super('the settings may or may not be saved', { cause });
-  }
-}
-
-export interface ServerFormProps {
-  /** Present when editing; absent when creating. */
-  server?: ServerView;
-  onSaved: (server: ServerView) => void;
-}
-
-/**
- * A new upstream server, or the settings of one that exists: its access is edited apart from them. The
- * auth mode decides the fields shown.
- */
-export function ServerForm({ server, onSaved }: ServerFormProps) {
-  const editing = server !== undefined;
+/** The form of a new server. One that exists is edited by parts on its page. */
+export function ServerForm({ onSaved }: { onSaved: (server: ServerView) => void }) {
   const formId = useId();
-  const client = useQueryClient();
-  const [f, setF] = useState<FormState>(() => initialState(server));
+  const refresh = useRefreshServers();
+  const [f, setF] = useState<FormState>(() => initialState());
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<unknown>(null);
-  // Set after a save that made the server clear the stored secret: it must be entered again.
-  const [secretCleared, setSecretCleared] = useState(false);
-  const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
-    setF((prev) => ({ ...prev, [key]: value }));
-
-  // Which services wait for the administrator: the number in the menu. Nothing here waits for it.
-  const refreshMenu = () => void client.invalidateQueries({ queryKey: queryKeys.connections });
-
-  // What the settings are saved over. Its version is the latest one as long as these are the same.
-  const [base, setBase] = useState(server);
-  // Sent from here and perhaps stored: when they come, they are no change of somebody else.
-  const [sent, setSent] = useState<Settings | null>(null);
-  if (server && base && base !== server) {
-    const now = SETTINGS.read(server);
-    if (SETTINGS.same(now, SETTINGS.read(base)) || (sent && SETTINGS.same(now, sent))) {
-      setBase(server);
-    }
-  }
-  const savePart = useSavePart(server?.slug ?? '');
-
-  async function saveSettings(from: ServerView, settings: Settings, secret: string | undefined) {
-    // Without a version nothing else would stop an edit over settings known to be changed.
-    if (from.version === undefined && server !== from) {
-      throw new ApiError(409, 'server_conflict', strings.errors.codes['server_conflict'] ?? '');
-    }
-    const saved = await savePart(from, {
-      ...SETTINGS,
-      value: settings,
-      body: (latest) => ({ ...bodyOf(latest), ...settings }),
-    });
-    const unsure = saved.is === 'unanswered' || (saved.is === 'unread' && saved.stored === 'maybe');
-    setSent(unsure ? settings : null);
-    if (saved.is !== 'saved') throw unsure ? new NotConfirmed(saved.error) : saved.error;
-    setBase(saved.server);
-    if (secret !== undefined) {
-      await api.put(`/api/servers/${encodeURIComponent(from.slug)}/secret`, { secret });
-    }
-    return saved.server;
-  }
+  const change = (patch: Partial<FormState>) => setF((prev) => ({ ...prev, ...patch }));
 
   const save = useMutation({
-    mutationFn: ({ send }: { send: () => Promise<ServerView>; secret: string | undefined }) =>
-      send(),
+    mutationFn: (body: CreateServerRequest) => api.post('/api/servers', body, ServerView),
     gcTime: 0, // it holds the typed secret; `submit` resets it after the answer
-    onSuccess: async (saved, { secret }) => {
-      // `saved` is the PUT's answer: a secret entered in the same save is set right after it.
-      // (a change of auth kind has its own warning; this notice is about the address)
-      setSecretCleared(
-        editing &&
-          server.auth.kind === f.kind &&
-          server.secretSet &&
-          !saved.secretSet &&
-          secret === undefined,
-      );
-      setF((prev) => ({ ...prev, secret: '' })); // a typed secret is never kept after saving
-      await client.invalidateQueries({ queryKey: queryKeys.servers });
-      await client.invalidateQueries({ queryKey: queryKeys.server(saved.slug) });
-      refreshMenu();
-      notify.success(editing ? strings.servers.saved : strings.servers.created);
+    onSuccess: async (saved) => {
+      change({ secret: '' }); // a typed secret is never kept after saving
+      await refresh();
+      notify.success(strings.servers.created);
       onSaved(saved);
     },
-    onError: async (e) => {
-      if (server) {
-        // The server PUT may have succeeded before /secret failed: show the real state.
-        await client.invalidateQueries({ queryKey: queryKeys.servers });
-        refreshMenu();
-      }
+    onError: (e) => {
       if (isApiError(e)) {
         const mapped = serverErrorField(e.code, e.message);
-        // The access has no fields here when the server exists.
-        if (editing && (mapped?.field === 'groups' || mapped?.field === 'users')) {
-          setFormError(e.message);
-          return;
-        }
-        if (mapped) {
-          setErrors({ [mapped.field]: mapped.text });
-          return;
-        }
-        if (e.code.startsWith('invalid_')) {
-          setFormError(e.message);
-          return;
-        }
+        if (mapped) return setErrors({ [mapped.field]: mapped.text });
+        if (e.code.startsWith('invalid_')) return setFormError(e.message);
       }
       setFormError(e);
     },
@@ -155,68 +57,36 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
   function submit(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
-    setSecretCleared(false);
-    let send: () => Promise<ServerView>;
-    let secret: string | undefined;
-    if (base) {
-      const built = build(f, 'edit');
-      if (!built.ok) return setErrors(built.errors);
-      secret = built.secret;
-      send = () => saveSettings(base, built.body, built.secret);
-    } else {
-      const built = build(f, 'create');
-      if (!built.ok) return setErrors(built.errors);
-      secret = built.secret;
-      send = () => api.post('/api/servers', built.body, ServerView);
-    }
+    const built = build(f, 'create');
+    if (!built.ok) return setErrors(built.errors);
     setErrors({});
-    save.mutate({ send, secret }, { onSettled: () => save.reset() }); // it holds the secret
+    save.mutate(built.body, { onSettled: () => save.reset() });
   }
-
-  const unconfirmed = formError instanceof NotConfirmed;
-  const err = (name: FieldName) => errors[name];
-  const hasSecret = f.kind === 'shared_secret' || f.kind === 'oauth_user';
-  const kindChanged = editing && server.auth.kind !== f.kind;
-  const secretStored = editing && server.secretSet && !kindChanged;
-  const resetReason = f.secret === '' ? secretResetReason(server, f) : null;
-  const text = (
-    name: Exclude<
-      keyof FormState,
-      'params' | 'hideNewTools' | 'kind' | 'accessKind' | 'groups' | 'groupsDraft' | 'users'
-    >,
-    label: string,
-    opts: { hint?: string; type?: string; disabled?: boolean; maxLength?: number } = {},
-  ) => (
-    <Field label={label} hint={opts.hint} error={err(name)}>
-      {({ id, invalid, describedBy }) => (
-        <Input
-          id={id}
-          type={opts.type ?? 'text'}
-          autoComplete="off"
-          value={f[name]}
-          maxLength={opts.maxLength ?? 2048}
-          disabled={opts.disabled}
-          aria-invalid={invalid}
-          aria-describedby={describedBy}
-          onChange={(e) => set(name, e.target.value)}
-        />
-      )}
-    </Field>
-  );
 
   return (
     <form className="flex max-w-2xl flex-col gap-5" noValidate onSubmit={submit}>
       {formError !== null && (
         <ErrorAlert
-          title={unconfirmed || isAnswerLost(formError) ? t.maybeSaved : t.errorTitle}
-          {...(typeof formError === 'string'
-            ? { message: formError }
-            : { error: unconfirmed ? formError.cause : formError })}
+          title={isAnswerLost(formError) ? t.maybeSaved : t.errorTitle}
+          {...(typeof formError === 'string' ? { message: formError } : { error: formError })}
         />
       )}
-      {text('slug', t.slug, { hint: t.slugHint, disabled: editing, maxLength: 64 })}
-      {text('name', t.name, { maxLength: 100 })}
-      <Field label={t.description} error={err('description')}>
+      <TextField
+        label={t.slug}
+        hint={t.slugHint}
+        error={errors.slug}
+        maxLength={64}
+        value={f.slug}
+        onChange={(slug) => change({ slug })}
+      />
+      <TextField
+        label={t.name}
+        error={errors.name}
+        maxLength={100}
+        value={f.name}
+        onChange={(name) => change({ name })}
+      />
+      <Field label={t.description} hint={t.descriptionHint} error={errors.description}>
         {({ id, invalid, describedBy }) => (
           <Textarea
             id={id}
@@ -224,181 +94,27 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
             maxLength={500}
             aria-invalid={invalid}
             aria-describedby={describedBy}
-            onChange={(e) => set('description', e.target.value)}
+            onChange={(e) => change({ description: e.target.value })}
           />
         )}
       </Field>
-      {text('url', t.url, { hint: t.urlHint })}
-
-      <fieldset className="flex flex-col gap-3">
-        <legend className="mb-1 text-sm font-medium">{t.authKind}</legend>
-        <RadioGroup
-          value={f.kind}
-          onValueChange={(v) => isAuthKind(v) && set('kind', v)}
-          aria-invalid={err('kind') ? true : undefined}
-        >
-          {AUTH_KINDS.map((kind) => (
-            <div key={kind} className="flex items-center gap-2">
-              <RadioGroupItem value={kind} aria-label={strings.servers.authKind[kind]} />
-              <span className="text-sm">{strings.servers.authKind[kind]}</span>
-            </div>
-          ))}
-        </RadioGroup>
-        {err('kind') && <p className="text-sm text-destructive">{err('kind')}</p>}
-        {kindChanged && server.secretSet && (
-          <p role="status" className="flex items-start gap-2 text-sm text-destructive">
-            <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-            {t.secretResetWarning}
-          </p>
-        )}
-      </fieldset>
-
-      {f.kind !== 'none' && (
-        <>
-          {text('header', t.header, { maxLength: 100 })}
-          {text('template', t.template, { hint: t.templateHint, maxLength: 500 })}
-        </>
-      )}
-
-      {f.kind === 'oauth_user' && (
-        <>
-          <div className="flex flex-col gap-1.5">
-            <CopyField label={t.callbackUrl} value={callbackUrl()} />
-            <p className="text-sm text-muted-foreground">{t.callbackUrlHint}</p>
-          </div>
-          {text('authorizeUrl', t.authorizeUrl)}
-          {text('tokenUrl', t.tokenUrl)}
-          {text('revokeUrl', t.revokeUrl)}
-          {text('clientId', t.clientId, { maxLength: 500 })}
-          {text('scopes', t.scopes, { hint: t.scopesHint })}
-          <fieldset className="flex flex-col gap-2">
-            <legend className="text-sm font-medium">{t.extraParams}</legend>
-            <p className="text-sm text-muted-foreground">{t.extraParamsHint}</p>
-            {f.params.map((p, i) => (
-              <div key={i} className="flex gap-2">
-                <Input
-                  aria-label={t.paramKey(i + 1)}
-                  value={p.key}
-                  maxLength={100}
-                  onChange={(e) =>
-                    set(
-                      'params',
-                      f.params.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)),
-                    )
-                  }
-                />
-                <Input
-                  aria-label={t.paramValue(i + 1)}
-                  value={p.value}
-                  maxLength={1000}
-                  onChange={(e) =>
-                    set(
-                      'params',
-                      f.params.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),
-                    )
-                  }
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t.removeParam(i + 1)}
-                  onClick={() =>
-                    set(
-                      'params',
-                      f.params.filter((_, j) => j !== i),
-                    )
-                  }
-                >
-                  <XIcon aria-hidden />
-                </Button>
-              </div>
-            ))}
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => set('params', [...f.params, { key: '', value: '' }])}
-              >
-                <PlusIcon aria-hidden />
-                {t.addParam}
-              </Button>
-            </div>
-          </fieldset>
-        </>
-      )}
-
-      {hasSecret && (
-        <Field
-          label={f.kind === 'oauth_user' ? t.clientSecret : t.sharedSecret}
-          hint={secretStored ? t.secretKeepHint : undefined}
-          error={err('secret')}
-        >
-          {({ id, invalid, describedBy }) => (
-            <div className="flex items-center gap-2">
-              <Input
-                id={id}
-                type="password"
-                autoComplete="new-password"
-                value={f.secret}
-                maxLength={4096}
-                aria-invalid={invalid}
-                aria-describedby={describedBy}
-                onChange={(e) => set('secret', e.target.value)}
-              />
-              {secretStored && <Badge variant="secondary">{t.secretSet}</Badge>}
-            </div>
-          )}
-        </Field>
-      )}
-      {f.kind === 'oauth_user' &&
-        f.clientId.trim() !== '' &&
-        f.secret === '' &&
-        !secretStored &&
-        !secretCleared && (
-          <p role="status" className="flex items-start gap-2 text-sm text-destructive">
-            <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-            {t.clientSecretMissing}
-          </p>
-        )}
-      {hasSecret && resetReason !== null && (
-        <p role="status" className="flex items-start gap-2 text-sm text-destructive">
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          {resetReason === 'url' ? t.secretResetOnUrl : t.secretResetOnOauth}
-        </p>
-      )}
-      {hasSecret && secretCleared && (
-        <p role="status" className="flex items-start gap-2 text-sm text-destructive">
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          {t.secretClearedAfterSave}
-        </p>
-      )}
-
-      {!editing && (
-        <AccessFieldset
-          legend={t.access}
-          idPrefix={`${formId}-access`}
-          value={accessOf(f)}
-          onChange={(v) => setF((prev) => withAccess(prev, v))}
-          errors={{ groups: err('groups'), users: err('users') }}
-        />
-      )}
-
-      <Field label={t.newTools} hint={editing ? t.newToolsHint : t.newToolsHintCreate}>
-        {({ id, describedBy }) => (
-          <Checkbox
-            id={id}
-            aria-describedby={describedBy}
-            checked={f.hideNewTools}
-            onCheckedChange={(on) => setF((prev) => ({ ...prev, hideNewTools: on }))}
-          />
-        )}
-      </Field>
-
-      {text('timeoutMs', t.timeoutMs, { type: 'number' })}
-      {text('dailyLimit', t.dailyLimit, { type: 'number', hint: t.dailyLimitHint })}
-
+      <TextField
+        label={t.url}
+        hint={t.urlHint}
+        error={errors.url}
+        value={f.url}
+        onChange={(url) => change({ url })}
+      />
+      <h2 className="font-medium">{t.signIn}</h2>
+      <SignInFields f={f} errors={errors} onChange={change} secretCleared={false} />
+      <AccessFieldset
+        legend={t.access}
+        idPrefix={`${formId}-access`}
+        value={accessOf(f)}
+        onChange={(v) => setF((prev) => withAccess(prev, v))}
+        errors={{ groups: errors.groups, users: errors.users }}
+      />
+      <LimitFields f={f} errors={errors} onChange={change} creating />
       <div>
         <Button type="submit" disabled={save.isPending}>
           {save.isPending ? strings.common.saving : strings.common.save}
