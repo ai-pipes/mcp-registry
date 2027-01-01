@@ -17,7 +17,7 @@ import {
   UsageResponse,
   UserSummary,
 } from '@mcp/contracts';
-import { queryOptions, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { z, type ZodType } from 'zod';
 import { api } from './client.ts';
 import { strings } from '../strings.ts';
@@ -207,12 +207,11 @@ export const useServers = ({ enabled = true }: { enabled?: boolean } = {}) =>
     queryFn: () => api.get('/api/servers', ServerList),
     enabled,
   });
-export const serverQuery = (slug: string) =>
-  queryOptions({
+export const useServer = (slug: string) =>
+  useQuery({
     queryKey: queryKeys.server(slug),
     queryFn: () => api.get(`/api/servers/${encodeURIComponent(slug)}`, ServerView),
   });
-export const useServer = (slug: string) => useQuery(serverQuery(slug));
 export const useTools = (slug: string) =>
   useQuery({
     queryKey: queryKeys.tools(slug),

@@ -22,7 +22,7 @@ import {
 import { isConflict, isRefusal, toldOf, useReadServer, useSavePart } from './saveServer.ts';
 import { useRefreshServers } from './serverActions.ts';
 import { useProblem } from './useProblem.ts';
-import { useServerPart } from './useServerPart.ts';
+import { latestOf, useServerPart } from './useServerPart.ts';
 
 const t = strings.servers.page.settings;
 
@@ -160,7 +160,10 @@ export function useSettingsEdit(server: ServerView) {
     { text: secret, what }: Typed,
     withSettings: boolean,
   ): Promise<boolean> {
-    const before = await readServer().catch(() => null);
+    const read = await readServer().catch(() => null);
+    // A newer answer may have come while this one was on its way.
+    const shown = client.getQueryData<ServerView>(queryKeys.server(slug));
+    const before = read && latestOf(shown, read);
     const strayed = before !== null && secretMoves(SETTINGS.read(before), value) !== null;
     if (strayed && before.auth.kind === value.kind) {
       const lost = t.secret[what].movedMeanwhile;

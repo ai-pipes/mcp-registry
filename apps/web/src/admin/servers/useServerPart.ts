@@ -11,6 +11,10 @@ export interface PartOf<V> {
 export const isNewer = (a: ServerView | undefined, b: ServerView) =>
   a?.version !== undefined && b.version !== undefined && a.version > b.version;
 
+/** `answer`, unless what is held is newer. */
+export const latestOf = (held: ServerView | undefined, answer: ServerView): ServerView =>
+  held && isNewer(held, answer) ? held : answer;
+
 interface Edit<V> {
   value: V;
   /** The server that `value` is saved over. */

@@ -1,8 +1,8 @@
 import { ServerView, type UpdateServerRequest } from '@mcp/contracts';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client.ts';
 import { isAnswerLost, isApiError } from '@/api/errors.ts';
-import { serverQuery } from '@/api/queries.ts';
+import { queryKeys } from '@/api/queries.ts';
 import { isNewer, type PartOf } from './useServerPart.ts';
 
 /** How an edit of a part ended, when the server has not refused it. */
@@ -28,14 +28,28 @@ interface PartToSave<V> extends PartOf<V> {
   body: (server: ServerView) => UpdateServerRequest;
 }
 
-/** Reads a server again, past what the page holds. */
+const urlOf = (slug: string) => `/api/servers/${encodeURIComponent(slug)}`;
+
+/** Puts an answer about a server into its query, unless a newer one came first. */
+async function keepServer(client: QueryClient, server: ServerView): Promise<void> {
+  const queryKey = queryKeys.server(server.slug);
+  // One that is under way may be older.
+  await client.cancelQueries({ queryKey, exact: true });
+  if (!isNewer(client.getQueryData<ServerView>(queryKey), server)) {
+    client.setQueryData(queryKey, server);
+  }
+}
+
+/**
+ * Reads a server again, and gives the answer of the server itself. Not through its query: each save
+ * cancels what is under way there, and a cancelled read ends with what the page held before.
+ */
 export function useReadServer(slug: string) {
   const client = useQueryClient();
-  const query = serverQuery(slug);
   return async (): Promise<ServerView> => {
-    // A request that is under way may be older than the edit.
-    await client.cancelQueries({ queryKey: query.queryKey, exact: true });
-    return client.fetchQuery({ ...query, staleTime: 0 });
+    const server = await api.get(urlOf(slug), ServerView);
+    await keepServer(client, server);
+    return server;
   };
 }
 
@@ -46,8 +60,6 @@ export function useReadServer(slug: string) {
  */
 export function useSavePart(slug: string) {
   const client = useQueryClient();
-  const query = serverQuery(slug);
-
   const readAgain = useReadServer(slug);
 
   return async function save<V>(
@@ -57,14 +69,8 @@ export function useSavePart(slug: string) {
   ): Promise<PartSaved> {
     const { read, same, value, body } = part;
     try {
-      const url = `/api/servers/${encodeURIComponent(slug)}`;
-      const server = await api.put(url, body(base), ServerView);
-      // Nor may one that is under way take the place of this answer.
-      await client.cancelQueries({ queryKey: query.queryKey, exact: true });
-      // And a newer one that came first stays.
-      if (!isNewer(client.getQueryData<ServerView>(query.queryKey), server)) {
-        client.setQueryData(query.queryKey, server);
-      }
+      const server = await api.put(urlOf(slug), body(base), ServerView);
+      await keepServer(client, server);
       return { is: 'saved', server };
     } catch (e) {
       const conflict = isConflict(e);

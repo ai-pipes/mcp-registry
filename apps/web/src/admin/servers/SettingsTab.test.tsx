@@ -446,6 +446,47 @@ describe('the key', () => {
     expect(await screen.findByText('The key is saved')).toBeTruthy();
   });
 
+  it.each([
+    ['and tells of the move', () => undefined],
+    ['and is from before the move', (view: ServerView) => view],
+  ])('is not sent when a save of the access overlaps the read before it %s', async (_, early) => {
+    const app = mount(shared());
+    await fill(app, 'Key', TYPED);
+    await app.user.click(tabLink(/^Access/));
+    await app.user.click(await screen.findByRole('radio', { name: 'Only some groups and people' }));
+    await app.user.type(screen.getByRole('combobox', { name: 'Groups' }), 'dev{Enter}');
+    const before = early(app.gateway.view);
+    app.gateway.change({ url: 'https://theirs.example/mcp' });
+    let refuseAccess!: () => void;
+    const accessHeld = new Promise<void>((resolve) => (refuseAccess = resolve));
+    let answerRead!: () => void;
+    const readHeld = new Promise<void>((resolve) => (answerRead = resolve));
+    let reads = 0;
+    server.use(
+      http.put(PATH, async ({ request }) => {
+        const body = UpdateServerRequest.parse(await request.json());
+        await accessHeld;
+        return app.gateway.save(body);
+      }),
+      http.get(PATH, async () => {
+        reads += 1;
+        if (reads > 1) return HttpResponse.json(app.gateway.view);
+        await readHeld;
+        return HttpResponse.json(before ?? app.gateway.view);
+      }),
+    );
+    await app.user.click(await button('Save access'));
+    await app.user.click(tabLink(/^Settings/));
+    await press(app);
+    await waitFor(() => expect(reads).toBe(1));
+    refuseAccess();
+    await waitFor(() => expect(screen.getByText('theirs.example')).toBeTruthy());
+    answerRead();
+    await waitFor(async () => expect((await field('Key')).value).toBe(''));
+    expect(app.log).not.toContain('secret');
+    await toldAtTheKey(LOST);
+  });
+
   it('is not sent when the server cannot be read', async () => {
     const app = mount(shared());
     await fill(app, 'Key', TYPED);
