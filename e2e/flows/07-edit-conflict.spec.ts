@@ -44,6 +44,12 @@ for (const branch of ['drop', 'overwrite'] as const) {
     const admin = await newPerson('plain', 'Concurrent Editor', true);
     await signInWith(page, admin.link);
     const second = await guard.newTab(page); // another tab of the same session
+    guard.excuseRefusal(
+      409,
+      new RegExp(`^/api/servers/${server.slug}$`),
+      'the save of the second tab over what the first one saved',
+      second,
+    );
 
     const url = `${stacks.plain.baseURL}/admin/servers/${server.slug}?tab=access`;
     await openDocument(page, url);
