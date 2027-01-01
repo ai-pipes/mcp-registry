@@ -378,7 +378,7 @@ const toTab = async (user: ReturnType<typeof mount>['user'], name: RegExp) =>
 
 describe('a look at another tab', () => {
   it('leaves the search, the filters, the page and the selection as they were', async () => {
-    const { user, router } = mount(many(45), { search: '?q=tool&seen=visible&page=2' });
+    const { user, router } = mount(many(45), { search: '?q=tool&seen=seen&page=2' });
     await loaded();
     await user.click(pick('tool_021'));
     await user.click(pick('tool_022'));
@@ -388,9 +388,11 @@ describe('a look at another tab', () => {
     await waitFor(() => expect(router.state.location.search).toBe('?tab=settings'));
     await toTab(user, /^Tools/);
     await loaded();
-    expect(router.state.location.search).toBe('?q=tool&seen=visible&page=2');
+    expect(router.state.location.search).toBe('?q=tool&seen=seen&page=2');
+    expect(screen.getByRole('combobox', { name: 'Agents' }).textContent).toContain('Agents see it');
     expect(shown()[0]).toBe('tool_021');
     expect(screen.getByText('2 selected')).toBeTruthy();
+    expect(pick('tool_022').getAttribute('aria-checked')).toBe('true');
   });
 
   it('does not keep what is no longer among the tools, also when it comes back', async () => {
