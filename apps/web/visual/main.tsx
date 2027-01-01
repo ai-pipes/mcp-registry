@@ -6,7 +6,13 @@ import { CSPProvider } from '@base-ui/react/csp-provider';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBrowserRouter, Outlet, RouterProvider, type RouteObject } from 'react-router';
+import {
+  createBrowserRouter,
+  Navigate,
+  Outlet,
+  RouterProvider,
+  type RouteObject,
+} from 'react-router';
 import { AuditPage } from '@/admin/audit/AuditPage.tsx';
 import { CallsPage } from '@/admin/calls/CallsPage.tsx';
 import { FolderPage } from '@/admin/folders/FolderPage.tsx';
@@ -27,12 +33,15 @@ import { ArtifactPage } from '@/artifacts/ArtifactPage.tsx';
 import { DiffPage } from '@/artifacts/DiffPage.tsx';
 import { HistoryPage } from '@/artifacts/HistoryPage.tsx';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
+import { LinkLogin } from '@/auth/LinkLogin.tsx';
 import { RequireAuth } from '@/auth/RequireAuth.tsx';
 import { Toaster } from '@/components/Toaster.tsx';
 import { EditorPage } from '@/editor/EditorPage.tsx';
 import { FoldersPage } from '@/folders/FoldersPage.tsx';
 import { HomePage } from '@/home/HomePage.tsx';
 import { applyTheme } from '@/lib/theme.ts';
+import { ConsentPage } from '@/oauth/ConsentPage.tsx';
+import { OAuthErrorPage } from '@/oauth/OAuthErrorPage.tsx';
 import { OverviewPage } from '@/overview/OverviewPage.tsx';
 import { ReviewPage } from '@/reviews/ReviewPage.tsx';
 import { ReviewsPage } from '@/reviews/ReviewsPage.tsx';
@@ -51,14 +60,17 @@ applyTheme();
 
 const SHELL = '/shell';
 
+/** The room a page has in the app. */
+const frame = (
+  <div className="mx-auto max-w-[1180px] px-6 py-10 max-md:px-4">
+    <Outlet />
+  </div>
+);
+
 // A page is added under its real path.
 const pages: RouteObject[] = [
   {
-    element: (
-      <div className="mx-auto max-w-[1180px] px-6 py-10 max-md:px-4">
-        <Outlet />
-      </div>
-    ),
+    element: frame,
     children: [
       { path: '/gallery', element: <Gallery /> },
       { path: '/admin', element: <OverviewPage /> },
@@ -74,33 +86,47 @@ const pages: RouteObject[] = [
       { path: '/skills', element: <ArtifactListPage kind="skill" /> },
       { path: '/subagents', element: <ArtifactListPage kind="subagent" /> },
       { path: '/my-skills', element: <MySkillsPage /> },
+    ],
+  },
+  {
+    // They ask who the person is, or for the address of the gateway, which comes with that. Who is
+    // signed out gets the sign-in page in their place; that one and the next two have no frame.
+    element: (
+      <AuthProvider>
+        <LinkLogin />
+      </AuthProvider>
+    ),
+    children: [
+      { path: '/login', element: <Navigate to="/" replace /> },
+      { path: '/consent/error', element: <OAuthErrorPage /> },
       {
-        // They ask who the person is, or for the address of the gateway, which comes with that.
-        element: (
-          <AuthProvider>
-            <RequireAuth />
-          </AuthProvider>
-        ),
+        element: <RequireAuth />,
         children: [
-          { path: '/', element: <HomePage /> },
-          { path: '/tokens', element: <TokensPage /> },
-          { path: '/folders', element: <FoldersPage /> },
-          { path: '/skills/new', element: <EditorPage /> },
-          { path: '/skills/:slug/edit', element: <EditorPage /> },
-          { path: '/skills/:slug', element: <ArtifactPage kind="skill" /> },
-          { path: '/skills/:slug/access', element: <AccessPage kind="skill" /> },
-          { path: '/skills/:slug/history', element: <HistoryPage kind="skill" /> },
-          { path: '/skills/:slug/diff', element: <DiffPage kind="skill" /> },
-          { path: '/subagents/:slug/edit', element: <SubagentEditorPage /> },
-          { path: '/subagents/:slug', element: <ArtifactPage kind="subagent" /> },
-          { path: '/subagents/:slug/access', element: <AccessPage kind="subagent" /> },
-          { path: '/reviews', element: <ReviewsPage /> },
-          { path: '/reviews/:kind/:slug', element: <ReviewPage /> },
-          { path: '/admin/servers/new', element: <AddServerPage /> },
-          { path: '/admin/folders/new', element: <FolderPage /> },
-          { path: '/admin/folders/:slug', element: <FolderPage /> },
-          { path: '/admin/users/:id', element: <PersonPage /> },
-          { path: '/admin/service-accounts/:id', element: <ServiceAccountPage /> },
+          { path: '/consent', element: <ConsentPage /> },
+          {
+            element: frame,
+            children: [
+              { path: '/', element: <HomePage /> },
+              { path: '/tokens', element: <TokensPage /> },
+              { path: '/folders', element: <FoldersPage /> },
+              { path: '/skills/new', element: <EditorPage /> },
+              { path: '/skills/:slug/edit', element: <EditorPage /> },
+              { path: '/skills/:slug', element: <ArtifactPage kind="skill" /> },
+              { path: '/skills/:slug/access', element: <AccessPage kind="skill" /> },
+              { path: '/skills/:slug/history', element: <HistoryPage kind="skill" /> },
+              { path: '/skills/:slug/diff', element: <DiffPage kind="skill" /> },
+              { path: '/subagents/:slug/edit', element: <SubagentEditorPage /> },
+              { path: '/subagents/:slug', element: <ArtifactPage kind="subagent" /> },
+              { path: '/subagents/:slug/access', element: <AccessPage kind="subagent" /> },
+              { path: '/reviews', element: <ReviewsPage /> },
+              { path: '/reviews/:kind/:slug', element: <ReviewPage /> },
+              { path: '/admin/servers/new', element: <AddServerPage /> },
+              { path: '/admin/folders/new', element: <FolderPage /> },
+              { path: '/admin/folders/:slug', element: <FolderPage /> },
+              { path: '/admin/users/:id', element: <PersonPage /> },
+              { path: '/admin/service-accounts/:id', element: <ServiceAccountPage /> },
+            ],
+          },
         ],
       },
     ],

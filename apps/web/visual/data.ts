@@ -6,6 +6,7 @@ import {
   type ArtifactSummary,
   type ArtifactView,
   type AuditEntry,
+  type AuthorizationView,
   type Baseline,
   type CallEntry,
   type CallsSummary,
@@ -351,6 +352,48 @@ export const TOKENS = [
 ];
 
 /** The skills that the agents of the person get. */
+/** The same with one more that expires soon, and with one that was revoked and one that has expired. */
+export const TOKENS_TO_RENEW = [
+  ...TOKENS,
+  token('ci-runner', {
+    lastUsedAt: '2026-12-25T06:30:00Z',
+    expiresAt: '2027-01-07T10:00:00Z',
+  }),
+];
+export const TOKENS_WITH_OLD = [
+  ...TOKENS,
+  token('old-laptop', {
+    createdAt: '2026-10-02T10:00:00Z',
+    lastUsedAt: '2026-12-13T19:44:00Z',
+    revokedAt: '2026-12-14T10:00:00Z',
+  }),
+  token('trial', { createdAt: '2026-11-20T10:00:00Z', expiresAt: '2026-12-20T10:00:00Z' }),
+];
+
+/** Agents that ask to be let in: one that only says who it is, and two described by a page. */
+export const ASKS: AuthorizationView = {
+  clientName: 'Cursor',
+  clientUri: 'https://cursor.example.com',
+  redirectHost: '127.0.0.1:33418',
+  scope: 'mcp',
+  clientHost: null,
+  loopbackRedirect: true,
+};
+export const ASKS_FROM_SITE: AuthorizationView = {
+  ...ASKS,
+  clientName: 'Claude',
+  clientUri: null,
+  clientHost: 'claude.example.com',
+  redirectHost: 'claude.example.com',
+  loopbackRedirect: false,
+};
+export const ASKS_FROM_COMPUTER: AuthorizationView = {
+  ...ASKS_FROM_SITE,
+  clientName: 'Claude Code',
+  redirectHost: ASKS.redirectHost,
+  loopbackRedirect: true,
+};
+
 export const SKILL_SET = SKILLS.map(({ slug, name, description, version, folder }, i) =>
   skillSetEntry({ slug, name, description, version: version ?? 1, folder, required: i === 0 }),
 );

@@ -17,6 +17,9 @@ export const LOOKS = THEMES.flatMap((theme) =>
   [1280, 390].map((width) => ({ theme, width, look: `${theme}-${width}` })),
 );
 
+/** For a state beside the main one of its page: on a desktop and on a phone, a theme each. */
+export const TWO_LOOKS = LOOKS.filter(({ look }) => ['light-1280', 'dark-390'].includes(look));
+
 /** The answers of the API: a method and a path, such as `GET /api/servers`, and what to do with it. */
 export type Api = Record<string, (route: Route) => Promise<void> | void>;
 
@@ -26,12 +29,28 @@ export const send =
   (route: Route) =>
     route.fulfill({ status, json });
 export const broken = send({ error: { code: 'internal', message: 'internal' } }, 500);
+/** The connection breaks: nobody knows what was done. */
+export const lost = (route: Route) => route.abort();
+/** Refused by the gateway. */
+export const refused = (status: number, code: string) =>
+  send({ error: { code, message: code } }, status);
 /** Never answered. */
 export const silent = () => {};
 
 /** The person comes back to the tab: the page asks for everything again. */
 export const comeBack = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+
+/**
+ * Nothing is under the pointer or in focus: a picture shows focus only on purpose, and next to a
+ * field in focus an emulated browser draws edges its own way.
+ */
+export async function rest(page: Page) {
+  await page.mouse.move(0, 0);
+  await page
+    .locator(':focus')
+    .evaluateAll((all) => all.forEach((e) => e instanceof HTMLElement && e.blur()));
+}
 
 interface OpenOptions {
   theme: (typeof THEMES)[number];
