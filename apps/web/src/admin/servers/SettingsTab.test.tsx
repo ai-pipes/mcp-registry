@@ -65,6 +65,18 @@ const alertText = async () => {
   const form = (await save()).closest('form');
   return (await within(form!).findByRole('alert')).textContent;
 };
+const LOST = /Somebody else changed where the key goes, so the one you typed was not sent/;
+const ONLY_SETTINGS =
+  /^The settings are saved, but the key is not\. Somebody else changed where the key goes/;
+/** What is told of the typed key stands under its field, which has the focus, and nowhere else. */
+async function toldAtTheKey(text: RegExp) {
+  const input = await field('Key');
+  await waitFor(() => expect(errorOf(input)).toMatch(text));
+  expect(screen.getAllByText(LOST)).toHaveLength(1);
+  const alerts = within(input.closest('form')!).queryAllByRole('alert');
+  expect(alerts.map((alert) => alert.textContent).join()).not.toContain('the key');
+  await waitFor(() => expect(document.activeElement).toBe(input));
+}
 const saved = () => screen.findByText('Settings saved');
 const isClean = async () => expect(isOff(await save())).toBe(true);
 
@@ -424,7 +436,7 @@ describe('the key', () => {
     await fill(app, 'Key', TYPED);
     app.gateway.change({ url: 'https://theirs.example/mcp' });
     await press(app);
-    expect(await alertText()).toContain('The key you typed was not sent');
+    await toldAtTheKey(LOST);
     expect(app.log).not.toContain('secret');
     expect((await field('Key')).value).toBe('');
     expect((await field('Address')).value).toBe('https://theirs.example/mcp');
@@ -691,7 +703,6 @@ describe('a key that a save clears', () => {
 const A = 'https://gitea.example.com/mcp';
 const THEIRS = 'https://theirs.example/mcp';
 const OWN = 'https://own.example/mcp';
-const LOST = /Somebody else changed where the key goes, so the one you typed was not sent/;
 
 describe('a typed key and where it goes', () => {
   it('is dropped, and that is said, when somebody else moves the address under it', async () => {
@@ -820,7 +831,25 @@ describe('a typed key and where it goes', () => {
       return HttpResponse.json(app.gateway.view);
     });
     await press(app);
+    await toldAtTheKey(ONLY_SETTINGS);
+    expect(app.log).not.toContain('secret');
+  });
+
+  it('is told over the button when the way of signing in that came has no field for it', async () => {
+    const app = mount(shared());
+    await fill(app, 'Name', 'Gitea two');
+    await fill(app, 'Key', TYPED);
+    server.use(
+      http.put(PATH, async ({ request }) => {
+        const answer = app.gateway.save(UpdateServerRequest.parse(await request.json()));
+        app.gateway.change({ auth: { kind: 'none' }, secretSet: false });
+        return answer;
+      }),
+    );
+    await press(app);
     expect(await alertText()).toContain('The settings are saved, but the key is not');
+    await waitFor(() => expect(screen.queryByLabelText('Key')).toBeNull());
+    expect(screen.queryByText(LOST)).toBeNull();
     expect(app.log).not.toContain('secret');
   });
 
@@ -843,7 +872,7 @@ describe('a typed key and where it goes', () => {
     await app.refresh();
     await waitFor(() => expect(screen.getByText('theirs.example')).toBeTruthy());
     release();
-    expect(await alertText()).toContain('The settings are saved, but the key is not');
+    await toldAtTheKey(ONLY_SETTINGS);
     expect(app.log).not.toContain('secret');
     expect((await field('Key')).value).toBe('');
     // The change of the name is saved: nothing is left to choose between.

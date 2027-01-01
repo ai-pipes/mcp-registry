@@ -18,12 +18,21 @@ interface Edit<V> {
   /** The latest answer: another than `base` only while somebody else's change waits for an answer. */
   seen: ServerView;
   /** What was sent from here and may be stored: when it comes, it is no change of somebody else. */
-  sent: { value: V } | undefined;
+  sent: { value: V; /** The answer that it is stored. */ answer?: ServerView } | undefined;
   /** `seen` counts as a change although its part is the same. */
   contested: boolean;
 }
 
 const waits = <V>({ base, seen, contested }: Edit<V>) => contested || seen !== base;
+
+/** `edit` once `answer` is known to have what was sent. */
+const over = <V>(edit: Edit<V>, answer: ServerView): Edit<V> => ({
+  ...edit,
+  base: answer,
+  seen: answer,
+  sent: undefined,
+  contested: false,
+});
 
 /** `edit` after an answer of the server; null when nothing of it is left to save. */
 function settle<V>(
@@ -35,6 +44,9 @@ function settle<V>(
   const { value, base, sent } = edit;
   const now = read(server);
   if (edit.contested) return same(value, now) ? null : { ...edit, seen: server };
+  if (sent?.answer && isNewer(server, sent.answer)) {
+    return settle(over(edit, sent.answer), server, { read, same });
+  }
   // The version also moves with the other parts, the secret and the status.
   if (same(now, read(base))) return { ...edit, base: server, seen: server };
   if (same(value, now)) return null;
@@ -78,17 +90,16 @@ export function useServerPart<V>(server: ServerView, part: PartOf<V>) {
     /** `value` is on its way to the server; undefined: the last one was refused. */
     sending: (value: V | undefined) =>
       patch(() => ({ sent: value === undefined ? undefined : { value } })),
-    /** `answer` has what was sent. It may come after a newer one, which was taken for a conflict. */
+    /**
+     * `answer` has what was sent. A newer one may have come first and been taken for a conflict, or may
+     * take its place before it is ever seen here.
+     */
     stored: (answer: ServerView) =>
-      setEdit((before) =>
-        before && isNewer(before.seen, answer)
-          ? settle(
-              { ...before, base: answer, seen: answer, sent: undefined, contested: false },
-              before.seen,
-              part,
-            )
-          : before,
-      ),
+      setEdit((before) => {
+        if (!before) return before;
+        if (isNewer(before.seen, answer)) return settle(over(before, answer), before.seen, part);
+        return before.sent ? { ...before, sent: { ...before.sent, answer } } : before;
+      }),
     /** The server refuses the version although the part is the same: the person decides. */
     contest: () => patch(() => ({ contested: true })),
   };

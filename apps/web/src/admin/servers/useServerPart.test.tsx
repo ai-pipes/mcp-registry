@@ -119,6 +119,15 @@ describe('useServerPart', () => {
     expect(part.now()).toEqual({ value: 'sent and more', dirty: true, from: 3, changed: 'a' });
   });
 
+  it('an answer about what was saved counts also when a newer one takes its place unseen', () => {
+    const part = open(view('a', 0));
+    part.set('sent');
+    part.sending('sent');
+    part.stored(view('sent', 1));
+    part.answer(view('theirs', 2));
+    expect(part.now()).toEqual({ value: 'theirs', dirty: false, from: 2, changed: null });
+  });
+
   it('what was sent from here is nobody else’s change, whatever is typed since', () => {
     const part = open(view('a', 0));
     part.set('sent');

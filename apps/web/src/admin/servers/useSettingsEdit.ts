@@ -162,8 +162,13 @@ export function useSettingsEdit(server: ServerView) {
   ): Promise<boolean> {
     const before = await readServer().catch(() => null);
     const strayed = before !== null && secretMoves(SETTINGS.read(before), value) !== null;
+    if (strayed && before.auth.kind === value.kind) {
+      const lost = t.secret[what].movedMeanwhile;
+      const text = withSettings ? `${words.onlySettings}. ${lost}` : lost;
+      tell({ about: 'secret', fields: { secret: text } });
+      return false;
+    }
     if (!before || strayed) {
-      if (strayed) setMoved(what);
       tell({
         about: 'secret',
         title: withSettings ? words.onlySettings : words.notSent,
