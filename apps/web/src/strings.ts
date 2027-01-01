@@ -1746,37 +1746,53 @@ export const strings = {
     header: 'Header',
   },
   oauth: {
-    consentTitle: (client: string) => `${client} wants to connect`,
-    consentFallbackTitle: 'Connect a client',
+    consentTitle: (agent: string) => `${agent} wants to connect`,
+    gets: 'It will use the tools open to you, under your name, until you revoke it in My agents or the gateway ends its access.',
+    you: 'You are',
+    youUnknown: 'The gateway could not check who is signed in',
     site: 'Site',
-    redirectsTo: (host: string) => `After you decide, you will be sent to ${host}.`,
-    clientHost: (host: string) =>
-      `This client identifies itself as ${host}: it is described by a document on that site.`,
-    unverified: 'The name and the site are what the client says about itself; nobody checked them.',
-    duration:
-      'Access lasts until you revoke it on the Tokens page (My agents in the menu) or the gateway ends it.',
-    loopbackWarning: (host: string) =>
-      `The sign-in returns to an app on your computer, not to ${host}. Allow it only if you started this connection yourself, from an app you trust.`,
-    signedInAs: (name: string) => `Signed in as ${name}`,
-    scope: 'Use the tools of this gateway on your behalf',
+    noSite: 'None given',
+    describedAt: 'Described at',
+    returnsTo: 'Returns to',
+    /** Before the host of the page that describes the agent. */
+    nameFrom: 'The name comes from a page on',
+    unverifiedTitle: 'Nobody checked this name',
+    unverified:
+      'The agent gave its name and site itself. Allow it only if you started this connection just now.',
+    unverifiedNoSite:
+      'The agent gave its name itself. Allow it only if you started this connection just now.',
+    loopbackTitle: 'Did you start this yourself?',
+    /** Before the host of the page that describes the agent; `loopbackAdvice` follows it. */
+    loopback: 'The sign-in returns to an app on your computer, not to',
+    loopbackAdvice: 'Allow it only if you started it just now, from an app you trust.',
     allow: 'Allow',
+    allowing: 'Allowing…',
     deny: 'Deny',
-    working: 'Working…',
-    expired: 'This request expired. Start the connection again in your client.',
-    forbidden: 'This account cannot connect MCP clients.',
-    failed: 'Something went wrong. Try again.',
-    errorTitle: 'Connection failed',
-    errorBack: 'Go to the gateway',
+    denying: 'Denying…',
+    unsentTitle: 'Your answer did not go through',
+    /** No answer came back at least once: the gateway may have taken the decision. */
+    unsureTitle: 'Your answer may not have gone through',
+    unsent: 'Try again. If it fails again, start the connection again in your agent.',
+    expiredTitle: 'This request expired',
+    expired: 'Start the connection again in your agent.',
+    closedTitle: 'This request is no longer open',
+    closed:
+      'Your earlier answer may have gone through. If the agent is not connected, start the connection again in your agent.',
+    forbiddenTitle: 'You cannot connect agents',
+    forbidden: 'Your account is not allowed to. Nothing was connected.',
+    forbiddenUnsure: 'Your account is not allowed to. Your earlier answer may have gone through.',
+    notLoaded: 'The request could not be loaded. Try again.',
+    errorTitle: 'The agent could not connect',
+    openGateway: 'Open the gateway',
     errors: {
-      invalid_request:
-        'The request from the client is malformed. Reconnect it from your MCP client.',
+      invalid_request: 'The request from the agent is malformed. Connect it again from the agent.',
       invalid_client:
-        'This client is not registered here, or its metadata document could not be used. Reconnect it from your MCP client.',
+        'This agent is not registered here, or its description could not be read. Connect it again from the agent.',
       invalid_redirect_uri:
-        'The client asked to return to an address it did not register. Reconnect it from your MCP client.',
+        'The agent asked to return to an address it did not register. Connect it again from the agent.',
       server_error: 'The gateway could not process the request. Try again in a moment.',
-      unknown: 'The connection could not be completed. Reconnect it from your MCP client.',
-    } as Record<string, string>,
+      unknown: 'The connection did not complete. Connect again from the agent.',
+    },
     clients: {
       title: 'Connected clients',
       hint: 'MCP clients you allowed to use the gateway on your behalf (for example Claude).',

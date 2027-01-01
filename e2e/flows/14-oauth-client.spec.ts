@@ -62,8 +62,9 @@ test('an MCP client gets a code through sign-in and consent, its token opens /mc
   await expect(
     page.getByRole('heading', { level: 1, name: o.consentTitle(clientName) }),
   ).toBeVisible();
-  await expect(page.getByText(o.signedInAs(person.name))).toBeVisible();
-  await expect(page.getByText(o.redirectsTo(new URL(client.redirectUri).host))).toBeVisible();
+  await expect(page.getByText(person.name, { exact: true })).toBeVisible();
+  await expect(page.getByText(new URL(client.redirectUri).host, { exact: true })).toBeVisible();
+  await expect(page.getByText(o.unverifiedTitle)).toBeVisible();
 
   // Allow: the browser goes to the client's redirect URI with the code, the state and the issuer.
   await leave(page, () => page.getByRole('button', { name: o.allow }).click());
