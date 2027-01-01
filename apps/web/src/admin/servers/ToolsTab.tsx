@@ -104,7 +104,12 @@ function ToolBars({
           icon={TriangleAlertIcon}
           title={t.ownAccess}
           actions={
-            <HandOverLink heir={heir} to={serverPath(server.slug, 'settings')} className={action}>
+            <HandOverLink
+              heir={heir}
+              to={serverPath(server.slug, 'settings')}
+              // Longer than a narrow phone is wide.
+              className={cn(action, 'h-auto min-h-(--control-height) max-w-full whitespace-normal')}
+            >
               {t.hideNew}
             </HandOverLink>
           }

@@ -438,7 +438,7 @@ for (const { theme, width, look } of BOTH) {
     await shown(on, 'Somebody else changed where the key goes');
     await expect(field(on, 'Key')).toBeFocused();
     await expect(field(on, 'Address')).toHaveValue('https://grafana.example.net/mcp');
-    await shown(on, 'The settings are saved.');
+    await expect(button(on, 'Save settings')).toBeDisabled();
     await drawn(on, visual, `server-settings-key-held-${look}`);
   });
 
