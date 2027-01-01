@@ -122,6 +122,11 @@ const agents = () => within(dialog().getByRole('radiogroup', { name: 'Agent' }))
 const choose = (user: User, name: string) => user.click(agents().getByRole('radio', { name }));
 /** What the page learns while the dialog is open. The button is behind it, so not for a pointer. */
 const learn = () => act(() => screen.getByText('The answer about browser sign-in').click());
+const describes = (field: HTMLElement) => field.getAttribute('aria-describedby')?.split(' ');
+const pressOutside = (user: User) =>
+  user.click(document.querySelector('[data-slot="dialog-overlay"]')!);
+/** A dialog that closes is on the page a moment longer. */
+const expectOpen = () => expect(screen.getByRole('dialog').dataset).toHaveProperty('open');
 const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
 async function createToken(user: User) {
@@ -282,15 +287,15 @@ describe('with a token', () => {
   it('asks for a name and a whole number of days before it sends anything', async () => {
     const { user, posted } = await openDialog({ browser: false });
     await press(user, 'Create');
-    expect(dialog().getByLabelText('Name').getAttribute('aria-describedby')).toBe(
+    expect(describes(dialog().getByLabelText('Name'))).toContain(
       dialog().getByText('Enter a name').id,
     );
     await user.type(dialog().getByLabelText('Name'), ' laptop ');
-    const days = dialog().getByLabelText('Expires in (days)');
+    const days = dialog().getByLabelText('Works for, days');
     await user.type(days, '1.5');
     await press(user, 'Create');
-    expect(days.getAttribute('aria-describedby')).toBe(
-      dialog().getByText('Enter a whole number of days').id,
+    expect(describes(days)).toContain(
+      dialog().getByText('Enter a whole number of days, 1 or more').id,
     );
     expect(posted).toEqual([]);
     await user.clear(days);
@@ -308,12 +313,10 @@ describe('with a token', () => {
       ),
     );
     await user.type(dialog().getByLabelText('Name'), 'laptop');
-    await user.type(dialog().getByLabelText('Expires in (days)'), '500');
+    await user.type(dialog().getByLabelText('Works for, days'), '500');
     await press(user, 'Create');
-    const refusal = await dialog().findByText('days: must be from 1 to 90');
-    expect(dialog().getByLabelText('Expires in (days)').getAttribute('aria-describedby')).toBe(
-      refusal.id,
-    );
+    const refusal = await dialog().findByText('Must be from 1 to 90');
+    expect(describes(dialog().getByLabelText('Works for, days'))).toContain(refusal.id);
   });
 
   it.each([
@@ -431,6 +434,54 @@ describe('with a token', () => {
     await waitFor(() => expect(queryClient.getMutationCache().getAll()).toEqual([]));
     expect(cached(queryClient)).not.toContain('SECRETSECRET');
     expect(document.body.innerHTML).not.toContain('SECRETSECRET');
+  });
+
+  it('stays on a press outside of the dialog, which closes the dialog before', async () => {
+    const { user } = await openDialog();
+    await press(user, USE_TOKEN);
+    await pressOutside(user);
+    await closed();
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await screen.findByRole('dialog');
+    await press(user, USE_TOKEN);
+    await createToken(user);
+    await pressOutside(user);
+    expectOpen();
+    expect(value('Connect command').includes(TOKEN)).toBe(true);
+    await user.keyboard('{Escape}');
+    await closed();
+    expect(document.body.innerHTML.includes('SECRETSECRET')).toBe(false);
+    // The next opening has no value to keep.
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await screen.findByRole('dialog');
+    await pressOutside(user);
+    await closed();
+  });
+
+  it('whose answer is lost may be there: the list is read again', async () => {
+    const { user } = await openDialog({ browser: false });
+    const made: TokenSummary = {
+      id: 't1',
+      name: 'made-anyway',
+      prefix: 'sk_abcd',
+      createdAt: '2026-10-30T10:00:00Z',
+      lastUsedAt: null,
+      revokedAt: null,
+      expiresAt: '2027-01-28T10:00:00.000Z',
+    };
+    server.use(
+      http.post('/api/tokens', () => {
+        server.use(http.get('/api/tokens', () => HttpResponse.json([made])));
+        return HttpResponse.error();
+      }),
+    );
+    await user.type(dialog().getByLabelText('Name'), 'laptop');
+    await press(user, 'Create');
+    expect(
+      await dialog().findByText('A token may have been created: check the list.'),
+    ).toBeTruthy();
+    expect(await screen.findByText('made-anyway')).toBeTruthy();
+    expect(value('Name')).toBe('laptop');
   });
 
   it('closes without a question, and opens empty the next time', async () => {

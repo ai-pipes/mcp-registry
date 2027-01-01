@@ -57,7 +57,7 @@ const PLACES = {
 };
 
 const shown = async (page: Page, agent: keyof typeof AGENTS) => {
-  const dialog = page.getByRole('dialog', { name: 'New token' });
+  const dialog = page.getByRole('dialog', { name: /^New token/ });
   await expect(dialog.getByText('The token is shown only once')).toBeVisible();
   await dialog.getByRole('radio', { name: AGENTS[agent] }).click();
   await page.mouse.move(0, 0);

@@ -48,11 +48,14 @@ function BrowserSetup({
 function Content({
   browser,
   creating,
+  onHolding,
   onClose,
 }: {
   browser: boolean;
   /** Told whether a token is being created: the dialog does not close then. */
   creating: RefObject<boolean>;
+  /** Told whether a token is shown, which a press outside of the dialog must not take away. */
+  onHolding: (holding: boolean) => void;
   onClose: () => void;
 }) {
   const [agent, setAgent] = useState<AgentKind>('claude');
@@ -76,6 +79,10 @@ function Content({
   useLayoutEffect(() => {
     if (shown && !agents.current?.contains(document.activeElement)) steps.current?.focus();
   }, [shown]);
+  useLayoutEffect(() => {
+    onHolding(shown);
+    return () => onHolding(false);
+  }, [onHolding, shown]);
 
   let body;
   if (created) {
@@ -167,18 +174,20 @@ export function ConnectAgentDialog({
   }
   const finalFocus = useReturnFocus(open, fallbackFocus);
   const creating = useRef(false);
+  const [holding, setHolding] = useState(false);
 
   function close() {
     if (!creating.current) onClose();
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && close()}>
+    <Dialog open={open} onOpenChange={(next) => !next && close()} disablePointerDismissal={holding}>
       <DialogContent showCloseButton={false} finalFocus={finalFocus}>
         <Content
           key={shown.opening}
           browser={shown.browser ?? true}
           creating={creating}
+          onHolding={setHolding}
           onClose={close}
         />
       </DialogContent>

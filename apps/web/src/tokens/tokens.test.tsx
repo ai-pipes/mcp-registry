@@ -173,7 +173,7 @@ describe('TokensPage', () => {
         }),
       );
       const { user, dialog } = await openDialog();
-      await user.type(within(dialog).getByLabelText('Expires in (days)'), '30');
+      await user.type(within(dialog).getByLabelText('Works for, days'), '30');
       await user.click(within(dialog).getByRole('button', { name: 'Create' }));
       await within(dialog).findByLabelText('Token');
       expect(body).toEqual({ name: 'ci', days: 30 });
@@ -206,11 +206,12 @@ describe('TokensPage', () => {
         ),
       );
       const { user, dialog } = await openDialog();
-      await user.type(within(dialog).getByLabelText('Expires in (days)'), '500');
+      await user.type(within(dialog).getByLabelText('Works for, days'), '500');
       await user.click(within(dialog).getByRole('button', { name: 'Create' }));
-      const text = await within(dialog).findByText('days: must be from 1 to 90');
-      const field = within(dialog).getByLabelText('Expires in (days)');
-      expect(field.getAttribute('aria-describedby')).toBe(text.id);
+      const text = await within(dialog).findByText('Must be from 1 to 90');
+      const field = within(dialog).getByLabelText('Works for, days');
+      expect(field.getAttribute('aria-describedby')?.split(' ')).toContain(text.id);
+      await waitFor(() => expect(document.activeElement).toBe(field));
     });
 
     describe('with a fixed clock', () => {

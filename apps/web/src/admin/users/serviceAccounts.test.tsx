@@ -297,7 +297,7 @@ describe('ServiceAccountPage', () => {
     const { user } = renderAccountPage();
     await user.click(await screen.findByRole('button', { name: 'Renew token ci' }));
     const dialog = await screen.findByRole('dialog');
-    const field = within(dialog).getByLabelText('Old token keeps working for (hours)');
+    const field = within(dialog).getByLabelText('The old token keeps working for, hours');
     await user.clear(field);
     await user.type(field, '2');
     await user.click(within(dialog).getByRole('button', { name: 'Renew' }));

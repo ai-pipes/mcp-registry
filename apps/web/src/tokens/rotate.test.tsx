@@ -85,7 +85,7 @@ describe('Renew on /tokens', () => {
     const { user, queryClient } = renderPage();
     await user.click(await screen.findByRole('button', { name: 'Renew token tok-a' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByLabelText('Old token keeps working for (hours)')).toHaveProperty(
+    expect(within(dialog).getByLabelText('The old token keeps working for, hours')).toHaveProperty(
       'value',
       '24',
     );
@@ -125,7 +125,7 @@ describe('Renew on /tokens', () => {
     const { user } = renderPage();
     await user.click(await screen.findByRole('button', { name: 'Renew token tok-a' }));
     const dialog = await screen.findByRole('dialog');
-    const field = within(dialog).getByLabelText('Old token keeps working for (hours)');
+    const field = within(dialog).getByLabelText('The old token keeps working for, hours');
     await user.clear(field);
     await user.type(field, '0');
     await user.click(within(dialog).getByRole('button', { name: 'Renew' }));
@@ -158,7 +158,7 @@ describe('Renew on /tokens', () => {
     const { user } = renderPage();
     await user.click(await screen.findByRole('button', { name: 'Renew token tok-a' }));
     const dialog = await screen.findByRole('dialog');
-    const field = within(dialog).getByLabelText('Old token keeps working for (hours)');
+    const field = within(dialog).getByLabelText('The old token keeps working for, hours');
     const refusedLocally = async (typed: string) => {
       await user.clear(field);
       if (typed !== '') await user.type(field, typed);
@@ -173,7 +173,7 @@ describe('Renew on /tokens', () => {
     await user.clear(field);
     await user.type(field, '0');
     await user.click(within(dialog).getByRole('button', { name: 'Renew' }));
-    const text = await within(dialog).findByText('graceHours: must be from 0 to 720');
+    const text = await within(dialog).findByText('Must be from 0 to 720');
     expect(field.getAttribute('aria-describedby')).toContain(text.id);
     expect(calls).toBe(1);
   });

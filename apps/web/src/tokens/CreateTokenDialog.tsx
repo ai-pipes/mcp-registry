@@ -1,14 +1,13 @@
 import type { CreateTokenResponse } from '@mcp/contracts';
 import type { QueryKey } from '@tanstack/react-query';
-import { TriangleAlertIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { AgentChoice } from '@/components/AgentChoice.tsx';
+import { Bar } from '@/components/Bar.tsx';
 import { CopyField } from '@/components/CopyField.tsx';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -23,12 +22,8 @@ const t = strings.tokens;
 /** The warning over a value that is shown only once. */
 export function ShownOnce() {
   return (
-    <div role="status" className="flex gap-2 rounded-lg border border-destructive/50 p-3">
-      <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
-      <div className="flex flex-col gap-1">
-        <p className="font-medium">{t.shownOnce}</p>
-        <p className="text-muted-foreground">{t.shownOnceHint}</p>
-      </div>
+    <div role="status">
+      <Bar title={t.shownOnce}>{t.shownOnceHint}</Bar>
     </div>
   );
 }
@@ -39,11 +34,23 @@ export function ShownOnce() {
  */
 export function ShownToken({ token, onDone }: { token: string; onDone: () => void }) {
   const [agent, setAgent] = useState<AgentKind>('claude');
+  const root = useRef<HTMLDivElement>(null);
+  // The form that was here has gone with the focus in it.
+  useLayoutEffect(() => root.current?.focus(), []);
   return (
-    <div className="flex flex-col gap-4">
+    <div
+      ref={root}
+      role="group"
+      aria-label={t.shownOnce}
+      tabIndex={-1}
+      className="flex min-w-0 flex-col gap-5 outline-none"
+    >
       <ShownOnce />
       <CopyField label={t.token} value={token} />
-      <AgentChoice agent={agent} onChange={setAgent} />
+      <div className="flex flex-col gap-1.5">
+        <p className="leading-none font-medium">{t.whereUsed}</p>
+        <AgentChoice agent={agent} onChange={setAgent} />
+      </div>
       <AgentSetup agent={agent} token={token} />
       <DialogFooter>
         <Button type="button" onClick={onDone}>
@@ -56,7 +63,7 @@ export function ShownToken({ token, onDone }: { token: string; onDone: () => voi
 
 /**
  * "Create token": a name, then the token and how to connect an agent with it, shown only here and only
- * once. Closing the dialog forgets them. Shared by `/tokens` (`POST /api/tokens`) and a service
+ * once. Closing the dialog forgets them, and while they are shown a press outside does not close it. Shared by `/tokens` (`POST /api/tokens`) and a service
  * account's page (`POST /api/users/:id/tokens`); `listKey` is the token list to refresh.
  */
 export function CreateTokenDialog({
@@ -89,11 +96,10 @@ export function CreateTokenDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={change}>
-      <DialogContent showCloseButton={false} className="sm:max-w-xl">
+    <Dialog open={open} onOpenChange={change} disablePointerDismissal={created !== null}>
+      <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{t.createTitle}</DialogTitle>
-          {!created && <DialogDescription>{t.hint}</DialogDescription>}
         </DialogHeader>
         {created ? (
           <ShownToken token={created.token} onDone={() => change(false)} />

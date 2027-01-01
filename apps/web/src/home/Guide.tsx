@@ -15,6 +15,7 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { isAnswerLost } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { PageHeader } from '@/components/PageHeader.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
@@ -166,10 +167,11 @@ export function Guide({
   const creating = create.isPending && created === null;
   // Step 1 tells it itself, when it is open. Once the person went on with an agent, the form is gone.
   const failedAway = create.isError && !open.includes('agent') && !(leftSetup && hasAgent);
+  const tokenFailed = isAnswerLost(create.error) ? t.tokenUnsure : t.tokenFailed;
   const [wasFailedAway, setWasFailedAway] = useState(false);
   if (failedAway !== wasFailedAway) {
     setWasFailedAway(failedAway);
-    setSaid(failedAway ? t.tokenFailed : '');
+    setSaid(failedAway ? tokenFailed : '');
   }
   // The one condition for all that could take the token away: while it holds, nothing goes on by
   // itself, and nothing leads out of the guide. Only the person ends it, by a button of step 1 or by
@@ -281,7 +283,7 @@ export function Guide({
   let note = null;
   if (created !== null) note = t.tokenKept;
   else if (creating && !open.includes('agent')) note = t.tokenComing;
-  else if (failedAway) note = t.tokenFailed;
+  else if (failedAway) note = tokenFailed;
   const noteId = `${id}-note`;
   /** Of a button that does nothing for the sake of the token. */
   const why = holding && note !== null ? noteId : undefined;

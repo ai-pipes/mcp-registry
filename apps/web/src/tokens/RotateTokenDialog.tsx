@@ -1,10 +1,9 @@
 import { CreateTokenResponse, type RotateTokenRequest, type TokenSummary } from '@mcp/contracts';
-import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import type { QueryKey } from '@tanstack/react-query';
 import { RotateCwIcon } from 'lucide-react';
-import { useId, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { api } from '@/api/client.ts';
-import { isApiError } from '@/api/errors.ts';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { Field } from '@/components/Field.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { Button } from '@/components/ui/button';
 import {
@@ -16,42 +15,34 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { useReturnFocus } from '@/lib/focus.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
 import { ShownToken } from './CreateTokenDialog.tsx';
+import { refusalOf, TokenFailure, useNewToken } from './newToken.tsx';
 
 const t = strings.tokens;
 
 const DEFAULT_GRACE_HOURS = '24';
 const MAX_GRACE_HOURS = 720;
 
-/**
- * `POST /api/tokens/:id/rotate`. As for "Create token", the new value goes to `onRotated` and
- * never into the mutation cache (`gcTime: 0`).
- */
+/** `POST /api/tokens/:id/rotate`. */
 function useRotateToken(listKey: QueryKey, onRotated: (created: CreateTokenResponse) => void) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ id, body }: { id: string; body: RotateTokenRequest }): Promise<void> => {
-      onRotated(
-        await api.post(`/api/tokens/${encodeURIComponent(id)}/rotate`, body, CreateTokenResponse),
-      );
-    },
-    gcTime: 0,
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: listKey });
-    },
-  });
+  return useNewToken(
+    ({ id, body }: { id: string; body: RotateTokenRequest }) =>
+      api.post(`/api/tokens/${encodeURIComponent(id)}/rotate`, body, CreateTokenResponse),
+    listKey,
+    onRotated,
+  );
 }
 
 /**
  * The rotation dialog for `token` (closed while null): how long the old token keeps working
  * (hours, default 24), then the new token with the same name, shown only here and only once.
  * It lives on the page, not in the token's row: the list refresh after a rotation may show the
- * old token dead and drop its row's actions, which must not take the one-time value with it.
+ * old token dead and drop its row's actions, which must not take the one-time value with it. Nor does
+ * a press outside of the dialog.
  */
 function RotateTokenDialog({
   token,
@@ -65,11 +56,9 @@ function RotateTokenDialog({
   fallbackFocus: RefObject<HTMLElement | null>;
 }) {
   const finalFocus = useReturnFocus(token !== null, fallbackFocus);
-  const graceId = useId();
-  const hintId = `${graceId}-hint`;
-  const errorId = `${graceId}-error`;
+  const input = useRef<HTMLInputElement>(null);
   const [grace, setGrace] = useState(DEFAULT_GRACE_HOURS);
-  const [graceError, setGraceError] = useState<string | null>(null);
+  const [graceError, setGraceError] = useState<string>();
   // Lives only in this component: gone when the dialog closes or the page is left.
   const [rotated, setRotated] = useState<CreateTokenResponse | null>(null);
   const rotate = useRotateToken(listKey, setRotated);
@@ -78,7 +67,7 @@ function RotateTokenDialog({
     if (next) return;
     if (rotate.isPending && rotated === null) return;
     setGrace(DEFAULT_GRACE_HOURS);
-    setGraceError(null);
+    setGraceError(undefined);
     setRotated(null);
     rotate.reset();
     onClose();
@@ -91,58 +80,56 @@ function RotateTokenDialog({
     const value = Number(trimmed);
     if (!/^\d+$/.test(trimmed) || value > MAX_GRACE_HOURS) {
       setGraceError(t.graceHoursInvalid);
+      input.current?.focus();
       return;
     }
-    setGraceError(null);
+    setGraceError(undefined);
     rotate.mutate({ id: token.id, body: { graceHours: value } });
   }
 
-  const serverGraceError =
-    rotate.isError &&
-    isApiError(rotate.error) &&
-    rotate.error.status === 422 &&
-    rotate.error.message.startsWith('graceHours:')
-      ? rotate.error.message
-      : null;
-  const shownError = graceError ?? serverGraceError;
+  const refused = refusalOf(rotate.error, 'graceHours');
+  useEffect(() => {
+    if (refused !== undefined) input.current?.focus();
+  }, [refused]);
+  const name = token?.name ?? '';
 
   return (
-    <Dialog open={token !== null} onOpenChange={change}>
-      <DialogContent showCloseButton={false} finalFocus={finalFocus} className="sm:max-w-xl">
+    <Dialog open={token !== null} onOpenChange={change} disablePointerDismissal={rotated !== null}>
+      <DialogContent showCloseButton={false} finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>
-            {rotated ? t.rotatedTitle : <VisibleText text={t.rotateTitle(token?.name ?? '')} />}
+            <VisibleText text={rotated ? t.rotatedTitle(name) : t.rotateTitle(name)} />
           </DialogTitle>
-          {!rotated && <DialogDescription>{t.rotateDescription}</DialogDescription>}
+          {!rotated && (
+            <DialogDescription>
+              <VisibleText text={t.rotateDescription(name)} />
+            </DialogDescription>
+          )}
         </DialogHeader>
         {rotated ? (
           <ShownToken token={rotated.token} onDone={() => change(false)} />
         ) : (
-          <form className="flex flex-col gap-4" noValidate onSubmit={submit}>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={graceId}>{t.graceHours}</Label>
-              <Input
-                id={graceId}
-                value={grace}
-                inputMode="numeric"
-                aria-invalid={shownError !== null || undefined}
-                aria-describedby={shownError !== null ? `${hintId} ${errorId}` : hintId}
-                onChange={(e) => {
-                  setGrace(e.target.value);
-                  setGraceError(null);
-                  if (rotate.isError) rotate.reset();
-                }}
-              />
-              <p id={hintId} className="text-sm text-muted-foreground">
-                {t.graceHoursHint}
-              </p>
-              {shownError !== null && (
-                <p id={errorId} className="text-sm text-destructive">
-                  {shownError}
-                </p>
+          <form className="flex flex-col gap-5" noValidate onSubmit={submit}>
+            <Field label={t.graceHours} hint={t.graceHoursHint} error={graceError ?? refused}>
+              {({ id, invalid, describedBy }) => (
+                <Input
+                  ref={input}
+                  id={id}
+                  value={grace}
+                  inputMode="numeric"
+                  aria-invalid={invalid}
+                  aria-describedby={describedBy}
+                  onChange={(e) => {
+                    setGrace(e.target.value);
+                    setGraceError(undefined);
+                    if (refused !== undefined) rotate.reset();
+                  }}
+                />
               )}
-            </div>
-            {rotate.isError && serverGraceError === null && <ErrorAlert error={rotate.error} />}
+            </Field>
+            {rotate.isError && refused === undefined && (
+              <TokenFailure error={rotate.error} title={t.rotateFailed} />
+            )}
             <DialogFooter>
               <Button
                 type="button"
@@ -152,7 +139,7 @@ function RotateTokenDialog({
               >
                 {strings.confirm.cancel}
               </Button>
-              <Button type="submit" disabled={rotate.isPending}>
+              <Button type="submit" disabled={rotate.isPending} focusableWhenDisabled>
                 {rotate.isPending ? t.rotating : t.rotateSubmit}
               </Button>
             </DialogFooter>
