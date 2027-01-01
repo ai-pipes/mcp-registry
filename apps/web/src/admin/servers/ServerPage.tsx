@@ -88,6 +88,7 @@ function ExistingServer({
         failure={failure}
         updating={updating}
         savingKey={settings.saving && settings.value.secret !== ''}
+        inSettings={tab === 'settings'}
         onUpdate={update}
         heir={heir}
       />

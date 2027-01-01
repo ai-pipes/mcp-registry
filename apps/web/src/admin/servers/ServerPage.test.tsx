@@ -463,6 +463,19 @@ describe('the bar of the state', () => {
     );
   });
 
+  it.each<[string, Partial<ServerView>]>([
+    ['no key', { secretSet: false }],
+    ['a key that was refused', { secretSet: true, lastSyncError: REJECTED }],
+  ])('the settings have no link to themselves: %s', async (_, view) => {
+    const { user } = mount({ view: { ...view, auth: SHARED } });
+    const link = await screen.findByRole('link', { name: TO_SETTINGS[0] });
+    await user.click(link);
+    expect(await screen.findByLabelText('Key')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: TO_SETTINGS[0] })).toBeNull();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it('after the key is saved, the failure of the update without it is tried again', async () => {
     mount({
       view: { auth: SHARED, secretSet: true, lastSyncError: 'The server secret is not set' },

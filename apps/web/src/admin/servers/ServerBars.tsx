@@ -57,6 +57,8 @@ interface ServerBarsProps {
   updating: boolean;
   /** A typed key is being saved: a server without one is then no news. */
   savingKey: boolean;
+  /** The settings are open: a link to them would lead nowhere. */
+  inSettings: boolean;
   onUpdate: () => void;
   /** Takes the focus of a button that goes with its bar. */
   heir: Heir;
@@ -69,6 +71,7 @@ export function ServerBars({
   failure,
   updating,
   savingKey,
+  inSettings,
   onUpdate,
   heir,
 }: ServerBarsProps) {
@@ -96,7 +99,7 @@ export function ServerBars({
   );
   const actions = {
     signIn,
-    settings: (
+    settings: !inSettings && (
       <HandOverLink
         heir={heir}
         to={serverPath(slug, 'settings')}
