@@ -475,7 +475,7 @@ async function stubApi(page: Page): Promise<void> {
 const pages: [path: string, section: string, heading: string, shows?: string][] = [
   ['/', 'Home', '2 things need you', 'Because you are not signed in to Gitea.'],
   ['/catalog', 'Tools', 'Tools'],
-  ['/tokens', 'My agents', 'Tokens'],
+  ['/tokens', 'My agents', 'My agents', 'Whoever has a token acts'],
   ['/connections', 'Tools', 'Tools'],
   ['/connections?connected=gitea', 'Tools', 'Tools'],
   ['/admin', 'Overview', '1 problem in the gateway', '10 did not work'],

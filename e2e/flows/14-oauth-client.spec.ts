@@ -33,7 +33,7 @@ async function issuerOf(request: APIRequestContext, base: string): Promise<strin
   return stringAt(await body(res), 'issuer');
 }
 
-test('an MCP client gets a code through sign-in and consent, its token opens /mcp, and revoking it on the Tokens page ends it', async ({
+test('an MCP client gets a code through sign-in and consent, its token opens /mcp, and revoking it on My agents ends it', async ({
   page,
   request,
   guard,
@@ -126,18 +126,18 @@ test('an MCP client gets a code through sign-in and consent, its token opens /mc
   const grants = await control.audit('plain', { actor: person.sub, action: 'oauth.grant' });
   expect(grants).toHaveLength(1);
 
-  // The Tokens page lists the client under "Connected clients"; Revoke asks first.
+  // My agents lists the client among those that signed in through the browser; Revoke asks first.
   await openDocument(page, `${base}/tokens`);
   await shellReady(page);
-  const section = page.getByRole('region', { name: o.clients.title });
+  const section = page.getByRole('region', { name: o.agents.title });
   const row = section.getByRole('row', { name: new RegExp(clientName) });
   await expect(row).toBeVisible();
-  await row.getByRole('button', { name: o.clients.revoke }).click();
-  const confirm = page.getByRole('alertdialog');
-  await expect(confirm.getByText(o.clients.revokeDescription(clientName))).toBeVisible();
-  await confirm.getByRole('button', { name: o.clients.revoke }).click();
-  await expect(page.getByText(o.clients.revokedToast)).toBeVisible();
-  await expect(section.getByText(o.clients.empty)).toBeVisible();
+  await row.getByRole('button', { name: o.agents.revokeAria(clientName) }).click();
+  const confirm = page.getByRole('alertdialog', { name: o.agents.revokeTitle(clientName) });
+  await expect(confirm.getByText(o.agents.revokeDescription)).toBeVisible();
+  await confirm.getByRole('button', { name: o.agents.revoke }).click();
+  await expect(page.getByText(o.agents.revokedToast(clientName))).toBeVisible();
+  await expect(section.getByText(o.agents.none)).toBeVisible();
 
   // The same access token is refused now, with the challenge that points a client at the metadata;
   // the refresh token is dead too.
@@ -192,10 +192,10 @@ test('Deny sends the browser back to the client with access_denied and the same 
     0,
   );
 
-  // Nothing to revoke: the Tokens page has no connected client.
+  // Nothing to revoke: My agents has no such agent.
   await openDocument(page, `${base}/tokens`);
   await shellReady(page);
   await expect(
-    page.getByRole('region', { name: o.clients.title }).getByText(o.clients.empty),
+    page.getByRole('region', { name: o.agents.title }).getByText(o.agents.none),
   ).toBeVisible();
 });

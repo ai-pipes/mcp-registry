@@ -22,7 +22,7 @@ test('an expired session shows the sign-in page at the next action', async ({ pa
   const base = stacks.plain.baseURL;
   const person = await newPerson('plain', 'Idle Person', false);
   await signInWith(page, person.link);
-  await openPage(page, strings.nav.tokens);
+  await openPage(page, strings.nav.agents);
   await expect(page.getByRole('heading', { level: 1, name: strings.tokens.title })).toBeVisible();
 
   // Control: another person's session is not touched by the expiry below.
@@ -40,12 +40,11 @@ test('an expired session shows the sign-in page at the next action', async ({ pa
   await expect(page.getByText(strings.login.errorTitle)).toHaveCount(0);
   await expect(page).toHaveURL(`${base}/catalog`); // the same address
 
-  await openPage(otherPage, strings.nav.tokens);
+  await openPage(otherPage, strings.nav.agents);
   await expect(
     otherPage.getByRole('heading', { level: 1, name: strings.tokens.title }),
   ).toBeVisible();
-  // The tokens answer is in once the empty state or the list shows (the flow ends right after).
-  await expect(
-    otherPage.getByText(strings.tokens.empty).or(otherPage.getByRole('table')),
-  ).toBeVisible();
+  // Both answers are in once both lists say that they are empty (the flow ends right after).
+  await expect(otherPage.getByText(strings.tokens.own.none)).toBeVisible();
+  await expect(otherPage.getByText(strings.oauth.agents.none)).toBeVisible();
 });

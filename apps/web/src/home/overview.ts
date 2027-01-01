@@ -1,6 +1,6 @@
 import type { OAuthGrantSummary, ReviewItem, TokenSummary, UsageResponse } from '@mcp/contracts';
 import { signInExpired, type Service } from '../tools/services.ts';
-import { expiringSoon, newestByName } from '../tokens/lifetime.ts';
+import { newestByName, toRenew } from '../tokens/lifetime.ts';
 import { totals } from '../components/calls/bar.ts';
 
 export interface Agent {
@@ -89,7 +89,7 @@ export function toNeeds({
   now: Date;
 }): Need[] | undefined {
   if (!services || !tokens || !reviews || problems === undefined) return undefined;
-  const soon = expiringSoon(newestByName(tokens, now), now).toSorted(
+  const soon = toRenew(tokens, now).toSorted(
     (a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt),
   );
   return [

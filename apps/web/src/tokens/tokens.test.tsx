@@ -24,7 +24,7 @@ function renderPage() {
 async function openDialog() {
   server.use(http.get('/api/tokens', () => HttpResponse.json([])));
   const view = renderPage();
-  await view.user.click(await screen.findByRole('button', { name: 'Create token' }));
+  await view.user.click(await screen.findByRole('button', { name: 'Create a token' }));
   const dialog = await screen.findByRole('dialog');
   await view.user.type(within(dialog).getByLabelText('Name'), 'ci');
   return { ...view, dialog };
@@ -65,7 +65,7 @@ describe('TokensPage', () => {
       }),
     );
     const { user } = renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Create token' }));
+    await user.click(await screen.findByRole('button', { name: 'Create a token' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'laptop');
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
@@ -103,7 +103,7 @@ describe('TokensPage', () => {
       ),
     );
     const { user } = renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Create token' }));
+    await user.click(await screen.findByRole('button', { name: 'Create a token' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'laptop');
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
@@ -222,7 +222,7 @@ describe('TokensPage', () => {
         vi.useRealTimers();
       });
 
-      it('lists the expiry, an Expired badge and the expiring-soon banner', async () => {
+      it('lists the expiry, the state and how many expire soon', async () => {
         const list = [
           token('a', { expiresAt: inDays(3) }),
           token('b', { expiresAt: inDays(10) }),
@@ -230,14 +230,16 @@ describe('TokensPage', () => {
           token('d', { expiresAt: inDays(60) }),
         ];
         server.use(http.get('/api/tokens', () => HttpResponse.json(list)));
-        renderPage();
+        const { user } = renderPage();
         expect(await screen.findByRole('columnheader', { name: 'Expires' })).toBeTruthy();
+        await user.click(screen.getByRole('button', { name: 'Show 1 old token' }));
         const time = rowOf('tok-a').querySelector(`time[datetime="${inDays(3)}"]`);
         expect(time).not.toBeNull();
         expect(time?.textContent).toBeTruthy();
         expect(within(rowOf('tok-c')).getByText('Expired')).toBeTruthy();
-        expect(screen.getAllByText('Active')).toHaveLength(3);
-        expect(screen.getByText(/2 tokens expire within 14 days/)).toBeTruthy();
+        expect(screen.getAllByText('Active')).toHaveLength(1);
+        expect(screen.getAllByText('Expires soon')).toHaveLength(2);
+        expect(screen.getByText('2 tokens expire within 14 days')).toBeTruthy();
       });
 
       it('reads Revoked, not Expired, for a revoked token whose expiry is past', async () => {
@@ -248,7 +250,8 @@ describe('TokensPage', () => {
             ]),
           ),
         );
-        renderPage();
+        const { user } = renderPage();
+        await user.click(await screen.findByRole('button', { name: 'Show 1 old token' }));
         await screen.findByText('tok-r');
         const row = within(rowOf('tok-r'));
         expect(row.getByText('Revoked')).toBeTruthy();

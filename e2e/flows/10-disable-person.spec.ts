@@ -32,13 +32,13 @@ test('disabling a person ends the session of their open tab at its next action',
   );
   const admin = await newPerson('plain', 'Disabling Admin', true);
   await signInWith(page, victim.link);
-  await openPage(page, strings.nav.tokens);
+  await openPage(page, strings.nav.agents);
   await expect(page.getByRole('heading', { level: 1, name: strings.tokens.title })).toBeVisible();
 
   // Control: before the disabling, the next action works.
   await openPage(page, strings.nav.tools);
   await expect(page.getByRole('heading', { level: 1, name: strings.catalog.title })).toBeVisible();
-  await openPage(page, strings.nav.tokens);
+  await openPage(page, strings.nav.agents);
   await expect(page.getByRole('heading', { level: 1, name: strings.tokens.title })).toBeVisible();
 
   // The admin disables them in the UI.

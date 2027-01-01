@@ -35,7 +35,7 @@ export function ShownOnce() {
 
 /**
  * A new token's value and what to give the chosen agent, with the warning that it is shown only once.
- * Shared by "Create token" and "Rotate"; the caller forgets the value when its dialog closes.
+ * Shared by "Create token" and "Renew"; the caller forgets the value when its dialog closes.
  */
 export function ShownToken({ token, onDone }: { token: string; onDone: () => void }) {
   const [agent, setAgent] = useState<AgentKind>('claude');

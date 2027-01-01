@@ -66,7 +66,7 @@ test('a server is added for its administrator, opened to everyone, moved with a 
 
   const theirs = await guard.newPage();
   await signInWith(theirs, member.link);
-  await openPage(theirs, nav.tokens);
+  await openPage(theirs, nav.agents);
   const agent = await createToken(theirs, guard, /^\/api\/tokens$/, 'laptop');
   await openPage(theirs, nav.tools);
   const agentSees = () => agentHas(request, base, agent, server.slug);

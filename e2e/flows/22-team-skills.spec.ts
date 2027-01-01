@@ -60,7 +60,7 @@ test('what an administrator gives out is what the page of a member says and thei
 
   const memberPage = await guard.newPage();
   await signInWith(memberPage, member.link);
-  await openPage(memberPage, nav.tokens);
+  await openPage(memberPage, nav.agents);
   const token = await createToken(memberPage, guard, /^\/api\/tokens$/, 'laptop');
   const agentGets = async (...slugs: string[]) =>
     expect(await agentSkills(request, base, token)).toEqual(slugs);

@@ -70,7 +70,7 @@ describe('TokensPanel', () => {
     expect(cells[2]?.textContent).toBe('Never');
     expect(screen.getAllByRole('row')).toHaveLength(2);
     // Those are for service accounts.
-    expect(screen.queryByRole('button', { name: /Rotate|Create/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Renew|Create/ })).toBeNull();
   });
 
   it('keeps the old tokens behind a button that counts them', async () => {
@@ -173,11 +173,11 @@ describe('TokensPanel of a service account', () => {
     expect(await row('deploy')).toBeTruthy();
     expect(screen.queryByText(/connected through the browser/)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Show 1 old token' }));
-    expect(screen.queryByRole('button', { name: 'Rotate token late' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Renew token late' })).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: 'Rotate token deploy' }));
+    await user.click(screen.getByRole('button', { name: 'Renew token deploy' }));
     let dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Renew' }));
     expect(await within(dialog).findByLabelText('Token')).toHaveProperty('value', SECRET);
     await user.click(within(dialog).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -196,7 +196,7 @@ describe('TokensPanel of a service account', () => {
   it('offers neither when it is off', async () => {
     open([token('deploy')], { ...BOT, disabled: true });
     expect(await state('deploy')).toBe('Does not work now');
-    expect(screen.queryByRole('button', { name: /Rotate|Create/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Renew|Create/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Revoke token deploy' })).toBeTruthy();
   });
 });

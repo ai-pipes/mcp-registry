@@ -334,7 +334,7 @@ const MENU: Record<keyof typeof nav.modes, Record<string, string[]>> = {
     [nav.tools]: [nav.tools],
     [nav.library]: [nav.skills, nav.subagents, nav.folders, nav.mySkills],
     [nav.reviews]: [nav.reviews],
-    [nav.agents]: [nav.tokens],
+    [nav.agents]: [nav.agents],
   },
   manage: {
     [nav.overview]: [nav.overview],
@@ -468,7 +468,11 @@ export async function createToken(
   days?: number,
 ): Promise<string> {
   const { tokens: t } = strings;
-  await page.getByRole('button', { name: t.create }).click();
+  // My agents and the page of a service account call it differently.
+  await page
+    .getByRole('button', { name: t.own.create })
+    .or(page.getByRole('button', { name: t.create }))
+    .click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', { name: t.name }).fill(name);
   if (days !== undefined) await dialog.getByLabel(t.days).fill(String(days));

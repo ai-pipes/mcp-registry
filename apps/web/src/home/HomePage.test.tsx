@@ -589,7 +589,7 @@ describe('what needs the person', () => {
     );
     const { user } = open();
     await user.click(await screen.findByRole('button', { name: 'Renew token ci' }));
-    await user.click(await screen.findByRole('button', { name: 'Rotate' }));
+    await user.click(await screen.findByRole('button', { name: 'Renew' }));
     await screen.findByLabelText('Token');
     await waitFor(() => expect(screen.queryByText(/^Token “ci” expires/)).toBeNull());
     expect(screen.getByLabelText('Token')).toHaveProperty('value', 'sk_new');
@@ -611,7 +611,7 @@ describe('what needs the person', () => {
     );
     const app = open();
     await app.user.click(await screen.findByRole('button', { name: 'Renew token ci' }));
-    await app.user.click(await screen.findByRole('button', { name: 'Rotate' }));
+    await app.user.click(await screen.findByRole('button', { name: 'Renew' }));
     await screen.findByLabelText('Token');
     serve({ catalog: [], connections: [] });
     await refresh(app);

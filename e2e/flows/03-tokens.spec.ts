@@ -23,11 +23,11 @@ test('a token and its connect command are shown once; afterwards only the prefix
   const base = stacks.plain.baseURL;
   const person = await newPerson('plain', 'Token Keeper', false);
   await signInWith(page, person.link);
-  await openPage(page, strings.nav.tokens);
+  await openPage(page, strings.nav.agents);
   await expect(page.getByRole('heading', { level: 1, name: t.title })).toBeVisible();
-  await expect(page.getByText(t.empty)).toBeVisible();
+  await expect(page.getByText(t.own.none)).toBeVisible();
 
-  await page.getByRole('button', { name: t.create }).click();
+  await page.getByRole('button', { name: t.own.create }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', { name: t.name }).fill('laptop');
   await dialog.getByRole('button', { name: t.submit }).click();
@@ -101,17 +101,23 @@ test('a token and its connect command are shown once; afterwards only the prefix
   await guard.secretGone(page, token, 'the token after a reload');
 
   // Revoking asks first; declining changes nothing, confirming ends the token.
-  await row.getByRole('button', { name: t.revoke }).click();
-  const confirm = page.getByRole('alertdialog');
-  await expect(confirm.getByText(t.revokeDescription('laptop'))).toBeVisible();
+  const revoke = row.getByRole('button', { name: t.revokeAria('laptop') });
+  await revoke.click();
+  const question = t.own.revokeQuestion('laptop');
+  const confirm = page.getByRole('alertdialog', { name: question.title });
+  await expect(confirm.getByText(question.description)).toBeVisible();
   await confirm.getByRole('button', { name: strings.confirm.cancel }).click();
   await expect(confirm).toBeHidden();
   expect((await mcp(token)).status()).toBe(200);
 
-  await row.getByRole('button', { name: t.revoke }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: t.revoke }).click();
+  await revoke.click();
+  await confirm.getByRole('button', { name: t.revoke }).click();
   await expect(page.getByText(t.revokedToast)).toBeVisible();
+  // It no longer works, so it is behind a button, without one of its own.
+  await expect(page.getByText(t.own.noneWorks)).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', { name: t.showOld(1) }).click();
   await expect(row.getByText(t.revoked)).toBeVisible();
-  await expect(row.getByRole('button', { name: t.revoke })).toHaveCount(0);
+  await expect(row.getByRole('button')).toHaveCount(0);
   expect((await mcp(token)).status()).toBe(401);
 });

@@ -120,7 +120,7 @@ describe('sections', () => {
       ['work', 'Tools', ['Tools']],
       ['work', 'Library', ['Skills', 'Subagents', 'Folders', 'My skills']],
       ['work', 'Reviews', ['Reviews']],
-      ['work', 'My agents', ['Tokens']],
+      ['work', 'My agents', ['My agents']],
       ['manage', 'Overview', ['Overview']],
       ['manage', 'Servers', ['Servers']],
       ['manage', 'People', ['People', 'Service accounts', 'Groups']],

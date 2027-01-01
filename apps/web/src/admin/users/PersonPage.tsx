@@ -23,7 +23,7 @@ import { personState, refusalOf } from './people.ts';
 import { ServersPanel } from './ServersPanel.tsx';
 import { TokensPanel } from './TokensPanel.tsx';
 import { WeekPanel } from './WeekPanel.tsx';
-import { When } from './When.tsx';
+import { When } from '@/components/When.tsx';
 
 const t = strings.users;
 

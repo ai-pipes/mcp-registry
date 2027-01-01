@@ -95,7 +95,7 @@ describe('routes and access', () => {
   it('the error of a sign-in leaves the address of a signed-in person, and nothing else does', async () => {
     server.use(me('member'), ...homeHandlers());
     const { router } = renderWithApp(routes, { route: '/tokens' });
-    await screen.findByRole('heading', { name: 'Tokens', level: 1 });
+    await screen.findByRole('heading', { name: 'My agents', level: 1 });
     const seen: string[] = [];
     router.subscribe(({ location }) => {
       const address = location.pathname + location.search;
@@ -107,7 +107,7 @@ describe('routes and access', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     // The address was replaced: "back" does not lead to the error.
     await act(() => router.navigate(-1));
-    await screen.findByRole('heading', { name: 'Tokens', level: 1 });
+    await screen.findByRole('heading', { name: 'My agents', level: 1 });
     expect(seen).toEqual(['/?a=1&loginError=invalid_state&b=2', '/?a=1&b=2', '/tokens']);
   });
 

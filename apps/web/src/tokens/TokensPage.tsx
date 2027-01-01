@@ -1,107 +1,144 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { KeyRoundIcon, LogOutIcon, PlusIcon, TriangleAlertIcon } from 'lucide-react';
-import { useState } from 'react';
-import { notify } from '@/lib/notify.ts';
+import { PlusIcon } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { api } from '@/api/client.ts';
-import { queryKeys, useTokens } from '@/api/queries.ts';
-import { endSession } from '@/auth/AuthProvider.tsx';
+import { queryKeys, useGrants, useTokens } from '@/api/queries.ts';
+import { endSession, useAuth } from '@/auth/AuthProvider.tsx';
 import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
-import { EmptyState } from '@/components/EmptyState.tsx';
-import { ErrorAlert } from '@/components/ErrorAlert.tsx';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { PageHeader } from '@/components/PageHeader.tsx';
+import { CARD, Panel, PANEL_ALERT, PANEL_HINT } from '@/components/Panel.tsx';
+import { PartAlert } from '@/components/PartAlert.tsx';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
+import { ConnectAgentDialog } from '@/home/ConnectAgentDialog.tsx';
+import { notify } from '@/lib/notify.ts';
+import { useLoaded } from '@/lib/useLoaded.ts';
+import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
-import { ConnectedClients } from './ConnectedClients.tsx';
+import { BrowserAgents } from './BrowserAgents.tsx';
 import { CreateTokenDialog } from './CreateTokenDialog.tsx';
-import { expiringSoon, isLive } from './lifetime.ts';
+import { ExpiringBar } from './ExpiringBar.tsx';
 import { useTokenRotation } from './RotateTokenDialog.tsx';
-import { TokenTable } from './TokenTable.tsx';
+import { TokenList } from './TokenList.tsx';
 
 const t = strings.tokens;
+const own = t.own;
 
 function useRevokeToken() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.delete(`/api/tokens/${encodeURIComponent(id)}`),
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.tokens }),
+    onSuccess: () => {
+      notify.success(t.revokedToast);
+      return client.invalidateQueries({ queryKey: queryKeys.tokens });
+    },
   });
 }
 
-/** `/tokens`: the signed-in user's API tokens. */
-export function TokensPage() {
-  const tokens = useTokens();
-  const revoke = useRevokeToken();
-  const now = new Date();
-  const rotation = useTokenRotation(queryKeys.tokens, (token) => isLive(token, now));
-  const [open, setOpen] = useState(false);
+function SignOutEverywhere() {
   const client = useQueryClient();
-  const createButton = (
-    <Button onClick={() => setOpen(true)}>
-      <PlusIcon aria-hidden />
-      {t.create}
-    </Button>
+  return (
+    <section
+      className={cn(CARD, 'flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-4 py-5 md:px-6')}
+    >
+      <div className="min-w-0 flex-[1_1_260px]">
+        <h2 className="text-[1.0625rem] font-semibold tracking-[-0.02em]">{t.signOutEverywhere}</h2>
+        <p className="text-[0.8125rem] text-muted-foreground">{t.signOutEverywhereHint}</p>
+      </div>
+      <ConfirmDialog
+        trigger={<Button variant="outline">{t.signOutEverywhere}</Button>}
+        title={t.signOutEverywhereTitle}
+        description={t.signOutEverywhereDescription}
+        confirmLabel={t.signOutEverywhere}
+        destructive
+        onConfirm={() => endSession(client, '/api/auth/logout-all')}
+      />
+    </section>
   );
+}
 
-  let body;
-  if (tokens.isError) body = <ErrorAlert error={tokens.error} />;
-  else if (tokens.data === undefined) body = <Skeleton className="h-32 w-full" />;
-  else if (tokens.data.length === 0) {
-    body = <EmptyState icon={KeyRoundIcon} title={t.empty} description={t.emptyHint} />;
-  } else {
-    const soon = expiringSoon(tokens.data, now);
-    body = (
-      <>
-        {soon.length > 0 && (
-          <Alert role="status">
-            <TriangleAlertIcon aria-hidden />
-            <AlertDescription>{t.expiringSoon(soon.length)}</AlertDescription>
-          </Alert>
-        )}
-        <TokenTable
-          tokens={tokens.data}
-          now={now}
-          actions={rotation.actions}
-          onRevoke={async (id) => {
-            await revoke.mutateAsync(id);
-            notify.success(t.revokedToast);
-          }}
-        />
-      </>
-    );
-  }
+/** `/tokens`: the programs that act for the person, and the end of all their sessions. */
+export function TokensPage() {
+  const { me } = useAuth();
+  // What a person has begun here, such as a new token, is never another person's.
+  return me && <MyAgents key={me.userId} />;
+}
+
+function MyAgents() {
+  const agents = useLoaded(useGrants());
+  const tokens = useLoaded(useTokens());
+  const now = new Date();
+  const page = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const revoke = useRevokeToken();
+  // That of the bar; the list has its own.
+  const rotation = useTokenRotation(queryKeys.tokens, () => true, page);
+  const [connecting, setConnecting] = useState(false);
+  const [creating, setCreating] = useState(false);
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">{t.title}</h1>
-        {createButton}
-      </div>
-      <p className="text-sm text-muted-foreground">{t.hint}</p>
-      {body}
+    <div
+      ref={page}
+      role="group"
+      aria-label={t.title}
+      tabIndex={-1}
+      // Not a control: it only takes the focus of what goes from the page.
+      className="mx-auto flex w-full max-w-[820px] flex-col gap-7 outline-none"
+    >
+      <PageHeader
+        title={t.title}
+        description={own.hint}
+        actions={
+          <Button onClick={() => setConnecting(true)}>
+            <PlusIcon aria-hidden />
+            {strings.connectAgent.title}
+          </Button>
+        }
+      />
+      <ExpiringBar tokens={tokens.data ?? []} now={now} onRenew={rotation.rotate} heir={page} />
+      <BrowserAgents agents={agents} page={page} />
+      <Panel
+        ref={panel}
+        heir={page}
+        title={own.tokens}
+        action={
+          <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
+            <PlusIcon aria-hidden />
+            {own.create}
+          </Button>
+        }
+      >
+        <p className={PANEL_HINT}>
+          {own.tokensFor} <code className="font-mono">{own.cli}</code> {own.tokensAct}
+        </p>
+        <PartAlert
+          part={tokens}
+          failed={own.failed}
+          stale={own.stale}
+          heir={panel}
+          className={PANEL_ALERT}
+        />
+        <TokenList
+          tokens={tokens}
+          listKey={queryKeys.tokens}
+          heir={panel}
+          canRenew
+          none={tokens.data?.length ? own.noneWorks : own.none}
+          earlierNone={own.earlierNone}
+          question={own.revokeQuestion}
+          onRevoke={({ id }) => revoke.mutateAsync(id)}
+        />
+      </Panel>
+      <SignOutEverywhere />
       {rotation.dialog}
-      <ConnectedClients />
-      <div className="flex flex-col gap-2 border-t pt-4">
-        <p className="text-sm text-muted-foreground">{t.signOutEverywhereDescription}</p>
-        <div>
-          <ConfirmDialog
-            trigger={
-              <Button variant="outline">
-                <LogOutIcon aria-hidden />
-                {t.signOutEverywhere}
-              </Button>
-            }
-            title={t.signOutEverywhereTitle}
-            description={t.signOutEverywhereDescription}
-            confirmLabel={t.signOutEverywhere}
-            destructive
-            onConfirm={() => endSession(client, '/api/auth/logout-all')}
-          />
-        </div>
-      </div>
+      <ConnectAgentDialog
+        open={connecting}
+        onClose={() => setConnecting(false)}
+        browser={agents.data === undefined ? undefined : agents.data !== null}
+        fallbackFocus={page}
+      />
       <CreateTokenDialog
-        open={open}
-        onOpenChange={setOpen}
+        open={creating}
+        onOpenChange={setCreating}
         path="/api/tokens"
         listKey={queryKeys.tokens}
       />

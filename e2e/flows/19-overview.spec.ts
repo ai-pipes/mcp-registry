@@ -184,7 +184,7 @@ test('a server that does not answer is on Overview with its calls, on the Home o
   await expect(signIns.filter({ hasText: 'Olga Overview' })).toHaveCount(1);
 });
 
-test('a token of a service account that expires soon is on Overview until it is rotated', async ({
+test('a token of a service account that expires soon is on Overview until it is renewed', async ({
   page,
   guard,
 }) => {

@@ -41,7 +41,7 @@ test('the page of a person says why they cannot use a server, and what their age
   // Their agent.
   const personPage = await guard.newPage();
   await signInWith(personPage, person.link);
-  await openPage(personPage, nav.tokens);
+  await openPage(personPage, nav.agents);
   const token = await createToken(personPage, guard, /^\/api\/tokens$/, 'laptop');
 
   // A server for a group in which nobody is.

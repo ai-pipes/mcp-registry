@@ -95,7 +95,7 @@ export const SECTIONS: readonly Section[] = [
     mode: 'work',
     label: nav.agents,
     icon: BotIcon,
-    pages: [page('/tokens', nav.tokens)],
+    pages: [page('/tokens', nav.agents)],
   },
   {
     id: 'overview',

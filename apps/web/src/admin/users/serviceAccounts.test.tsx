@@ -295,19 +295,19 @@ describe('ServiceAccountPage', () => {
       }),
     );
     const { user } = renderAccountPage();
-    await user.click(await screen.findByRole('button', { name: 'Rotate token ci' }));
+    await user.click(await screen.findByRole('button', { name: 'Renew token ci' }));
     const dialog = await screen.findByRole('dialog');
     const field = within(dialog).getByLabelText('Old token keeps working for (hours)');
     await user.clear(field);
     await user.type(field, '2');
-    await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Renew' }));
     expect(await within(dialog).findByLabelText('Token')).toHaveProperty('value', SECRET);
     expect(posted).toEqual({ graceHours: 2 });
   });
 
   it.each([
     ['Create token', 'Create', 'dialog'],
-    ['Rotate token ci', 'Rotate', 'dialog'],
+    ['Renew token ci', 'Renew', 'dialog'],
     ['Revoke token ci', 'Revoke', 'alertdialog'],
     ['Turn off', 'Turn off', 'alertdialog'],
   ])('"%s" makes the tokens that expire soon out of date', async (open, confirm, role) => {

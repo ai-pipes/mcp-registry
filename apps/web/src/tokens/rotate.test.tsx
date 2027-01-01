@@ -35,23 +35,24 @@ function renderPage() {
   );
 }
 
-describe('Rotate on /tokens', () => {
+describe('Renew on /tokens', () => {
   it('shows the hidden characters of a name, on the page and in the dialogs', async () => {
     server.use(
       http.get('/api/tokens', () => HttpResponse.json([token('a', { name: 'lap\u202Etop' })])),
     );
     const { user } = renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Rotate token lapU+202Etop' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Rotate token "lapU+202Etop"?' });
+    await user.click(await screen.findByRole('button', { name: 'Renew token lapU+202Etop' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Renew token “lapU+202Etop”?' });
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(screen.getAllByRole('cell')[0]?.textContent).toBe('lapU+202Etop');
-    await user.click(screen.getByRole('button', { name: 'Revoke' }));
-    const question = await screen.findByRole('alertdialog');
-    expect(question.textContent).toContain('Token "lapU+202Etop" will stop working');
+    expect(screen.getAllByRole('cell')[0]?.textContent).toMatch(/^lapU\+202Etopsk_a… created /);
+    await user.click(screen.getByRole('button', { name: 'Revoke token lapU+202Etop' }));
+    expect(
+      await screen.findByRole('alertdialog', { name: 'Revoke token “lapU+202Etop”?' }),
+    ).toBeTruthy();
   });
 
-  it('offers Rotate only for live tokens', async () => {
+  it('offers Renew only for live tokens', async () => {
     server.use(
       http.get('/api/tokens', () =>
         HttpResponse.json([
@@ -61,10 +62,12 @@ describe('Rotate on /tokens', () => {
         ]),
       ),
     );
-    renderPage();
-    expect(await screen.findByRole('button', { name: 'Rotate token tok-a' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Rotate token tok-b' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Rotate token tok-c' })).toBeNull();
+    const { user } = renderPage();
+    expect(await screen.findByRole('button', { name: 'Renew token tok-a' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Show 2 old tokens' }));
+    expect(screen.getAllByRole('row')).toHaveLength(4);
+    expect(screen.queryByRole('button', { name: 'Renew token tok-b' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Renew token tok-c' })).toBeNull();
   });
 
   it('sends the window (24 by default), shows the new token once and forgets it', async () => {
@@ -80,13 +83,13 @@ describe('Rotate on /tokens', () => {
       }),
     );
     const { user, queryClient } = renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Rotate token tok-a' }));
+    await user.click(await screen.findByRole('button', { name: 'Renew token tok-a' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByLabelText('Old token keeps working for (hours)')).toHaveProperty(
       'value',
       '24',
     );
-    await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Renew' }));
     expect(await within(dialog).findByLabelText('Token')).toHaveProperty('value', SECRET);
     expect(posted).toEqual({ graceHours: 24 });
     await expectSetupOfEveryAgent(user, dialog, SECRET, ADDRESS);
@@ -120,20 +123,24 @@ describe('Rotate on /tokens', () => {
       }),
     );
     const { user } = renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Rotate token tok-a' }));
+    await user.click(await screen.findByRole('button', { name: 'Renew token tok-a' }));
     const dialog = await screen.findByRole('dialog');
     const field = within(dialog).getByLabelText('Old token keeps working for (hours)');
     await user.clear(field);
     await user.type(field, '0');
-    await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
-    // The list refresh shows the old token expired: its row has no Rotate button any more.
+    await user.click(within(dialog).getByRole('button', { name: 'Renew' }));
+    // The list refresh shows the old token expired: its row has no Renew button any more.
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Rotate token tok-a' })).toBeNull(),
+      expect(screen.queryByRole('button', { name: 'Renew token tok-a' })).toBeNull(),
     );
-    expect(screen.getByText('Expired')).toBeTruthy();
+    expect(screen.getByText('No tokens that work.')).toBeTruthy();
     expect(screen.getByLabelText('Token')).toHaveProperty('value', SECRET);
     await user.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByDisplayValue(SECRET)).toBeNull());
+    // Its button is gone with the row.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Tokens' })),
+    );
   });
 
   it('refuses a window outside 0..720 before sending, and shows the server refusal', async () => {
@@ -149,13 +156,13 @@ describe('Rotate on /tokens', () => {
       }),
     );
     const { user } = renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Rotate token tok-a' }));
+    await user.click(await screen.findByRole('button', { name: 'Renew token tok-a' }));
     const dialog = await screen.findByRole('dialog');
     const field = within(dialog).getByLabelText('Old token keeps working for (hours)');
     const refusedLocally = async (typed: string) => {
       await user.clear(field);
       if (typed !== '') await user.type(field, typed);
-      await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
+      await user.click(within(dialog).getByRole('button', { name: 'Renew' }));
       expect(within(dialog).getByText('Enter a whole number of hours from 0 to 720')).toBeTruthy();
     };
     await refusedLocally('721');
@@ -165,7 +172,7 @@ describe('Rotate on /tokens', () => {
     expect(calls).toBe(0);
     await user.clear(field);
     await user.type(field, '0');
-    await user.click(within(dialog).getByRole('button', { name: 'Rotate' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Renew' }));
     const text = await within(dialog).findByText('graceHours: must be from 0 to 720');
     expect(field.getAttribute('aria-describedby')).toContain(text.id);
     expect(calls).toBe(1);

@@ -52,7 +52,7 @@ test('a member sees no administration and is denied /admin/calls and /admin/audi
   await expect(page.getByRole('heading', { level: 1, name: strings.catalog.title })).toBeVisible();
   await expect(page).toHaveURL((url) => url.pathname === '/catalog');
   await noAdministration();
-  await openPage(page, nav.tokens);
+  await openPage(page, nav.agents);
   await expect(page.getByRole('heading', { level: 1, name: strings.tokens.title })).toBeVisible();
   await noAdministration();
 
@@ -101,7 +101,7 @@ test('an admin sees the menu, the call log with a call just made, and the audit 
   // A call through /mcp with a token made in the UI.
   await openDocument(page, `${base}/tokens`);
   await shellReady(page);
-  await page.getByRole('button', { name: strings.tokens.create }).click();
+  await page.getByRole('button', { name: strings.tokens.own.create }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', { name: strings.tokens.name }).fill('caller');
   await dialog.getByRole('button', { name: strings.tokens.submit }).click();

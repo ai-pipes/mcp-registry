@@ -5,6 +5,7 @@ import { useId, useState, type FormEvent, type ReactNode, type RefObject } from 
 import { api } from '@/api/client.ts';
 import { isApiError } from '@/api/errors.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -61,7 +62,7 @@ function RotateTokenDialog({
   token: TokenSummary | null;
   listKey: QueryKey;
   onClose: () => void;
-  fallbackFocus: RefObject<HTMLElement | null> | undefined;
+  fallbackFocus: RefObject<HTMLElement | null>;
 }) {
   const finalFocus = useReturnFocus(token !== null, fallbackFocus);
   const graceId = useId();
@@ -163,16 +164,15 @@ function RotateTokenDialog({
 }
 
 /**
- * Token rotation for a page that lists tokens: `actions` is the Rotate button for the rows
- * `canRotate` accepts (pass it to `TokenTable`), `dialog` the one rotation dialog to render
- * outside the table. Shared by `/tokens` and a service account's page. A page with a button of its
- * own calls `rotate`; `fallbackFocus` (`tabIndex={-1}`) takes the focus when the button that opened
- * the dialog is gone by its closing.
+ * Token rotation, "Renew" to the person: `actions` is the button for the rows `canRotate` accepts,
+ * `dialog` the one rotation dialog to render outside the rows. A page with a button of its own calls
+ * `rotate`. `fallbackFocus` (`tabIndex={-1}`) takes the focus when the button goes, also while the
+ * dialog is open.
  */
 export function useTokenRotation(
   listKey: QueryKey,
   canRotate: (token: TokenSummary) => boolean,
-  fallbackFocus?: RefObject<HTMLElement | null>,
+  fallbackFocus: RefObject<HTMLElement | null>,
 ): {
   actions: (token: TokenSummary) => ReactNode;
   rotate: (token: TokenSummary) => void;
@@ -182,15 +182,15 @@ export function useTokenRotation(
   return {
     actions: (token) =>
       canRotate(token) ? (
-        <Button
+        <HandOverButton
+          heir={fallbackFocus}
           variant="outline"
-          size="sm"
           aria-label={visibleText(t.rotateAria(token.name))}
           onClick={() => setRotating(token)}
         >
           <RotateCwIcon aria-hidden />
           {t.rotate}
-        </Button>
+        </HandOverButton>
       ) : null,
     rotate: setRotating,
     dialog: (

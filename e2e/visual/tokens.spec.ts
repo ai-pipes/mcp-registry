@@ -34,22 +34,26 @@ const ofService: Api = {
 };
 
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
-const create = async (page: Page) => {
-  await press(page, 'Create token');
+const create = (button: string) => async (page: Page) => {
+  await press(page, button);
   await page.getByRole('textbox', { name: 'Name' }).fill('laptop');
   await press(page, 'Create');
 };
 const PLACES = {
-  create: { path: '/tokens', api: own, open: create },
+  create: { path: '/tokens', api: own, open: create('Create a token') },
   rotate: {
     path: '/tokens',
     api: own,
     open: async (page: Page) => {
-      await press(page, 'Rotate token laptop');
-      await press(page, 'Rotate');
+      await press(page, 'Renew token laptop');
+      await press(page, 'Renew');
     },
   },
-  service: { path: `/admin/service-accounts/${SERVICE_ACCOUNT.id}`, api: ofService, open: create },
+  service: {
+    path: `/admin/service-accounts/${SERVICE_ACCOUNT.id}`,
+    api: ofService,
+    open: create('Create token'),
+  },
 };
 
 const shown = async (page: Page, agent: keyof typeof AGENTS) => {
@@ -76,7 +80,7 @@ for (const place of ['create', 'rotate', 'service'] as const) {
 
 test('a new token: nothing scrolls sideways', async ({ page, visual }) => {
   await visual.open('/tokens', { theme: 'light', width: 900, api: own });
-  await create(page);
+  await create('Create a token')(page);
   await shown(page, 'codex');
   await expectNoOverflow(page, '[role="dialog"], [role="dialog"] div:not(:has(> input))');
 });

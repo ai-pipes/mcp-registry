@@ -43,6 +43,10 @@ export function expiringSoon(tokens: TokenSummary[], now: Date): TokenSummary[] 
   );
 }
 
+/** Those that need a renewal: a token that a newer one of its name has replaced does not. */
+export const toRenew = (tokens: TokenSummary[], now: Date): TokenSummary[] =>
+  expiringSoon(newestByName(tokens, now), now);
+
 /** Whole days until the expiry: 0 on the last one. */
 export function daysLeft(expiresAt: string, now: Date): number {
   return Math.floor((Date.parse(expiresAt) - now.getTime()) / DAY_MS);

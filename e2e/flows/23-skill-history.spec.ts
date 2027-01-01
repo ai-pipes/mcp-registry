@@ -102,7 +102,7 @@ test('a version is compared and restored, at once or after a review, and agents 
 
   const readerPage = await guard.newPage();
   await signInWith(readerPage, reader.link);
-  await openPage(readerPage, nav.tokens);
+  await openPage(readerPage, nav.agents);
   const token = await createToken(readerPage, guard, /^\/api\/tokens$/, 'laptop');
   const agentGets = async (slug: string, which: 'first' | 'second') => {
     const text = await agentReads(request, base, token, slug);
