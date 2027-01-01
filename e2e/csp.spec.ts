@@ -552,6 +552,51 @@ for (const [path, section, heading, shows] of pages) {
   });
 }
 
+// The cards without the menu. Nobody is signed in on the first two; the last asks for no session.
+const SIGNED_OUT = new Set(['/', '/login#link=ll_example', '/consent/error?code=server_error']);
+const cards: [path: string, heading: string, shows: string][] = [
+  ['/', 'Sign in to MCP Registry', 'mcp-registry login-link'],
+  ['/login#link=ll_example', 'Sign in with a one-time link?', 'Continue only if you asked for it'],
+  ['/consent?request=r1', 'Claude Code wants to connect', 'Did you start this yourself?'],
+  [
+    '/consent/error?code=server_error',
+    'The agent could not connect',
+    'The gateway could not process the request.',
+  ],
+];
+
+for (const [path, heading, shows] of cards) {
+  test(`the card of ${path} renders under the strict CSP`, async ({ page }) => {
+    const checkCsp = await watchCsp(page);
+    await stubApi(page);
+    await page.route('**/api/auth/methods', (route) =>
+      route.fulfill({ json: { oidc: false, links: true } }),
+    );
+    await page.route('**/api/oauth/authorization', (route) =>
+      route.fulfill({
+        json: {
+          clientName: 'Claude Code',
+          clientUri: null,
+          redirectHost: '127.0.0.1:33418',
+          scope: 'mcp',
+          clientHost: 'claude.example.com',
+          loopbackRedirect: true,
+        },
+      }),
+    );
+    if (SIGNED_OUT.has(path)) {
+      await page.route('**/api/auth/me', (route) =>
+        route.fulfill({ status: 401, json: { error: { code: 'unauthenticated', message: 'x' } } }),
+      );
+    }
+    await page.goto(path);
+    await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+    await expect(page.getByText(shows).first()).toBeVisible();
+    await expect(page.getByRole('banner')).toHaveCount(0);
+    await checkCsp();
+  });
+}
+
 // The panel under the name and the menu of a phone are Base UI popups: placed by script, with the
 // page behind the menu locked.
 test('the account panel and the phone menu open under the strict CSP', async ({ page }) => {
