@@ -80,9 +80,9 @@ export function GroupsInput({
       inputValue={draft}
       onInputValueChange={(next, details) => {
         // The combobox clears the input when the list closes (a click elsewhere, Tab, Escape):
-        // what was typed is kept as a group rather than lost. Picking an item clears it as well,
-        // and typing it away is just typing.
-        const cleared = details.reason !== 'item-press' && details.reason !== 'input-change';
+        // what was typed is kept as a group rather than lost. Picking an item closes it as well, but
+        // then the text was only the search; and typing it away is just typing.
+        const cleared = details.reason !== 'input-change' && !details.isItemPress;
         if (next === '' && typed !== '' && cleared) addTyped();
         else onDraftChange(next);
       }}
