@@ -1,4 +1,5 @@
-// Scenario 3: an API token is shown once, then only its prefix; revoking ends it.
+// Scenario 3: an API token is shown once, until the person is done with it, then only its prefix;
+// revoking ends it and puts it behind "Show 1 old token".
 import {
   expect,
   strings,
@@ -77,9 +78,21 @@ test('a token and its connect command are shown once; afterwards only the prefix
   expect((await mcp(token)).status()).toBe(200);
   expect((await mcp(`${token}x`)).status()).toBe(401); // negative control: a wrong token is refused
 
-  // The dialog ignores Done while the token list is still being refreshed behind it (a UI quirk,
-  // see the report): wait for the new row, which proves the refresh is done, then close.
+  // The list behind the dialog has the new row, and a press outside of the dialog does not take the
+  // value away: only Done and Escape do.
   await expect(page.getByRole('row', { name: /laptop/, includeHidden: true })).toBeVisible();
+  const box = await dialog.boundingBox();
+  expect(box !== null && box.x > 10 && box.y > 10, 'the corner is outside of the dialog').toBe(
+    true,
+  );
+  await page.mouse.click(5, 5);
+  await expectSecretly(
+    dialog.getByRole('textbox', { name: t.token, exact: true }),
+    token,
+    'the token is still shown after a press outside',
+  );
+  // One that closes is on the page a moment longer.
+  await expect(dialog).toHaveAttribute('data-open');
   await dialog.getByRole('button', { name: t.done }).click();
   await expect(dialog).toBeHidden();
   await guard.secretGone(page, token, 'the token');
