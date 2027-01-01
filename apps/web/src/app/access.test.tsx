@@ -19,16 +19,16 @@ describe('routes and access', () => {
   });
 
   it.each([
-    ['invalid_state', 'The sign-in attempt expired'],
+    ['invalid_state', 'The sign-in took too long'],
     ['not_allowed', 'not in a group'],
-    ['disabled', 'disabled by an administrator'],
-    ['forbidden', 'suspended by your identity provider'],
-    ['idp_unavailable', 'The sign-in provider is unavailable'],
-    ['internal', 'Internal gateway error'],
-    ['something_new', 'Sign-in failed'],
-    ['__proto__', 'Sign-in failed'],
-    ['constructor', 'Sign-in failed'],
-    ['toString', 'Sign-in failed'],
+    ['disabled', 'An administrator turned off your account'],
+    ['forbidden', 'Your identity provider suspended your access'],
+    ['idp_unavailable', 'The sign-in provider does not answer'],
+    ['internal', 'The gateway failed to sign you in'],
+    ['something_new', 'The sign-in failed'],
+    ['__proto__', 'The sign-in failed'],
+    ['constructor', 'The sign-in failed'],
+    ['toString', 'The sign-in failed'],
   ])('/?loginError=%s shows a Russian message', async (code, text) => {
     server.use(http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated')));
     renderWithApp(routes, { route: `/?loginError=${code}` });

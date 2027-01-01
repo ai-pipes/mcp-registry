@@ -1,15 +1,21 @@
+import type { MeResponse } from '@mcp/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { api } from '@/api/client.ts';
-import { isApiError } from '@/api/errors.ts';
+import { isAnswerLost, isApiError } from '@/api/errors.ts';
 import { useAuthMethods } from '@/api/queries.ts';
+import { Bar } from '@/components/Bar.tsx';
+import { SoloActions, SoloLoading, SoloPage } from '@/components/SoloPage.tsx';
+import { VisibleText } from '@/components/VisibleText.tsx';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
+import { visibleText } from '@/lib/hiddenText.ts';
+import { notify } from '@/lib/notify.ts';
 import { forgetRequest, takeRequest } from '@/oauth/pendingRequest.ts';
 import { strings } from '@/strings.ts';
 import { reloadSession, useAuth } from './AuthProvider.tsx';
+
+const t = strings.login;
 
 const PREFIX = '#link=';
 const LOGIN_PATH = '/login';
@@ -28,14 +34,17 @@ function codeFrom(hash: string): string | null {
 
 type Phase = 'idle' | 'waiting' | 'confirm' | 'sending' | 'disabled';
 
+/** Who is signed in while the link is asked about. */
+type Session = 'none' | 'unknown' | { name: string };
+
 /**
  * Exchanges the one-time code of `<origin>/login#link=<code>` for a session. Sits above
  * `RequireAuth`. The fragment is honoured only on `/login` and is removed from the address at
  * once (the code never stays in the URL or the history). Nothing is sent until the person
  * presses the confirm button, whatever the session state: a link must never sign anyone in
  * silently (login CSRF: someone tricking a signed-out person into opening a link for the
- * attacker's account). A declined link sends nothing; a rejected one leaves a session that
- * exists (also one made meanwhile in another tab) untouched.
+ * attacker's account). A declined link sends nothing; one that did not work leaves a session that
+ * exists (also one made meanwhile in another tab) untouched, and says so.
  */
 export function LinkLogin() {
   const { hash, pathname, search } = useLocation();
@@ -44,6 +53,8 @@ export function LinkLogin() {
   const { status, me, sessionUnknown } = useAuth();
   const code = pathname === LOGIN_PATH ? codeFrom(hash) : null;
   const [phase, setPhase] = useState<Phase>(code !== null ? 'waiting' : 'idle');
+  // The card stays as it was answered: the session may change while the link is being sent.
+  const [answered, setAnswered] = useState<Session>('none');
   // Where the router was sent. The router applies a navigation in a React transition, so the
   // outlet stays hidden until the location really changed, or the route we are leaving (`/login`)
   // would render once more and redirect on its own.
@@ -98,14 +109,19 @@ export function LinkLogin() {
       finish(request === null ? '/' : `/consent?request=${encodeURIComponent(request)}`);
       return;
     }
-    // Another tab may have signed in meanwhile: a session that exists now wins, silently.
+    // Another tab may have signed in meanwhile, or a link whose answer was lost: a session that
+    // exists now wins, and nothing of the one before is kept.
     try {
-      await queryClient.invalidateQueries({ queryKey: ME_KEY });
+      await reloadSession(queryClient);
     } catch {
       // ignored on purpose: the cached state is used
     }
-    if (queryClient.getQueryData(ME_KEY) != null) {
-      forgetRequest(); // the consent request is not carried into a session found silently
+    const session = queryClient.getQueryState<MeResponse | null>(ME_KEY);
+    if (session?.data != null) {
+      forgetRequest(); // the consent request is not carried into a session that was only found
+      // Who was signed in before is not who is signed in now, when that could not be read.
+      const name = session.status === 'success' ? visibleText(session.data.name) : null;
+      notify.error(isAnswerLost(failure) ? t.linkUnanswered(name) : t.linkRejected(name));
       finish('/');
       return;
     }
@@ -129,34 +145,20 @@ export function LinkLogin() {
     setPhase('confirm');
   }, [phase, status, methods.isPending, linksOff]);
 
-  if (phase === 'disabled') {
-    return (
-      <ConfirmCard
-        title={strings.login.title}
-        hint={strings.login.linksDisabled}
-        cancelLabel={strings.login.linksDisabledBack}
-        onCancel={() => finish('/')}
-      />
-    );
-  }
+  if (phase === 'disabled') return <LinksOff onBack={() => finish('/')} />;
 
-  if (phase === 'confirm') {
-    const signedOut = status === 'signed-out' && !sessionUnknown;
+  if (phase === 'confirm' || phase === 'sending') {
+    const session: Session = sessionUnknown ? 'unknown' : me === null ? 'none' : { name: me.name };
     return (
       <ConfirmCard
-        title={signedOut ? strings.login.linkTitle : strings.login.switchTitle}
-        hint={
-          signedOut
-            ? strings.login.linkHint
-            : sessionUnknown
-              ? strings.login.switchHintUnknown
-              : strings.login.switchHint(me?.name ?? '')
-        }
-        cancelLabel={signedOut ? strings.login.linkCancel : strings.login.switchCancel}
+        session={phase === 'sending' ? answered : session}
+        sending={phase === 'sending'}
         onConfirm={() => {
           const link = held.current;
           held.current = null;
-          if (link !== null) void send(link);
+          if (link === null) return;
+          setAnswered(session);
+          void send(link);
         }}
         onCancel={() => {
           held.current = null;
@@ -165,53 +167,67 @@ export function LinkLogin() {
       />
     );
   }
-  if (phase !== 'idle' || (target !== null && !arrived)) {
-    return (
-      <div aria-busy="true" className="flex flex-col gap-3 p-6">
-        <span className="sr-only">{strings.common.loading}</span>
-        <Skeleton className="h-8 w-48" />
-      </div>
-    );
-  }
+  if (phase !== 'idle' || (target !== null && !arrived)) return <SoloLoading />;
   return <Outlet />;
 }
 
+/** The button that gets the focus when the card opens. */
+function useFirstFocus() {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    button.current?.focus();
+  }, []);
+  return button;
+}
+
+function LinksOff({ onBack }: { onBack: () => void }) {
+  const back = useFirstFocus();
+  return (
+    <SoloPage title={t.linksDisabledTitle}>
+      <p>{t.linksDisabled}</p>
+      <div>
+        <Button ref={back} variant="outline" onClick={onBack}>
+          {t.linksDisabledBack}
+        </Button>
+      </div>
+    </SoloPage>
+  );
+}
+
 function ConfirmCard({
-  title,
-  hint,
-  cancelLabel,
+  session,
+  sending,
   onConfirm,
   onCancel,
 }: {
-  title: string;
-  hint: string;
-  cancelLabel: string;
-  onConfirm?: () => void;
+  session: Session;
+  sending: boolean;
+  onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const safe = useRef<HTMLButtonElement>(null);
   // The safe choice gets the focus, so a stray Enter cannot sign anyone in.
-  useEffect(() => {
-    safe.current?.focus();
-  }, []);
+  const safe = useFirstFocus();
   return (
-    <main className="flex min-h-svh items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle>
-            <h1 className="text-xl font-semibold">{title}</h1>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <p className="text-sm text-muted-foreground">{hint}</p>
-          {onConfirm !== undefined && (
-            <Button onClick={onConfirm}>{strings.login.switchConfirm}</Button>
-          )}
-          <Button ref={safe} variant="outline" onClick={onCancel}>
-            {cancelLabel}
-          </Button>
-        </CardContent>
-      </Card>
-    </main>
+    <SoloPage title={t.linkTitle}>
+      <p>{t.linkHint}</p>
+      {session === 'unknown' && <Bar>{t.linkSessionUnknown}</Bar>}
+      {typeof session === 'object' && (
+        <Bar>
+          {t.linkSignedInAs}{' '}
+          <b className="font-semibold">
+            <VisibleText text={session.name} />
+          </b>
+          . {t.linkForOther}
+        </Bar>
+      )}
+      <SoloActions>
+        <Button disabled={sending} onClick={onConfirm}>
+          {sending ? t.linkSending : t.switchConfirm}
+        </Button>
+        <Button ref={safe} variant="outline" disabled={sending} onClick={onCancel}>
+          {session === 'none' ? t.linkCancel : t.switchCancel}
+        </Button>
+      </SoloActions>
+    </SoloPage>
   );
 }

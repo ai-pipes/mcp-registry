@@ -67,5 +67,6 @@ test('a signed-out reload on a deep link shows the sign-in page at the same addr
   await expect(page.getByRole('heading', { level: 1, name: strings.login.title })).toBeVisible();
   await reloadDocument(page);
   await expect(page.getByRole('heading', { level: 1, name: strings.login.title })).toBeVisible();
+  await expect(page.getByText(strings.login.sessionEnded.nobody)).toHaveCount(0); // none has
   await expect(page).toHaveURL(`${base}/admin/servers/new`);
 });

@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react';
+import type { UserEvent } from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { routes } from '@/app/routes.tsx';
@@ -117,5 +118,95 @@ describe('drafts and the session', () => {
     renderWithApp(routes, { route: QUIET });
     expect(await screen.findByRole('button', { name: 'Anna, account' })).toBeTruthy();
     await waitFor(() => expect(draftKeys()).toEqual([KEY]));
+  });
+});
+
+const ended = () => screen.queryByText(/Your session ended\./);
+const signInLink = () => screen.findByRole('link', { name: 'Sign in with SSO' });
+const pressSignOut = async (user: UserEvent) => {
+  await openAccount(user);
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+};
+
+describe('a session that ended', () => {
+  it('is told when the server answers 401 to somebody who was signed in', async () => {
+    signIn();
+    server.use(
+      http.get('/api/tokens', () => errorResponse(401, 'unauthenticated')),
+      http.get('/api/oauth/grants', () => errorResponse(401, 'unauthenticated')),
+    );
+    renderWithApp(routes, { route: '/tokens' });
+    await signInLink();
+    expect(ended()?.textContent).toBe('Your session ended. Sign in again to go on from this page.');
+  });
+
+  it('is not told to somebody who was not signed in', async () => {
+    server.use(http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated')));
+    renderWithApp(routes, { route: '/tokens' });
+    await signInLink();
+    expect(ended()).toBeNull();
+  });
+
+  it.each([204, 401])('is not told after "Sign out" that was answered %i', async (status) => {
+    signIn();
+    server.use(
+      http.post('/api/auth/logout', () =>
+        status === 204
+          ? new HttpResponse(null, { status })
+          : errorResponse(status, 'unauthenticated'),
+      ),
+    );
+    const { user } = renderWithApp(routes, { route: QUIET });
+    await pressSignOut(user);
+    await signInLink();
+    expect(ended()).toBeNull();
+  });
+
+  it('is not told when "Sign out" worked but its answer was lost', async () => {
+    signIn();
+    const { user } = renderWithApp(routes, { route: QUIET });
+    await openAccount(user);
+    server.use(
+      http.post('/api/auth/logout', () => HttpResponse.error()),
+      http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated')),
+    );
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await signInLink();
+    expect(ended()).toBeNull();
+  });
+
+  it('is told again after a "Sign out" that failed', async () => {
+    signIn();
+    server.use(http.post('/api/auth/logout', () => errorResponse(500, 'internal')));
+    const { user, queryClient } = renderWithApp(routes, { route: QUIET });
+    await pressSignOut(user);
+    await screen.findByRole('alert');
+    server.use(http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated')));
+    await queryClient.refetchQueries({ queryKey: ['auth', 'me'] });
+    await signInLink();
+    expect(ended()).toBeTruthy();
+  });
+
+  it('is forgotten with the next sign-in', async () => {
+    signIn();
+    server.use(
+      http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated'), { once: true }),
+      http.post('/api/auth/logout', () => new HttpResponse(null, { status: 204 })),
+    );
+    const { user, queryClient } = renderWithApp(routes, { route: QUIET });
+    await signInLink();
+    const askAgain = () => queryClient.refetchQueries({ queryKey: ['auth', 'me'] });
+    await askAgain(); // signed in
+    await screen.findByRole('button', { name: 'Anna, account' });
+    server.use(
+      http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated'), { once: true }),
+    );
+    await askAgain();
+    await signInLink();
+    expect(ended()).toBeTruthy();
+    await askAgain(); // signed in once more
+    await pressSignOut(user);
+    await signInLink();
+    expect(ended()).toBeNull();
   });
 });

@@ -1,9 +1,13 @@
 import { useSearchParams } from 'react-router';
 import { useAuthMethods } from '@/api/queries.ts';
+import { Bar } from '@/components/Bar.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
+import { SoloLoading, SoloPage } from '@/components/SoloPage.tsx';
 import { buttonVariants } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { CopyBlock, CopyGroup } from '@/home/CopyBlock.tsx';
 import { strings } from '@/strings.ts';
+
+const t = strings.login;
 
 const DEFAULT_RETURN = '/';
 
@@ -23,52 +27,60 @@ function safeReturnTo(path: string): string {
  * is a plain link to `/api/auth/login`, which redirects there and brings the visitor back to
  * `returnTo`. A failed login comes back as `/?loginError=<code>` (a fixed set of codes).
  */
-export function LoginPage({ returnTo }: { returnTo: string }) {
+export function LoginPage({
+  returnTo,
+  sessionEnded = false,
+}: {
+  returnTo: string;
+  sessionEnded?: boolean;
+}) {
   const [params] = useSearchParams();
-  // No answer (yet, or failed) is treated as SSO: the button is the safe default.
   const methods = useAuthMethods();
+  if (methods.isPending) return <SoloLoading />;
+  // No answer is treated as SSO: the button is the safe default.
+  const way = methods.data?.oidc !== false ? 'sso' : methods.data.links ? 'link' : 'nobody';
   const code = params.get('loginError');
   const href = `/api/auth/login?returnTo=${encodeURIComponent(safeReturnTo(returnTo))}`;
   return (
-    <main className="flex min-h-svh items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle>
-            <h1 className="text-xl font-semibold">{strings.login.title}</h1>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          {code !== null && (
-            <ErrorAlert
-              title={strings.login.errorTitle}
-              message={
-                Object.hasOwn(strings.login.errors, code)
-                  ? strings.login.errors[code]
-                  : strings.login.errors.unknown
-              }
-            />
-          )}
-          {methods.isPending ? null : methods.data?.oidc === false ? (
-            !methods.data.links ? (
-              <p className="text-sm text-muted-foreground">{strings.login.linksDisabled}</p>
-            ) : (
-              <>
-                <p className="text-sm text-muted-foreground">{strings.login.localHint}</p>
-                <code className="rounded-md bg-muted px-3 py-2 font-mono text-sm">
-                  {strings.login.localCommand}
-                </code>
-              </>
-            )
-          ) : (
-            <>
-              <p className="text-sm text-muted-foreground">{strings.login.hint}</p>
-              <a href={href} className={buttonVariants()}>
-                {strings.login.submit}
-              </a>
-            </>
-          )}
-        </CardContent>
-      </Card>
-    </main>
+    <SoloPage title={t.title}>
+      {code !== null ? (
+        <ErrorAlert
+          title={t.errorTitle}
+          message={Object.hasOwn(t.errors, code) ? t.errors[code] : t.errors['unknown']}
+        />
+      ) : (
+        sessionEnded && (
+          <div role="status">
+            <Bar>{t.sessionEnded[way]}</Bar>
+          </div>
+        )
+      )}
+      {way === 'sso' && (
+        <>
+          <p className="text-muted-foreground">{t.hint}</p>
+          <div>
+            <a href={href} className={buttonVariants()}>
+              {t.submit}
+            </a>
+          </div>
+        </>
+      )}
+      {way === 'link' && (
+        <>
+          <p>{t.localHint}</p>
+          <CopyGroup>
+            <CopyBlock label={t.localCommandLabel} value={t.localCommand} />
+          </CopyGroup>
+          <p className="text-[0.8125rem] text-muted-foreground">
+            <code className="font-mono">{t.localSub}</code> {t.localNote}
+          </p>
+        </>
+      )}
+      {way === 'nobody' && (
+        <p>
+          <b className="font-semibold">{t.nobodyTitle}</b> {t.nobodyHint}
+        </p>
+      )}
+    </SoloPage>
   );
 }

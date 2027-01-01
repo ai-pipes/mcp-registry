@@ -1,5 +1,5 @@
 import { screen, waitFor } from '@testing-library/react';
-import { HttpResponse, http } from 'msw';
+import { delay, HttpResponse, http } from 'msw';
 import { StrictMode } from 'react';
 import { Outlet } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
@@ -24,7 +24,17 @@ function AfterSession() {
 }
 
 const signedOut = http.get('/api/auth/me', () => errorResponse(401, 'unauthenticated'));
+/** What the one message says; an error is also put, in words alone, where it is announced. */
+const toast = async () =>
+  (
+    await screen.findByText(/^The (link did not work|gateway did not answer about the link)\./, {
+      selector: '[role="group"] *',
+    })
+  ).textContent;
 const home = () => screen.findByRole('group', { name: 'Home' });
+
+const card = () => screen.getByRole('main').textContent;
+const off = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name }).disabled;
 
 describe('LinkLogin', () => {
   const bodies: unknown[] = [];
@@ -114,7 +124,7 @@ describe('LinkLogin', () => {
     const { user, router } = renderWithApp(routes, { route: '/login#link=bad' });
     await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('invalid, expired or already used');
+    expect(alert.textContent).toContain('not valid, has expired or was already used');
     expect(router.state.location.hash).toBe('');
   });
 
@@ -125,7 +135,8 @@ describe('LinkLogin', () => {
     ctl.appear(); // another tab signed in
     await user.click(confirm);
     await home();
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await toast()).toBe('The link did not work. You are signed in as Anna.');
+    expect(screen.queryByText(strings.login.errorTitle)).toBeNull();
   });
 
   it('shows rate_limited text when the server answers 429', async () => {
@@ -133,7 +144,7 @@ describe('LinkLogin', () => {
     const { user } = renderWithApp(routes, { route: '/login#link=ll_x' });
     await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('Too many failed sign-in attempts');
+    expect(alert.textContent).toContain('Too many failed attempts');
   });
 
   describe('with a session', () => {
@@ -163,10 +174,14 @@ describe('LinkLogin', () => {
     it('asks before replacing an existing session', async () => {
       signedIn(204);
       const { router } = renderWithApp(routes, { route: '/login#link=ll_x' });
-      expect(await screen.findByRole('heading', { name: 'Sign in with this link?' })).toBeTruthy();
-      expect(screen.getByText(/You are signed in as Anna\./)).toBeTruthy();
+      expect(
+        await screen.findByRole('heading', { name: 'Sign in with a one-time link?' }),
+      ).toBeTruthy();
+      expect(screen.getByRole('main').textContent).toContain(
+        'You are signed in as Anna. The link may be for someone else.',
+      );
       await new Promise((r) => setTimeout(r, 300)); // a late send would show up here
-      expect(screen.getByRole('heading', { name: 'Sign in with this link?' })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Sign in with a one-time link?' })).toBeTruthy();
       expect(sessionBodies).toEqual([]);
       expect(router.state.location.hash).toBe('');
     });
@@ -206,7 +221,100 @@ describe('LinkLogin', () => {
       await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
       await home();
       expect(sessionBodies).toEqual([{ code: 'll_x' }]);
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(await toast()).toBe('The link did not work. You are signed in as Anna.');
+      expect(screen.queryByText(strings.login.errorTitle)).toBeNull();
+      expect(document.body.textContent).not.toContain('ll_x');
+    });
+
+    it.each([
+      ['the connection broke', () => HttpResponse.error()],
+      ['a proxy answered', () => new HttpResponse('Bad gateway', { status: 502 })],
+    ])('says that the answer about the link was lost: %s', async (_, answer) => {
+      signedIn(401);
+      server.use(http.post('/api/auth/link', answer));
+      const { user } = renderWithApp(routes, { route: '/login#link=ll_x' });
+      await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
+      await home();
+      expect(await toast()).toBe(
+        'The gateway did not answer about the link. You are signed in as Anna.',
+      );
+      expect(document.body.textContent).not.toContain('ll_x');
+    });
+
+    it('names the person who is signed in after the link, and shows nothing of the one before', async () => {
+      signedIn(401);
+      let name = 'Anna';
+      server.use(
+        http.get('/api/auth/me', () =>
+          HttpResponse.json({ userId: name, name, role: 'member', groups: [] }),
+        ),
+        http.post('/api/auth/link', () => {
+          name = 'Bo\u202eris';
+          return HttpResponse.error();
+        }),
+      );
+      const { user, queryClient } = renderWithApp(routes, { route: '/login#link=ll_x' });
+      const confirm = await screen.findByRole('button', { name: 'Sign in with the link' });
+      queryClient.setQueryData(['kept'], 'of Anna');
+      await user.click(confirm);
+      await home();
+      expect(await toast()).toBe(
+        'The gateway did not answer about the link. You are signed in as BoU+202Eris.',
+      );
+      expect(queryClient.getQueryData(['kept'])).toBeUndefined();
+    });
+
+    it.each([
+      [
+        'rejected',
+        () => errorResponse(401, 'invalid_link'),
+        'The link did not work. The gateway could not check whether you are signed in now.',
+      ],
+      [
+        'unanswered',
+        () => HttpResponse.error(),
+        'The gateway did not answer about the link. It could not check whether you are signed in now.',
+      ],
+    ])(
+      'names nobody when the session cannot be checked after a link that was %s',
+      async (_, answer, text) => {
+        signedIn(401);
+        const { user } = renderWithApp(routes, { route: '/login#link=ll_x' });
+        const confirm = await screen.findByRole('button', { name: 'Sign in with the link' });
+        server.use(
+          http.get('/api/auth/me', () => errorResponse(500, 'internal')),
+          http.post('/api/auth/link', answer),
+        );
+        await user.click(confirm);
+        await home();
+        expect(await toast()).toBe(text);
+      },
+    );
+
+    it('keeps the card as it was while the link is sent, with both buttons off', async () => {
+      signedIn(204);
+      let meAsked = 0;
+      server.use(
+        http.get('/api/auth/me', async () => {
+          meAsked += 1;
+          if (meAsked > 1) await delay(100);
+          const name = meAsked > 1 ? 'Boris' : 'Anna';
+          return HttpResponse.json({ userId: name, name, role: 'member', groups: [] });
+        }),
+        http.post('/api/auth/link', async () => {
+          await delay(100);
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      const { user } = renderWithApp(routes, { route: '/login#link=ll_x' });
+      await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
+      expect(off('Signing in…')).toBe(true);
+      expect(off('Stay signed in')).toBe(true);
+      expect(card()).toContain('You are signed in as Anna.');
+      await waitFor(() => expect(meAsked).toBe(2)); // the link was accepted
+      expect(off('Signing in…')).toBe(true);
+      expect(card()).toContain('You are signed in as Anna.');
+      await home();
     });
   });
 
@@ -226,7 +334,7 @@ describe('LinkLogin', () => {
 
     it('does not send the code when the session check fails', async () => {
       renderWithApp(routes, { route: '/login#link=ll_x' });
-      expect(await screen.findByText(strings.login.switchHintUnknown)).toBeTruthy();
+      expect(await screen.findByText(strings.login.linkSessionUnknown)).toBeTruthy();
       await new Promise((r) => setTimeout(r, 300));
       expect(sessionBodies).toEqual([]);
     });

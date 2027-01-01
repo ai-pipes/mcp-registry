@@ -34,9 +34,11 @@ test('an expired session shows the sign-in page at the next action', async ({ pa
 
   await openPage(page, strings.nav.tools);
   await expect(page.getByRole('heading', { level: 1, name: strings.login.title })).toBeVisible();
+  // This stack has no identity provider: a link is the way back, and it leads to Home.
+  await expect(page.getByText(strings.login.sessionEnded.link, { exact: true })).toBeVisible();
   await expect(page.getByText(strings.errors.unknown)).toHaveCount(0);
   await expect(page.getByText(strings.login.errorTitle)).toHaveCount(0);
-  await expect(page).toHaveURL(`${base}/catalog`); // the same address; signing in returns here
+  await expect(page).toHaveURL(`${base}/catalog`); // the same address
 
   await openPage(otherPage, strings.nav.tokens);
   await expect(

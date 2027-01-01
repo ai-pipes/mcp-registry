@@ -21,7 +21,7 @@ function KeepConsentRequest({ pathname, search }: { pathname: string; search: st
 
 /** Layout route: renders its children for a signed-in user, else the login page in place. */
 export function RequireAuth() {
-  const { status } = useAuth();
+  const { status, sessionEnded } = useAuth();
   const { pathname, search } = useLocation();
   if (status === 'loading') {
     return (
@@ -39,7 +39,7 @@ export function RequireAuth() {
     return (
       <>
         <KeepConsentRequest pathname={pathname} search={search} />
-        <LoginPage returnTo={rest ? `${pathname}?${rest}` : pathname} />
+        <LoginPage returnTo={rest ? `${pathname}?${rest}` : pathname} sessionEnded={sessionEnded} />
       </>
     );
   }

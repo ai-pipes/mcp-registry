@@ -1240,40 +1240,64 @@ export const strings = {
   },
   login: {
     title: 'Sign in to MCP Registry',
-    hint: "Sign-in uses your organization's single sign-on (OIDC).",
+    hint: 'Your organization signs you in, and you come back here.',
     submit: 'Sign in with SSO',
+    sessionEnded: {
+      sso: 'Your session ended. Sign in again to go on from this page.',
+      // A link leads to Home.
+      link: 'Your session ended. Sign in again.',
+      nobody: 'Your session ended.',
+    },
     localHint:
-      'Single sign-on is not configured. Sign in with a one-time link created on the server:',
-    switchTitle: 'Sign in with this link?',
-    switchHint: (name: string) =>
-      `You are signed in as ${name}. This link signs you in as the person it was created for.`,
-    switchHintUnknown:
-      'Your current sign-in could not be checked. This link signs you in as the person it was created for.',
+      'Single sign-on is not set up here. You sign in with a one-time link. Whoever runs this gateway makes it on the server with this command:',
+    localCommandLabel: 'the command that makes a sign-in link',
+    localCommand: 'mcp-registry login-link <sub>',
+    localSub: '<sub>',
+    localNote: 'is the ID of the person. Open the link in this browser. It works once.',
+    nobodyTitle: 'Nobody can sign in now.',
+    nobodyHint:
+      'Single sign-on is not set up, and sign-in links are turned off. Whoever runs this gateway can change that.',
     linkTitle: 'Sign in with a one-time link?',
     linkHint:
-      'This link signs you in as the person it was created for. Continue only if you asked for this link or your administrator gave it to you.',
+      'It signs you in as the person it was made for. Continue only if you asked for it or your administrator gave it to you.',
+    /** The name of the person follows. */
+    linkSignedInAs: 'You are signed in as',
+    linkForOther: 'The link may be for someone else.',
+    linkSessionUnknown:
+      'The gateway could not check whether you are signed in now. The link may be for someone else.',
     linkCancel: 'Cancel',
     switchConfirm: 'Sign in with the link',
     switchCancel: 'Stay signed in',
-    localCommand: 'mcp-registry login-link <sub>',
-    linksDisabled: 'Sign-in links are disabled on this server.',
+    linkSending: 'Signing in…',
+    /** `name` is null when the gateway did not say who is signed in. */
+    linkRejected: (name: string | null) =>
+      name === null
+        ? 'The link did not work. The gateway could not check whether you are signed in now.'
+        : `The link did not work. You are signed in as ${name}.`,
+    linkUnanswered: (name: string | null) =>
+      name === null
+        ? 'The gateway did not answer about the link. It could not check whether you are signed in now.'
+        : `The gateway did not answer about the link. You are signed in as ${name}.`,
+    linksDisabledTitle: 'Sign-in links are turned off',
+    linksDisabled: 'This gateway does not accept one-time links. Nothing was sent.',
     linksDisabledBack: 'Back to sign-in',
-    errorTitle: 'Sign-in failed',
+    errorTitle: 'You could not sign in',
     errors: {
-      invalid_state: 'The sign-in attempt expired or was interrupted. Try signing in again.',
-      not_allowed: 'Your account is not in a group that is allowed to sign in.',
-      disabled: 'Your account has been disabled by an administrator.',
+      invalid_state: 'The sign-in took too long or was interrupted. Try again.',
+      not_allowed:
+        'Your account is not in a group that may sign in. Ask your administrator for access.',
+      disabled: 'An administrator turned off your account.',
       // POST /api/auth/link answers forbidden when the identity provider (SCIM) suspended the person.
       forbidden:
-        'Your access is suspended by your identity provider. Ask your administrator to restore your groups there.',
-      idp_unavailable: 'The sign-in provider is unavailable. Try again later.',
-      invalid_link: 'This sign-in link is invalid, expired or already used. Create a new one.',
-      rate_limited: 'Too many failed sign-in attempts. Wait a minute and try again.',
-      oidc_not_configured: 'Single sign-on is not configured on this server.',
+        'Your identity provider suspended your access. Ask your administrator to restore your groups there.',
+      idp_unavailable: 'The sign-in provider does not answer. Try again later.',
+      invalid_link: 'This link is not valid, has expired or was already used. Ask for a new one.',
+      rate_limited: 'Too many failed attempts. Wait a minute and try again.',
+      oidc_not_configured: 'Single sign-on is not set up on this gateway.',
       // POST /api/auth/link answers not_found only when LOGIN_LINKS=off.
-      not_found: 'Sign-in links are disabled on this server.',
-      internal: 'Internal gateway error. Try signing in later.',
-      unknown: 'Sign-in failed. Try again.',
+      not_found: 'Sign-in links are turned off on this gateway.',
+      internal: 'The gateway failed to sign you in. Try again later.',
+      unknown: 'The sign-in failed. Try again.',
     } as Record<string, string>,
   },
   tokens: {
