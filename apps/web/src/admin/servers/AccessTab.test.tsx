@@ -450,6 +450,30 @@ const lose = (app: ServerApp, stored: boolean, respond = () => HttpResponse.erro
   );
 
 describe('an edit whose answer was lost', () => {
+  it('or came after the change of another: that one is shown, with nothing to choose', async () => {
+    const app = mount({ view: { access: open('dev') } });
+    await add(app, 'ops');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.put(PATH, async ({ request }) => {
+        const answer = app.gateway.save(UpdateServerRequest.parse(await request.json()));
+        await held;
+        return answer;
+      }),
+    );
+    await pressSave(app);
+    await waitFor(() => expect(app.gateway.view.version).toBe(1));
+    app.gateway.change({ name: 'Gitea two', access: open('theirs') });
+    await app.refresh();
+    await screen.findByRole('heading', { level: 1, name: /Gitea two/ });
+    release();
+    await screen.findByText('Access saved');
+    await waitFor(() => expect(chip('theirs')).toBeTruthy());
+    expect(chip('ops')).toBeNull();
+    expect(screen.queryByText(SOMEONE)).toBeNull();
+  });
+
   it('is saved when the server has it', async () => {
     const app = mount({ view: { access: open('dev') } });
     await add(app, 'ops');

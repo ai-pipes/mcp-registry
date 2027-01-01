@@ -408,7 +408,8 @@ describe('the key', () => {
     app.log.length = 0;
     await press(app);
     await saved();
-    expect(app.log.slice(0, 3)).toEqual(['settings', 'secret', 'read']);
+    expect(app.log.slice(0, 4)).toEqual(['settings', 'read', 'secret', 'read']);
+    expect(app.log.filter((what) => what === 'secret')).toHaveLength(1);
     expect(screen.getByText('Saved')).toBeTruthy();
     expect(screen.queryByText(/was cleared/)).toBeNull();
     await fill(app, 'Name', 'Gitea two');
@@ -819,8 +820,63 @@ describe('a typed key and where it goes', () => {
       return HttpResponse.json(app.gateway.view);
     });
     await press(app);
-    expect(await alertText()).toContain('The key you typed was not sent');
+    expect(await alertText()).toContain('The settings are saved, but the key is not');
     expect(app.log).not.toContain('secret');
+  });
+
+  it('is not sent when the address was moved before the answer about the settings came', async () => {
+    const app = mount(shared());
+    await fill(app, 'Name', 'Gitea two');
+    await fill(app, 'Key', TYPED);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.put(PATH, async ({ request }) => {
+        const answer = app.gateway.save(UpdateServerRequest.parse(await request.json()));
+        await held;
+        return answer;
+      }),
+    );
+    await press(app);
+    await waitFor(() => expect(app.gateway.view.version).toBe(1));
+    app.gateway.change({ url: THEIRS });
+    await app.refresh();
+    await waitFor(() => expect(screen.getByText('theirs.example')).toBeTruthy());
+    release();
+    expect(await alertText()).toContain('The settings are saved, but the key is not');
+    expect(app.log).not.toContain('secret');
+    expect((await field('Key')).value).toBe('');
+    // The change of the name is saved: nothing is left to choose between.
+    expect(noChangedBar()).toBe(true);
+    expect((await field('Name')).value).toBe('Gitea two');
+    expect((await field('Address')).value).toBe(THEIRS);
+    await isClean();
+  });
+
+  it('is not sent when the server cannot be read after the settings were saved', async () => {
+    const app = mount(shared());
+    await fill(app, 'Name', 'Gitea two');
+    await fill(app, 'Key', TYPED);
+    server.use(http.get(PATH, () => HttpResponse.error()));
+    await press(app);
+    const text = await alertText();
+    expect(text).toContain('The settings are saved, but the key is not');
+    expect(text).toContain('could not check that the address is still the same');
+    expect(app.log).not.toContain('secret');
+    expect(app.gateway.view.name).toBe('Gitea two');
+  });
+
+  it('goes to an own address that was pasted with a tab inside', async () => {
+    const app = mount(shared());
+    await fill(app, 'Address', 'https://own.exa\tmple/m\tcp');
+    await fill(app, 'Key', TYPED);
+    await press(app);
+    await saved();
+    expect(app.log).toContain('secret');
+    expect(app.gateway.view).toMatchObject({ url: OWN, secretSet: true });
+    expect(noChangedBar()).toBe(true);
+    expect((await field('Address')).value).toBe(OWN);
+    await isClean();
   });
 
   it('typed while the own new address is saved, is not taken for one that somebody moved', async () => {

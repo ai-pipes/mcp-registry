@@ -34,7 +34,7 @@ interface Problem {
 
 /** What is chosen in Access and not saved yet. The page holds it: it outlives a look at another tab. */
 export function useAccessEdit(server: ServerView) {
-  const { sending, contest, overwrite, undo, set, ...part } = useServerPart(server, ACCESS);
+  const { sending, stored, contest, overwrite, undo, set, ...part } = useServerPart(server, ACCESS);
   const { value, dirty, base, changed } = part;
   const { problem, tell, clear } = useProblem<Problem>();
   const savePart = useSavePart(server.slug);
@@ -48,7 +48,10 @@ export function useAccessEdit(server: ServerView) {
         body: (latest) => ({ ...bodyOf(latest), access: accessInputOf(chosen) }),
       }),
     onSuccess: (outcome) => {
-      if (outcome.is === 'saved') return notify.success(t.saved);
+      if (outcome.is === 'saved') {
+        stored(outcome.server);
+        return notify.success(t.saved);
+      }
       const told = toldOf(outcome, { sending, contest }, t);
       if (told) tell(told);
     },

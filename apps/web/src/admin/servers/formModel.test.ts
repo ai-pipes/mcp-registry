@@ -254,6 +254,18 @@ describe('differing', () => {
     ).toEqual(['Scopes', 'Revoke address', 'Extra parameters of the authorize address']);
   });
 
+  it('takes an address without the tabs and line breaks that no address keeps', () => {
+    const view = { ...oauth({}), secretSet: true };
+    const typed = of(view, {
+      url: ` ${view.url.replace('://', '://\t')}\n`,
+      authorizeUrl: `${of(view).authorizeUrl}\r\n`,
+      tokenUrl: of(view).tokenUrl.replace('://', '://\t'),
+    });
+    expect(differing(of(view), typed)).toEqual([]);
+    expect(secretResetReason(view, typed)).toBeNull();
+    expect(build(typed, 'edit')).toMatchObject({ ok: true, body: { url: view.url } });
+  });
+
   it('takes what is not a number for a change', () => {
     const view = key();
     expect(SETTINGS.same(of(view), of(view, { dailyLimit: 'many' }))).toBe(false);

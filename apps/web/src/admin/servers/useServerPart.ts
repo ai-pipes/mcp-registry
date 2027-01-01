@@ -7,6 +7,10 @@ export interface PartOf<V> {
   same: (a: V, b: V) => boolean;
 }
 
+/** Whether `a` is a later answer than `b`. An older replica tells no version: then nobody knows. */
+export const isNewer = (a: ServerView | undefined, b: ServerView) =>
+  a?.version !== undefined && b.version !== undefined && a.version > b.version;
+
 interface Edit<V> {
   value: V;
   /** The server that `value` is saved over. */
@@ -74,6 +78,17 @@ export function useServerPart<V>(server: ServerView, part: PartOf<V>) {
     /** `value` is on its way to the server; undefined: the last one was refused. */
     sending: (value: V | undefined) =>
       patch(() => ({ sent: value === undefined ? undefined : { value } })),
+    /** `answer` has what was sent. It may come after a newer one, which was taken for a conflict. */
+    stored: (answer: ServerView) =>
+      setEdit((before) =>
+        before && isNewer(before.seen, answer)
+          ? settle(
+              { ...before, base: answer, seen: answer, sent: undefined, contested: false },
+              before.seen,
+              part,
+            )
+          : before,
+      ),
     /** The server refuses the version although the part is the same: the person decides. */
     contest: () => patch(() => ({ contested: true })),
   };

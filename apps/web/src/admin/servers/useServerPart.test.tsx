@@ -28,6 +28,7 @@ function open(first: ServerView) {
     overwrite: () => act(() => result.current.overwrite()),
     sending: (value: string | undefined) => act(() => result.current.sending(value)),
     contest: () => act(() => result.current.contest()),
+    stored: (server: ServerView) => act(() => result.current.stored(server)),
   };
 }
 
@@ -99,6 +100,23 @@ describe('useServerPart', () => {
     part.answer(view('theirs', 1));
     part.set('a');
     expect(part.now()).toEqual({ value: 'a', dirty: true, from: 0, changed: 'theirs' });
+  });
+
+  it('a late answer about what was saved leaves nothing to choose, unless more was typed', () => {
+    const part = open(view('a', 0));
+    part.set('sent');
+    part.sending('sent');
+    part.answer(view('theirs', 2));
+    expect(part.now()).toMatchObject({ value: 'sent', changed: 'theirs' });
+    part.stored(view('sent', 1));
+    expect(part.now()).toEqual({ value: 'theirs', dirty: false, from: 2, changed: null });
+
+    part.set('sent');
+    part.sending('sent');
+    part.set('sent and more');
+    part.answer(view('a', 4));
+    part.stored(view('sent', 3));
+    expect(part.now()).toEqual({ value: 'sent and more', dirty: true, from: 3, changed: 'a' });
   });
 
   it('what was sent from here is nobody else’s change, whatever is typed since', () => {

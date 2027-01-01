@@ -88,7 +88,10 @@ function secretRefusal(error: unknown): string {
 export function useSettingsEdit(server: ServerView) {
   const { slug } = server;
   const client = useQueryClient();
-  const { sending, contest, overwrite, undo, set, ...part } = useServerPart(server, SETTINGS);
+  const { sending, stored, contest, overwrite, undo, set, ...part } = useServerPart(
+    server,
+    SETTINGS,
+  );
   const { value, base, changed } = part;
   const [typed, setTyped] = useState<Typed | null>(null);
   // What was saved, or may have been, in a way that clears the secret.
@@ -125,7 +128,7 @@ export function useSettingsEdit(server: ServerView) {
 
   const words = t.secret[secretKindOf(value)];
 
-  /** True when the settings are stored, and a secret may go after them. */
+  /** True when the settings are stored. */
   async function saveSettings(from: ServerView, body: Settings): Promise<boolean> {
     const secretNotSent = typed !== null;
     if (changed) overwrite();
@@ -134,12 +137,11 @@ export function useSettingsEdit(server: ServerView) {
     try {
       const outcome = await settingsSave.mutateAsync({ from, chosen: value, body });
       if (outcome.is === 'saved') {
-        const stored = SETTINGS.read(outcome.server);
+        stored(outcome.server);
+        const over = SETTINGS.read(outcome.server);
         // What is typed by now was typed over this.
-        setTyped((now) => (now && now !== typed ? { ...now, over: stored } : now));
-        if (!typed || secretMoves(stored, value) === null) return true;
-        setMoved(typed.what);
-        return false;
+        setTyped((now) => (now && now !== typed ? { ...now, over } : now));
+        return true;
       }
       const told = toldOf(outcome, { sending, contest }, t);
       if (told || secretNotSent) tell({ about: 'settings', ...told, secretNotSent });
@@ -150,22 +152,25 @@ export function useSettingsEdit(server: ServerView) {
     return false;
   }
 
-  /** Whether the secret alone may go: the server still sends it where the page says. */
-  async function mayGo(): Promise<boolean> {
-    let text: string;
-    try {
-      const now = await readServer();
-      if (secretMoves(SETTINGS.read(now), value) === null) return true;
-      text = t.movedMeanwhile;
-    } catch {
-      text = t.notRead;
+  /**
+   * True when the secret is stored. It goes only when the server, read anew, sends it where the form
+   * said: an answer about the settings may be older than somebody else's change.
+   */
+  async function sendSecret(
+    { text: secret, what }: Typed,
+    withSettings: boolean,
+  ): Promise<boolean> {
+    const before = await readServer().catch(() => null);
+    const strayed = before !== null && secretMoves(SETTINGS.read(before), value) !== null;
+    if (!before || strayed) {
+      if (strayed) setMoved(what);
+      tell({
+        about: 'secret',
+        title: withSettings ? words.onlySettings : words.notSent,
+        text: strayed ? t.movedMeanwhile : t.notRead,
+      });
+      return false;
     }
-    tell({ about: 'secret', title: words.notSent, text });
-    return false;
-  }
-
-  /** True when the secret is stored. */
-  async function sendSecret({ text: secret }: Typed, withSettings: boolean): Promise<boolean> {
     let failure: { error: unknown } | null = null;
     try {
       await secretSave.mutateAsync(secret);
@@ -222,9 +227,7 @@ export function useSettingsEdit(server: ServerView) {
     setSaving(true);
     const withSettings = part.dirty;
     try {
-      if (!(withSettings ? await saveSettings(from, built.body) : typed && (await mayGo()))) {
-        return;
-      }
+      if (withSettings && !(await saveSettings(from, built.body))) return;
       if (typed && !(await sendSecret(typed, withSettings))) return;
       notify.success(withSettings ? t.saved : words.saved);
     } finally {

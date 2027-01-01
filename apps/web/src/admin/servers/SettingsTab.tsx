@@ -95,10 +95,12 @@ export function SettingsTab({
     }
   }, [waits]);
 
-  const lost =
-    problem?.secretNotSent || (changed && edit.moved)
-      ? `${secretTexts(value).notSent}. ${t.enterSecretAgain}`
-      : undefined;
+  // The bar of somebody else's change has no room for a second title.
+  const ofSecret = changed && problem?.about === 'secret' ? problem.title : undefined;
+  const notSent =
+    problem?.secretNotSent || (changed && edit.moved) ? secretTexts(value).notSent : undefined;
+  const told = ofSecret ?? notSent;
+  const lost = told && `${told}. ${t.enterSecretAgain}`;
   const differs = changed ? differing(SETTINGS.read(base), SETTINGS.read(changed)) : [];
 
   function submit(e: FormEvent) {

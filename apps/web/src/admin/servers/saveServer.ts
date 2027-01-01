@@ -3,10 +3,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client.ts';
 import { isAnswerLost, isApiError } from '@/api/errors.ts';
 import { serverQuery } from '@/api/queries.ts';
-import type { PartOf } from './useServerPart.ts';
+import { isNewer, type PartOf } from './useServerPart.ts';
 
 /** How an edit of a part ended, when the server has not refused it. */
 export type PartSaved =
+  /** `server` has the part; the query of the server may hold a newer one by now. */
   | { is: 'saved'; server: ServerView }
   /** Somebody else changed the part. Nothing was written over it. */
   | { is: 'changed'; error: Error }
@@ -60,7 +61,10 @@ export function useSavePart(slug: string) {
       const server = await api.put(url, body(base), ServerView);
       // Nor may one that is under way take the place of this answer.
       await client.cancelQueries({ queryKey: query.queryKey, exact: true });
-      client.setQueryData(query.queryKey, server);
+      // And a newer one that came first stays.
+      if (!isNewer(client.getQueryData<ServerView>(query.queryKey), server)) {
+        client.setQueryData(query.queryKey, server);
+      }
       return { is: 'saved', server };
     } catch (e) {
       const conflict = isConflict(e);

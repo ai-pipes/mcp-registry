@@ -142,6 +142,9 @@ export function initialState(server?: ServerView): FormState {
   };
 }
 
+/** A typed address as it is saved: none keeps a tab or a line break, and a pasted one may have them. */
+const addressOf = (typed: string) => typed.replaceAll(/[\t\n\r]/g, '').trim();
+
 /**
  * Why the secret of a server with the settings `from` would go to another place with `to`: another
  * way of signing in, another URL of a shared key, another token URL, revoke URL or client ID of
@@ -149,11 +152,13 @@ export function initialState(server?: ServerView): FormState {
  */
 export function secretMoves(from: FormState, to: FormState): 'kind' | 'url' | 'oauth' | null {
   if (from.kind !== to.kind) return 'kind';
-  const differ = (name: 'url' | 'tokenUrl' | 'revokeUrl' | 'clientId') =>
-    from[name].trim() !== to[name].trim();
+  const differ = (name: 'url' | 'tokenUrl' | 'revokeUrl') =>
+    addressOf(from[name]) !== addressOf(to[name]);
   if (to.kind === 'shared_secret') return differ('url') ? 'url' : null;
   if (to.kind !== 'oauth_user') return null;
-  return differ('tokenUrl') || differ('revokeUrl') || differ('clientId') ? 'oauth' : null;
+  return differ('tokenUrl') || differ('revokeUrl') || from.clientId.trim() !== to.clientId.trim()
+    ? 'oauth'
+    : null;
 }
 
 /** Why saving `f` over `server` clears the secret that is saved; null when it does not. */
@@ -191,9 +196,9 @@ function authOf(f: FormState): unknown {
     kind: 'oauth_user',
     ...header,
     oauth: {
-      authorizeUrl: f.authorizeUrl.trim(),
-      tokenUrl: f.tokenUrl.trim(),
-      ...(f.revokeUrl.trim() === '' ? {} : { revokeUrl: f.revokeUrl.trim() }),
+      authorizeUrl: addressOf(f.authorizeUrl),
+      tokenUrl: addressOf(f.tokenUrl),
+      ...(addressOf(f.revokeUrl) === '' ? {} : { revokeUrl: addressOf(f.revokeUrl) }),
       clientId: f.clientId.trim(),
       scopes: words(f.scopes),
       ...(Object.keys(extra).length === 0 ? {} : { extraAuthorizeParams: extra }),
@@ -242,7 +247,7 @@ export function build(
     ...(mode === 'create' ? { slug: f.slug.trim(), access: accessInputOf(accessOf(f)) } : {}),
     name: f.name.trim(),
     description: f.description.trim(),
-    url: f.url.trim(),
+    url: addressOf(f.url),
     auth: authOf(f),
     timeoutMs: timeoutMsOf(f.timeoutSeconds),
     dailyLimit: dailyLimitOf(f.dailyLimit),
@@ -319,7 +324,7 @@ function labelled(f: FormState): Record<string, unknown> {
   const all = {
     [t.name]: f.name.trim(),
     [t.description]: f.description.trim(),
-    [t.url]: f.url.trim(),
+    [t.url]: addressOf(f.url),
     [t.signIn]: f.kind,
     [t.dailyLimit]: dailyLimitOf(f.dailyLimit),
     [t.timeout]: timeoutMsOf(f.timeoutSeconds) ?? DEFAULT_TIMEOUT_MS,
@@ -332,10 +337,10 @@ function labelled(f: FormState): Record<string, unknown> {
   return {
     ...sent,
     [t.clientId]: f.clientId.trim(),
-    [t.authorizeUrl]: f.authorizeUrl.trim(),
-    [t.tokenUrl]: f.tokenUrl.trim(),
+    [t.authorizeUrl]: addressOf(f.authorizeUrl),
+    [t.tokenUrl]: addressOf(f.tokenUrl),
     [t.scopes]: words(f.scopes).join(' '),
-    [t.revokeUrl]: f.revokeUrl.trim(),
+    [t.revokeUrl]: addressOf(f.revokeUrl),
     // One without a name is a change too: it is refused, not passed over.
     [t.extraParams]: JSON.stringify([params, f.params.filter(isNameless)]),
   };
