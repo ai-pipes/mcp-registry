@@ -67,6 +67,7 @@ All notable changes to this project are documented in this file. The format foll
   - "Connect an agent", as on Home, gives the instructions for the agent you choose.
   - If one list cannot be loaded, the other still works. What could not be refreshed stays and says that it may be out of date.
   - "Renew" is the new word for "Rotate", also on Home and on the page of a service account. The CLI command is still `rotate-token`, and the REST API and the audit log keep their names.
+  - The installers of `skills-registry` and its `login` name the page "My agents" too.
 - **A new token stays on the screen until you press "Done" or Escape.** A press outside of the window used to close it and lose the token. The form shows the mistakes in the name and in the days at once, and a limit the gateway sets is told under its field. If no answer comes, the window says that a token may have been created and where to look before you create another.
 - **The page on which you let an agent in is new: it says who you are, where the sign-in returns and who vouches for the name.**
   - Nobody checks the name an agent gives itself, and the page says so. For an agent described by a page of its own it names the site that page is on, and warns if the sign-in returns to an app on your computer.

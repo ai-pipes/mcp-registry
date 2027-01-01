@@ -557,7 +557,7 @@ type AccessRow struct {
 	GrantRevoked bool
 }
 
-// GrantSummary is a live chain as the person's Tokens page lists it. LastUsedAt is the last refresh
+// GrantSummary is a live chain as the person's My agents page lists it. LastUsedAt is the last refresh
 // of the chain, its start when it was never refreshed.
 type GrantSummary struct {
 	ID         string

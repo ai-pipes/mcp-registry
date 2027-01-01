@@ -64,7 +64,7 @@ func TestLogin(t *testing.T) {
 		if code := Run(context.Background(), []string{"login", "https://r.example"}, env); code != 2 {
 			t.Fatalf("exit %d", code)
 		}
-		if !strings.HasPrefix(stderr.String(), "error: expected an API token (sk_...) from the Tokens page\n"+usageFirstLine) || stdout.Len() != 0 {
+		if !strings.HasPrefix(stderr.String(), "error: expected an API token (sk_...) from the My agents page\n"+usageFirstLine) || stdout.Len() != 0 {
 			t.Fatalf("stdout %q, stderr %q", stdout, stderr)
 		}
 		if strings.Contains(stderr.String(), "oat_x") {

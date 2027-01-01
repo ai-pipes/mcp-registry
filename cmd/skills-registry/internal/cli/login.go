@@ -29,7 +29,7 @@ func loginCmd(ctx context.Context, args []string, env *Env) (int, error) {
 		return 0, usage.Errorf("no token given")
 	}
 	if !strings.HasPrefix(token, "sk_") {
-		return 0, usage.Errorf("expected an API token (sk_...) from the Tokens page")
+		return 0, usage.Errorf("expected an API token (sk_...) from the My agents page")
 	}
 	c := Connection{URL: server, Token: token}
 	if _, err := env.client(c).ListFolders(ctx, "active"); err != nil {
