@@ -33,7 +33,7 @@ function Facts({
   ];
   if (protocolVersion !== undefined) facts.push([t.protocol, protocolVersion]);
   return (
-    <span className="mt-3 flex flex-wrap gap-x-4.5 gap-y-1.5 text-[0.8125rem] tracking-normal">
+    <div className="mt-3 flex flex-wrap gap-x-4.5 gap-y-1.5 text-[0.8125rem] text-muted-foreground">
       {facts.map(([name, value]) => (
         <span key={name}>
           {name}{' '}
@@ -52,7 +52,7 @@ function Facts({
           known && t.toolsNever
         )}
       </span>
-    </span>
+    </div>
   );
 }
 
@@ -87,13 +87,11 @@ export function ServerHead({
         </span>
       }
       description={
-        <>
-          <span className="wrap-anywhere">
-            <VisibleText text={server.description} />
-          </span>
-          <Facts server={server} known={known} />
-        </>
+        <span className="wrap-anywhere">
+          <VisibleText text={server.description} />
+        </span>
       }
+      facts={<Facts server={server} known={known} />}
       actions={
         // The gateway does not update a server that is off.
         server.status === 'active' && (
