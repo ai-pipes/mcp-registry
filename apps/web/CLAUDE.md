@@ -54,6 +54,7 @@ A log has no total and is read by a cursor: `useLogPages`, `LogResults` and `Tim
 
 - Tokens and secrets are never kept in the query cache or shown after their dialog closes; secret fields are write-only.
 - A mutation keeps its variables: one that is called with a secret has `gcTime: 0`, and its caller resets it after the answer, also after a refusal.
+- A mutation made offline waits and is sent by itself when the connection is back. One that makes a token or decides about an agent has `networkMode: 'always'`, so that it fails at once instead.
 - A sign-in link's code is stripped from the URL at once and sent only after a click.
 - An OAuth consent's request id is in that page's own query and in JSON bodies, never in an API path.
 

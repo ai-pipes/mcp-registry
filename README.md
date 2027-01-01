@@ -172,7 +172,7 @@ The example uses [DeepWiki](https://deepwiki.com), a public MCP server for quest
 
 ## Connect an agent
 
-1. Open **My work > Home**. Once a server is open to you, a short guide is there until an agent of yours makes its first call, and connecting the agent is its first step. If you skipped the guide, or an agent has made a call already, press **Connect an agent**. Leave **Claude Code** chosen, press **My agent has no browser, use a token**, give the token a name such as `laptop`, press **Create** and copy the command. The token is shown once.
+1. Open **My work > Home**. Once a server is open to you, a short guide is there until an agent of yours makes its first call, and connecting the agent is its first step. If you skipped the guide, or an agent has made a call already, press **Connect an agent** there or on **My agents**. Leave **Claude Code** chosen, press **My agent has no browser, use a token**, give the token a name such as `laptop`, press **Create** and copy the command. The token is shown once.
 2. Run the command. It registers the gateway in Claude Code:
 
    ```sh
