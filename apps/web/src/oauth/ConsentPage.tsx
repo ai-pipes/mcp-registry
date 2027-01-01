@@ -1,11 +1,11 @@
 import { AuthorizationView, DecisionResponse } from '@mcp/contracts';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { RefreshCwIcon } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api } from '@/api/client.ts';
 import { isAnswerLost, isApiError, isNotFound } from '@/api/errors.ts';
-import { useAuth } from '@/auth/AuthProvider.tsx';
+import { recheckSession, useAuth } from '@/auth/AuthProvider.tsx';
 import { Bar } from '@/components/Bar.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Facts } from '@/components/Facts.tsx';
@@ -13,6 +13,7 @@ import { SoloActions, SoloLoading, SoloPage } from '@/components/SoloPage.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { Button } from '@/components/ui/button';
 import { followClientRedirect } from '@/lib/navigate.ts';
+import { shownAddress, shownHost } from '@/lib/shownHost.ts';
 import { strings } from '@/strings.ts';
 import { NotConnected } from './NotConnected.tsx';
 import { takeRequest } from './pendingRequest.ts';
@@ -21,6 +22,9 @@ const t = strings.oauth;
 
 /** The account may not connect agents. A 403 of a proxy or about the origin says nothing of that. */
 const isForbidden = (e: unknown) => isApiError(e) && e.status === 403 && e.code === 'forbidden';
+
+/** The decision may have been taken: no answer of the gateway came, also when a proxy made up a 5xx. */
+const isUnsure = (e: unknown) => isAnswerLost(e) || (isApiError(e) && /^http_5\d\d$/.test(e.code));
 
 /**
  * `/consent?request=<id>`: the person decides whether an MCP client may use the gateway as them.
@@ -55,13 +59,17 @@ export function ConsentPage() {
   useEffect(load, [load]);
 
   if (request === '' || isNotFound(read.error)) {
-    return <NotConnected title={t.expiredTitle} text={t.expired} />;
+    return <NotConnected key="closed" title={t.closedTitle} text={t.closed} />;
   }
-  if (isForbidden(read.error)) return <NotConnected title={t.forbiddenTitle} text={t.forbidden} />;
+  if (isForbidden(read.error)) {
+    return <NotConnected key="forbidden" title={t.forbiddenTitle} text={t.forbidden} />;
+  }
   if (read.data !== undefined) return <Question request={request} view={read.data} />;
   if (failures === 0) return <SoloLoading />;
+  // The keys: a card in the place of this one is a new one, and its title takes the focus.
   return (
     <NotConnected
+      key="again"
       title={t.errorTitle}
       text={t.notLoaded}
       action={
@@ -83,33 +91,59 @@ export function ConsentPage() {
 /** The agent, as far as anybody knows it, and the decision about it. */
 function Question({ request, view }: { request: string; view: AuthorizationView }) {
   const vouchId = useId();
+  const queryClient = useQueryClient();
+  const { me, sessionUnknown } = useAuth();
+  /** Who was on the card when it opened or a button was pressed. */
+  const [asWhom, setAsWhom] = useState(me?.userId);
+  const [unchecked, setUnchecked] = useState(false);
   const sent = useRef(false);
   // An answer that was lost may have been taken: from then on the page does not deny it.
   const [unsure, setUnsure] = useState(false);
   const decide = useMutation({
     gcTime: 0,
     networkMode: 'always', // a decision made offline must not be sent later by itself
-    mutationFn: async (allow: boolean) => {
+    mutationFn: async ({ allow, userId }: { allow: boolean; userId: string | undefined }) => {
+      const now = await check();
+      // Deny lets nobody in, so it goes without the check.
+      if (now === undefined && allow) return 'unchecked';
+      if (now === null || (now !== undefined && now.userId !== userId)) return 'not-theirs';
       const res = await api.post(
         '/api/oauth/authorization/decision',
         { request, allow },
         DecisionResponse,
       );
       followClientRedirect(res.redirectTo);
+      return 'sent';
     },
-    onError: (e) => {
-      sent.current = false;
-      if (isAnswerLost(e)) setUnsure(true);
+    onSettled: (outcome, e) => {
+      if (outcome !== 'sent') sent.current = false;
+      if (isUnsure(e)) setUnsure(true);
     },
   });
 
+  /** Who is signed in now: null for nobody, undefined when there is no telling. */
+  async function check() {
+    try {
+      const now = await recheckSession(queryClient);
+      setUnchecked(false);
+      return now;
+    } catch {
+      setUnchecked(true);
+      return undefined;
+    }
+  }
+  const look = useEffectEvent(() => {
+    if (document.visibilityState === 'visible' && !sent.current) void check();
+  });
+  useEffect(() => {
+    const onChange = () => look();
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, []);
+
   if (decide.isError) {
     if (isNotFound(decide.error)) {
-      return unsure ? (
-        <NotConnected title={t.closedTitle} text={t.closed} />
-      ) : (
-        <NotConnected title={t.expiredTitle} text={t.expired} />
-      );
+      return <NotConnected title={t.closedTitle} text={t.closed} />;
     }
     if (isForbidden(decide.error)) {
       return (
@@ -122,22 +156,22 @@ function Question({ request, view }: { request: string; view: AuthorizationView 
     }
   }
 
-  const busy = decide.isPending || decide.isSuccess;
-  const allowing = busy && decide.variables;
+  const busy = decide.isPending || decide.data === 'sent';
+  const allowing = busy && decide.variables.allow;
   const denying = busy && !allowing;
   const press = (allow: boolean) => {
     if (sent.current) return;
     sent.current = true;
-    decide.mutate(allow);
+    setAsWhom(me?.userId);
+    decide.mutate({ allow, userId: me?.userId });
   };
+  const changed = !busy && me !== null && me.userId !== asWhom;
+  const notSent = decide.data === 'unchecked';
   return (
-    <SoloPage
-      title={<VisibleText text={t.consentTitle(view.clientName)} />}
-      notice={<p>{t.gets}</p>}
-    >
+    <SoloPage title={<Title name={view.clientName} />} notice={<p>{t.gets}</p>}>
       <Facts
         facts={[
-          [t.you, <You key="you" />],
+          [t.you, <You key="you" name={unchecked || sessionUnknown ? undefined : me?.name} />],
           // The site of a described agent is only what its page says, and may be anybody's.
           view.clientHost
             ? [t.describedAt, <Host key="described" host={view.clientHost} />]
@@ -146,8 +180,16 @@ function Question({ request, view }: { request: string; view: AuthorizationView 
         ]}
       />
       <Vouch id={vouchId} view={view} />
+      {changed && (
+        <div role="alert">
+          <Bar title={t.changedTitle}>{t.changed}</Bar>
+        </div>
+      )}
       {decide.isError && (
         <ErrorAlert title={unsure ? t.unsureTitle : t.unsentTitle} message={t.unsent} />
+      )}
+      {notSent && !changed && (
+        <ErrorAlert title={unsure ? t.unsureTitle : t.notSentTitle} message={t.notSent} />
       )}
       <SoloActions>
         <Button
@@ -176,15 +218,24 @@ function Question({ request, view }: { request: string; view: AuthorizationView 
   );
 }
 
+/** The name is whatever the agent calls itself, so it is set apart from the gateway's own words. */
+function Title({ name }: { name: string }) {
+  return (
+    <>
+      <bdi className="font-semibold">
+        <VisibleText text={name} />
+      </bdi>
+      {t.consentTitle('')}
+    </>
+  );
+}
+
 /** Who the agent will act as. */
-function You() {
-  const { me, sessionUnknown } = useAuth();
-  if (me === null || sessionUnknown) {
-    return <span className="text-muted-foreground">{t.youUnknown}</span>;
-  }
+function You({ name }: { name: string | undefined }) {
+  if (name === undefined) return <span className="text-muted-foreground">{t.youUnknown}</span>;
   return (
     <b className="font-semibold">
-      <VisibleText text={me.name} />
+      <VisibleText text={name} />
     </b>
   );
 }
@@ -192,7 +243,7 @@ function You() {
 function Host({ host }: { host: string }) {
   return (
     <code className="font-mono">
-      <VisibleText text={host} />
+      <VisibleText text={shownHost(host)} />
     </code>
   );
 }
@@ -200,7 +251,7 @@ function Host({ host }: { host: string }) {
 /** The site is a link only when it is https; the server refuses others, this keeps the defence. */
 function Site({ uri }: { uri: string | null }) {
   if (!uri) return <span className="text-muted-foreground">{t.noSite}</span>;
-  if (!uri.startsWith('https://')) return <VisibleText text={uri} />;
+  if (!uri.startsWith('https://')) return <VisibleText text={shownAddress(uri)} />;
   return (
     <a
       href={uri}
@@ -208,7 +259,7 @@ function Site({ uri }: { uri: string | null }) {
       rel="noopener noreferrer"
       className="text-brand-text underline underline-offset-4"
     >
-      <VisibleText text={uri} />
+      <VisibleText text={shownAddress(uri)} />
     </a>
   );
 }
@@ -222,11 +273,13 @@ function Vouch({ id, view }: { id: string; view: AuthorizationView }) {
       </div>
     );
   }
-  if (view.loopbackRedirect === true) {
+  if (view.loopbackRedirect !== false) {
     return (
       <div id={id} role="note">
         <Bar title={t.loopbackTitle}>
-          {t.loopback} <Host host={view.clientHost} />. {t.loopbackAdvice}
+          {/* Without the field nothing is said about where it returns. */}
+          {view.loopbackRedirect ? t.loopback : t.nameFrom} <Host host={view.clientHost} />.{' '}
+          {t.loopbackAdvice}
         </Bar>
       </div>
     );

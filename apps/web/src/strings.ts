@@ -1749,7 +1749,7 @@ export const strings = {
     consentTitle: (agent: string) => `${agent} wants to connect`,
     gets: 'It will use the tools open to you, under your name, until you revoke it in My agents or the gateway ends its access.',
     you: 'You are',
-    youUnknown: 'The gateway could not check who is signed in',
+    youUnknown: 'Could not check who is signed in',
     site: 'Site',
     noSite: 'None given',
     describedAt: 'Described at',
@@ -1758,9 +1758,9 @@ export const strings = {
     nameFrom: 'The name comes from a page on',
     unverifiedTitle: 'Nobody checked this name',
     unverified:
-      'The agent gave its name and site itself. Allow it only if you started this connection just now.',
+      'Nobody confirmed the name or the site. Allow it only if you started this connection just now.',
     unverifiedNoSite:
-      'The agent gave its name itself. Allow it only if you started this connection just now.',
+      'Nobody confirmed the name. Allow it only if you started this connection just now.',
     loopbackTitle: 'Did you start this yourself?',
     /** Before the host of the page that describes the agent; `loopbackAdvice` follows it. */
     loopback: 'The sign-in returns to an app on your computer, not to',
@@ -1773,11 +1773,14 @@ export const strings = {
     /** No answer came back at least once: the gateway may have taken the decision. */
     unsureTitle: 'Your answer may not have gone through',
     unsent: 'Try again. If it fails again, start the connection again in your agent.',
-    expiredTitle: 'This request expired',
-    expired: 'Start the connection again in your agent.',
+    notSentTitle: 'Your answer was not sent',
+    notSent: 'The gateway could not check who is signed in. Try again.',
+    changedTitle: 'The account changed',
+    changed: 'Somebody else is signed in now. Check who you are above, then choose again.',
+    /** The gateway gives one answer for a request that expired and one that was decided. */
     closedTitle: 'This request is no longer open',
     closed:
-      'Your earlier answer may have gone through. If the agent is not connected, start the connection again in your agent.',
+      'It may have expired or been answered already. If the agent is not connected, start the connection again in your agent.',
     forbiddenTitle: 'You cannot connect agents',
     forbidden: 'Your account is not allowed to. Nothing was connected.',
     forbiddenUnsure: 'Your account is not allowed to. Your earlier answer may have gone through.',

@@ -27,6 +27,13 @@ const signedOut = http.get('/api/auth/me', () => errorResponse(401, 'unauthentic
 
 const DECISION = '/api/oauth/authorization/decision';
 const t = strings.oauth;
+const CLOSED = 'This request is no longer open';
+const CLOSED_TEXT =
+  'It may have expired or been answered already. If the agent is not connected, start the connection again in your agent.';
+const UNKNOWN = 'Could not check who is signed in';
+const bob = { userId: 'u2', name: 'Bob', role: 'member', groups: [] };
+/** The tab is looked at again. */
+const look = () => fireEvent(document, new Event('visibilitychange'));
 
 /** What the card says beside the name of a fact. */
 const fact = (name: string) => screen.getByText(name, { selector: 'dt' }).nextElementSibling;
@@ -58,6 +65,10 @@ function gateOf() {
   return { passed, open };
 }
 
+const go = () => HttpResponse.json({ redirectTo: 'https://claude.ai/cb?code=c' });
+
+const meIs = (answer: () => Response) => server.use(http.get('/api/auth/me', answer));
+
 describe('consent page', () => {
   const bodies: unknown[] = [];
   beforeEach(() => {
@@ -81,6 +92,14 @@ describe('consent page', () => {
     );
   }
 
+  async function open() {
+    serve();
+    const sent = decideWith(go);
+    const app = renderWithApp(routes, { route: '/consent?request=r1' });
+    await screen.findByRole('button', { name: 'Allow' });
+    return { ...app, sent };
+  }
+
   it('shows the client, its site, the redirect host and the account', async () => {
     serve();
     renderWithApp(routes, { route: '/consent?request=r1' });
@@ -93,7 +112,9 @@ describe('consent page', () => {
     expect(screen.getByText(t.gets)).toBeTruthy();
     const note = screen.getByRole('note');
     expect(within(note).getByText('Nobody checked this name')).toBeTruthy();
-    expect(within(note).getByText(t.unverified)).toBeTruthy();
+    expect(
+      within(note).getByText(/^Nobody confirmed the name or the site\. Allow it only if/),
+    ).toBeTruthy();
     expect(bodies).toEqual([{ request: 'r1' }]);
   });
 
@@ -154,7 +175,7 @@ describe('consent page', () => {
     renderWithApp(routes, { route: '/consent?request=r1' });
     const note = await screen.findByRole('note');
     expect(fact(t.site)?.textContent).toBe('None given');
-    expect(note.textContent).toContain(t.unverifiedNoSite);
+    expect(note.textContent).toContain('Nobody confirmed the name. Allow it only if');
   });
 
   it('shows the hidden characters of the name, the site and the hosts', async () => {
@@ -178,7 +199,7 @@ describe('consent page', () => {
     await screen.findByText('Anna');
     server.use(http.get('/api/auth/me', () => errorResponse(500, 'internal')));
     await queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
-    await waitFor(() => expect(fact(t.you)?.textContent).toBe(t.youUnknown));
+    await waitFor(() => expect(fact(t.you)?.textContent).toBe(UNKNOWN));
   });
 
   it('opens with the focus on its title, which is read with what the agent gets', async () => {
@@ -283,8 +304,8 @@ describe('consent page', () => {
   it('says so when the request expired', async () => {
     serve(() => errorResponse(404, 'not_found'));
     renderWithApp(routes, { route: '/consent?request=r1' });
-    expect(await screen.findByRole('heading', { name: 'This request expired' })).toBeTruthy();
-    expect(screen.getByText(t.expired)).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: CLOSED })).toBeTruthy();
+    expect(screen.getByText(CLOSED_TEXT)).toBeTruthy();
     expect(screen.getByRole('link', { name: t.openGateway }).getAttribute('href')).toBe('/');
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     noDecision();
@@ -293,12 +314,12 @@ describe('consent page', () => {
   it('asks nothing without a request', async () => {
     serve();
     renderWithApp(routes, { route: '/consent' });
-    expect(await screen.findByRole('heading', { name: 'This request expired' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: CLOSED })).toBeTruthy();
     expect(bodies).toEqual([]);
   });
 
   it.each([
-    [404, 'not_found', 'This request expired', t.expired],
+    [404, 'not_found', CLOSED, CLOSED_TEXT],
     [403, 'forbidden', 'You cannot connect agents', t.forbidden],
   ])(
     'a decision answered %i makes the whole card about it, without a redirect',
@@ -337,7 +358,10 @@ describe('consent page', () => {
   describe('a decision whose answer was lost', () => {
     const lost = [
       ['the connection broke', () => HttpResponse.error()],
-      ['a proxy answered', () => new HttpResponse('bad gateway', { status: 502 })],
+      ['a proxy answered 502', () => new HttpResponse('bad gateway', { status: 502 })],
+      ['a proxy answered 500', () => new HttpResponse('oops', { status: 500 })],
+      ['a proxy answered 503', () => new HttpResponse('busy', { status: 503 })],
+      ['a proxy answered 524', () => new HttpResponse('slow', { status: 524 })],
       ['the answer could not be read', () => HttpResponse.json({})],
     ] as const;
 
@@ -349,8 +373,8 @@ describe('consent page', () => {
       await user.click(await screen.findByRole('button', { name: 'Allow' }));
       expect((await screen.findByRole('alert')).textContent).toContain(t.unsureTitle);
       await user.click(button('Allow'));
-      expect(await screen.findByRole('heading', { name: t.closedTitle })).toBeTruthy();
-      expect(screen.getByText(t.closed)).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: CLOSED })).toBeTruthy();
+      expect(screen.getByText(CLOSED_TEXT)).toBeTruthy();
       noDecision();
     });
 
@@ -417,6 +441,146 @@ describe('consent page', () => {
     const title = await screen.findByRole('heading', { name: 'Claude wants to connect' });
     expect(document.activeElement).toBe(title);
     expect(asked).toBe(3);
+  });
+
+  describe('when somebody else may have signed in meanwhile', () => {
+    it.each(['Allow', 'Deny'])(
+      '%s is not sent for them until it is pressed again',
+      async (name) => {
+        const { user, sent, queryClient } = await open();
+        queryClient.setQueryData(['of', 'anna'], 1);
+        meIs(() => HttpResponse.json(bob));
+        await user.click(button(name));
+        expect((await screen.findByRole('alert')).textContent).toContain('The account changed');
+        expect(fact(t.you)?.textContent).toBe('Bob');
+        expect(queryClient.getQueryData(['of', 'anna'])).toBeUndefined();
+        expect(sent).toEqual([]);
+        expect(isOff(name)).toBe(false);
+        await user.click(button(name));
+        await waitFor(() => expect(followed).toHaveBeenCalledTimes(1));
+        expect(sent).toEqual([{ request: 'r1', allow: name === 'Allow' }]);
+      },
+    );
+
+    it('the name follows when the tab is looked at again', async () => {
+      const { sent } = await open();
+      meIs(() => HttpResponse.json(bob));
+      look();
+      await waitFor(() => expect(fact(t.you)?.textContent).toBe('Bob'));
+      expect(screen.getByRole('alert').textContent).toContain('The account changed');
+      expect(sent).toEqual([]);
+    });
+
+    it('the same person keeps what is cached, and nothing is said', async () => {
+      const { queryClient } = await open();
+      queryClient.setQueryData(['of', 'anna'], 1);
+      meIs(() => HttpResponse.json({ ...me, name: 'Anna B' }));
+      look();
+      await waitFor(() => expect(fact(t.you)?.textContent).toBe('Anna B'));
+      expect(queryClient.getQueryData(['of', 'anna'])).toBe(1);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('Allow is not sent when that cannot be checked, and can be pressed again', async () => {
+      const { user, sent } = await open();
+      meIs(() => errorResponse(500, 'internal'));
+      await user.click(button('Allow'));
+      expect((await screen.findByRole('alert')).textContent).toContain('Your answer was not sent');
+      expect(fact(t.you)?.textContent).toBe(UNKNOWN);
+      expect(sent).toEqual([]);
+      meIs(() => HttpResponse.json(me));
+      await user.click(button('Allow'));
+      await waitFor(() => expect(followed).toHaveBeenCalledTimes(1));
+      expect(sent).toHaveLength(1);
+    });
+
+    it('Deny is sent all the same: it lets nobody in', async () => {
+      const { user, sent } = await open();
+      meIs(() => HttpResponse.error());
+      await user.click(button('Deny'));
+      await waitFor(() => expect(followed).toHaveBeenCalledTimes(1));
+      expect(sent).toEqual([{ request: 'r1', allow: false }]);
+    });
+
+    it('a session that ended leads to the sign-in page, and nothing is sent', async () => {
+      const { user, sent } = await open();
+      meIs(() => errorResponse(401, 'unauthenticated'));
+      await user.click(button('Allow'));
+      expect(await screen.findByRole('heading', { name: strings.login.title })).toBeTruthy();
+      expect(sent).toEqual([]);
+    });
+
+    it('pressing again during the check sends one decision', async () => {
+      const { user, sent } = await open();
+      const gate = gateOf();
+      let checks = 0;
+      server.use(
+        http.get('/api/auth/me', async () => {
+          checks += 1;
+          await gate.passed;
+          return HttpResponse.json(me);
+        }),
+      );
+      await user.click(button('Allow'));
+      await waitFor(() => expect(checks).toBe(1));
+      expect(isOff('Allowing…')).toBe(true);
+      fireEvent.click(button('Allowing…'));
+      fireEvent.click(button('Deny'));
+      expect(sent).toEqual([]);
+      gate.open();
+      await waitFor(() => expect(followed).toHaveBeenCalledTimes(1));
+      expect(sent).toEqual([{ request: 'r1', allow: true }]);
+      expect(checks).toBe(1);
+    });
+  });
+
+  it.each([
+    [404, 'not_found', CLOSED],
+    [403, 'forbidden', 'You cannot connect agents'],
+  ])('another try answered %i gives the focus to the new card', async (status, code, title) => {
+    let asked = 0;
+    serve(() => {
+      asked += 1;
+      return asked === 1 ? errorResponse(500, 'internal') : errorResponse(status, code);
+    });
+    const { user } = renderWithApp(routes, { route: '/consent?request=r1' });
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    const heading = await screen.findByRole('heading', { name: title });
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it.each([
+    ['\u0441laude.ai', 'xn--laude-0ye.ai'],
+    ['\u0441laude.ai:443', 'xn--laude-0ye.ai:443'],
+    ['\u0441laude.ai:80', 'xn--laude-0ye.ai:80'],
+    ['\u0441laude\u200B.ai', '\u0441laudeU+200B.ai'],
+    ['\u0441laude ai', '\u0441laude ai'],
+    ['[::1]:33418', '[::1]:33418'],
+  ])('the host %s is shown as %s', async (host, shown) => {
+    serve(() =>
+      HttpResponse.json({ ...view, redirectHost: host, clientUri: `https://${host}/\u0441?q` }),
+    );
+    renderWithApp(routes, { route: '/consent?request=r1' });
+    await screen.findByRole('note');
+    expect(fact(t.returnsTo)?.textContent).toBe(shown);
+    expect(fact(t.site)?.textContent).toBe(`https://${shown}/\u0441?q`);
+  });
+
+  it('sets the name of the agent apart from the words of the gateway', async () => {
+    serve(() => HttpResponse.json({ ...view, clientName: 'Claude (verified by your gateway)' }));
+    renderWithApp(routes, { route: '/consent?request=r1' });
+    const title = await screen.findByRole('heading');
+    expect(title.textContent).toBe('Claude (verified by your gateway) wants to connect');
+    expect(title.querySelector('bdi')?.textContent).toBe('Claude (verified by your gateway)');
+  });
+
+  it('is not calm when it is not told where a described agent returns', async () => {
+    serve(() => HttpResponse.json({ ...view, clientHost: 'app.example.com' }));
+    renderWithApp(routes, { route: '/consent?request=r1' });
+    const note = await screen.findByRole('note');
+    expect(note.textContent).toContain('Did you start this yourself?');
+    expect(note.textContent).toContain('The name comes from a page on app.example.com. Allow it');
+    expect(note.textContent).not.toContain('on your computer');
   });
 
   it('a signed-out visitor sees sign-in, with the request kept for OIDC and for a link', async () => {

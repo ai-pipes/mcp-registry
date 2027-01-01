@@ -91,6 +91,21 @@ export async function reloadSession(queryClient: QueryClient): Promise<void> {
   await queryClient.invalidateQueries({ queryKey: ME_KEY });
 }
 
+/**
+ * Asks anew who is signed in, for a page on which that matters: another tab may have signed in as
+ * somebody else. Only then is what was cached for the earlier person dropped. Null after a 401, which
+ * has ended the session here as any 401 does; throws when there is no answer. One attempt: somebody
+ * is waiting for it.
+ */
+export async function recheckSession(queryClient: QueryClient): Promise<MeResponse | null> {
+  const me = await fetchMe(queryClient);
+  if (me === null) return null;
+  const before = queryClient.getQueryData<MeResponse | null>(ME_KEY);
+  if (before?.userId === me.userId) queryClient.setQueryData(ME_KEY, me);
+  else resetSession(queryClient, me);
+  return me;
+}
+
 const AuthContext = createContext<Auth | null>(null);
 
 /**
