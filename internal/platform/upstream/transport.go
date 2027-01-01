@@ -27,6 +27,8 @@ type operation struct {
 	cancel  context.CancelFunc
 	headers kernel.UpstreamHeaders
 	limit   int64
+	// drainWait is the most waitBodies waits.
+	drainWait time.Duration
 	// trace is the W3C trace context the operation forwards (a call's; zero for a sync): the
 	// traceparent and tracestate headers on every request, after the target's (design Part F).
 	trace kernel.TraceContext
@@ -73,7 +75,7 @@ func (op *operation) bodyDone() {
 }
 
 // waitBodies waits until every response body of the operation was read to its end or closed, at
-// most drainWait, and not past the operation's own end (its deadline, the caller's cancellation,
+// most op.drainWait, and not past the operation's own end (its deadline, the caller's cancellation,
 // the byte limit): only then may the operation's context be cancelled without abandoning a
 // connection whose answer had in fact been received whole.
 func (op *operation) waitBodies() {
@@ -87,7 +89,7 @@ func (op *operation) waitBodies() {
 	}
 	ch := op.drained
 	op.mu.Unlock()
-	t := time.NewTimer(drainWait)
+	t := time.NewTimer(op.drainWait)
 	defer t.Stop()
 	select {
 	case <-ch:

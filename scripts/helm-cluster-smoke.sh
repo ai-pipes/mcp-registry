@@ -27,7 +27,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-OLD_IMAGE="${HELM_CLUSTER_OLD_IMAGE:-ghcr.io/ai-pipes/mcp-registry-ee:3.0.1}"
+OLD_IMAGE="${HELM_CLUSTER_OLD_IMAGE:-ghcr.io/ai-pipes/mcp-registry-ee:3.1.0}"
 CLUSTER="${HELM_CLUSTER_CLUSTER:-mcp-helm-cluster}"
 NEW_IMAGE=mcp-registry-ee:cluster-smoke
 CORE_IMAGE=mcp-registry:cluster-smoke
@@ -137,19 +137,6 @@ no_failures() {
   [ "$failures" = 0 ] || fail "${failures} of ${requests} requests failed: $1"
 }
 show_failures() { grep '^failure ' "$WORK/load.log" || true; }
-# only_known_losses <what>: 3.0.1 closes its kept connections at the moment it stops, so a request
-# just sent on one is cut off; later versions let the connections retire first. At most one per
-# keep-alive worker (3) and replaced replica (2). REMOVE this, and judge step 4 with no_failures, once
-# OLD_IMAGE is a release with that fix ("retire" in the changelog of 3.1.0).
-only_known_losses() {
-  local cut
-  show_failures
-  cut="$(grep -cE '^failure [^ ]+ (tools/list|tools/call) cut_off kept$' "$WORK/load.log" || true)"
-  [ "$requests" -ge 100 ] && [ "$slow" -ge 2 ] || fail "too little load to judge: ${requests} requests, ${slow} long calls"
-  [ "$failures" = "$cut" ] || fail "$((failures - cut)) of ${requests} requests failed for another reason than a kept connection of the old version: $1"
-  [ "$cut" -le 6 ] || fail "${cut} requests were cut off on kept connections of the old version, at most 6 are explained: $1"
-  [ "$cut" = 0 ] || echo "tolerated: ${cut} request(s) cut off on kept connections of ${OLD_IMAGE}"
-}
 
 [ -n "$KIND_NODE_IMAGE" ] || fail "scripts/helm-smoke.sh pins no KIND_NODE_IMAGE"
 
@@ -314,7 +301,7 @@ until_ok 90 "three replicas are not ready" settled 3
 load_stop
 k exec deploy/postgres -- touch /tmp/stop
 wait "$watch_pid" || true
-only_known_losses "the upgrade"
+no_failures "the upgrade"
 peak="$(tr -d '\r' <"$WORK/connections")"
 [ "$peak" -gt 0 ] && [ "$peak" -le 45 ] || fail "${peak} database connections, the formula allows (3 + 1) x 10 + 5 = 45"
 echo "database connections: at most ${peak} of the formula's 45"

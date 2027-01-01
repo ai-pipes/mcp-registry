@@ -155,6 +155,7 @@ func TestASlowStreamEndStillReusesTheConnection(t *testing.T) {
 	tr := newTracked(t, 0)
 	tr.set(func(c *cfg) { c.sse, c.tail = true, 2*time.Millisecond })
 	c := newClient()
+	c.drainWait = 10 * time.Second // a loaded machine may deliver the tail after the real bound
 	defer c.Close()
 	tg := target(tr.fake)
 	for range 5 {

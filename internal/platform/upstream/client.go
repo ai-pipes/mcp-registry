@@ -90,6 +90,7 @@ type Options struct {
 type Client struct {
 	denyPrivate bool
 	pool        *pool
+	drainWait   time.Duration  // the constant, longer in the test of a slow stream end
 	ending      sync.WaitGroup // the session-ending DELETEs in flight (endsession.go)
 	// endingMu guards closed and every ending.Add, so no Add can meet Close's Wait: once Close
 	// has begun, an operation that ends sends no DELETE.
@@ -101,7 +102,7 @@ var _ kernel.UpstreamClient = (*Client)(nil)
 
 // New returns a Client. It starts nothing and opens no connection.
 func New(o Options) *Client {
-	return &Client{denyPrivate: o.DenyPrivate, pool: newPool(o.DenyPrivate, time.Now)}
+	return &Client{denyPrivate: o.DenyPrivate, pool: newPool(o.DenyPrivate, time.Now), drainWait: drainWait}
 }
 
 // Close waits for the session-ending DELETEs in flight (each at most endSessionTimeout), then
@@ -314,7 +315,7 @@ func (c *Client) run(parent context.Context, t kernel.UpstreamTarget, start era,
 	}
 	opCtx, cancel := context.WithTimeout(parent, t.Timeout)
 	defer cancel()
-	op := &operation{ctx: opCtx, cancel: cancel, headers: maps(t.Headers), limit: t.MaxResponseBytes}
+	op := &operation{ctx: opCtx, cancel: cancel, headers: maps(t.Headers), limit: t.MaxResponseBytes, drainWait: c.drainWait}
 	op.trace, _ = kernel.TraceContextOf(parent)
 	entry := c.pool.entry(t.URL)
 	client := newHTTPClient(op, entry.tr)
