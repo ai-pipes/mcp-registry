@@ -5,6 +5,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { PageHeader } from '@/components/PageHeader.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
+import { When } from '@/components/When.tsx';
 import { focusAfterDialog } from '@/lib/focus.ts';
 import { formatDateTime } from '@/lib/format.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
@@ -23,7 +24,6 @@ import { personState, refusalOf } from './people.ts';
 import { ServersPanel } from './ServersPanel.tsx';
 import { TokensPanel } from './TokensPanel.tsx';
 import { WeekPanel } from './WeekPanel.tsx';
-import { When } from '@/components/When.tsx';
 
 const t = strings.users;
 

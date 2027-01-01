@@ -4,7 +4,7 @@ import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { queryKeys } from '@/api/queries.ts';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
-import { formatDay } from '@/lib/format.ts';
+import { formatDay, formatShortDate, formatShortDateTime } from '@/lib/format.ts';
 import { cached } from '../../test/cached.ts';
 import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
 import { renderWithApp } from '../../test/setup.ts';
@@ -63,6 +63,10 @@ const page = () => screen.getByRole('group', { name: 'My agents' });
 const agents = () => screen.findByRole('region', { name: 'Signed in through the browser' });
 const tokens = () => screen.findByRole('region', { name: 'Tokens' });
 const button = (name: string | RegExp) => screen.findByRole('button', { name });
+/** The last column but the buttons of the row. */
+const expires = async (name: string) =>
+  within(await screen.findByRole('row', { name: new RegExp(`sk_${name}`) })).getAllByRole('cell')[3]
+    ?.textContent;
 const confirm = async (user: ReturnType<typeof open>['user'], label: string) =>
   user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: label }));
 const focusIsOn = (element: HTMLElement) =>
@@ -165,7 +169,7 @@ describe('agents that signed in through the browser', () => {
     const { user } = open();
     await user.click(await button('Revoke Claude'));
     await confirm(user, 'Revoke');
-    expect(await screen.findByText('None yet. Choose “Connect an agent” to add one.')).toBeTruthy();
+    expect(await screen.findByText('None. Choose “Connect an agent” to add one.')).toBeTruthy();
     await focusIsOn(await agents());
   });
 
@@ -234,11 +238,22 @@ describe('each list on its own', () => {
     ).toBeTruthy();
   });
 
-  it('a failed refresh keeps what is shown and denies nothing', async () => {
-    serveTokens([token('laptop')]);
+  it('the agents may no longer be seen: the rows go, and nothing is denied', async () => {
     serveAgents('Claude');
     const view = open();
-    await button('Renew token laptop');
+    await button('Revoke Claude');
+    server.use(http.get('/api/oauth/grants', () => errorResponse(403, 'forbidden')));
+    await refetch(view, queryKeys.grants);
+    expect(await screen.findByText('These agents could not be loaded')).toBeTruthy();
+    expect(screen.queryByText('Claude')).toBeNull();
+    expect(within(await agents()).queryByText(/^None/)).toBeNull();
+  });
+
+  it('a failed refresh keeps what is shown and denies nothing', async () => {
+    serveTokens([token('laptop', { expiresAt: inDays(5) })]);
+    serveAgents('Claude');
+    const view = open();
+    await screen.findByText(/^Token “laptop” expires on /);
     await button('Revoke Claude');
     fail('/api/tokens');
     fail('/api/oauth/grants');
@@ -246,21 +261,22 @@ describe('each list on its own', () => {
     await refetch(view, queryKeys.grants);
     expect(await screen.findByText('Your tokens may be out of date')).toBeTruthy();
     expect(await screen.findByText('These agents may be out of date')).toBeTruthy();
-    expect(await button('Renew token laptop')).toBeTruthy();
+    expect(screen.getByText(/^Token “laptop” expires on /)).toBeTruthy();
+    expect(await screen.findAllByRole('button', { name: 'Renew token laptop' })).toHaveLength(2);
     expect(await button('Revoke Claude')).toBeTruthy();
   });
 
-  it('an old empty answer is not "None yet"', async () => {
+  it('an old empty answer is not "None"', async () => {
     const view = open();
     expect(await screen.findByText('No tokens yet.')).toBeTruthy();
-    expect(await screen.findByText(/^None yet/)).toBeTruthy();
+    expect(await screen.findByText(/^None\. /)).toBeTruthy();
     fail('/api/tokens');
     fail('/api/oauth/grants');
     await refetch(view, queryKeys.tokens);
     await refetch(view, queryKeys.grants);
     expect(await screen.findByText('None that work in the earlier list.')).toBeTruthy();
     expect(await screen.findByText('None in the earlier list.')).toBeTruthy();
-    expect(screen.queryByText(/^None yet/)).toBeNull();
+    expect(screen.queryByText(/^None\. /)).toBeNull();
     expect(screen.queryByText('No tokens yet.')).toBeNull();
   });
 });
@@ -276,6 +292,31 @@ describe('the list of tokens', () => {
     await user.click(await button('Show 2 old tokens'));
     expect(await button('Revoke token late')).toBeTruthy();
     expect(within(screen.getByRole('row', { name: /sk_gone/ })).queryByRole('button')).toBeNull();
+  });
+
+  it('says what a revoke does: to one that works, and to one that has expired', async () => {
+    serveTokens([token('laptop'), EXPIRED]);
+    const { user } = open();
+    await user.click(await button('Revoke token laptop'));
+    let question = await screen.findByRole('alertdialog');
+    expect(within(question).getByText('An agent that uses it stops working at once.')).toBeTruthy();
+    await confirm(user, 'Cancel');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await user.click(await button('Show 1 old token'));
+    await user.click(await button('Revoke token late'));
+    question = await screen.findByRole('alertdialog', { name: 'Revoke token “late”?' });
+    expect(
+      within(question).getByText('It has expired already and will be marked as revoked.'),
+    ).toBeTruthy();
+    expect(within(question).queryByText(/stops working/)).toBeNull();
+  });
+
+  it('shows the hour of an expiry within a day', async () => {
+    const [today, later] = [inDays(0.5), inDays(3)];
+    serveTokens([token('today', { expiresAt: today }), token('later', { expiresAt: later })]);
+    open();
+    expect(await expires('today')).toBe(formatShortDateTime(today));
+    expect(await expires('later')).toBe(formatShortDate(later));
   });
 
   it('keeps the focus when the last one is revoked', async () => {

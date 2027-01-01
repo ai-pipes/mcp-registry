@@ -103,7 +103,7 @@ test('a token and its connect command are shown once; afterwards only the prefix
   // Revoking asks first; declining changes nothing, confirming ends the token.
   const revoke = row.getByRole('button', { name: t.revokeAria('laptop') });
   await revoke.click();
-  const question = t.own.revokeQuestion('laptop');
+  const question = t.own.revokeQuestion('laptop', true);
   const confirm = page.getByRole('alertdialog', { name: question.title });
   await expect(confirm.getByText(question.description)).toBeVisible();
   await confirm.getByRole('button', { name: strings.confirm.cancel }).click();

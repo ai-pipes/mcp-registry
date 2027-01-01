@@ -19,7 +19,7 @@ import { useReturnFocus } from '@/lib/focus.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import type { Loaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
-import { isLive, toRenew } from './lifetime.ts';
+import { daysLeft, isLive, toRenew } from './lifetime.ts';
 import { useTokenRotation } from './RotateTokenDialog.tsx';
 
 const t = strings.tokens;
@@ -27,12 +27,15 @@ const t = strings.tokens;
 function TokenRow({
   token,
   known,
+  lastDay,
   state,
   actions,
 }: {
   token: TokenSummary;
   /** `token` is of the latest answer: in an earlier one it may not have been used yet. */
   known: boolean;
+  /** It works for less than a day: the date alone does not tell until when. */
+  lastDay: boolean;
   state: ReactNode;
   actions: ReactNode;
 }) {
@@ -56,7 +59,7 @@ function TokenRow({
         {token.lastUsedAt === null && (known ? strings.users.never : strings.users.groupsUnknown)}
       </TableCell>
       <TableCell data-label={t.columns.expires} className="whitespace-normal text-muted-foreground">
-        <When iso={token.expiresAt} />
+        <When iso={token.expiresAt} time={lastDay} />
       </TableCell>
       <TableCell>
         <div className="flex justify-end gap-2 @max-[760px]:justify-start">{actions}</div>
@@ -65,9 +68,9 @@ function TokenRow({
   );
 }
 
-const QUESTION = (name: string) => ({
+const QUESTION = (token: TokenSummary) => ({
   title: t.revokeTitle,
-  description: t.revokeDescription(name),
+  description: t.revokeDescription(token.name),
 });
 
 /**
@@ -97,7 +100,7 @@ export function TokenList({
   none: string;
   earlierNone: string;
   /** Before a token is revoked. */
-  question?: (name: string) => { title: string; description: string };
+  question?: (token: TokenSummary) => { title: string; description: string };
   /** Settles when the list is up to date. */
   onRevoke: (token: TokenSummary) => Promise<unknown>;
 }): ReactNode {
@@ -113,7 +116,7 @@ export function TokenList({
   const old = all.filter((token) => !isLive(token, now));
   const soon = new Set(toRenew(all, now).map(({ id }) => id));
   const shown = withOld ? [...live, ...old] : live;
-  const asked = question(revoking?.name ?? '');
+  const asked = revoking ? question(revoking) : { title: '', description: '' };
 
   const stateOf = (token: TokenSummary) => {
     if (token.revokedAt !== null) {
@@ -161,6 +164,7 @@ export function TokenList({
                   key={token.id}
                   token={token}
                   known={tokens.known !== undefined}
+                  lastDay={isLive(token, now) && daysLeft(token.expiresAt, now) === 0}
                   state={stateOf(token)}
                   actions={
                     <>

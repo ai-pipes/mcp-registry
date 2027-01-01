@@ -8,6 +8,7 @@ import { PageHeader } from '@/components/PageHeader.tsx';
 import { Panel, PANEL_ALERT, PanelEmpty, PanelLoading } from '@/components/Panel.tsx';
 import { PartAlert } from '@/components/PartAlert.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
+import { When } from '@/components/When.tsx';
 import { ConnectionsTable, useConnectCallback } from '@/connections/ConnectionsTable.tsx';
 import { useLoaded } from '@/lib/useLoaded.ts';
 import { strings } from '@/strings.ts';
@@ -24,7 +25,6 @@ import { GroupsPanel } from './GroupsPanel.tsx';
 import { ServersPanel } from './ServersPanel.tsx';
 import { TokensPanel } from './TokensPanel.tsx';
 import { WeekPanel } from './WeekPanel.tsx';
-import { When } from '@/components/When.tsx';
 
 const t = strings.serviceAccounts;
 

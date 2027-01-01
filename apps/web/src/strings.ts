@@ -1375,9 +1375,11 @@ export const strings = {
       earlierNone: 'None that work in the earlier list.',
       failed: 'Your tokens could not be loaded',
       stale: 'Your tokens may be out of date',
-      revokeQuestion: (name: string) => ({
+      revokeQuestion: (name: string, works: boolean) => ({
         title: `Revoke token “${name}”?`,
-        description: 'An agent that uses it stops working at once.',
+        description: works
+          ? 'An agent that uses it stops working at once.'
+          : 'It has expired already and will be marked as revoked.',
       }),
     },
   },
@@ -1820,7 +1822,7 @@ export const strings = {
     agents: {
       title: 'Signed in through the browser',
       hint: 'Agents you allowed on the page that opens in your browser. They have no token to copy.',
-      none: 'None yet. Choose “Connect an agent” to add one.',
+      none: 'None. Choose “Connect an agent” to add one.',
       earlierNone: 'None in the earlier list.',
       failed: 'These agents could not be loaded',
       stale: 'These agents may be out of date',

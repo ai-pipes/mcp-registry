@@ -17,6 +17,7 @@ import { strings } from '@/strings.ts';
 import { BrowserAgents } from './BrowserAgents.tsx';
 import { CreateTokenDialog } from './CreateTokenDialog.tsx';
 import { ExpiringBar } from './ExpiringBar.tsx';
+import { isLive } from './lifetime.ts';
 import { useTokenRotation } from './RotateTokenDialog.tsx';
 import { TokenList } from './TokenList.tsx';
 
@@ -124,7 +125,7 @@ function MyAgents() {
           canRenew
           none={tokens.data?.length ? own.noneWorks : own.none}
           earlierNone={own.earlierNone}
-          question={own.revokeQuestion}
+          question={(token) => own.revokeQuestion(token.name, isLive(token, now))}
           onRevoke={({ id }) => revoke.mutateAsync(id)}
         />
       </Panel>
