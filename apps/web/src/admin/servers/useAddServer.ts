@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import type { AccessValue } from '@/admin/access/accessModel.ts';
 import { api } from '@/api/client.ts';
-import { isAnswerLost, isApiError } from '@/api/errors.ts';
+import { isAnswerLost, isApiError, isNotFound } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { useAuth } from '@/auth/AuthProvider.tsx';
 import { describeError } from '@/components/ErrorAlert.tsx';
@@ -42,6 +42,12 @@ interface Entry {
   onlyMe: boolean;
 }
 
+type SecretKind = 'shared' | 'oauth';
+const secretKindOf = ({ kind }: FormState): SecretKind | null => {
+  if (kind === 'oauth_user') return 'oauth';
+  return kind === 'shared_secret' ? 'shared' : null;
+};
+
 const START: Entry = { f: newServer(), ownPrefix: false, onlyMe: true };
 
 /** The fields a change of the form deals with. */
@@ -57,7 +63,7 @@ function dealtWith(patch: Partial<FormState>, ownPrefix: boolean) {
 const isThere = (slug: string): Promise<boolean | undefined> =>
   api.get(`/api/servers/${encodeURIComponent(slug)}`, ServerView).then(
     () => true,
-    (e: unknown) => (isApiError(e) && e.status === 404 ? false : undefined),
+    (e: unknown) => (isNotFound(e) ? false : undefined),
   );
 
 /** Why the server was not added, or may not have been. */
@@ -99,9 +105,11 @@ export function useAddServer(onAdded: (server: ServerView) => void) {
   const busy = useRef(false);
   // The prefixes of earlier attempts that may have added the server after all.
   const unconfirmed = useRef(new Set<string>());
-  // The secret that was typed has been sent in vain, and is gone from its field.
-  const [secretLost, setSecretLost] = useState<'shared' | 'oauth' | null>(null);
+  // The secrets that were sent in vain and are gone from their fields, until the person goes on without.
+  const [lost, setLost] = useState<readonly SecretKind[]>([]);
   const { f, onlyMe } = entry;
+  const secretKind = secretKindOf(f);
+  const secretLost = f.secret === '' && secretKind && lost.includes(secretKind) ? secretKind : null;
 
   const post = useMutation({
     mutationFn: (body: CreateServerRequest) => api.post('/api/servers', body, ServerView),
@@ -114,11 +122,12 @@ export function useAddServer(onAdded: (server: ServerView) => void) {
       'create',
     );
 
-  /** The error of a field goes with its next change. */
+  /** The error of a field goes with its next change, and what is told of an attempt with its prefix. */
   const drop = (dealt: (name: FieldName) => boolean) =>
     amend((before) => {
       const fields = errorsOf(before.fields ?? {}, (name) => !dealt(name));
-      return fields || before.title !== undefined ? { ...before, fields } : null;
+      if (before.title !== undefined && !dealt('slug')) return { ...before, fields };
+      return fields ? { fields } : null;
     });
 
   /** Shows the errors at the first step that has one. */
@@ -162,7 +171,7 @@ export function useAddServer(onAdded: (server: ServerView) => void) {
     // Together with the end of it: nothing on the page takes the focus before.
     setAdding(false);
     if (found) {
-      if (f.secret !== '') setSecretLost(f.kind === 'oauth_user' ? 'oauth' : 'shared');
+      if (f.secret !== '' && secretKind) setLost((before) => [...before, secretKind]);
       if (found.fields) refuse(found.fields);
       else tell(found);
     }
@@ -178,9 +187,9 @@ export function useAddServer(onAdded: (server: ServerView) => void) {
     adding,
     problem,
     secretLost,
-    dirty: JSON.stringify(entry) !== JSON.stringify(START),
+    // Not by `ownPrefix`: a prefix that was typed and deleted is nothing to lose.
+    dirty: onlyMe !== START.onlyMe || JSON.stringify(f) !== JSON.stringify(START.f),
     change: (patch: Partial<FormState>) => {
-      if (patch.secret !== undefined || patch.kind !== undefined) setSecretLost(null);
       setEntry(({ f: before, ownPrefix, ...rest }) => {
         const own = ownPrefix || patch.slug !== undefined;
         const follows = !own && patch.name !== undefined;
@@ -190,8 +199,8 @@ export function useAddServer(onAdded: (server: ServerView) => void) {
       drop(dealtWith(patch, entry.ownPrefix));
     },
     chooseMe: () => {
+      // The errors of the groups and people go out of sight, and at a return `chooseAccess` drops them.
       setEntry((now) => ({ ...now, onlyMe: true }));
-      drop((name) => name === 'groups' || name === 'users');
     },
     chooseAccess: (value: AccessValue) => {
       setEntry((now) => ({ ...now, onlyMe: false, f: withAccess(now.f, value) }));
@@ -212,7 +221,9 @@ export function useAddServer(onAdded: (server: ServerView) => void) {
         if (fields) return tell({ fields });
         clear();
         // Whoever goes on from the empty field has read that it is empty.
-        if (step === 'signIn') setSecretLost(null);
+        if (step === 'signIn' && secretLost) {
+          setLost((before) => before.filter((kind) => kind !== secretLost));
+        }
         setStep(following);
         return setReached(Math.max(reached, at + 1));
       }

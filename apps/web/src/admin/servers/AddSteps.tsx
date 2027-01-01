@@ -5,6 +5,7 @@ import { strings } from '@/strings.ts';
 import { newServer } from './addServer.ts';
 import { Fold } from './Fold.tsx';
 import { accessOf, isPrefix, PREFIX_MAX, type FieldErrors } from './formModel.ts';
+import { keepEnter } from './keepEnter.ts';
 import { LimitFields, NewToolsField } from './LimitFields.tsx';
 import { SignInFields } from './SignInFields.tsx';
 import { TextField } from './TextField.tsx';
@@ -92,19 +93,21 @@ export function AccessStep({ add }: StepProps) {
   const errors = errorsIn(add);
   return (
     <>
-      <AccessFieldset
-        legend={access.legend}
-        legendHidden
-        first={{ label: t.me, hint: t.meHint, selected: onlyMe, onSelect: add.chooseMe }}
-        allLabel={access.all}
-        groupsLabel={access.some}
-        groupsHint={t.someHint}
-        idPrefix="new-server-access"
-        value={accessOf(f)}
-        onChange={add.chooseAccess}
-        errors={errors}
-        groupsNote={<UnknownGroups picked={f.groups} />}
-      />
+      <div onKeyDown={keepEnter}>
+        <AccessFieldset
+          legend={access.legend}
+          legendHidden
+          first={{ label: t.me, hint: t.meHint, selected: onlyMe, onSelect: add.chooseMe }}
+          allLabel={access.all}
+          groupsLabel={access.some}
+          groupsHint={t.someHint}
+          idPrefix="new-server-access"
+          value={accessOf(f)}
+          onChange={add.chooseAccess}
+          errors={errors}
+          groupsNote={<UnknownGroups picked={f.groups} />}
+        />
+      </div>
       <hr />
       <NewToolsField f={f} onChange={change} hint={t.newToolsHint} />
       <Fold

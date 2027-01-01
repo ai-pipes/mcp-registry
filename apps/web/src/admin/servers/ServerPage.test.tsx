@@ -154,6 +154,15 @@ describe('the tabs', () => {
 });
 
 describe('the answers of the page', () => {
+  it('a 404 that is not of the gateway does not say that the server is gone', async () => {
+    mount();
+    server.use(
+      http.get('/api/servers/gitea', () => new HttpResponse('No backend', { status: 404 })),
+    );
+    expect(await screen.findByText('This server could not be loaded')).toBeTruthy();
+    expect(screen.queryByText('Server not found')).toBeNull();
+  });
+
   it('a missing server leads back to the list', async () => {
     mount();
     server.use(http.get('/api/servers/gitea', () => errorResponse(404, 'not_found')));

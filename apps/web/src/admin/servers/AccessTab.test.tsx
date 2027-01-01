@@ -1,5 +1,5 @@
 import { UpdateServerRequest, type AccessInput, type PersonServers } from '@mcp/contracts';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { delay, HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { queryKeys } from '@/api/queries.ts';
@@ -47,6 +47,18 @@ describe('the access of a server', () => {
     expect(region.getByText('Administrators can use every server that is turned on.')).toBeTruthy();
     // The settings are another tab.
     expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+  });
+
+  it.each(['Groups', 'People'])('Enter in %s does not save it', async (name) => {
+    const app = mount({ view: { access: open('dev') } });
+    await add(app, 'ops');
+    await app.user.keyboard('{Escape}');
+    // Not by a click: the list stays closed, and Enter picks nothing from it.
+    act(() => screen.getByRole('combobox', { name }).focus());
+    await app.user.keyboard('{Enter}{Enter}');
+    expect(isOff(await save())).toBe(false);
+    expect(app.sent).toEqual([]);
+    expect(chip('ops')).toBeTruthy();
   });
 
   it('is sent with the settings and the version of the latest answer, version 0 too', async () => {

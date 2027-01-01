@@ -1,7 +1,7 @@
 import type { ServerView } from '@mcp/contracts';
 import { useRef, type ReactNode, type RefObject } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import { isApiError } from '@/api/errors.ts';
+import { isNotFound } from '@/api/errors.ts';
 import { useServer, useTools } from '@/api/queries.ts';
 import { BackLink } from '@/components/BackLink.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
@@ -123,7 +123,7 @@ function ServerGate({ slug }: { slug: string }) {
         />
       </>
     );
-  } else if (isApiError(failure) && failure.status === 404) {
+  } else if (isNotFound(failure)) {
     body = (
       <EmptyState
         title={t.notFound}

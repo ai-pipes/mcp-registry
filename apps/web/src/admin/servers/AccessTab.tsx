@@ -12,6 +12,7 @@ import { put, useAddress } from '@/lib/address.ts';
 import { cn } from '@/lib/utils.ts';
 import { strings } from '@/strings.ts';
 import { ChangedMeanwhile } from './ChangedMeanwhile.tsx';
+import { keepEnter } from './keepEnter.ts';
 import { serverPath } from './serverList.ts';
 import { ServerPersonCheck } from './ServerPersonCheck.tsx';
 import { hasOwnAccess } from './toolList.ts';
@@ -64,17 +65,19 @@ function AccessForm({ server, edit }: { server: ServerView; edit: AccessEdit }) 
         <p className="mt-1 text-muted-foreground">{t.hint}</p>
       </div>
       <form className="flex flex-col gap-4" noValidate onSubmit={submit}>
-        <AccessFieldset
-          legend={t.legend}
-          legendHidden
-          allLabel={t.all}
-          groupsLabel={t.some}
-          idPrefix="server-access"
-          value={value}
-          onChange={set}
-          errors={problem?.fields}
-          groupsNote={<UnknownGroups picked={value.groups} />}
-        />
+        <div onKeyDown={keepEnter}>
+          <AccessFieldset
+            legend={t.legend}
+            legendHidden
+            allLabel={t.all}
+            groupsLabel={t.some}
+            idPrefix="server-access"
+            value={value}
+            onChange={set}
+            errors={problem?.fields}
+            groupsNote={<UnknownGroups picked={value.groups} />}
+          />
+        </div>
         <p className="text-[0.8125rem] text-muted-foreground">{t.admins}</p>
         {changed && !saving && (
           <ChangedMeanwhile onOverwrite={edit.saveOver} onDrop={edit.undo} heir={section}>

@@ -34,6 +34,11 @@ export function isAnswerLost(e: unknown): boolean {
   );
 }
 
+/** The gateway itself has no such thing. A 404 of a proxy in front of it says nothing about that. */
+export function isNotFound(e: unknown): boolean {
+  return isApiError(e) && e.status === 404 && e.code === 'not_found';
+}
+
 /** What the change was decided on is no longer what the server has: nothing was written. */
 export function isOutdated(e: unknown): boolean {
   return isApiError(e) && e.code === 'version_conflict';

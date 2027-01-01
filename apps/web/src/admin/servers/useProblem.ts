@@ -21,7 +21,7 @@ export function useProblem<P extends object>() {
 }
 
 /** The first refused field under `form`; of a group of choices the one that is chosen. */
-function firstRefused(form: HTMLElement | null): HTMLElement | null {
+export function firstRefused(form: HTMLElement | null): HTMLElement | null {
   const found = form?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? null;
   return found?.getAttribute('role') === 'radiogroup'
     ? found.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')

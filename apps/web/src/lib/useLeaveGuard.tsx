@@ -14,6 +14,8 @@ export interface LeaveGuardOptions {
   /** Of the question, where the usual words do not say what is lost. */
   title?: string;
   description?: string;
+  /** Where the focus goes when the visitor stays; by default back to what had it. */
+  finalFocus?: () => HTMLElement | boolean;
 }
 
 /**
@@ -28,6 +30,7 @@ export function useLeaveGuard({
   onLeave,
   title = strings.editor.leaveTitle,
   description = strings.editor.leaveDescription,
+  finalFocus,
 }: LeaveGuardOptions): ReactNode {
   // Read outside render (the blocker): updated after every commit.
   const dirtyRef = useRef(dirty);
@@ -65,6 +68,7 @@ export function useLeaveGuard({
       description={description}
       confirmLabel={t.leaveConfirm}
       destructive
+      finalFocus={finalFocus}
       onConfirm={() => {
         doneRef.current = true;
         leaveRef.current = true;

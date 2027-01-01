@@ -129,6 +129,30 @@ const added = (over: Partial<ServerView> = {}) =>
     status: 201,
   });
 
+/** The sign-in step after an attempt with a key that failed. */
+async function afterKeyFailed() {
+  const app = await mount();
+  await toAccess(app, 'A shared key');
+  answer(() => errorResponse(429, 'rate_limited'));
+  await add(app);
+  await screen.findByText('The server was not added');
+  await press(app, 'Back');
+  await at('signIn');
+  return app;
+}
+async function askedForKey(app: App) {
+  await app.user.click(button('Access'));
+  await at('access');
+  await add(app);
+  await at('signIn');
+  expect(errorOf('Key')).toMatch(/^Type it/);
+}
+
+/** A fact of the summary over the step. */
+const said = (name: string) =>
+  screen.getAllByRole('term').find((term) => term.textContent === name)?.nextElementSibling
+    ?.textContent;
+
 describe('the three steps', () => {
   it('sends nothing before the last button, and then one request for only the person', async () => {
     const app = await mount();
@@ -237,6 +261,18 @@ describe('the three steps', () => {
     });
   });
 
+  it('the last step shows what the others say', async () => {
+    const app = await mount();
+    await toSignIn(app);
+    expect(said('Sign-in')).toBeUndefined();
+    await app.user.click(radio('No sign-in'));
+    await press(app, 'Continue');
+    await at('access');
+    expect(said('Server')).toBe('YouTrack, youtrack');
+    expect(said('Address')).toBe(ADDRESS);
+    expect(said('Sign-in')).toBe('No sign-in');
+  });
+
   it('a double press of "Continue" does not press the button of the next step', async () => {
     const app = await mount();
     await toSignIn(app);
@@ -286,6 +322,49 @@ describe('the prefix', () => {
     const app = await mount();
     await fill(app, 'Prefix', 'a'.repeat(40));
     expect(field('Prefix').value).toBe('a'.repeat(32));
+  });
+});
+
+describe('an error goes with what deals with it', () => {
+  it('of the prefix, when the name writes another one', async () => {
+    const app = await mount();
+    await press(app, 'Continue');
+    expect(errorOf('Prefix')).toMatch(/^2 to 32/);
+    await app.user.type(field('Name'), 'You');
+    expect(errorOf('Prefix')).toBeNull();
+    // Not when the name has no say in it.
+    await fill(app, 'Prefix', '1');
+    await press(app, 'Continue');
+    await app.user.type(field('Name'), 'Track');
+    expect(errorOf('Prefix')).toMatch(/^2 to 32/);
+  });
+
+  it('of the sign-in, with another way', async () => {
+    const app = await mount();
+    await toSignIn(app);
+    await press(app, 'Continue');
+    expect(errorOf('Client ID')).toBe('Required field');
+    await app.user.click(radio('No sign-in'));
+    await app.user.click(radio('Their own account'));
+    expect(errorOf('Client ID')).toBeNull();
+  });
+
+  it('of the access, with "only me", and of the timeout, with its edit', async () => {
+    const app = await mount();
+    await toAccess(app);
+    await app.user.click(radio('Only some groups and people'));
+    await press(app, 'Limits');
+    const timeout = 'Stop waiting for a call after, seconds';
+    await fill(app, timeout, '0');
+    await add(app);
+    expect(errorOf(timeout)).toMatch(/^From 1 to 600 seconds/);
+    expect(screen.getByText('List at least one group or person')).toBeTruthy();
+    await app.user.type(field(timeout), '5');
+    expect(errorOf(timeout)).toBeNull();
+    expect(screen.getByText('List at least one group or person')).toBeTruthy();
+    await app.user.click(radio('Only me and other administrators, for now'));
+    await app.user.click(radio('Only some groups and people'));
+    expect(screen.queryByText('List at least one group or person')).toBeNull();
   });
 });
 
@@ -409,6 +488,18 @@ describe('who can use it', () => {
     expect(button('Remove Anna')).toBeTruthy();
   });
 
+  it.each(['Groups', 'People'])('Enter in %s never adds the server', async (name) => {
+    const app = await some();
+    await app.user.type(groups(), 'dev{Enter}');
+    await app.user.keyboard('{Escape}');
+    // Not by a click: the list stays closed, and Enter picks nothing from it.
+    act(() => screen.getByRole('combobox', { name }).focus());
+    await app.user.keyboard('{Enter}{Enter}');
+    expect(button('Add the server')).toBeTruthy();
+    expect(app.sent).toEqual([]);
+    expect(button('Remove group dev')).toBeTruthy();
+  });
+
   it('neither groups nor people is refused before sending', async () => {
     const app = await some();
     await add(app);
@@ -486,6 +577,59 @@ describe('a refusal', () => {
     await add(app);
     await arrived(app);
     expect(bodies.map((body) => 'secret' in body)).toEqual([true, false]);
+  });
+
+  describe('the key that is gone is asked for', () => {
+    it('also when a character was typed and deleted', async () => {
+      const app = await afterKeyFailed();
+      await app.user.type(field('Key'), 'x{Backspace}');
+      await askedForKey(app);
+    });
+
+    it('also after a look at another way to sign in, which needs none', async () => {
+      const app = await afterKeyFailed();
+      await app.user.click(radio('No sign-in'));
+      expect(screen.queryByText(/not kept after an attempt/)).toBeNull();
+      await app.user.click(radio('A shared key'));
+      expect(screen.getByText(/^The key you typed is not kept/)).toBeTruthy();
+      await askedForKey(app);
+    });
+  });
+
+  it('shows the hidden characters of what the gateway says', async () => {
+    const app = await mount();
+    await toAccess(app, 'Their own token');
+    answer(
+      () => errorResponse(422, 'invalid_request', 'not \u202Ethis'),
+      () => errorResponse(422, 'invalid_auth', 'header name \u202EHost is reserved'),
+    );
+    await add(app);
+    expect((await screen.findByRole('alert')).textContent).toContain('not U+202Ethis');
+    await add(app);
+    await at('signIn');
+    expect(errorOf('Header')).toBe('header name U+202EHost is reserved');
+  });
+
+  it('does not say that everything is still here when the key is not', async () => {
+    const app = await mount();
+    await toAccess(app, 'A shared key');
+    answer(() => errorResponse(429, 'rate_limited'));
+    await add(app);
+    expect((await screen.findByRole('alert')).textContent).not.toContain('still here');
+    expect(screen.getByText(/^What you entered is still here, but not the key/)).toBeTruthy();
+  });
+
+  it('that comes during the question about leaving has the focus after it', async () => {
+    const app = await mount();
+    await toAccess(app);
+    const { release } = await held(app);
+    await app.user.click(within(screen.getByRole('main')).getByRole('link', { name: 'Servers' }));
+    const question = await screen.findByRole('alertdialog');
+    release(errorResponse(409, 'server_exists', 'server exists'));
+    await waitFor(() => expect(errorOf('Prefix')).toBe('Another server has this prefix'));
+    await app.user.click(within(question).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(field('Prefix')));
   });
 
   it('of the scope openid is told under Scopes', async () => {
@@ -600,6 +744,37 @@ describe('an answer that is lost', () => {
     await waitFor(() => expect(cached(app.queryClient).includes(TYPED)).toBe(false));
   });
 
+  it('a 404 that is not of the gateway is no word about it', async () => {
+    const app = await mount();
+    await toAccess(app);
+    answer(() => new HttpResponse('Bad gateway', { status: 502 }));
+    server.use(
+      http.get('/api/servers/youtrack', () => new HttpResponse('No backend', { status: 404 })),
+    );
+    await add(app);
+    expect(await told()).toContain('It may or may not be added');
+  });
+
+  it('what is told of an attempt goes when another prefix is typed', async () => {
+    const app = await mount();
+    await toAccess(app);
+    answer(() => {
+      app.there.set('youtrack', serverView({ slug: 'youtrack' }));
+      return lost();
+    });
+    await add(app);
+    await screen.findByRole('link', { name: 'Open youtrack' });
+    await app.user.click(button('Address'));
+    await app.user.type(field('Description'), 'x');
+    await app.user.click(button('Access'));
+    expect(screen.getByRole('link', { name: 'Open youtrack' })).toBeTruthy();
+    await app.user.click(button('Address'));
+    await app.user.type(field('Prefix'), '2');
+    await app.user.click(button('Access'));
+    expect(screen.queryByRole('link', { name: 'Open youtrack' })).toBeNull();
+    expect(screen.queryByText('The gateway did not confirm that it added the server')).toBeNull();
+  });
+
   it('with no word about it: it may or may not be there', async () => {
     const app = await mount();
     await toAccess(app);
@@ -656,6 +831,22 @@ describe('while the server is added', () => {
     await waitFor(() => expect(cached(app.queryClient).includes(TYPED)).toBe(false));
     expect(where(app)).toBe(other);
   });
+
+  it('nor when the answer comes just as the person leaves', async () => {
+    const app = await mount();
+    await toAccess(app);
+    const { release } = await held(app);
+    await app.user.click(within(screen.getByRole('main')).getByRole('link', { name: 'Servers' }));
+    const question = await screen.findByRole('alertdialog');
+    const paths = new Set<string>();
+    app.router.subscribe(({ location }) => paths.add(location.pathname));
+    // The press and the answer before the page has gone.
+    act(() => within(question).getByRole('button', { name: 'Leave' }).click());
+    release(added());
+    expect(await screen.findByText('YouTrack added')).toBeTruthy();
+    await waitFor(() => expect(where(app)).toBe('/admin/servers'));
+    expect(paths).not.toContain('/admin/servers/youtrack');
+  });
 });
 
 it('a first update that failed is told on the page of the server', async () => {
@@ -698,8 +889,9 @@ it('asks before what was typed is left', async () => {
   await waitFor(() => expect(where(app)).toBe('/admin/servers'));
 });
 
-it('an untouched page is left without a question', async () => {
+it('a page with nothing in it is left without a question', async () => {
   const app = await mount();
+  await app.user.type(field('Prefix'), 'a{Backspace}');
   await app.user.click(screen.getByRole('link', { name: 'Cancel' }));
   await waitFor(() => expect(where(app)).toBe('/admin/servers'));
 });

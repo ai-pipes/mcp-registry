@@ -43,7 +43,7 @@ export interface ConfirmDialogProps {
   /** Called on every open/close, including the close after a successful confirmation. */
   onOpenChange?: (open: boolean) => void;
   /** Where the focus goes at closing; without it, back to what had it before. */
-  finalFocus?: () => HTMLElement | boolean;
+  finalFocus?: (() => HTMLElement | boolean) | undefined;
 }
 
 /** «Are you sure?» on top of the shadcn `alert-dialog`; shared by every confirm-first action. */

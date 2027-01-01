@@ -17,7 +17,7 @@ import { addressOf } from './formModel.ts';
 import { Notice } from './Notice.tsx';
 import { serverPath } from './serverList.ts';
 import { useAddServer, type AddServer } from './useAddServer.ts';
-import { useShowProblem } from './useProblem.ts';
+import { firstRefused, useShowProblem } from './useProblem.ts';
 
 const t = strings.servers.add;
 const LIST = '/admin/servers';
@@ -99,6 +99,8 @@ export function AddServerPage() {
   const navigate = useNavigate();
   const done = useRef(false);
   const add = useAddServer(({ slug }) => {
+    // The person has agreed to leave, and is on the way.
+    if (done.current) return;
     done.current = true;
     void navigate(serverPath(slug));
   });
@@ -121,6 +123,8 @@ export function AddServerPage() {
   const guard = useLeaveGuard({
     dirty: add.dirty,
     doneRef: done,
+    // A refusal may have come while the question was open.
+    finalFocus: () => firstRefused(panel.current) ?? true,
     ...(adding && { title: t.leaveTitle, description: t.leaveHint }),
   });
 
