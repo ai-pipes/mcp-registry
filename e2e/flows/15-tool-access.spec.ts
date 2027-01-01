@@ -39,7 +39,7 @@ test('a tool given to one person leaves the catalog of everyone else', async ({ 
   await expect(page.getByText(t.selected(2))).toBeVisible();
   await page.getByRole('button', { name: t.editAccess }).click();
   const dialog = page.getByRole('dialog', { name: t.accessTitle(2) });
-  await dialog.getByRole('radio', { name: strings.accessField.groupsOnly }).click();
+  await dialog.getByRole('radio', { name: t.accessSome }).click();
   await dialog.getByRole('combobox', { name: strings.accessField.people }).fill('Rule Named');
   await page.getByRole('option', { name: /Rule Named/ }).click();
   // Picking closes the list; the dialog stays.

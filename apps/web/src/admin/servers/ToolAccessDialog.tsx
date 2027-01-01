@@ -1,6 +1,5 @@
 import type { AccessInput, AdminTool } from '@mcp/contracts';
-import { TriangleAlertIcon } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type RefObject } from 'react';
 import { isApiError } from '@/api/errors.ts';
 import { AccessFieldset } from '@/admin/access/AccessFieldset.tsx';
 import {
@@ -9,6 +8,7 @@ import {
   accessValueOf,
   type AccessValue,
 } from '@/admin/access/accessModel.ts';
+import { Bar } from '@/components/Bar.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,6 +19,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useReturnFocus } from '@/lib/focus.ts';
+import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
 import { groupsWithoutServer, rulesDiffer } from './toolRules.ts';
 
@@ -40,13 +42,16 @@ function errorsOf(error: unknown): Errors {
 
 interface Props {
   tools: AdminTool[];
+  open: boolean;
+  /** Takes the focus at closing, when what opened the window is gone. */
+  heir: RefObject<HTMLElement | null>;
   serverAccess: AccessInput;
   /** Gives the tools the rule; null removes theirs. */
   onSave: (access: AccessInput | null) => Promise<void>;
   onClose: () => void;
 }
 
-function AccessForm({ tools, serverAccess, onSave, onClose }: Props) {
+function AccessForm({ tools, serverAccess, onSave, onClose }: Omit<Props, 'open' | 'heir'>) {
   const mixed = rulesDiffer(tools);
   const [value, setValue] = useState<AccessValue>(() =>
     accessValueOf(mixed ? undefined : tools[0]?.access),
@@ -77,26 +82,30 @@ function AccessForm({ tools, serverAccess, onSave, onClose }: Props) {
     <form className="flex flex-col gap-5" noValidate onSubmit={(e) => void submit(e)}>
       {errors.form !== undefined && <ErrorAlert error={errors.form} />}
       {mixed && (
-        <p role="status" className="flex items-start gap-2 text-sm">
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          {t.accessMixed}
-        </p>
+        <div role="status">
+          <Bar>{t.accessMixed}</Bar>
+        </div>
       )}
       <AccessFieldset
         legend={t.accessLegend}
         allLabel={t.accessInherit}
+        groupsLabel={t.accessSome}
+        groupsHint={t.accessSomeHint}
         idPrefix="tool-access"
         value={value}
         onChange={setValue}
         errors={{ groups: errors.groups, users: errors.users }}
       />
       {outside.length > 0 && (
-        <p role="status" className="flex items-start gap-2 text-sm text-destructive">
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          {t.accessOutside(outside)}
-        </p>
+        <div role="status">
+          <Bar>{t.accessOutside(outside.map(visibleText))}</Bar>
+        </div>
       )}
+      <p className="text-[0.8125rem] text-muted-foreground">{t.accessNote}</p>
       <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose}>
+          {strings.common.cancel}
+        </Button>
         <Button type="submit" disabled={saving}>
           {saving ? strings.common.saving : strings.common.save}
         </Button>
@@ -106,10 +115,11 @@ function AccessForm({ tools, serverAccess, onSave, onClose }: Props) {
 }
 
 /** Who may use the picked tools, among the people the server lets in. */
-export function ToolAccessDialog(props: Props) {
+export function ToolAccessDialog({ open, heir, ...props }: Props) {
+  const finalFocus = useReturnFocus(open, heir);
   return (
-    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
-      <DialogContent>
+    <Dialog open={open} onOpenChange={(next) => !next && props.onClose()}>
+      <DialogContent finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>{t.accessTitle(props.tools.length)}</DialogTitle>
           <DialogDescription>{t.accessHint}</DialogDescription>

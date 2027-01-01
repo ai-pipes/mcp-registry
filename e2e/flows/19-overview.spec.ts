@@ -153,9 +153,14 @@ test('a server that does not answer is on Overview with its calls, on the Home o
   );
 
   // Turned off, the server is no problem any more.
-  await openDocument(page, `${base}/admin/servers/${broken.slug}`);
-  await page.getByRole('button', { name: strings.servers.disable, exact: true }).click();
-  await expect(page.getByRole('button', { name: strings.servers.enable })).toBeVisible();
+  await openDocument(page, `${base}/admin/servers/${broken.slug}?tab=settings`);
+  const { turnOff, turnOn, turnOffQuestion } = strings.servers.page;
+  await page.getByRole('button', { name: turnOff, exact: true }).click();
+  await page
+    .getByRole('alertdialog', { name: turnOffQuestion(broken.name) })
+    .getByRole('button', { name: turnOff, exact: true })
+    .click();
+  await expect(page.getByRole('button', { name: turnOn, exact: true })).toBeVisible();
   await openPage(page, nav.overview);
   await heading(page, o.headings.calm);
   await expect(problems(page)).toHaveCount(0);

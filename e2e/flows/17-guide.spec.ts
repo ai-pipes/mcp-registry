@@ -75,8 +75,8 @@ test('a new person goes through the guide to the first call, and nobody else see
   await openPage(adminPage, strings.nav.tools);
   await giveToken(adminPage, await findService(adminPage, server), server.name, guard);
   await openDocument(adminPage, `${base}/admin/servers/${slug}`);
-  await adminPage.getByRole('button', { name: strings.servers.sync }).click();
-  await expect(adminPage.getByText(strings.servers.syncResult(1, 0, 0))).toBeVisible();
+  await adminPage.getByRole('button', { name: strings.servers.page.update }).click();
+  await expect(adminPage.getByText(strings.servers.page.updated(1, 0, 0))).toBeVisible();
 
   const clientName = `Guide Client ${slug}`;
   const client = await control.oauthClient('plain', clientName);

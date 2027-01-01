@@ -1,4 +1,5 @@
 import type {
+  AdminTool,
   ArtifactAccess,
   ArtifactSummary,
   ArtifactView,
@@ -29,6 +30,21 @@ export function serverView(overrides: Partial<ServerView> = {}): ServerView {
     lastSyncAt: null,
     lastSyncError: null,
     toolCount: 0,
+    ...overrides,
+  };
+}
+
+/** A tool of `serverView` that says nothing of what it does. */
+export function adminTool(name: string, overrides: Partial<AdminTool> = {}): AdminTool {
+  return {
+    ref: `gitea.${name}`,
+    name,
+    title: null,
+    description: `Does ${name}`,
+    annotations: {},
+    inputSchema: {},
+    outputSchema: null,
+    hidden: false,
     ...overrides,
   };
 }

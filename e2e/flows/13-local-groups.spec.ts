@@ -73,7 +73,7 @@ test('a server open to a local group is in the catalog of its member, and of a p
   await expect(row.getByRole('cell', { name: '1', exact: true })).toBeVisible();
 
   // The server, open to the group alone.
-  await openDocument(page, `${base}/admin/servers/${server.slug}`);
+  await openDocument(page, `${base}/admin/servers/${server.slug}?tab=access`);
   await shellReady(page);
   await page.getByRole('radio', { name: a.groupsOnly }).click();
   await page.getByRole('combobox', { name: a.groups }).fill(group);

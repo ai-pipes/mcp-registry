@@ -1577,7 +1577,7 @@ export const strings = {
       title: 'Problems',
       cannotUpdate: (server: string) => `${server}: the tools could not be updated`,
       noAdministrator:
-        "The update has no administrator's sign-in to use. Sign in to the server, then press Sync now on its page.",
+        "The update has no administrator's sign-in to use. Sign in to the server, then press “Update tools” on its page.",
       keepsTools: 'Agents keep the tools of the last successful update.',
       hasNoTools: 'Agents see no tools of it.',
       neverUpdated: (server: string) => `${server}: the tools have not been loaded yet`,
@@ -1899,71 +1899,156 @@ export const strings = {
       nothingFoundHint: 'Nothing matches the search and filters.',
       clearFilters: 'Clear filters',
     },
-    status: { active: 'Active', disabled: 'Disabled' },
     authKind: {
       none: 'No authorization',
       shared_secret: 'Shared secret',
       oauth_user: 'User OAuth',
       pat_user: 'User token (PAT)',
     },
-    sync: 'Sync now',
-    syncing: 'Syncing…',
-    syncResult: (added: number, changed: number, removed: number) =>
-      `Added ${added}, changed ${changed}, removed ${removed}`,
-    syncErrorTitle: 'Last sync error',
-    connectFirst: 'Connect your own account, then come back and press "Sync now".',
-    connectFirstLink: 'Open Tools',
-    protocolLabel: 'MCP protocol',
-    syncErrorFailed: 'Sync failed',
-    enable: 'Enable',
-    disable: 'Disable',
-    statusChanged: 'Status updated',
+    /** The page of one server. */
+    page: {
+      tabsLabel: 'Parts of the server',
+      tabs: { tools: 'Tools', access: 'Access', settings: 'Settings' },
+      address: 'Address',
+      prefix: 'Prefix',
+      protocol: 'MCP protocol',
+      toolsUpdated: 'Tools updated',
+      /** Before the time of an attempt that failed. */
+      toolsTried: 'Tools tried',
+      toolsNever: 'Tools never updated',
+      update: 'Update tools',
+      updating: 'Updating…',
+      updated: (added: number, changed: number, removed: number) =>
+        `Tools updated: ${formatCount(added)} added, ${formatCount(changed)} changed, ${formatCount(removed)} removed`,
+      updateFailed: 'The tools could not be updated',
+      tried: 'Tried',
+      openSettings: 'Open settings',
+      signInTitle: (server: string) => `Sign in to ${server} to load its tools`,
+      /** By how people sign in. */
+      signInHint: {
+        oauth_user:
+          'People use this server with their own account, so the gateway reads its tools as an administrator. Sign in on the Tools page, come back and press “Update tools”.',
+        pat_user:
+          'People use this server with their own token, so the gateway reads its tools as an administrator. Sign in on the Tools page, come back and press “Update tools”.',
+      },
+      signInOnTools: 'Sign in on Tools',
+      isOff: 'This server is turned off',
+      isOffHint: 'Agents do not see its tools, and they are not updated. The settings are kept.',
+      turnOn: 'Turn on',
+      turnOnFailed: 'The server could not be turned on',
+      turnOffTitle: 'Turn off the server',
+      turnOffHint:
+        'Its tools disappear for every agent at once. The settings, the access and people’s sign-ins stay, and you can turn it on again.',
+      turnOff: 'Turn off',
+      turnOffQuestion: (server: string) => `Turn off ${server}?`,
+      turnOffDescription:
+        'Its tools disappear for everyone until you turn it on again. Settings stay.',
+      statusChanged: { active: 'The server is turned on', disabled: 'The server is turned off' },
+      /** Over the error, when only a refresh failed. */
+      stale: 'This page may be out of date',
+      failed: 'This server could not be loaded',
+      notFound: 'Server not found',
+      notFoundHint: 'The address is wrong, or the server is gone.',
+      all: 'All servers',
+    },
     saved: 'Server saved',
     created: 'Server created',
-    notFound: 'Server not found',
-    edit: 'Settings',
-    toolsTitle: 'Tools',
-    noTools: 'No tools. Run a sync.',
   },
   tools: {
-    columns: { name: 'Name', description: 'Description', access: 'Access', hidden: 'Hidden' },
-    hiddenAria: (name: string) => `Hidden: ${name}`,
-    hiddenSaved: 'Tool visibility updated',
-    search: 'Search the tools',
-    filter: 'Show tools',
-    filters: {
-      all: 'All tools',
-      ruled: 'With their own access',
-      hidden: 'Hidden',
-      readOnly: 'Claimed read-only',
-      destructive: 'Claimed destructive',
-      unhinted: 'Without either claim',
+    columns: {
+      select: 'Select',
+      name: 'Tool',
+      effect: 'What it does, as the server says',
+      access: 'Who can use it',
+      seen: 'Agents see it',
     },
-    nothingFound: 'Nothing found',
-    selected: (n: number) => `${n} selected`,
-    selectAll: 'Select all found',
+    /** Shorter names of columns, in front of the value on a phone. */
+    phone: { effect: 'Effect', access: 'Open to' },
+    seenAria: (name: string) => `Agents see ${name}`,
+    hiddenSaved: 'Tool visibility updated',
+    search: 'Find a tool',
+    noun: (n: number) => plural(n, { one: 'tool', other: 'tools' }),
+    // The server says so about its own tool; nothing checks it.
+    effects: {
+      reads: 'Only reads',
+      changes: 'May make changes',
+      deletes: 'Can delete data',
+      unsaid: 'Not said',
+    },
+    effectNote:
+      'What a tool does is what the server says about it. The gateway does not check that.',
+    filters: {
+      effect: {
+        label: 'What it does',
+        any: 'Any effect',
+        options: { reads: 'Only reads', deletes: 'Can delete data', unsaid: 'Not said' },
+      },
+      seen: {
+        label: 'Agents',
+        any: 'Seen and hidden',
+        options: { seen: 'Agents see it', hidden: 'Hidden' },
+      },
+      rule: {
+        label: 'Who can use it',
+        any: 'Any access',
+        options: { same: 'Same as the server', own: 'Its own access' },
+      },
+      checks: {
+        label: 'Checks',
+        any: 'Any check result',
+        options: { found: 'Checks found something' },
+      },
+    },
+    selectAll: 'Select all',
+    selectPage: 'Select this page',
+    selectFound: (n: number) => `Select all ${formatCount(n)} found`,
     selectAria: (name: string) => `Select ${name}`,
-    editAccess: 'Access…',
+    selected: (n: number) => `${formatCount(n)} selected`,
+    editAccess: 'Who can use them',
     hide: 'Hide',
     show: 'Show',
-    // The upstream says so about its own tool; nothing checks it.
-    claimsReadOnly: 'claims read-only',
-    claimsDestructive: 'claims destructive',
+    changeFailed: 'The tools could not be changed',
+    /** A change of many tools takes several requests, and a later one failed. */
+    partlyChanged: (done: number, total: number) =>
+      `${formatCount(done)} of ${formatCount(total)} tools were changed`,
+    failed: 'The tools could not be loaded',
+    /** Why there are none. */
+    none: {
+      title: 'This server has no tools',
+      lastBroughtNone: 'The last update worked and brought none.',
+      successBroughtNone: 'The last successful update brought none.',
+      yet: 'No tools yet',
+      signIn: 'They appear after you sign in and update them.',
+      update: 'They appear after a successful update.',
+    },
+    allHidden: 'Agents see none of these tools',
+    allHiddenHint:
+      'All of them are hidden. Check them, select the ones you trust and press “Show”.',
+    flagged: (n: number) =>
+      `The content checks found something in ${formatCount(n)} ${plural(n, { one: 'tool', other: 'tools' })}`,
+    flaggedSeen: 'Agents still see a tool with a finding, unless it is hidden.',
+    flaggedHint: 'Read the findings and hide a tool you do not trust.',
+    showFlagged: (n: number) => plural(n, { one: 'Show it', other: 'Show them' }),
+    ownAccess: 'Some tools have their own access',
+    ownAccessHint:
+      'It belongs to the name of a tool. If the server renames the tool, everyone the server is open to can use it.',
+    hideNew: 'Hide new tools until checked',
     people: (n: number) => `${n} ${plural(n, { one: 'person', other: 'people' })}`,
-    accessTitle: (n: number) => `Access to ${n} ${plural(n, { one: 'tool', other: 'tools' })}`,
+    accessTitle: (n: number) =>
+      `Who can use ${formatCount(n)} ${plural(n, { one: 'tool', other: 'tools' })}`,
     accessHint:
-      'Narrows the access of the server: a person needs both. To anyone else these tools do not exist. Administrators may use them all.',
-    accessLegend: 'Who may use them',
+      'This narrows the access of the server: a person needs both. Administrators may use them all.',
+    accessLegend: 'Who can use them',
     accessInherit: 'Same as the server',
+    accessSome: 'Only some groups and people',
+    accessSomeHint: 'To anyone else these tools do not exist.',
+    accessNote:
+      'The access belongs to the name of a tool: a tool that the server renames does not have it any more. “Hide new tools” in Settings protects from that.',
     accessMixed:
       'The tools you picked have different access now. Saving replaces it for all of them.',
     accessOutside: (groups: string[]) =>
       `The server is not open to ${groups.join(', ')}. Its access is not widened here: people of ${plural(groups.length, { one: 'this group', other: 'these groups' })} get the tools only if something else opens the server to them.`,
     accessSaved: 'Tool access updated',
-    newToolsAdvice:
-      'A rule belongs to the name of a tool. If the server renames the tool, the new name has no rule and everyone the server is open to can use it. To prevent that, turn on "Hide new tools" in the settings.',
-    flagged: (n: number) =>
-      `The content checks found something in ${n} ${plural(n, { one: 'tool', other: 'tools' })}. Agents still see them: read the findings and hide a tool you do not trust.`,
   },
   form: {
     slug: 'Slug',

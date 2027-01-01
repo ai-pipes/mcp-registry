@@ -245,7 +245,7 @@ describe('the problems', () => {
     expect(rows(part)).toEqual([
       'Empty: the tools could not be updatedThe server is too old. Agents see no tools of it.Open server',
       'Jira: the tools could not be updatedCould not reach the upstream. Agents keep the tools of the last successful update.Open server',
-      "Confluence: the tools could not be updatedThe update has no administrator's sign-in to use. Sign in to the server, then press Sync now on its page. Agents keep the tools of the last successful update.Open server",
+      "Confluence: the tools could not be updatedThe update has no administrator's sign-in to use. Sign in to the server, then press “Update tools” on its page. Agents keep the tools of the last successful update.Open server",
       'Airflow: 18 of 25 calls did not work in the last 24 hoursMost often there was no answer from the server.See calls',
       `Token “ci” of ci-bot has expiredIt stopped working on ${formatDay(ago)}, and there is no new token of this name.Open account`,
       'New: the tools have not been loaded yetAgents see no tools of it until the first update.Open server',

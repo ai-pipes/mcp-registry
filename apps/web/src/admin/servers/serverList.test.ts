@@ -6,6 +6,7 @@ import {
   filterServers,
   serverAudience,
   serverHost,
+  serverPath,
   serverState,
 } from './serverList.ts';
 
@@ -151,4 +152,10 @@ describe('filterServers', () => {
     expect(found({ access: 'g:everyone' })).toEqual(['git-mirror']);
     expect(found({ access: 'g:dev' })).toEqual(['zeta', 'git-mirror']);
   });
+});
+
+it('the address of a server and of its tabs', () => {
+  expect(serverPath('a&b=c d')).toBe('/admin/servers/a%26b%3Dc%20d');
+  expect(serverPath('gitea', 'access')).toBe('/admin/servers/gitea?tab=access');
+  expect(serverPath('gitea', 'settings')).toBe('/admin/servers/gitea?tab=settings');
 });

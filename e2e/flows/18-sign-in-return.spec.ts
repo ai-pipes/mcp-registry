@@ -98,7 +98,7 @@ test('"Sign in again" on Home comes back to Home', async ({ page, guard }) => {
   const admin = await newPerson('samesite', 'Ada Admin', true);
   const adminPage = await guard.newPage();
   await signInWith(adminPage, admin.link);
-  await openDocument(adminPage, `${base}/admin/servers/${slug}`);
+  await openDocument(adminPage, `${base}/admin/servers/${slug}?tab=settings`);
   await shellReady(adminPage);
   const authorizeUrl = adminPage.getByLabel(strings.form.authorizeUrl);
   await authorizeUrl.fill(`${await authorizeUrl.inputValue()}?changed=1`);

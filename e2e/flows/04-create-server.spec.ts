@@ -57,7 +57,7 @@ test('a server made in the form shows its synced tools on its page and in the ca
   const tools = page.getByRole('table');
   await expect(tools.getByRole('row', { name: /alpha/ })).toBeVisible();
   await expect(tools.getByRole('row', { name: /beta/ })).toBeVisible();
-  await expect(page.getByText(strings.servers.syncErrorTitle)).toHaveCount(0);
+  await expect(page.getByText(strings.servers.page.updateFailed)).toHaveCount(0);
 
   // The list of servers: the new one with 2 tools. Searched for: the list has pages.
   await openDocument(page, `${base}/admin/servers?q=${slug}`);

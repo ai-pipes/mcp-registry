@@ -481,7 +481,9 @@ const pages: [path: string, section: string, heading: string, shows?: string][] 
   ['/admin', 'Overview', '1 problem in the gateway', '10 did not work'],
   ['/admin/servers', 'Servers', 'Servers'],
   ['/admin/servers/new', 'Servers', 'New server'],
-  ['/admin/servers/gitea', 'Servers', 'Gitea'],
+  ['/admin/servers/gitea', 'Servers', 'Gitea', 'The tools could not be updated'],
+  ['/admin/servers/gitea?tab=access', 'Servers', 'Gitea', 'Groups and people only'],
+  ['/admin/servers/gitea?tab=settings', 'Servers', 'Gitea', 'Turn off the server'],
   ['/admin/users', 'People', 'People', 'local:ops'],
   ['/admin/users/u1', 'People', 'Anna', 'Can use 1 of 1'],
   ['/admin/service-accounts', 'People', 'Service accounts', 'None expires soon'],
@@ -672,7 +674,7 @@ test('the filters of the call log work under the strict CSP', async ({ page }) =
 test('the group and people pickers open under the strict CSP', async ({ page }) => {
   const checkCsp = await watchCsp(page);
   await stubApi(page);
-  await page.goto('/admin/servers/gitea');
+  await page.goto('/admin/servers/gitea?tab=access');
   await page.getByRole('radio', { name: 'Groups and people only' }).click();
   await page.getByRole('combobox', { name: 'Groups' }).fill('mcp');
   await expect(page.getByRole('option', { name: 'mcp-users' })).toBeVisible();

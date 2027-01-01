@@ -1,5 +1,5 @@
-// Scenario 6: the "Hidden" switch hides a tool for good: it survives a reload and disappears
-// from a member's catalog (and comes back when switched off).
+// Scenario 6: the "Agents see it" switch, turned off, hides a tool for good: it survives a reload and
+// disappears from a member's catalog (and comes back when switched on).
 import {
   expect,
   strings,
@@ -40,23 +40,21 @@ test('a hidden tool stays hidden after a reload and leaves the member catalog', 
 
   await openDocument(page, `${base}/admin/servers/${server.slug}`);
   await shellReady(page);
-  const beta = page.getByRole('checkbox', { name: strings.tools.hiddenAria('beta') });
-  const alpha = page.getByRole('checkbox', { name: strings.tools.hiddenAria('alpha') });
-  await expect(beta).not.toBeChecked();
+  const beta = page.getByRole('switch', { name: strings.tools.seenAria('beta') });
+  const alpha = page.getByRole('switch', { name: strings.tools.seenAria('alpha') });
+  await expect(beta).toBeChecked();
   await beta.click();
   await expect(page.getByText(strings.tools.hiddenSaved)).toBeVisible();
-  await expect(beta).toBeChecked();
-  await expect(alpha).not.toBeChecked();
+  await expect(beta).not.toBeChecked();
+  await expect(alpha).toBeChecked();
 
-  // After a reload the switch is still on, for that tool only.
+  // After a reload the switch is still off, for that tool only.
   await reloadDocument(page);
   await shellReady(page);
   await expect(
-    page.getByRole('checkbox', { name: strings.tools.hiddenAria('beta') }),
-  ).toBeChecked();
-  await expect(
-    page.getByRole('checkbox', { name: strings.tools.hiddenAria('alpha') }),
+    page.getByRole('switch', { name: strings.tools.seenAria('beta') }),
   ).not.toBeChecked();
+  await expect(page.getByRole('switch', { name: strings.tools.seenAria('alpha') })).toBeChecked();
 
   // The member's catalog lost the hidden tool and kept the other one.
   await expect(await memberSees('alpha', 1)).toBeVisible();
@@ -64,10 +62,8 @@ test('a hidden tool stays hidden after a reload and leaves the member catalog', 
   // The admin's own tool list still shows it (that is where it is switched back on).
   await expect(page.getByRole('row', { name: /beta/ })).toBeVisible();
 
-  // Switched off, it returns.
-  await page.getByRole('checkbox', { name: strings.tools.hiddenAria('beta') }).click();
-  await expect(
-    page.getByRole('checkbox', { name: strings.tools.hiddenAria('beta') }),
-  ).not.toBeChecked();
+  // Switched on, it returns.
+  await page.getByRole('switch', { name: strings.tools.seenAria('beta') }).click();
+  await expect(page.getByRole('switch', { name: strings.tools.seenAria('beta') })).toBeChecked();
   await expect(await memberSees('beta', 2)).toBeVisible();
 });

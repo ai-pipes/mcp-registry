@@ -34,7 +34,7 @@ test('two tabs edit one server: both saves end in a consistent state, or the sec
   await signInWith(page, admin.link);
   const second = await guard.newTab(page); // another tab of the same session
 
-  const url = `${base}/admin/servers/${server.slug}`;
+  const url = `${base}/admin/servers/${server.slug}?tab=settings`;
   await openDocument(page, url);
   await shellReady(page);
   await openDocument(second, url);

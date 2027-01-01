@@ -10,7 +10,6 @@ import { ListFilters } from '@/components/ListFilters.tsx';
 import { ListPager } from '@/components/ListPager.tsx';
 import { Monogram } from '@/components/Monogram.tsx';
 import { PageHeader } from '@/components/PageHeader.tsx';
-import { StatusLabel, type StatusLabelProps } from '@/components/StatusLabel.tsx';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -26,24 +25,16 @@ import { paginate, useListState } from '@/lib/listState.ts';
 import { isRowClick } from '@/lib/rowClick.ts';
 import { formatCount } from '@/lib/count.ts';
 import { strings } from '@/strings.ts';
+import { ServerStateLabel } from './ServerStateLabel.tsx';
 import {
   audienceOptions,
   filterServers,
   serverAudience,
   serverHost,
-  serverState,
-  type ServerState,
+  serverPath,
 } from './serverList.ts';
 
 const t = strings.servers.list;
-
-const TONES: Record<ServerState, StatusLabelProps['tone']> = {
-  working: 'success',
-  failed: 'destructive',
-  needsSignIn: 'warning',
-  notUpdated: 'muted',
-  off: 'muted',
-};
 
 const toOptions = (labels: Record<string, string>) =>
   Object.entries(labels).map(([value, label]) => ({ value, label }));
@@ -75,8 +66,7 @@ function ToolsUpdated({ server: { lastSyncAt, lastSyncError } }: { server: Serve
 
 function ServerRow({ server }: { server: ServerView }) {
   const navigate = useNavigate();
-  const url = `/admin/servers/${encodeURIComponent(server.slug)}`;
-  const state = serverState(server);
+  const url = serverPath(server.slug);
   return (
     // The link in the row is the way in for everyone; the row itself is only a larger target.
     <TableRow
@@ -101,7 +91,7 @@ function ServerRow({ server }: { server: ServerView }) {
         </div>
       </TableCell>
       <TableCell>
-        <StatusLabel tone={TONES[state]}>{t.states[state]}</StatusLabel>
+        <ServerStateLabel server={server} />
       </TableCell>
       <TableCell
         data-label={t.phone.access}

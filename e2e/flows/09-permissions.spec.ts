@@ -136,7 +136,7 @@ test('an admin sees the menu, the call log with a call just made, and the audit 
   // An admin action to find in the audit: hiding a tool.
   await openDocument(page, `${base}/admin/servers/${server.slug}`);
   await shellReady(page);
-  await page.getByRole('checkbox', { name: strings.tools.hiddenAria('beta') }).click();
+  await page.getByRole('switch', { name: strings.tools.seenAria('beta') }).click();
   await expect(page.getByText(strings.tools.hiddenSaved)).toBeVisible();
 
   await openPage(page, strings.nav.calls);

@@ -4,6 +4,14 @@ import { strings } from '@/strings.ts';
 
 const t = strings.servers.list;
 
+/** The tabs of the page of a server. The first one is the page without `?tab=`. */
+export const SERVER_TABS = ['tools', 'access', 'settings'] as const;
+export type ServerTab = (typeof SERVER_TABS)[number];
+
+/** The address of the page of a server. */
+export const serverPath = (slug: string, tab?: Exclude<ServerTab, 'tools'>): string =>
+  `/admin/servers/${encodeURIComponent(slug)}${tab === undefined ? '' : `?tab=${tab}`}`;
+
 export type ServerState = 'working' | 'failed' | 'needsSignIn' | 'notUpdated' | 'off';
 
 /** The first thing that is true of a server: a server that is off is only that. */
