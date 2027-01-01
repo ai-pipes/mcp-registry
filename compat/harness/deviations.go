@@ -22,10 +22,10 @@ import (
 // owner's decision: a constant below, an entry in AllDeviations and the two branches in a scenario
 // (a Docker-free test requires the Fixed call).
 //
-// The registry holds sixteen deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
+// The registry holds seventeen deviations, decided against 2.4.0: migration-sets, ee-downgrade-guard,
 // migrations-2-6, cli-own-usage, mcp-2026, artifacts-mcp, security-headers, tool-access,
 // connect-any-site, own-calls, company-calls, expiring-service-tokens, audit-actions,
-// call-log-filters, gateway-address and person-servers.
+// call-log-filters, gateway-address, person-servers and server-version.
 // The earlier ones are the reference behaviour now, and the scenarios judge them strictly: the twelve decided against
 // 1.x (create-user-keeps-role, create-server-sync-exit, ready-before-serving, oauth-state-kept,
 // reindex-wording, request-id-on-refusals, config-errors, audit-login-via, token-429-retry-after,
@@ -114,6 +114,10 @@ var AllDeviations = []DeviationInfo{
 		ID:          DevGatewayAddress,
 		Description: "GET /api/auth/me: the reference does not tell where agents connect -> the image under test adds mcpUrl, the resource of its OAuth metadata, <PUBLIC_URL>/mcp",
 	},
+	{
+		ID:          DevServerVersion,
+		Description: "GET, POST and PUT /api/servers: the reference shows no version and ignores one in the body of a PUT -> the image under test shows version, 0 until the first save, and refuses a PUT that names another version than the stored one with 409 server_conflict, writing nothing; a PUT without a version is taken by both",
+	},
 }
 
 // DevMigrationSets is the deviation of migration sets: the core skips the rows of a set it does not ship.
@@ -187,6 +191,10 @@ const (
 	// DevGatewayAddress: owner decision of 2026-12-26: the web UI takes the address of its connection
 	// hints from the server (mcpUrl), not from the page. Judged by TestIdentityGatewayAddress.
 	DevGatewayAddress Deviation = "gateway-address"
+	// DevServerVersion: owner decision of 2027-01-01: an edit of a server can name the version it
+	// was made from, so that one administrator does not silently undo another's change. Judged by
+	// TestCatalogServerVersion and TestCatalogOptimisticConcurrency.
+	DevServerVersion Deviation = "server-version"
 )
 
 // FixedEnv is the environment variable that selects the decided behaviours.

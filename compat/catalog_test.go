@@ -1364,15 +1364,19 @@ func TestCatalogOptimisticConcurrency(t *testing.T) {
 		})
 	}
 
-	t.Run("the version is not part of the API", func(t *testing.T) {
+	t.Run("the version of a server", func(t *testing.T) {
 		slug := harness.Unique("ver")
 		catalogRegister(t, admin, fakes.ServerInput(up, slug, "none"))
-		// A read-modify-write cycle carries no version: the view has none (the strict ServerView
-		// schema would reject one) and a PUT built from it is all the server needs.
 		r := admin.Do(t, "GET", "/api/servers/"+slug, nil)
 		var raw map[string]any
 		r.JSON(t, "ServerView", &raw)
-		if _, ok := raw["version"]; ok {
+		version, ok := raw["version"]
+		if s.Fixed(harness.DevServerVersion) {
+			if version != float64(0) {
+				t.Fatalf("version of a new server: %v", raw)
+			}
+		} else if ok {
+			// A read-modify-write cycle carries no version: the view has none.
 			t.Fatalf("ServerView carries a version: %v", raw)
 		}
 	})

@@ -18,6 +18,7 @@ import (
 	"github.com/ai-pipes/mcp-registry/internal/kernel"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/app"
 	"github.com/ai-pipes/mcp-registry/internal/modules/catalog/domain"
+	"github.com/ai-pipes/mcp-registry/internal/modules/identity"
 	"github.com/ai-pipes/mcp-registry/internal/platform/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1291,5 +1292,43 @@ func TestSaveSyncStateWritesListChanged(t *testing.T) {
 	mustOK(t, pool.QueryRow(ctx, `select tools_list_changed from catalog.servers where slug = 'gitea'`).Scan(&stored))
 	if stored == nil || *stored {
 		t.Fatalf("false stored as false: %v", stored)
+	}
+}
+
+// The version an edit answers is the one it stored: Save bumps the row, not the aggregate.
+func TestTheAnsweredVersionIsTheStoredOne(t *testing.T) {
+	_, r := setup(t)
+	create(t, r, newServer(t, "gitea", withAuth(sharedAuth)))
+	deps := app.Deps{Servers: r.Servers, Tools: r.Tools, Clock: kernel.FixedClock{T: t1}}
+	admin := app.Principal{UserID: adminA, Role: identity.RoleAdmin}
+	edit := func(name string, version int) (app.ServerView, error) {
+		return app.UpdateServer(context.Background(), deps, app.UpdateServerCommand{
+			Principal: admin, Slug: "gitea", Version: &version,
+			Fields: app.ServerFields{Name: name, URL: "https://mcp.example.com/gitea", Auth: sharedAuth, Access: domain.Access{Kind: domain.AccessAll}},
+		})
+	}
+	stored := func() int {
+		t.Helper()
+		v, err := app.GetServer(context.Background(), deps, admin, "gitea")
+		mustOK(t, err)
+		return v.Version
+	}
+	if got := stored(); got != 0 {
+		t.Fatalf("a new server is at %d", got)
+	}
+	v, err := edit("First", 0)
+	mustOK(t, err)
+	if got := stored(); v.Version != 1 || got != 1 {
+		t.Fatalf("answered %d, stored %d, want 1", v.Version, got)
+	}
+	v, err = edit("Second", v.Version)
+	mustOK(t, err)
+	if got := stored(); v.Version != 2 || got != 2 {
+		t.Fatalf("answered %d, stored %d, want 2", v.Version, got)
+	}
+	_, err = edit("Stale", 0)
+	wantCode(t, err, domain.CodeServerConflict, `server "gitea" was changed meanwhile; reload it and try again`)
+	if got := load(t, r, "gitea").Name(); got != "Second" {
+		t.Fatalf("name = %q", got)
 	}
 }

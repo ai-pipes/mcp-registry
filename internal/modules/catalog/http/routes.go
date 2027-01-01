@@ -138,7 +138,7 @@ func (h *handlers) createServer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	in, secret, err := serverRequest(r, true)
+	in, secret, _, err := serverRequest(r, true)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -175,7 +175,7 @@ func (h *handlers) updateServer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	in, _, err := serverRequest(r, false)
+	in, _, version, err := serverRequest(r, false)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -185,7 +185,7 @@ func (h *handlers) updateServer(w http.ResponseWriter, r *http.Request) {
 		notFound(w, `server "`+slug+`" not found`)
 		return
 	}
-	view, err := app.UpdateServer(detached(r), h.d, app.UpdateServerCommand{Principal: p, Slug: slug, Fields: in.Fields})
+	view, err := app.UpdateServer(detached(r), h.d, app.UpdateServerCommand{Principal: p, Slug: slug, Fields: in.Fields, Version: version})
 	if err != nil {
 		fail(w, r, err)
 		return

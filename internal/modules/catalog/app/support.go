@@ -47,6 +47,12 @@ func serverNotFound(slug string) error {
 	return kernel.NewDomainError(domain.CodeNotFound, `server "`+slug+`" not found`)
 }
 
+// serverConflict is the refusal the repository's Save gives, for an edit that names a version
+// which is no longer the stored one.
+func serverConflict(slug string) error {
+	return kernel.NewDomainError(domain.CodeServerConflict, `server "`+slug+`" was changed meanwhile; reload it and try again`)
+}
+
 func toolNotFound(ref string) error {
 	return kernel.NewDomainError(domain.CodeNotFound, `tool "`+ref+`" not found`)
 }

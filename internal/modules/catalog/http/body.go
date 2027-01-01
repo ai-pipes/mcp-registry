@@ -414,7 +414,7 @@ func (s *shape) fields(root *node) app.ServerFields {
 // Where a path stands in the schema, for ordering issues the way zod reports them (object
 // members in schema order, array elements before the array's own check).
 var (
-	rootOrder   = []string{"name", "description", "url", "auth", "access", "timeoutMs", "dailyLimit", "newTools", "slug", "secret"}
+	rootOrder   = []string{"name", "description", "url", "auth", "access", "timeoutMs", "dailyLimit", "newTools", "version", "slug", "secret"}
 	authOrder   = []string{"kind", "oauth", "header", "template"}
 	oauthOrder  = []string{"authorizeUrl", "tokenUrl", "revokeUrl", "clientId", "scopes", "extraAuthorizeParams"}
 	accessOrder = []string{"kind", "groups", "users"}
@@ -521,12 +521,30 @@ next:
 	return out
 }
 
+// version is the member version of a PUT body: absent is nil, and 0 is the version of a server
+// never saved since it was created.
+func (s *shape) version(root *node) *int {
+	n := root.member("version")
+	if n == nil {
+		return nil
+	}
+	v, ok := s.integer(n, "version")
+	switch {
+	case !ok:
+		return nil
+	case v < 0:
+		s.add("version", "must be an integer from 0")
+		return nil
+	}
+	return &v
+}
+
 // parseServer is the one decoder of a server definition: every issue in schema order, and the
 // input (valid only when there are none). create adds slug and secret (the REST create body);
-// withSlug without secret is a server file; neither is a PUT body.
-func parseServer(root *node, create, withSlug bool) (app.ServerInput, kernel.Secret, []issue) {
+// withSlug without secret is a server file; neither is a PUT body, the only one with a version.
+func parseServer(root *node, create, withSlug bool) (app.ServerInput, kernel.Secret, *int, []issue) {
 	if root.kind != kindObject {
-		return app.ServerInput{}, kernel.Secret{}, []issue{{"", "expected an object"}}
+		return app.ServerInput{}, kernel.Secret{}, nil, []issue{{"", "expected an object"}}
 	}
 	var s shape
 	in := app.ServerInput{Fields: s.fields(root)}
@@ -541,6 +559,10 @@ func parseServer(root *node, create, withSlug bool) (app.ServerInput, kernel.Sec
 			}
 		}
 	}
+	var version *int
+	if !create && !withSlug {
+		version = s.version(root)
+	}
 	var limits []app.Issue
 	switch {
 	case create:
@@ -550,21 +572,21 @@ func parseServer(root *node, create, withSlug bool) (app.ServerInput, kernel.Sec
 	default:
 		limits = app.ValidateServerFields(in.Fields)
 	}
-	return in, secret, allIssues(s.issues, limits)
+	return in, secret, version, allIssues(s.issues, limits)
 }
 
-// serverRequest is the body of POST (create true: slug and secret too) or PUT /api/servers; the
-// answer is the first issue.
-func serverRequest(r *http.Request, create bool) (app.ServerInput, kernel.Secret, error) {
+// serverRequest is the body of POST (create true: slug and secret too) or PUT /api/servers
+// (create false: the version too); the answer is the first issue.
+func serverRequest(r *http.Request, create bool) (app.ServerInput, kernel.Secret, *int, error) {
 	root, err := readBody(r)
 	if err != nil {
-		return app.ServerInput{}, kernel.Secret{}, err
+		return app.ServerInput{}, kernel.Secret{}, nil, err
 	}
-	in, secret, issues := parseServer(root, create, false)
+	in, secret, version, issues := parseServer(root, create, false)
 	if len(issues) > 0 {
-		return app.ServerInput{}, kernel.Secret{}, issues[0].err()
+		return app.ServerInput{}, kernel.Secret{}, nil, issues[0].err()
 	}
-	return in, secret, nil
+	return in, secret, version, nil
 }
 
 // ParseServerFile parses the JSON of a server definition file as the CLI's create-server does: the
@@ -581,7 +603,7 @@ func ParseServerFile(raw []byte) (in app.ServerInput, issues []app.Issue, err er
 	if perr != nil {
 		return app.ServerInput{}, nil, errNotJSON
 	}
-	in, _, found := parseServer(root, false, true)
+	in, _, _, found := parseServer(root, false, true)
 	issues = make([]app.Issue, 0, len(found))
 	for _, i := range found {
 		issues = append(issues, app.Issue{Path: i.path, Message: i.msg})

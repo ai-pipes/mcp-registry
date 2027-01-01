@@ -77,6 +77,8 @@ type UpdateServerCommand struct {
 	Principal Principal
 	Slug      string
 	Fields    ServerFields
+	// Version is the version the edit was made from; nil: not checked.
+	Version *int
 }
 
 // updateFields is what the audit record of an update lists: the editable fields a PUT always
@@ -84,7 +86,8 @@ type UpdateServerCommand struct {
 // filled completely). newTools, which a PUT may leave out, has a record of its own.
 var updateFields = []string{"name", "description", "url", "access", "timeoutMs", "dailyLimit", "auth"}
 
-// UpdateServer is for admins only; the contract's limits, then the server is loaded (not_found), edited
+// UpdateServer is for admins only; the contract's limits, then the server is loaded (not_found), its
+// version compared with the one the command names (server_conflict, nothing written), edited
 // by the domain (all or nothing; a change of the secret's destination clears the secret) and
 // saved together with its events at the version it was read at (server_conflict when someone
 // else saved first). Audit: server.update {fields}, then server.new_tools {from, to} when that
@@ -101,6 +104,9 @@ func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (Serv
 	server, err := load(ctx, deps, cmd.Slug)
 	if err != nil {
 		return ServerView{}, err
+	}
+	if cmd.Version != nil && int64(*cmd.Version) != server.Version() {
+		return ServerView{}, serverConflict(server.Slug())
 	}
 	before, newTools := server.Access(), server.NewTools()
 	changes := domain.Changes{
@@ -128,7 +134,11 @@ func UpdateServer(ctx context.Context, deps Deps, cmd UpdateServerCommand) (Serv
 	if err := deps.Servers.Save(ctx, server, kernel.Effects{Events: server.PullEvents(), Audit: audit}); err != nil {
 		return ServerView{}, err
 	}
-	return viewWithCount(ctx, deps, server)
+	view, err := viewWithCount(ctx, deps, server)
+	// Save bumped the row, not the aggregate. Reading the row again could give the version of a
+	// later write, and an edit made from this answer would then undo that write unnoticed.
+	view.Version++
+	return view, err
 }
 
 // SetSecretCommand sets the server's secret; an unset Secret clears it.

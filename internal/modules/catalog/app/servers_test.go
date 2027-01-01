@@ -672,3 +672,96 @@ func TestAuditSurvivesACancelledRequest(t *testing.T) {
 	}
 	equalStrings(t, h.audit.actions(), []string{"server.status"})
 }
+
+func TestUpdateServerVersion(t *testing.T) {
+	const conflict = `server "gitea" was changed meanwhile; reload it and try again`
+	edit := func(h *harness, name string, version *int) (app.ServerView, error) {
+		return app.UpdateServer(ctx, h.deps, app.UpdateServerCommand{
+			Principal: admin, Slug: "gitea", Version: version, Fields: fields(func(f *app.ServerFields) { f.Name, f.Auth = name, authShared }),
+		})
+	}
+	setup := func(t *testing.T) *harness {
+		t.Helper()
+		h := newHarness()
+		h.mustCreate(t, "gitea", nil, func(f *app.ServerFields) { f.Auth = authShared })
+		h.clean()
+		return h
+	}
+	version := func(t *testing.T, h *harness) int {
+		t.Helper()
+		v, err := app.GetServer(ctx, h.deps, admin, "gitea")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Version
+	}
+	// refused asserts a conflict that never reached the repository and left nothing behind.
+	refused := func(t *testing.T, h *harness, stale int) {
+		t.Helper()
+		before := h.servers.row(t, "gitea")
+		h.clean()
+		h.servers.beforeSave = func(string) { t.Error("Save called") }
+		_, err := edit(h, "Mine", &stale)
+		h.servers.beforeSave = nil
+		wantError(t, err, "server_conflict", conflict)
+		if !reflect.DeepEqual(h.servers.row(t, "gitea"), before) || len(h.audit.entries) != 0 || len(*h.outbox) != 0 {
+			t.Fatalf("row = %+v audit = %v events = %v", h.servers.row(t, "gitea"), h.audit.entries, *h.outbox)
+		}
+	}
+
+	t.Run("a never edited server is at version 0 and an edit may name it; the answer is one higher", func(t *testing.T) {
+		h := setup(t)
+		if got := version(t, h); got != 0 {
+			t.Fatalf("version of a new server = %d", got)
+		}
+		v, err := edit(h, "Mine", ptr(0))
+		if err != nil || v.Version != 1 || v.Name != "Mine" {
+			t.Fatalf("view = %+v, err = %v", v, err)
+		}
+		if got := version(t, h); got != 1 {
+			t.Fatalf("stored version = %d", got)
+		}
+		v, err = edit(h, "Again", &v.Version)
+		if err != nil || v.Version != 2 {
+			t.Fatalf("view = %+v, err = %v", v, err)
+		}
+	})
+
+	t.Run("a stale or unknown version: server_conflict, Save not called", func(t *testing.T) {
+		h := setup(t)
+		if _, err := edit(h, "Theirs", ptr(0)); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, h, 0)
+		refused(t, h, 2)
+	})
+
+	t.Run("no version: written over whatever is there", func(t *testing.T) {
+		h := setup(t)
+		if _, err := edit(h, "Theirs", nil); err != nil {
+			t.Fatal(err)
+		}
+		v, err := edit(h, "Mine", nil)
+		if err != nil || v.Version != 2 || h.servers.row(t, "gitea").Name != "Mine" {
+			t.Fatalf("view = %+v, err = %v", v, err)
+		}
+	})
+
+	t.Run("a secret and a status change move the version", func(t *testing.T) {
+		h := setup(t)
+		if err := app.SetSecret(ctx, h.deps, app.SetSecretCommand{Principal: admin, Slug: "gitea", Secret: kernel.NewSecret("k")}); err != nil {
+			t.Fatal(err)
+		}
+		if got := version(t, h); got != 1 {
+			t.Fatalf("version after the secret = %d", got)
+		}
+		refused(t, h, 0)
+		if err := app.SetStatus(ctx, h.deps, app.SetStatusCommand{Principal: admin, Slug: "gitea", Status: domain.StatusDisabled}); err != nil {
+			t.Fatal(err)
+		}
+		if got := version(t, h); got != 2 {
+			t.Fatalf("version after the status = %d", got)
+		}
+		refused(t, h, 1)
+	})
+}

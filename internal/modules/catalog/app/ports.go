@@ -171,7 +171,7 @@ type Deps struct {
 }
 
 // ServerView is the admin's view of a server. It holds SecretSet only: never the sealed bytes,
-// never the opened secret, and no version.
+// never the opened secret.
 type ServerView struct {
 	Slug          string
 	Name          string
@@ -189,6 +189,9 @@ type ServerView struct {
 	// ProtocolVersion is the MCP version of the upstream, nil until a synchronisation learned it.
 	ProtocolVersion *string
 	ToolCount       int
+	// Version is the stored row's version, 0 for a server never saved since it was created. An
+	// edit may name it (UpdateServerCommand).
+	Version int
 }
 
 // MemberServerView is what a member sees of a server they may use: no URL, no auth config, no

@@ -12,8 +12,9 @@ import (
 )
 
 // The response shapes are the contract's (packages/contracts/src/{servers,tools}.ts), field for
-// field and in the order the TypeScript server wrote them. Nothing else reaches the wire: no
-// version, no secret, only secretSet.
+// field and in the order the TypeScript server wrote them, what was added since at the end.
+// Nothing else reaches the wire: no secret, only secretSet; the row's version only in the
+// administrator's view of a server.
 
 type serverDTO struct {
 	Slug          string    `json:"slug"`
@@ -32,6 +33,7 @@ type serverDTO struct {
 	ToolCount     int       `json:"toolCount"`
 	// ProtocolVersion is the MCP version the upstream spoke at the last successful sync; absent until known.
 	ProtocolVersion *string `json:"protocolVersion,omitempty"`
+	Version         int     `json:"version"`
 }
 
 type authDTO struct {
@@ -112,6 +114,7 @@ func toServerDTO(v app.ServerView) serverDTO {
 		Slug: v.Slug, Name: v.Name, Description: v.Description, URL: v.URL, Auth: toAuthDTO(v.Auth),
 		SecretSet: v.SecretSet, Access: toAccessDTO(v.Access), TimeoutMs: v.TimeoutMs, DailyLimit: v.DailyLimit, NewTools: string(v.NewTools),
 		Status: string(v.Status), LastSyncError: v.LastSyncError, ToolCount: v.ToolCount,
+		Version: v.Version,
 	}
 	if v.ProtocolVersion != nil && *v.ProtocolVersion != "" {
 		p := *v.ProtocolVersion

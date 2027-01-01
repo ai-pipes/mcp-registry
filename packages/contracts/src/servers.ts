@@ -85,8 +85,13 @@ export const CreateServerRequest = ServerInput.extend({
 });
 export type CreateServerRequest = z.infer<typeof CreateServerRequest>;
 
-/** `PUT /api/servers/:slug`: everything but the slug. */
-export const UpdateServerRequest = ServerFields;
+/**
+ * `PUT /api/servers/:slug`: everything but the slug. With `version`, the edit is refused
+ * (`server_conflict`) unless the server is still at it.
+ */
+export const UpdateServerRequest = ServerFields.extend({
+  version: z.number().int().min(0).optional(),
+});
 export type UpdateServerRequest = z.infer<typeof UpdateServerRequest>;
 
 /** `PUT /api/servers/:slug/secret`; `null` clears. */
@@ -121,6 +126,8 @@ export const ServerView = z.object({
   toolCount: z.number().int(),
   /** The MCP version the upstream spoke at the last successful sync; absent until known. */
   protocolVersion: z.string().optional(),
+  /** Moves with every save: an edit, the secret, the status; not with a sync. */
+  version: z.number().int().optional(),
 });
 export type ServerView = z.infer<typeof ServerView>;
 
