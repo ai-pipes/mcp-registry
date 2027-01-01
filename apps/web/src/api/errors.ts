@@ -23,6 +23,14 @@ export function isApiError(e: unknown): e is ApiError {
   return e instanceof ApiError;
 }
 
+/**
+ * No answer of the server came back: the connection broke, or a proxy in front of the server answered
+ * in its place (without the server's `ErrorBody`). What was asked for may have been done.
+ */
+export function isAnswerLost(e: unknown): boolean {
+  return isApiError(e) && ['network_error', 'http_502', 'http_504'].includes(e.code);
+}
+
 /** What the change was decided on is no longer what the server has: nothing was written. */
 export function isOutdated(e: unknown): boolean {
   return isApiError(e) && e.code === 'version_conflict';

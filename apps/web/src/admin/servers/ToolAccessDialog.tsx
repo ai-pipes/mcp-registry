@@ -1,6 +1,6 @@
 import type { AccessInput, AdminTool } from '@mcp/contracts';
 import { useState, type FormEvent, type RefObject } from 'react';
-import { isApiError } from '@/api/errors.ts';
+import { isAnswerLost, isApiError } from '@/api/errors.ts';
 import { AccessFieldset } from '@/admin/access/AccessFieldset.tsx';
 import {
   accessFieldOf,
@@ -80,7 +80,12 @@ function AccessForm({ tools, serverAccess, onSave, onClose }: Omit<Props, 'open'
 
   return (
     <form className="flex flex-col gap-5" noValidate onSubmit={(e) => void submit(e)}>
-      {errors.form !== undefined && <ErrorAlert error={errors.form} />}
+      {errors.form !== undefined && (
+        <ErrorAlert
+          title={isAnswerLost(errors.form) ? t.maybeChanged : undefined}
+          error={errors.form}
+        />
+      )}
       {mixed && (
         <div role="status">
           <Bar>{t.accessMixed}</Bar>

@@ -2008,6 +2008,8 @@ export const strings = {
     hide: 'Hide',
     show: 'Show',
     changeFailed: 'The tools could not be changed',
+    /** The answer was lost. */
+    maybeChanged: 'The tools may have been changed',
     /** A change of many tools takes several requests, and a later one failed. */
     partlyChanged: (done: number, total: number) =>
       `${formatCount(done)} of ${formatCount(total)} tools were changed`,

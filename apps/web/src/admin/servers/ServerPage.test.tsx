@@ -271,16 +271,90 @@ describe('"Update tools"', () => {
   it.each([
     [500, 'internal'],
     [429, 'rate_limited'],
-  ])('a failure %i stays though a scheduled update was recorded since', async (status, code) => {
+  ])(
+    'a refusal %i stays at the first re-read and goes with a later update',
+    async (status, code) => {
+      const { user, state, queryClient } = mount();
+      await button('Update tools');
+      answer(() => {
+        // A scheduled update from before the press, which the page did not know of.
+        state.view = { ...state.view, lastSyncAt: '2026-12-25T09:30:00Z' };
+        return errorResponse(status, code);
+      });
+      await user.click(await button('Update tools'));
+      const time = (day: string) =>
+        waitFor(() => expect(text(screen.getByText(/^Tools updated/))).toContain(day));
+      await time('Dec 25');
+      expect(text(screen.getByRole('alert'))).toContain('The tools could not be updated');
+      // Nothing new: it stays.
+      await queryClient.invalidateQueries({ queryKey: queryKeys.servers });
+      expect(text(screen.getByRole('alert'))).toContain('The tools could not be updated');
+      state.view = { ...state.view, lastSyncAt: '2026-12-26T09:30:00Z' };
+      void queryClient.invalidateQueries({ queryKey: queryKeys.servers });
+      await time('Dec 26');
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
+
+  it('a refusal gives way at once to a failure that the first re-read tells', async () => {
+    const { user, state } = mount();
+    await button('Update tools');
+    answer(() => {
+      const lastSyncError = 'Internal sync error';
+      state.view = { ...state.view, lastSyncAt: '2026-12-25T09:30:00Z', lastSyncError };
+      return errorResponse(500, 'internal');
+    });
+    await user.click(await button('Update tools'));
+    await screen.findByText(/^Tools tried/);
+    expect(screen.getAllByRole('alert').map(text)).toEqual([
+      expect.stringContaining('Internal sync error. Tried Dec 25'),
+    ]);
+  });
+
+  it('the first re-read after a refusal is the first one that worked', async () => {
+    const { user, state, queryClient } = mount();
+    await button('Update tools');
+    answer(() => errorResponse(500, 'internal'));
+    server.use(
+      http.get('/api/servers/gitea', () => errorResponse(500, 'internal'), { once: true }),
+    );
+    await user.click(await button('Update tools'));
+    await screen.findByText('This page may be out of date');
+    state.view = { ...state.view, lastSyncAt: '2026-12-25T09:30:00Z' };
+    void queryClient.invalidateQueries({ queryKey: queryKeys.servers });
+    await waitFor(() => expect(text(screen.getByText(/^Tools updated/))).toContain('Dec 25'));
+    expect(text(screen.getByRole('alert'))).toContain('The tools could not be updated');
+  });
+
+  it.each<[string, () => Response]>([
+    ['no answer', () => HttpResponse.error()],
+    ['a 502 of a proxy', () => new HttpResponse('Bad gateway', { status: 502 })],
+    ['a 504 of a proxy', () => new HttpResponse('Timeout', { status: 504 })],
+  ])('%s: the update may have worked, and then there is no bar', async (_, respond) => {
+    const { user, state, queryClient } = mount();
+    await button('Update tools');
+    answer(respond);
+    await user.click(await button('Update tools'));
+    // It still runs at the first re-read.
+    await screen.findByRole('alert');
+    await queryClient.invalidateQueries({ queryKey: queryKeys.servers });
+    expect(screen.getByRole('alert')).toBeTruthy();
+    state.view = { ...state.view, lastSyncAt: '2026-12-25T09:30:00Z' };
+    void queryClient.invalidateQueries({ queryKey: queryKeys.servers });
+    await waitFor(() => expect(text(screen.getByText(/^Tools updated/))).toContain('Dec 25'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a lost answer of an update that has worked by the first re-read leaves no bar', async () => {
     const { user, state } = mount();
     await button('Update tools');
     answer(() => {
       state.view = { ...state.view, lastSyncAt: '2026-12-25T09:30:00Z' };
-      return errorResponse(status, code);
+      return HttpResponse.error();
     });
     await user.click(await button('Update tools'));
     await waitFor(() => expect(text(screen.getByText(/^Tools updated/))).toContain('Dec 25'));
-    expect(text(screen.getByRole('alert'))).toContain('The tools could not be updated');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('a failure that the server records goes when a later update worked', async () => {

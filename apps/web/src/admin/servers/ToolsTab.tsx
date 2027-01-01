@@ -1,6 +1,7 @@
 import type { AdminTool, ServerView } from '@mcp/contracts';
 import { EyeOffIcon, TriangleAlertIcon } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { isAnswerLost } from '@/api/errors.ts';
 import { Bar } from '@/components/Bar.tsx';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -196,7 +197,7 @@ function ChangeFailed({ error }: { error: Error }) {
       error={error.cause}
     />
   ) : (
-    <ErrorAlert title={t.changeFailed} error={error} />
+    <ErrorAlert title={isAnswerLost(error) ? t.maybeChanged : t.changeFailed} error={error} />
   );
 }
 
@@ -224,12 +225,13 @@ function ToolList({
 }) {
   const list = useListState(TOOL_LIST_FILTERS);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  // Of a change that began before another tab was open, too.
-  const [told, setTold] = useState<Error | null>(null);
-  if (change.error !== told) {
-    setTold(change.error);
-    if (change.error instanceof PartlyChanged) setPicked(new Set(change.error.rest));
-  }
+  const { error, told } = change;
+  useLayoutEffect(() => {
+    // Once, be it at the return from another tab.
+    if (!(error instanceof PartlyChanged) || told.current === error) return;
+    told.current = error;
+    setPicked(new Set(error.rest));
+  }, [error, told]);
   const [editing, setEditing] = useState<Editing | null>(null);
   const results = useRef<HTMLDivElement>(null);
 
@@ -252,8 +254,8 @@ function ToolList({
   const run = async (what: ToolChange) => {
     try {
       await change.mutateAsync(what);
-    } catch (error) {
-      if (!(error instanceof PartlyChanged)) throw error;
+    } catch (e) {
+      if (!(e instanceof PartlyChanged)) throw e;
     }
   };
   const hide = (names: string[], hidden: boolean) =>

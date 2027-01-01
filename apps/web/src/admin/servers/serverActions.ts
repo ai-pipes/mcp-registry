@@ -2,7 +2,7 @@ import { SyncResult, type ServerView } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '@/api/client.ts';
-import { isApiError } from '@/api/errors.ts';
+import { isAnswerLost, isApiError } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -43,15 +43,35 @@ export interface UpdateFailure {
   n: number;
 }
 
+interface LastFailure extends UpdateFailure {
+  /**
+   * The time of the last update as the page had it before. For a refusal it is then the one of the
+   * first answer after it: an update from before the refusal says nothing about it.
+   */
+  before: string | null;
+  /** When that first answer is awaited: how old the page was at the refusal. */
+  pageFrom: number | undefined;
+}
+
 /**
  * "Update tools". The server records most failures, and its record then takes the place of the answer:
  * `failure` is gone as soon as the server tells of another attempt. Until then it stays, also while the
- * next attempt runs. One that is not recorded does not go for the success of a scheduled update, which
- * may be older than it.
+ * next attempt runs. An update whose answer was lost goes on in the server and may still work. A
+ * refusal that is not recorded goes with an update made after it.
  */
-export function useUpdateTools({ slug, lastSyncAt, lastSyncError }: ServerView) {
+export function useUpdateTools(
+  { slug, lastSyncAt, lastSyncError }: ServerView,
+  /** When the server was read, in ms. */
+  updatedAt: number,
+) {
+  const client = useQueryClient();
   const refresh = useRefresh();
-  const [last, setLast] = useState<(UpdateFailure & { before: string | null }) | null>(null);
+  const [last, setLast] = useState<LastFailure | null>(null);
+  if (last?.pageFrom !== undefined && updatedAt > last.pageFrom) {
+    // A record of a failure is shown in its place at once.
+    const before = lastSyncError ? last.before : lastSyncAt;
+    setLast({ ...last, before, pageFrom: undefined });
+  }
   const { mutate, isPending } = useMutation({
     mutationFn: (_before: string | null) => api.post(`${pathOf(slug)}/sync`, undefined, SyncResult),
     onSuccess: async (r) => {
@@ -60,12 +80,12 @@ export function useUpdateTools({ slug, lastSyncAt, lastSyncError }: ServerView) 
       await refresh();
     },
     onError: (error, before) => {
-      setLast((failed) => ({ error, before, n: (failed?.n ?? 0) + 1 }));
+      const read = client.getQueryState(queryKeys.server(slug))?.dataUpdatedAt ?? 0;
+      const pageFrom = isRecorded(error) || isAnswerLost(error) ? undefined : read;
+      setLast((failed) => ({ error, before, pageFrom, n: (failed?.n ?? 0) + 1 }));
       void refresh();
     },
   });
-  const replaced =
-    last !== null && last.before !== lastSyncAt && (lastSyncError || isRecorded(last.error));
-  const failure: UpdateFailure | null = replaced ? null : last;
+  const failure: UpdateFailure | null = last?.before === lastSyncAt ? last : null;
   return { update: () => mutate(lastSyncAt), updating: isPending, failure };
 }

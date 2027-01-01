@@ -397,16 +397,55 @@ it('a change that failed while another tab was open is told at the return', asyn
   expect(screen.getByText('1 selected')).toBeTruthy();
 });
 
-it('a part that got no answer may be changed too', async () => {
-  const { user } = mount(many(501), {
-    refuse: (n) => (n === 2 ? HttpResponse.error() : undefined),
-  });
+const LOST: [string, () => Response][] = [
+  ['no answer', () => HttpResponse.error()],
+  ['a 502 of a proxy', () => new HttpResponse('Bad gateway', { status: 502 })],
+  ['a 504 of a proxy', () => new HttpResponse('Timeout', { status: 504 })],
+];
+
+it.each(LOST)('%s to a later part: it may be changed too', async (_, respond) => {
+  const { user } = mount(many(501), { refuse: (n) => (n === 2 ? respond() : undefined) });
   await loaded();
   await user.click(tick('Select this page'));
   await user.click(button('Select all 501 found'));
   await user.click(button('Hide'));
   expect(await screen.findByText('At least 500 of 501 tools were changed')).toBeTruthy();
   expect(screen.getByText('1 selected')).toBeTruthy();
+});
+
+const UNSURE = 'The tools may have been changed';
+
+it.each(LOST)('%s to the only part: the tools may be changed', async (_, respond) => {
+  const { user } = mount(TOOLS, { refuse: respond });
+  await loaded();
+  await user.click(pick('issue_list'));
+  await user.click(button('Hide'));
+  expect((await screen.findByRole('alert')).textContent).toContain(UNSURE);
+  expect(screen.queryByText('The tools could not be changed')).toBeNull();
+  expect(screen.getByText('1 selected')).toBeTruthy();
+  // The window of the access says the same.
+  const dialog = await openFor(user, '1 tool');
+  await user.click(dialog.getByRole('button', { name: 'Save' }));
+  expect((await dialog.findByRole('alert')).textContent).toContain(UNSURE);
+});
+
+it('the rest of a failed change is selected once, not at every return to the tab', async () => {
+  const { user } = mount(many(501), {
+    refuse: (n) => (n === 2 ? errorResponse(500, 'internal') : undefined),
+  });
+  await loaded();
+  await user.click(tick('Select this page'));
+  await user.click(button('Select all 501 found'));
+  await user.click(button('Hide'));
+  await screen.findByText('1 selected');
+  await user.type(screen.getByRole('searchbox'), 'tool_001');
+  await waitFor(() => expect(screen.queryByText('1 selected')).toBeNull());
+  await user.click(screen.getByRole('link', { name: 'Access' }));
+  await waitFor(() => expect(screen.queryByRole('table')).toBeNull());
+  await user.click(screen.getByRole('link', { name: /^Tools/ }));
+  await loaded();
+  expect(screen.getByText('500 of 501 tools were changed')).toBeTruthy();
+  expect(screen.queryByText(/selected$/)).toBeNull();
 });
 
 describe('the switch "Agents see it"', () => {

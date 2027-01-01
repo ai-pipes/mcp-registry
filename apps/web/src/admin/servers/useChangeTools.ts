@@ -1,7 +1,8 @@
 import type { AccessInput } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useRef } from 'react';
 import { api } from '@/api/client.ts';
-import { isApiError } from '@/api/errors.ts';
+import { isAnswerLost } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -27,14 +28,16 @@ export class PartlyChanged extends Error {
     super('only some of the tools were changed', { cause });
     this.rest = rest;
     this.total = total;
-    this.unsure = isApiError(cause) && cause.code === 'network_error';
+    this.unsure = isAnswerLost(cause);
   }
 }
 
 /** One change of several tools: a request for every 500 of them, one after another. */
 export function useChangeTools(slug: string) {
   const client = useQueryClient();
-  return useMutation({
+  // The failure whose rest is selected already: the person may have cleared it since.
+  const told = useRef<Error | null>(null);
+  const mutation = useMutation({
     mutationFn: ({ names, route, body }: ToolChange) => {
       const url = `/api/servers/${encodeURIComponent(slug)}/tools/${route}`;
       const sendFrom = async (start: number): Promise<void> => {
@@ -52,4 +55,5 @@ export function useChangeTools(slug: string) {
     // The servers too: they have the number of the tools that agents see.
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.servers }),
   });
+  return { ...mutation, told };
 }

@@ -76,17 +76,20 @@ const isTab = (v: string | null): v is ServerTab => SERVER_TABS.some((tab) => ta
 function ExistingServer({
   server,
   known,
+  updatedAt,
   tools,
   heir,
 }: {
   server: ServerView;
   known: ServerView | undefined;
+  /** When `server` came. */
+  updatedAt: number;
   tools: ReturnType<typeof useLoadedTools>;
   heir: Heir;
 }) {
   const asked = useSearchParams()[0].get('tab');
   const tab = isTab(asked) ? asked : 'tools';
-  const { update, updating, failure } = useUpdateTools(server);
+  const { update, updating, failure } = useUpdateTools(server, updatedAt);
   // Here, not in the tab: a change goes on, and may fail, while another tab is open.
   const change = useChangeTools(server.slug);
   // The form stays once it was opened: what is typed in it must outlive a look at the tools.
@@ -149,7 +152,13 @@ function ServerGate({ slug }: { slug: string }) {
         {stale.failure && (
           <ListAlert title={t.stale} error={stale.failure} {...stale.retry} results={page} />
         )}
-        <ExistingServer server={data} known={known} tools={tools} heir={page} />
+        <ExistingServer
+          server={data}
+          known={known}
+          updatedAt={server.updatedAt}
+          tools={tools}
+          heir={page}
+        />
       </>
     );
   } else if (isApiError(failure) && failure.status === 404) {
