@@ -1,6 +1,7 @@
 import type { ExpiringServiceTokens, FailingServers, ServerView } from '@mcp/contracts';
 import { TriangleAlertIcon, XIcon } from 'lucide-react';
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
+import { serverPath } from '@/admin/servers/serverList.ts';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
 import { HandOverLink } from '@/components/HandOverLink.tsx';
 import { CARD, PanelFoot, PanelTask, Part } from '@/components/Panel.tsx';
@@ -54,6 +55,14 @@ const cannotUpdate = (server: ServerView, why: string) => ({
 
 function textsOf(problem: Problem, now: Date): Texts {
   switch (problem.kind) {
+    case 'key':
+      return {
+        icon: BROKEN,
+        title: t.needsKey(problem.server.name),
+        hint: t.needsKeyHint,
+        ...openServer(problem.server),
+        to: serverPath(problem.server.slug, 'settings'),
+      };
     case 'sync':
       return cannotUpdate(problem.server, `${capitalised(problem.server.lastSyncError ?? '')}.`);
     case 'signIn':

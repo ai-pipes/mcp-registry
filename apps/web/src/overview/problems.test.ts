@@ -15,6 +15,8 @@ const working = (slug: string, over: Parameters<typeof serverView>[0] = {}) =>
 const off = (slug: string, over = {}) => working(slug, { status: 'disabled', ...over });
 const broken = (slug: string) => working(slug, { lastSyncError: 'boom' });
 const needsSignIn = (slug: string) => working(slug, { lastSyncError: SYNC_NEEDS_CONNECTION });
+const needsKey = (slug: string) =>
+  working(slug, { auth: { kind: 'shared_secret', header: 'X-Key', template: '{secret}' } });
 const notUpdated = (slug: string) => working(slug, { lastSyncAt: null });
 
 const failing = (server: string): FailingServers[number] => ({
@@ -43,6 +45,7 @@ describe('toProblems', () => {
       servers: [
         notUpdated('n'),
         needsSignIn('s'),
+        needsKey('k'),
         working('calls-b'),
         working('fine'),
         working('x', { name: 'calls-a' }),
@@ -60,6 +63,7 @@ describe('toProblems', () => {
       now: NOW,
     });
     expect(brief(problems)).toEqual([
+      'key k',
       'sync A',
       'sync b',
       'signIn s',
@@ -81,6 +85,7 @@ describe('toProblems', () => {
   });
 
   it.each([
+    ['a missing key', needsKey('jira'), ['key jira']],
     ['a failed update', broken('jira'), ['sync jira']],
     ['a missing sign-in', needsSignIn('jira'), ['signIn jira']],
     // Red before yellow.

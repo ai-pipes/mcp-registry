@@ -5,6 +5,7 @@ import { serverState, type ServerState } from './serverList.ts';
 
 const TONES: Record<ServerState, StatusLabelProps['tone']> = {
   working: 'success',
+  needsKey: 'destructive',
   failed: 'destructive',
   needsSignIn: 'warning',
   notUpdated: 'muted',

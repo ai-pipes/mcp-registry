@@ -53,6 +53,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - **The page of a server is new: its tools, who can use it and its settings are three tabs, and a server is added in three steps.**
   - **A server added in the web UI is open only to you and the other administrators** until you open it to others; before, it was open to everyone at once. People sign in with their own account unless you choose another way. The REST API and the CLI are as before.
+  - **"Needs a key" is a state of a server** whose shared key is not there, for example after its address was changed without a new one. Before, such a server was "Working" until the next update of its tools. The page of the server, the list, its filter and Overview say it.
   - **The page says what is wrong and what to do**: the server is off, it waits for an administrator's sign-in, or why its tools could not be updated, each with the button for it and whether agents still have the earlier tools.
   - **Tools** have a search, filters (what a tool does, whether agents see it, its own access, findings of the content checks) and 20 tools a page, all in the address. What you select can be all that was found, also on the other pages. A look at another tab leaves the search, the filters and the selection as they are.
   - **Access** is saved apart from the settings. A group in which the gateway knows nobody whose account is turned on is pointed out, in case of a typo, and "Check one person" says whether a person or a service account can use the server, why, and how many of its tools.

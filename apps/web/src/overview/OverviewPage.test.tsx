@@ -233,6 +233,9 @@ describe('the problems', () => {
         working('Empty', { lastSyncError: 'the server is too old', toolCount: 0 }),
         working('Airflow'),
         working('New', { lastSyncAt: null, toolCount: 0 }),
+        working('Vault', {
+          auth: { kind: 'shared_secret', header: 'X-Key', template: '{secret}' },
+        }),
       ],
       failing: [{ server: 'airflow', calls: 25, failed: 18, reason: 'transport_error' }],
       tokens: [
@@ -240,9 +243,10 @@ describe('the problems', () => {
         token({ tokenId: 't2', userId: 's2', userName: 'ci-bot', name: 'ci', expiresAt: ago }),
       ],
     });
-    await user.click(await screen.findByRole('button', { name: 'Show all 7' }));
+    await user.click(await screen.findByRole('button', { name: 'Show all 8' }));
     const part = await region('Problems');
     expect(rows(part)).toEqual([
+      'Vault: the key is missingAgents cannot use this server until you enter the key in its settings.Open server',
       'Empty: the tools could not be updatedThe server is too old. Agents see no tools of it.Open server',
       'Jira: the tools could not be updatedCould not reach the upstream. Agents keep the tools of the last successful update.Open server',
       "Confluence: the tools could not be updatedThe update has no administrator's sign-in to use. Sign in to the server, then press “Update tools” on its page. Agents keep the tools of the last successful update.Open server",
@@ -252,6 +256,7 @@ describe('the problems', () => {
       `Token “deploy” of deploy-bot expires in 6 daysWhat uses it stops working on ${formatDay(soon)}.Open account`,
     ]);
     expect(links(part)).toEqual([
+      ['Open server Vault', '/admin/servers/vault?tab=settings'],
       ['Open server Empty', '/admin/servers/empty'],
       ['Open server Jira', '/admin/servers/jira'],
       ['Open server Confluence', '/admin/servers/confluence'],

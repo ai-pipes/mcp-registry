@@ -12,11 +12,14 @@ export type ServerTab = (typeof SERVER_TABS)[number];
 export const serverPath = (slug: string, tab?: Exclude<ServerTab, 'tools'>): string =>
   `/admin/servers/${encodeURIComponent(slug)}${tab === undefined ? '' : `?tab=${tab}`}`;
 
-export type ServerState = 'working' | 'failed' | 'needsSignIn' | 'notUpdated' | 'off';
+export type ServerState = 'working' | 'needsKey' | 'failed' | 'needsSignIn' | 'notUpdated' | 'off';
 
 /** The first thing that is true of a server: a server that is off is only that. */
 export function serverState(s: ServerView): ServerState {
   if (s.status === 'disabled') return 'off';
+  // No call works without the shared key, whatever the last update of the tools said. An OAuth client
+  // may have no secret at all, so a missing one says nothing.
+  if (s.auth.kind === 'shared_secret' && !s.secretSet) return 'needsKey';
   // The server itself is fine: it waits for an administrator who is signed in to it.
   if (s.lastSyncError === SYNC_NEEDS_CONNECTION) return 'needsSignIn';
   if (s.lastSyncError) return 'failed';

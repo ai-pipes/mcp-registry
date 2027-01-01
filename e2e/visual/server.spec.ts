@@ -183,7 +183,15 @@ const STATES: {
     name: 'failed-key',
     phone: true,
     server: GRAFANA_WITHOUT_KEY,
-    shows: 'Open settings',
+    shows: 'This server needs a key',
+  },
+  {
+    // The address was changed without the new key, and the tools are still the earlier ones.
+    name: 'needs-key',
+    phone: true,
+    server: fresh(GRAFANA, { secretSet: false }),
+    tools: GRAFANA_TOOLS,
+    shows: 'This server needs a key',
   },
   {
     name: 'failed',

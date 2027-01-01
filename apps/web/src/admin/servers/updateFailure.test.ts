@@ -16,7 +16,8 @@ it.each<[string, ServerView['auth']['kind'], ReturnType<typeof failureRemedy>]>(
   [REJECTED, 'pat_user', 'signIn'],
   [REJECTED, 'shared_secret', 'settings'],
   [REJECTED, 'none', 'settings'],
-  [NO_SECRET, 'shared_secret', 'settings'],
+  // The key is there by now: without it the page asks for it whatever the failure.
+  [NO_SECRET, 'shared_secret', 'retry'],
   // The secret of the OAuth client is there.
   [NO_SECRET, 'oauth_user', 'settings'],
   // The settings of these have no secret: the failure is from before the kind was changed.

@@ -434,17 +434,53 @@ describe('the bar of the state', () => {
   });
 
   it.each<[string, string, ServerView['auth'], string, string]>([
-    ['The server secret is not set', 'a shared secret', SHARED, ...TO_SETTINGS],
     ['The server secret is not set', 'OAuth', OAUTH, ...TO_SETTINGS],
     [REJECTED, 'a shared secret', SHARED, ...TO_SETTINGS],
     [REJECTED, 'OAuth', OAUTH, ...TO_TOOLS],
     [REJECTED, 'an own token', OWN_TOKEN, ...TO_TOOLS],
   ])('"%s" with %s leads to where the key is', async (lastSyncError, _, auth, link, to) => {
-    mount({ view: { lastSyncError, auth } });
+    mount({ view: { lastSyncError, auth, secretSet: auth.kind === 'shared_secret' } });
     const alert = await screen.findByRole('alert');
     expect(text(alert)).toContain(`${lastSyncError}.`);
     expect(within(alert).queryByRole('button')).toBeNull();
     expect(within(alert).getByRole('link', { name: link }).getAttribute('href')).toBe(to);
+  });
+
+  it.each<[string, Partial<ServerView>]>([
+    ['the last update worked', {}],
+    ['the last update had no key either', { lastSyncError: 'The server secret is not set' }],
+    ['the last update failed otherwise', { lastSyncError: 'Could not reach the upstream' }],
+  ])('a shared key that is not there is asked for: %s', async (_, view) => {
+    mount({ view: { ...view, auth: SHARED, secretSet: false } });
+    const title = await screen.findByRole('heading', { level: 1, name: /Gitea/ });
+    expect(text(title)).toContain('Needs a key');
+    const alert = screen.getByRole('alert');
+    expect(text(alert)).toContain('This server needs a key');
+    expect(text(alert)).toContain('Agents cannot use it until you enter the key in Settings.');
+    if (view.lastSyncError) expect(text(alert)).not.toContain(view.lastSyncError);
+    expect(within(alert).getByRole('link', { name: TO_SETTINGS[0] }).getAttribute('href')).toBe(
+      TO_SETTINGS[1],
+    );
+  });
+
+  it('after the key is saved, the failure of the update without it is tried again', async () => {
+    mount({
+      view: { auth: SHARED, secretSet: true, lastSyncError: 'The server secret is not set' },
+    });
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(within(alert).queryByRole('link')).toBeNull();
+  });
+
+  it('an update that is refused for the missing key asks for the key', async () => {
+    const view = { auth: SHARED, secretSet: false };
+    const { user } = mount({ view });
+    answer(() => errorResponse(502, 'sync_failed', 'The server secret is not set'));
+    await user.click(await button('Update tools'));
+    await waitFor(async () =>
+      expect((await button('Update tools')).hasAttribute('disabled')).toBe(false),
+    );
+    expect(text(screen.getByRole('alert'))).toContain('This server needs a key');
   });
 
   it('hidden characters of a name are shown in what it asks', async () => {

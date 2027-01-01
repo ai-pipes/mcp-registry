@@ -48,7 +48,7 @@ const loaded = async (page: Page, heading: string) => {
 
 /** One caller is not in the list of people, which the page then asks for once more. */
 const allProblems = async (page: Page) => {
-  await loaded(page, '7 problems in the gateway');
+  await loaded(page, '8 problems in the gateway');
   await expect(page.getByText('Someone who was removed', { exact: true })).toBeVisible();
 };
 
@@ -63,7 +63,7 @@ for (const { theme, width, look } of LOOKS) {
 test('overview, all problems shown', async ({ page, visual }) => {
   await visual.open(PATH, { theme: 'light', width: 1280, api: problems });
   await allProblems(page);
-  await page.getByRole('button', { name: 'Show all 7' }).click();
+  await page.getByRole('button', { name: 'Show all 8' }).click();
   await expect(page.getByText('Token “deploy” of deploy-bot expires in 6 days')).toBeVisible();
   // The focus is on what has taken the place of the button; a person who clicked sees no ring.
   await page.mouse.move(0, 0);
@@ -121,7 +121,7 @@ test('overview, loading', async ({ page, visual }) => {
 });
 
 for (const { name, api, heading } of [
-  { name: 'problems', api: problems, heading: '7 problems in the gateway' },
+  { name: 'problems', api: problems, heading: '8 problems in the gateway' },
   { name: 'nothing wrong', api: calm, heading: 'No problems in the gateway' },
   { name: 'no calls', api: unused, heading: 'No problems in the gateway' },
 ]) {

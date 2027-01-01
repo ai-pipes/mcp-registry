@@ -1590,6 +1590,8 @@ export const strings = {
     },
     problems: {
       title: 'Problems',
+      needsKey: (server: string) => `${server}: the key is missing`,
+      needsKeyHint: 'Agents cannot use this server until you enter the key in its settings.',
       cannotUpdate: (server: string) => `${server}: the tools could not be updated`,
       noAdministrator:
         "The update has no administrator's sign-in to use. Sign in to the server, then press “Update tools” on its page.",
@@ -1879,6 +1881,7 @@ export const strings = {
       phone: { access: 'Open to', signIn: 'Sign-in', updated: 'Updated' },
       states: {
         working: 'Working',
+        needsKey: 'Needs a key',
         failed: 'Tool update failed',
         needsSignIn: "Needs an admin's sign-in",
         notUpdated: 'Not updated yet',
@@ -1932,6 +1935,8 @@ export const strings = {
       updateNotConfirmed: 'The gateway did not confirm the update',
       tried: 'Tried',
       openSettings: 'Open settings',
+      needsKey: 'This server needs a key',
+      needsKeyHint: 'Agents cannot use it until you enter the key in Settings.',
       signInTitle: (server: string) => `Sign in to ${server} to load its tools`,
       /** By how people sign in. */
       signInHint: {

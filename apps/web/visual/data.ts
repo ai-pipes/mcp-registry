@@ -81,6 +81,7 @@ function working(name: string, auth: ServerView['auth'], toolCount: number, rest
     description: '',
     url: `https://mcp-${slug}.example.com/mcp`,
     auth,
+    secretSet: auth.kind === 'shared_secret',
     toolCount,
     lastSyncAt: UPDATED,
     ...rest,
@@ -126,7 +127,7 @@ export const SERVERS: ServerView[] = [
   working('Slack', OWN_ACCOUNT, 11),
   working('Figma', OWN_TOKEN, 6, { access: groups('design') }),
   working('Linear', OWN_ACCOUNT, 22, { access: groups('developers', 'design') }),
-  working('PagerDuty', SHARED_KEY, 9, { access: groups('local:oncall') }),
+  working('PagerDuty', SHARED_KEY, 9, { access: groups('local:oncall'), secretSet: false }),
   working('Kubernetes', SHARED_KEY, 31, { access: groups('platform') }),
   working('Terraform', OWN_TOKEN, 8, { access: groups('platform') }),
   working('Postgres', SHARED_KEY, 7, { access: groups('analytics', 'developers') }),
@@ -437,7 +438,7 @@ export const SERVICE_ACCOUNT: UserSummary = {
   accessSuspendedAt: null,
 };
 
-/** What Overview asks for. The servers are `SERVERS`: four of them have a problem of their own. */
+/** What Overview asks for. The servers are `SERVERS`: five of them have a problem of their own. */
 export const FAILING: FailingServers = [
   { server: 'data-warehouse', calls: 25, failed: 18, reason: 'transport_error' },
 ];

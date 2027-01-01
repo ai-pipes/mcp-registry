@@ -664,6 +664,44 @@ describe('the key', () => {
 });
 
 describe('a key that a save clears', () => {
+  const NEEDS_KEY = 'This server needs a key';
+
+  it('is asked for over the page when it was not entered, until it is', async () => {
+    const app = mount(shared());
+    await fill(app, 'Address', OWN);
+    await press(app);
+    await saved();
+    expect(await screen.findByText(NEEDS_KEY)).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Needs a key');
+    await fill(app, 'Key', TYPED);
+    await press(app);
+    await screen.findByText('The key is saved');
+    await waitFor(() => expect(screen.queryByText(NEEDS_KEY)).toBeNull());
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Working');
+  });
+
+  it('is not asked for while the new one is on its way', async () => {
+    const app = mount(shared());
+    await fill(app, 'Address', OWN);
+    await fill(app, 'Key', TYPED);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.put(SECRET, async () => {
+        await held;
+        app.gateway.change({ secretSet: true });
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    await press(app);
+    // The settings are saved, the key is not yet.
+    await screen.findByText('own.example');
+    expect(screen.queryByText(NEEDS_KEY)).toBeNull();
+    release();
+    await saved();
+    expect(screen.queryByText(NEEDS_KEY)).toBeNull();
+  });
+
   it('is told before the save, and not once a new one is typed', async () => {
     const app = mount(shared());
     await fill(app, 'Address', 'https://new.example/mcp');

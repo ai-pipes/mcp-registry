@@ -124,6 +124,8 @@ describe('ServersPage', () => {
     expect(screen.getByRole('status').textContent).toBe('1 server');
   });
 
+  const header = { header: 'Authorization', template: 'Bearer {secret}' };
+
   it('names every state and when the tools were updated, never the raw error', async () => {
     const date = formatShortDateTime(at);
     answer([
@@ -131,6 +133,12 @@ describe('ServersPage', () => {
       serverView({ slug: 'b', name: 'Bob', lastSyncAt: at, lastSyncError: 'secret upstream text' }),
       serverView({ slug: 'c', name: 'Cat', lastSyncAt: at, lastSyncError: SYNC_NEEDS_CONNECTION }),
       serverView({ slug: 'd', name: 'Dan' }),
+      serverView({
+        slug: 'k',
+        name: 'Kim',
+        lastSyncAt: at,
+        auth: { kind: 'shared_secret', ...header },
+      }),
       serverView({ slug: 'e', name: 'Zed', lastSyncAt: at, status: 'disabled' }),
     ]);
     const { container } = mount();
@@ -138,18 +146,18 @@ describe('ServersPage', () => {
     expect(await shown('Bob')).toEqual(['Tool update failed', `Tried ${date}`]);
     expect(await shown('Cat')).toEqual(["Needs an admin's sign-in", `Tried ${date}`]);
     expect(await shown('Dan')).toEqual(['Not updated yet', 'Never']);
+    expect(await shown('Kim')).toEqual(['Needs a key', date]);
     // The full date is in the tooltip, also after a failure.
     for (const time of container.querySelectorAll('time')) {
       expect([time.title, time.dateTime]).toEqual([formatDateTime(at), at]);
     }
-    expect(container.querySelectorAll('time')).toHaveLength(4);
+    expect(container.querySelectorAll('time')).toHaveLength(5);
     expect(await shown('Zed')).toEqual(['Turned off', date]);
     expect(container.innerHTML).not.toContain('secret upstream text');
     expect(container.innerHTML).not.toContain(SYNC_NEEDS_CONNECTION);
   });
 
   it('names how people sign in', async () => {
-    const header = { header: 'Authorization', template: 'Bearer {secret}' };
     const oauth = {
       authorizeUrl: 'https://id.example.com/authorize',
       tokenUrl: 'https://id.example.com/token',
@@ -224,6 +232,7 @@ describe('ServersPage', () => {
     expect(await options('State')).toEqual([
       'Any state',
       'Working',
+      'Needs a key',
       'Tool update failed',
       "Needs an admin's sign-in",
       'Not updated yet',

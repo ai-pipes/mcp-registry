@@ -19,15 +19,38 @@ const groups = (names: string[], users?: string[]): ServerView['access'] => ({
   ...(users && { users }),
 });
 
+const key: ServerView['auth'] = { kind: 'shared_secret', header: 'X-Key', template: '{secret}' };
+
 describe('serverState', () => {
   it.each([
     ['off', { status: 'disabled', lastSyncAt: at, lastSyncError: 'boom' }],
+    ['off', { status: 'disabled', auth: key }],
+    ['needsKey', { lastSyncAt: at, auth: key }],
+    ['needsKey', { lastSyncAt: null, auth: key }],
+    // Whatever the last update said: no call works without the key.
+    ['needsKey', { lastSyncAt: at, lastSyncError: 'boom', auth: key }],
+    ['working', { lastSyncAt: at, auth: key, secretSet: true }],
     ['needsSignIn', { lastSyncAt: at, lastSyncError: SYNC_NEEDS_CONNECTION }],
     ['failed', { lastSyncAt: at, lastSyncError: 'boom' }],
     ['notUpdated', { lastSyncAt: null }],
     ['working', { lastSyncAt: at }],
   ] satisfies [string, Partial<ServerView>][])('is %s', (state, overrides) => {
     expect(serverState(serverView(overrides))).toBe(state);
+  });
+
+  it('an OAuth client without a secret may be one that has none', () => {
+    const auth: ServerView['auth'] = {
+      kind: 'oauth_user',
+      header: 'Authorization',
+      template: 'Bearer {secret}',
+      oauth: {
+        authorizeUrl: 'https://id.example/authorize',
+        tokenUrl: 'https://id.example/token',
+        clientId: 'gateway',
+        scopes: [],
+      },
+    };
+    expect(serverState(serverView({ auth, lastSyncAt: at }))).toBe('working');
   });
 });
 

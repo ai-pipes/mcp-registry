@@ -87,6 +87,7 @@ function ExistingServer({
         known={known}
         failure={failure}
         updating={updating}
+        savingKey={settings.saving && settings.value.secret !== ''}
         onUpdate={update}
         heir={heir}
       />

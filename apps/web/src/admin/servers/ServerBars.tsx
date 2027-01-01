@@ -12,7 +12,7 @@ import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
 import { useSetStatus, type UpdateFailure } from './serverActions.ts';
 import { SyncTime } from './ServerHead.tsx';
-import { serverPath } from './serverList.ts';
+import { serverPath, serverState } from './serverList.ts';
 import { failureRemedy, isPersonal } from './updateFailure.ts';
 
 const t = strings.servers.page;
@@ -55,18 +55,32 @@ interface ServerBarsProps {
   /** The one the server has not told of. */
   failure: UpdateFailure | null;
   updating: boolean;
+  /** A typed key is being saved: a server without one is then no news. */
+  savingKey: boolean;
   onUpdate: () => void;
   /** Takes the focus of a button that goes with its bar. */
   heir: Heir;
 }
 
 /** What to know about the state of a server and what to do about it: one bar, or none. */
-export function ServerBars({ server, known, failure, updating, onUpdate, heir }: ServerBarsProps) {
+export function ServerBars({
+  server,
+  known,
+  failure,
+  updating,
+  savingKey,
+  onUpdate,
+  heir,
+}: ServerBarsProps) {
   const { slug, name, auth, status, lastSyncAt, lastSyncError } = server;
   if (status !== 'active') return <OffBar slug={slug} heir={heir} />;
   const text = failure ? describeError(failure.error) : lastSyncError;
-  if (!text) return null;
+  const needsKey =
+    serverState(server) === 'needsKey' && (!failure || text === 'The server secret is not set');
 
+  if (needsKey && savingKey) return null;
+
+  // Another way of signing in may have been chosen since: then there is nowhere to sign in.
   const needsSignIn =
     text === SYNC_NEEDS_CONNECTION ||
     (failure && isApiError(failure.error) && failure.error.code === 'needs_connection');
@@ -104,8 +118,15 @@ export function ServerBars({ server, known, failure, updating, onUpdate, heir }:
     ),
   };
   let bar: ReactNode;
-  // Another way of signing in may have been chosen since: then there is nowhere to sign in.
-  if (needsSignIn && isPersonal(auth.kind)) {
+  if (needsKey) {
+    bar = (
+      <Bar tone="destructive" icon={XIcon} title={t.needsKey} actions={actions.settings}>
+        <Fragment key={failure?.n}>{t.needsKeyHint}</Fragment>
+      </Bar>
+    );
+  } else if (!text) {
+    return null;
+  } else if (needsSignIn && isPersonal(auth.kind)) {
     bar = (
       <Bar title={visibleText(t.signInTitle(name))} actions={signIn}>
         <Fragment key={failure?.n}>

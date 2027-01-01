@@ -17,7 +17,8 @@ export function failureRemedy(text: string, kind: AuthKind): 'signIn' | 'setting
     case 'Upstream rejected the credentials (HTTP 401)':
       return isPersonal(kind) ? 'signIn' : 'settings';
     case 'The server secret is not set':
-      return kind === 'shared_secret' || kind === 'oauth_user' ? 'settings' : 'retry';
+      // A shared key that is still missing is a state of the server (`serverState`), not this failure.
+      return kind === 'oauth_user' ? 'settings' : 'retry';
     default:
       return 'retry';
   }

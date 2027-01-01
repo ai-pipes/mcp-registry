@@ -12,6 +12,8 @@ type ExpiringServiceToken = ExpiringServiceTokens[number];
 
 /** Something an administrator must look at. */
 export type Problem =
+  /** The key that everyone shares is not there. */
+  | { kind: 'key'; server: ServerView }
   /** The last update of its tools failed. */
   | { kind: 'sync'; server: ServerView }
   /** Its tools cannot be updated: the update has no administrator's sign-in to use. */
@@ -24,12 +26,13 @@ export type Problem =
 
 /** What is broken now, then what will be or has not begun to work. */
 const PLACE: Record<Problem['kind'], number> = {
-  sync: 0,
-  signIn: 1,
-  calls: 2,
-  tokenExpired: 3,
-  notUpdated: 4,
-  tokenExpires: 5,
+  key: 0,
+  sync: 1,
+  signIn: 2,
+  calls: 3,
+  tokenExpired: 4,
+  notUpdated: 5,
+  tokenExpires: 6,
 };
 
 function byPlace(a: Problem, b: Problem): number {
@@ -45,6 +48,7 @@ function byPlace(a: Problem, b: Problem): number {
 function serverProblem(server: ServerView, failing: FailingServer | undefined): Problem[] {
   const state = serverState(server);
   if (state === 'off') return [];
+  if (state === 'needsKey') return [{ kind: 'key', server }];
   if (state === 'failed') return [{ kind: 'sync', server }];
   if (state === 'needsSignIn') return [{ kind: 'signIn', server }];
   if (failing) {
