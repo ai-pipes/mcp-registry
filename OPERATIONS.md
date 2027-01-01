@@ -60,7 +60,7 @@ codex mcp add mcp-registry --url https://mcp.example.com/mcp \
 
 ### What a person can use, and why
 
-**Manage > People** lists everybody who has signed in, was added with the CLI or came from the identity provider; it is searched by name, email or ID and filtered by state, role, group and who manages the person. The page of a person answers why their agent has a server or not: **Servers** lists all of them with "Can use" or "Cannot use", the reason and how many of the tools they may use. Beside it are the person's tokens (an administrator can revoke them), their calls of the last seven days with links to the logs, and their groups. The agents they connected through the browser and their sign-ins to services are not shown to an administrator.
+**Manage > People** lists everybody who has signed in, was added with the CLI or came from the identity provider; it is searched by name, email or ID and filtered by state, role, group and who manages the person. The page of a person answers why their agent has a server or not: **Servers** lists all of them with "Can use" or "Cannot use", the reason and how many of the tools they may use. Beside it are the person's tokens (an administrator can revoke them), their calls of the last seven days with links to the logs, and their groups. The agents they connected through the browser and their sign-ins to services are not shown to an administrator. The other way round, the tab **Access** of a server has **Check one person**: whether that person or service account can use this server as its access is saved, and why.
 
 The state says why somebody has no access, and their page what brings it back:
 

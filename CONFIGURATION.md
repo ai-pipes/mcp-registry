@@ -108,11 +108,13 @@ A sign-in the provider refuses suspends a person who already exists: when their 
 
 ## Adding upstream servers
 
-Upstreams must speak **Streamable HTTP**. Each server has a `slug` (kebab-case, the prefix of its tool refs, cannot be changed later), a URL, an auth mode, access (everyone, or a list of groups and of people), a call timeout and an optional daily limit per person.
+Upstreams must speak **Streamable HTTP**. Each server has a prefix (`slug`: kebab-case, starts the names of its tools, cannot be changed later), an address, a way people sign in, access (everyone, or a list of groups and of people), a time limit for a call and an optional number of calls a day for each person.
 
-**Access.** `{"kind": "all"}` opens a server to everyone who may sign in. `{"kind": "groups", "groups": ["dev", "local:ops"], "users": ["<user id>", ...]}` opens it to the members of those groups (from the identity provider or the operator, or [local groups](OPERATIONS.md#local-groups)) and to the people named by their user id (people and service accounts, at most 100; the ids are those of `GET /api/users`). `users` is optional and `groups` may be empty when someone is named, so a server can be granted to one person without a group for them. An id nobody has is refused (`invalid_access` `unknown user <id>`). With the enterprise edition's [SCIM provisioning](ee/README.md#scim-provisioning-enterprise-edition) serving, a person the identity provider manages gets access from the provider's groups alone: neither a grant by id nor a local group opens a server to them (both count again once they are unlinked or SCIM is off). Admins may use every active server, and nobody a disabled one.
+**Manage > Servers > Add a server** asks for them in three steps, **Address**, **Sign-in** and **Access**, and sends nothing before the last button. Later the server's page has them on two tabs: **Access**, and **Settings** for the rest. A server added there is open only to you and the other administrators until you choose otherwise; a file for `create-server` and a request to the API always say the access themselves.
 
-**Access to single tools.** On the server's page (**Manage > Servers**) pick tools, one or many (the search and the filters narrow the list, "Select all found" takes what they left), and press **Access…** to give them a rule: the groups and people who may use them, in the same form as the server's access. **Hide** and **Show** work on the picked tools too.
+**Access.** `{"kind": "all"}` opens a server to everyone who may sign in. `{"kind": "groups", "groups": ["dev", "local:ops"], "users": ["<user id>", ...]}` opens it to the members of those groups (from the identity provider or the operator, or [local groups](OPERATIONS.md#local-groups)) and to the people named by their user id (people and service accounts, at most 100; the ids are those of `GET /api/users`). `users` is optional and `groups` may be empty when someone is named, so a server can be granted to one person without a group for them. An id nobody has is refused (`invalid_access` `unknown user <id>`). With the enterprise edition's [SCIM provisioning](ee/README.md#scim-provisioning-enterprise-edition) serving, a person the identity provider manages gets access from the provider's groups alone: neither a grant by id nor a local group opens a server to them (both count again once they are unlinked or SCIM is off). Administrators may use every server that is turned on, and nobody one that is turned off. On the tab **Access**, **Check one person** says whether somebody can use the server as it is saved, and why.
+
+**Access to single tools.** On the server's page (**Manage > Servers**) pick tools, one or many (the search and the filters narrow the list, **Select all found** takes what they left, also on the other pages), and press **Who can use them** to give them a rule: the groups and people who may use them, in the same form as the server's access. **Hide** and **Show** work on the picked tools too.
 
 - A rule only narrows. A person needs the server and the tool: a group in a rule that the server is not open to gets nothing from it (the dialog warns). There is no rule that forbids a tool to someone while leaving it to everyone else.
 - To a person outside the rule the tool is missing: not in the catalog, the tool counts, `search_tools`, `describe_tool` or `call_tool`, with the answer for a tool that does not exist. Admins may use every tool that is not hidden; a hidden tool is nobody's, admins included.
@@ -120,18 +122,20 @@ Upstreams must speak **Streamable HTTP**. Each server has a `slug` (kebab-case, 
 - **A rule belongs to the name of the tool.** It survives synchronisations, also when the tool disappears and comes back. A tool the upstream renames is a new tool without a rule, so everyone the server is open to may use it: hide new tools (below) on a server where that matters.
 - "Only reads", "May make changes" and "Can delete data" are what the upstream says about its own tool. They help to pick tools and protect nothing.
 
-**New tools.** By default a tool the server adds later is visible as soon as a synchronisation finds it. With **Hide new tools** in the server's settings (`"newTools": "hide"` in the file of `create-server --json`; the other value is `"show"`) a name the server never had is stored hidden until an admin shows it. That includes the first synchronisation, so such a server starts with no visible tools. A tool that changes, or comes back after it disappeared, keeps the state it had.
+**New tools.** By default a tool the server adds later is visible as soon as a synchronisation finds it. With **Hide new tools until I check them**, on the last step of adding a server or on its tab **Settings** (`"newTools": "hide"` in the file of `create-server --json`; the other value is `"show"`) a name the server never had is stored hidden until an admin shows it. That includes the first synchronisation, so such a server starts with no visible tools. A tool that changes, or comes back after it disappeared, keeps the state it had.
 
-| Auth mode       | Credentials                                                                                                       |
-| --------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `none`          | No header is sent.                                                                                                |
-| `shared_secret` | One secret for the server, set by an admin, sent by the gateway for everyone.                                     |
-| `pat_user`      | Each person stores their own personal access token in **My work > Tools**.                                        |
-| `oauth_user`    | Each person connects their account via OAuth 2.0 (Authorization Code + PKCE); tokens are refreshed automatically. |
+| How people sign in | In the API      | Credentials                                                                                                       |
+| ------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------- |
+| No sign-in         | `none`          | No header is sent.                                                                                                |
+| A shared key       | `shared_secret` | One key for the server, set by an admin, sent by the gateway for everyone.                                        |
+| Their own token    | `pat_user`      | Each person stores their own personal access token in **My work > Tools**.                                        |
+| Their own account  | `oauth_user`    | Each person connects their account via OAuth 2.0 (Authorization Code + PKCE); tokens are refreshed automatically. |
 
-For all modes except `none` you set a header name and a template containing `{secret}`, e.g. `Authorization` / `Bearer {secret}`. Names the HTTP layer or a proxy owns are refused (`Host`, `Cookie`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `TE`, `Trailer`, `Keep-Alive`, `X-Request-Id`, `Proxy-*`, `X-Forwarded-*`); a server saved with one before 2.1.0 keeps it. Secrets in the form are write-only. Changing the address a secret is sent to clears the stored secret, so it is never sent anywhere new: the URL of a `shared_secret` server, or the token URL, revoke URL or client ID of an OAuth server (changing the mode does too). The form warns before saving; enter the secret again.
+Except without a sign-in, the key or token goes in the header `Authorization` as `Bearer {secret}`; another header or value, which must contain `{secret}`, is set under **How the key is sent** or **How the token is sent**. Names the HTTP layer or a proxy owns are refused (`Host`, `Cookie`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `TE`, `Trailer`, `Keep-Alive`, `X-Request-Id`, `Proxy-*`, `X-Forwarded-*`); a server saved with one before 2.1.0 keeps it. A key or client secret is never shown again. Changing where it is sent clears the saved one, so it never goes anywhere new: the address of a server with a shared key, or the token address, revoke address or client ID of one with OAuth (another way of signing in clears it too). **Settings** says so before you save, and takes the new key in the same save; without one, agents cannot use the server until you enter it.
 
-**Order matters:** add the server, then connect your own account in **My work > Tools**, then press **Update tools** on the server's page. For `oauth_user` and `pat_user` servers the first sync right after creation reports that an admin connection is needed; that is expected. Scheduled syncs use the connection of the last admin who synced the server successfully; if that person loses the admin role, another admin with a connection must press **Update tools** once.
+**Two administrators at once.** If somebody else has changed the same settings or the access since you opened them, the page writes nothing, says what is different now and lets you choose between **Save over it** and **Drop my changes**. A script can ask for the same: `GET /api/servers/<slug>` gives the `version` of the server, and `PUT /api/servers/<slug>` with that `version` answers 409 `server_conflict`, without writing anything, when the server has been saved since (an edit, its key, turning it off or on). Without `version` the edit replaces whatever was saved before.
+
+**Order matters:** add the server, then connect your own account in **My work > Tools**, then press **Update tools** on the server's page. For `oauth_user` and `pat_user` servers the first update of the tools right after creation needs an administrator's sign-in, and the server's page says so with the button **Sign in on Tools**; that is expected. Scheduled syncs use the connection of the last admin who synced the server successfully; if that person loses the admin role, another admin with a connection must press **Update tools** once.
 
 An OAuth provider may be on any site. Register the callback URL that **Add a server** shows on its step **Sign-in**, `https://<host>/api/connections/callback` (the origin of `PUBLIC_URL`), as the redirect URI of an OAuth application there; the gateway authenticates at the token endpoint with the client ID and secret in HTTP Basic.
 
@@ -148,16 +152,16 @@ An OAuth provider may be on any site. Register the callback URL that **Add a ser
 2. In Gitea: Site Administration -> Applications -> OAuth2 Applications -> create an app, **Confidential Client** on, redirect URI `https://<host>/api/connections/callback`. Save the client ID and secret.
 3. Add the server in the gateway:
 
-   | Field             | Value                                                |
-   | ----------------- | ---------------------------------------------------- |
-   | URL               | `http://gitea-mcp:8080/mcp`                          |
-   | Auth mode         | `oauth_user`                                         |
-   | Authorize URL     | `https://gitea.example.com/login/oauth/authorize`    |
-   | Token URL         | `https://gitea.example.com/login/oauth/access_token` |
-   | Revoke URL        | empty (Gitea has no RFC 7009 endpoint)               |
-   | Client ID, secret | from step 2                                          |
-   | Scopes            | empty (Gitea then grants the user's full access)     |
-   | Header / template | `Authorization` / `Bearer {secret}`                  |
+   | Field              | Value                                                |
+   | ------------------ | ---------------------------------------------------- |
+   | Address            | `http://gitea-mcp:8080/mcp`                          |
+   | How people sign in | Their own account                                    |
+   | Authorize address  | `https://gitea.example.com/login/oauth/authorize`    |
+   | Token address      | `https://gitea.example.com/login/oauth/access_token` |
+   | Revoke address     | empty (Gitea has no RFC 7009 endpoint)               |
+   | Client ID, secret  | from step 2                                          |
+   | Scopes             | empty (Gitea then grants the user's full access)     |
+   | Header / value     | `Authorization` / `Bearer {secret}`                  |
 
 A request with an invalid token to `gitea-mcp` returns HTTP 401; a connection error instead means the containers are not on the same network.
 
@@ -169,16 +173,16 @@ YouTrack has a built-in MCP endpoint at `/mcp`. OAuth goes through Hub (built in
 2. Note the ID of the **YouTrack** service in Hub: it is the scope.
 3. Add the server:
 
-   | Field                      | Value                                                                                                                 |
-   | -------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-   | URL                        | `https://youtrack.example.com/mcp`                                                                                    |
-   | Auth mode                  | `oauth_user`                                                                                                          |
-   | Authorize URL              | `<hub>/api/rest/oauth2/auth`                                                                                          |
-   | Token URL                  | `<hub>/api/rest/oauth2/token`                                                                                         |
-   | Client ID, secret          | from step 1                                                                                                           |
-   | Scopes                     | the YouTrack service ID from step 2                                                                                   |
-   | Extra authorize parameters | `access_type=offline` (**required**: without it Hub issues no refresh token and the connection expires after an hour) |
-   | Header / template          | `Authorization` / `Bearer {secret}`                                                                                   |
+   | Field              | Value                                                                                                                 |
+   | ------------------ | --------------------------------------------------------------------------------------------------------------------- |
+   | Address            | `https://youtrack.example.com/mcp`                                                                                    |
+   | How people sign in | Their own account                                                                                                     |
+   | Authorize address  | `<hub>/api/rest/oauth2/auth`                                                                                          |
+   | Token address      | `<hub>/api/rest/oauth2/token`                                                                                         |
+   | Client ID, secret  | from step 1                                                                                                           |
+   | Scopes             | the YouTrack service ID from step 2                                                                                   |
+   | Extra parameters   | `access_type=offline` (**required**: without it Hub issues no refresh token and the connection expires after an hour) |
+   | Header / value     | `Authorization` / `Bearer {secret}`                                                                                   |
 
 ### GitHub (`oauth_user`)
 
@@ -187,22 +191,22 @@ GitHub hosts an MCP server at `https://api.githubcopilot.com/mcp/` that accepts 
 1. GitHub -> Settings -> Developer settings -> OAuth Apps -> New OAuth App: authorization callback URL `https://<host>/api/connections/callback`. Save the client ID and generate a client secret. An organization may have to approve the app before it reaches the organization's repositories.
 2. Add the server:
 
-   | Field             | Value                                                                            |
-   | ----------------- | -------------------------------------------------------------------------------- |
-   | URL               | `https://api.githubcopilot.com/mcp/`                                             |
-   | Auth mode         | `oauth_user`                                                                     |
-   | Authorize URL     | `https://github.com/login/oauth/authorize`                                       |
-   | Token URL         | `https://github.com/login/oauth/access_token`                                    |
-   | Revoke URL        | empty (GitHub has no RFC 7009 endpoint; people revoke the app in their settings) |
-   | Client ID, secret | from step 1                                                                      |
-   | Scopes            | what your people need, e.g. `repo read:org` (a GitHub App ignores them)          |
-   | Header / template | `Authorization` / `Bearer {secret}`                                              |
+   | Field              | Value                                                                            |
+   | ------------------ | -------------------------------------------------------------------------------- |
+   | Address            | `https://api.githubcopilot.com/mcp/`                                             |
+   | How people sign in | Their own account                                                                |
+   | Authorize address  | `https://github.com/login/oauth/authorize`                                       |
+   | Token address      | `https://github.com/login/oauth/access_token`                                    |
+   | Revoke address     | empty (GitHub has no RFC 7009 endpoint; people revoke the app in their settings) |
+   | Client ID, secret  | from step 1                                                                      |
+   | Scopes             | what your people need, e.g. `repo read:org` (a GitHub App ignores them)          |
+   | Header / value     | `Authorization` / `Bearer {secret}`                                              |
 
 A token that expires comes with a refresh token and is renewed; when GitHub refuses the refresh token, the connection becomes "expired" and the person connects again.
 
 ### A server with a shared key (`shared_secret`)
 
-For an MCP server protected by one API key: auth mode `shared_secret`, header e.g. `Authorization` with template `Bearer {secret}` (or `X-API-Key` / `{secret}`), and the key as the server secret. Every permitted person calls it with the same key; the call log still records who called what.
+For an MCP server protected by one API key: choose **A shared key** and type the key. If the server wants it elsewhere than in `Authorization` as `Bearer {secret}`, change that under **How the key is sent** (e.g. `X-API-Key` / `{secret}`). Every permitted person calls it with the same key; the call log still records who called what.
 
 Servers can also be created from a JSON file (`ServerInput` in `packages/contracts/src/servers.ts`); the secret is read from stdin or an environment variable, never from the command line:
 
@@ -266,14 +270,14 @@ docker compose -f quickstart.compose.yml -f grafana.compose.yml up -d
 
 Then add the server in the gateway:
 
-| Field             | Value                               |
-| ----------------- | ----------------------------------- |
-| URL               | `http://grafana-mcp:8000/mcp`       |
-| Auth mode         | `shared_secret`                     |
-| Header / template | `Authorization` / `Bearer {secret}` |
-| Secret            | the value of `GRAFANA_MCP_KEY`      |
+| Field              | Value                               |
+| ------------------ | ----------------------------------- |
+| Address            | `http://grafana-mcp:8000/mcp`       |
+| How people sign in | A shared key                        |
+| Header / value     | `Authorization` / `Bearer {secret}` |
+| Key                | the value of `GRAFANA_MCP_KEY`      |
 
-**A personal key for each person.** This server also accepts a Grafana token with each request. Remove `GRAFANA_SERVICE_ACCOUNT_TOKEN` and `MCP_GRAFANA_SERVER_TOKEN`, add `'--require-user-credentials'` to `command`, and choose auth mode `pat_user` with header `X-Grafana-Service-Account-Token` and template `{secret}`. Each person then stores their own token in **My work > Tools**, and Grafana applies that token's rights. In this mode the server asks for no key of the gateway's, so its private network is the only thing that keeps others out.
+**A personal key for each person.** This server also accepts a Grafana token with each request. Remove `GRAFANA_SERVICE_ACCOUNT_TOKEN` and `MCP_GRAFANA_SERVER_TOKEN`, add `'--require-user-credentials'` to `command`, and choose **Their own token**; under **How the token is sent** the header is `X-Grafana-Service-Account-Token` and the value `{secret}`. Each person then stores their own token in **My work > Tools**, and Grafana applies that token's rights. In this mode the server asks for no key of the gateway's, so its private network is the only thing that keeps others out.
 
 ### Otherwise: a bridge beside the program
 
@@ -330,7 +334,7 @@ export HANDBOOK_MCP_KEY=$(openssl rand -hex 32)   # keep it: the gateway needs t
 docker compose -f quickstart.compose.yml -f handbook.compose.yml up -d --build
 ```
 
-Add it with the URL `http://handbook-mcp:8000/mcp`, auth mode `shared_secret`, header `Authorization`, template `Bearer {secret}` and the value of `HANDBOOK_MCP_KEY` as the secret.
+Add it with the address `http://handbook-mcp:8000/mcp`, **A shared key** and the value of `HANDBOOK_MCP_KEY` as the key.
 
 To run another program, change the package, `command` and `args`, and drop the volume if it needs no files. Give the program its own key as one more variable under `environment`. Also check these settings:
 
