@@ -465,7 +465,9 @@ describe('who can use it', () => {
     await app.user.type(input, 'x{Backspace}');
     await app.user.type(input, 'Platform Team{Enter}');
     expect(button('Remove group Platform Team')).toBeTruthy();
-    expect(await screen.findByText(/knows nobody in “Platform Team” yet/)).toBeTruthy();
+    expect(
+      await screen.findByText(/knows nobody in “Platform Team” whose account is turned on/),
+    ).toBeTruthy();
     // The open list hides the rest of the page from the accessibility tree; a click still lands.
     await app.user.type(input, 'release');
     await app.user.click(screen.getByRole('button', { name: 'Add the server', hidden: true }));

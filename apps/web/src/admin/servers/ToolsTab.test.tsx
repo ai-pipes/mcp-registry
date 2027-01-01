@@ -214,7 +214,7 @@ describe('the list', () => {
     await loaded();
     expect(screen.getByText(advice)).toBeTruthy();
     expect(
-      screen.getByRole('link', { name: 'Hide new tools until checked' }).getAttribute('href'),
+      screen.getByRole('link', { name: 'Hide new tools until I check them' }).getAttribute('href'),
     ).toBe('/admin/servers/gitea?tab=settings');
     unmount();
     const hiding = mount(TOOLS, { view: { newTools: 'hide' } });
@@ -482,6 +482,9 @@ describe('who can use the tools', () => {
     await user.click(pick('issue_list'));
     await user.click(pick('repo_drop'));
     const dialog = await openFor(user, '2 tools');
+    // A hidden tool is nobody's.
+    expect(dialog.getByText(/Administrators may use all that are not hidden\.$/)).toBeTruthy();
+    expect(dialog.getByText(/“Hide new tools until I check them” in Settings/)).toBeTruthy();
     expect(dialog.getByText(/have different access now/)).toBeTruthy();
     expect(dialog.getByRole('radio', { name: 'Same as the server' })).toBeTruthy();
     await user.click(dialog.getByRole('radio', { name: 'Only some groups and people' }));

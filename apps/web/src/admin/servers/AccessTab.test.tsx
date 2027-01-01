@@ -157,7 +157,9 @@ describe('the access of a server', () => {
     const app = mount({ view: { access: open('dev') } });
     await add(app, 'develpers');
     expect(
-      await screen.findByText('The gateway knows nobody in “develpers” yet. Check the spelling.'),
+      await screen.findByText(
+        'The gateway knows nobody in “develpers” whose account is turned on. Check the spelling.',
+      ),
     ).toBeTruthy();
     await pressSave(app);
     await screen.findByText('Access saved');
@@ -171,6 +173,21 @@ describe('the access of a server', () => {
     await app.queryClient.invalidateQueries({ queryKey: queryKeys.knownGroups });
     await waitFor(() => expect(screen.queryByText(/knows nobody/)).toBeNull());
     expect(chip('develpers')).toBeTruthy();
+  });
+
+  it('says nothing of an unknown group when the list of the known ones may be cut', async () => {
+    const app = mount({ view: { access: open('dev') } });
+    const names = ['dev', ...Array.from({ length: 999 }, (_, i) => `group-${i}`)];
+    server.use(http.get('/api/groups/known', () => HttpResponse.json(names)));
+    await add(app, 'develpers');
+    await waitFor(() =>
+      expect(app.queryClient.getQueryData(queryKeys.knownGroups)).toHaveLength(1000),
+    );
+    expect(screen.queryByText(/knows nobody/)).toBeNull();
+    // One less is the whole list.
+    server.use(http.get('/api/groups/known', () => HttpResponse.json(names.slice(1))));
+    await app.queryClient.invalidateQueries({ queryKey: queryKeys.knownGroups });
+    await screen.findByText(/knows nobody in “dev” or “develpers” whose/);
   });
 
   it('a refused field takes the focus when it is refused, not at a return to the tab', async () => {

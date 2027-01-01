@@ -112,7 +112,7 @@ for (const { theme, width, look } of LOOKS) {
 
   test(`the settings of a server with OAuth, ${look}`, async ({ page: on, visual }) => {
     await visual.open(page(GITLAB, 'settings'), { theme, width, api: world(GITLAB, GITLAB_TOOLS) });
-    await shown(on, 'Everything is saved.');
+    await shown(on, 'The settings are saved.');
     await drawn(on, visual, `server-settings-oauth-${look}`);
   });
 }
@@ -221,21 +221,21 @@ const STATES: {
     server: GRAFANA,
     tools: GRAFANA_TOOLS,
     tab: 'settings',
-    shows: 'Everything is saved.',
+    shows: 'The settings are saved.',
   },
   {
     name: 'settings-token',
     server: JIRA,
     tools: JIRA_TOOLS,
     tab: 'settings',
-    shows: 'Everything is saved.',
+    shows: 'The settings are saved.',
   },
   {
     name: 'settings-none',
     server: CONTEXT7,
     tools: GITLAB_TOOLS.slice(0, 2),
     tab: 'settings',
-    shows: 'Everything is saved.',
+    shows: 'The settings are saved.',
   },
 ];
 
@@ -337,7 +337,7 @@ for (const { theme, width, look } of BOTH) {
     await visual.open(page(JIRA, 'access'), { theme, width, api: world(JIRA, JIRA_TOOLS) });
     await shown(on, PERSON.name);
     await pickGroup(on, 'develpers');
-    await shown(on, 'The gateway knows nobody in “develpers” yet.');
+    await shown(on, 'The gateway knows nobody in “develpers” whose account is turned on.');
     await drawn(on, visual, `server-access-unknown-${look}`);
   });
 
@@ -408,6 +408,38 @@ for (const { theme, width, look } of BOTH) {
     await button(on, 'Save settings').click();
     await shown(on, 'Enter it again and save.');
     await drawn(on, visual, `server-settings-half-${look}`);
+  });
+
+  test(`a key that is held back because the address was moved, ${look}`, async ({
+    page: on,
+    visual,
+  }) => {
+    let now = GRAFANA;
+    await visual.open(page(GRAFANA, 'settings'), {
+      theme,
+      width,
+      api: world(GRAFANA, GRAFANA_TOOLS, {
+        'GET /api/servers': send([GRAFANA]),
+        [`GET ${pathOf(GRAFANA)}`]: (route) => send(now)(route),
+        [`PUT ${pathOf(GRAFANA)}`]: (route) => {
+          const saved = fresh(GRAFANA, { version: 8, name: 'Grafana Cloud' });
+          now = fresh(saved, {
+            version: 9,
+            url: 'https://grafana.example.net/mcp',
+            secretSet: false,
+          });
+          return send(saved)(route);
+        },
+      }),
+    });
+    await field(on, 'Name').fill('Grafana Cloud');
+    await field(on, 'Key').fill(KEY);
+    await button(on, 'Save settings').click();
+    await shown(on, 'Somebody else changed where the key goes');
+    await expect(field(on, 'Key')).toBeFocused();
+    await expect(field(on, 'Address')).toHaveValue('https://grafana.example.net/mcp');
+    await shown(on, 'The settings are saved.');
+    await drawn(on, visual, `server-settings-key-held-${look}`);
   });
 
   test(`settings with errors, ${look}`, async ({ page: on, visual }) => {
@@ -580,7 +612,7 @@ test('adding a server: groups, and the limits', async ({ page: on, visual }) => 
   await choose(on, 'Only some groups and people');
   await pickGroup(on, 'develpers');
   await button(on, 'Limits').click();
-  await shown(on, 'The gateway knows nobody in “develpers” yet.');
+  await shown(on, 'The gateway knows nobody in “develpers” whose account is turned on.');
   await drawn(on, visual, 'server-add-groups-dark-390');
 });
 

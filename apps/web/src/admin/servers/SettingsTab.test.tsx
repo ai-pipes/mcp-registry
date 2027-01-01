@@ -93,7 +93,7 @@ describe('the settings of a server', () => {
         .getByRole('switch', { name: 'Hide new tools until I check them' })
         .getAttribute('aria-checked'),
     ).toBe('true');
-    expect(screen.getByText('Everything is saved.')).toBeTruthy();
+    expect(screen.getByText('The settings are saved.')).toBeTruthy();
     await isClean();
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     // The access is another tab.
@@ -571,7 +571,7 @@ describe('the key', () => {
     // The real state: the new address, and no key.
     expect((await field('Address')).value).toBe('https://new.example/mcp');
     expect(screen.queryByText('Saved')).toBeNull();
-    expect(screen.queryByText('Everything is saved.')).toBeNull();
+    expect(screen.queryByText('The settings are saved.')).toBeNull();
     await fill(app, 'Key', `${TYPED}2`);
     await press(app);
     expect(await screen.findByText('The key is saved')).toBeTruthy();

@@ -1974,7 +1974,7 @@ export const strings = {
         some: 'Only some groups and people',
         admins: 'Administrators can use every server that is turned on.',
         knowsNobody: (groups: string[]) =>
-          `The gateway knows nobody in ${groups.map((group) => `“${group}”`).join(' or ')} yet. Check the spelling.`,
+          `The gateway knows nobody in ${groups.map((group) => `“${group}”`).join(' or ')} whose account is turned on. Check the spelling.`,
         save: 'Save access',
         undo: 'Undo',
         saved: 'Access saved',
@@ -2019,7 +2019,7 @@ export const strings = {
         limits: 'Limits and new tools',
         save: 'Save settings',
         undo: 'Undo',
-        clean: 'Everything is saved.',
+        clean: 'The settings are saved.',
         unsaved: 'You have unsaved changes.',
         /** Instead of it, while somebody else's change waits for a decision. */
         decide: 'Choose at the end of the settings what to keep.',
@@ -2193,18 +2193,19 @@ export const strings = {
     ownAccess: 'Some tools have their own access',
     ownAccessHint:
       'It belongs to the name of a tool. If the server renames the tool, everyone the server is open to can use it.',
-    hideNew: 'Hide new tools until checked',
+    /** By the name of the switch in Settings (`form.newTools`), as in `accessNote`. */
+    hideNew: 'Hide new tools until I check them',
     people: (n: number) => `${n} ${plural(n, { one: 'person', other: 'people' })}`,
     accessTitle: (n: number) =>
       `Who can use ${formatCount(n)} ${plural(n, { one: 'tool', other: 'tools' })}`,
     accessHint:
-      'This narrows the access of the server: a person needs both. Administrators may use them all.',
+      'This narrows the access of the server: a person needs both. Administrators may use all that are not hidden.',
     accessLegend: 'Who can use them',
     accessInherit: 'Same as the server',
     accessSome: 'Only some groups and people',
     accessSomeHint: 'To anyone else these tools do not exist.',
     accessNote:
-      'The access belongs to the name of a tool: a tool that the server renames does not have it any more. “Hide new tools” in Settings protects from that.',
+      'The access belongs to the name of a tool: a tool that the server renames does not have it any more. “Hide new tools until I check them” in Settings protects from that.',
     accessMixed:
       'The tools you picked have different access now. Saving replaces it for all of them.',
     accessOutside: (groups: string[]) =>
