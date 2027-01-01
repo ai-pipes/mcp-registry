@@ -21,7 +21,8 @@ import { serverPath, serverState } from './serverList.ts';
 import { ToolAccessDialog } from './ToolAccessDialog.tsx';
 import { filterTools, hasOwnAccess, TOOL_LIST_FILTERS } from './toolList.ts';
 import { ToolRow } from './ToolRow.tsx';
-import { PartlyChanged, useChangeTools, type ToolChange } from './useChangeTools.ts';
+import { isPersonal } from './updateFailure.ts';
+import { PartlyChanged, type ToolChange, type useChangeTools } from './useChangeTools.ts';
 
 const t = strings.tools;
 
@@ -36,8 +37,9 @@ function NoTools({ server }: { server: ServerView | undefined }) {
   const { earlierEmpty, earlierHint } = strings.users;
   if (!server) return <EmptyState title={earlierEmpty} description={earlierHint} />;
   const { none } = t;
-  const state = serverState(server);
-  if (state === 'needsSignIn') return <EmptyState title={none.yet} description={none.signIn} />;
+  // Another way of signing in may have been chosen since.
+  if (serverState(server) === 'needsSignIn' && isPersonal(server.auth.kind))
+    return <EmptyState title={none.yet} description={none.signIn} />;
   if (server.lastSyncAt && !server.lastSyncError) {
     return <EmptyState title={none.title} description={none.lastBroughtNone} />;
   }
@@ -187,7 +189,10 @@ function SelectionBar({
 function ChangeFailed({ error }: { error: Error }) {
   return error instanceof PartlyChanged ? (
     <ErrorAlert
-      title={t.partlyChanged(error.total - error.rest.length, error.total)}
+      title={(error.unsure ? t.partlyChangedAtLeast : t.partlyChanged)(
+        error.total - error.rest.length,
+        error.total,
+      )}
       error={error.cause}
     />
   ) : (
@@ -207,17 +212,24 @@ function ToolList({
   server,
   tools,
   known,
+  change,
   heir,
 }: {
   server: ServerView;
   tools: AdminTool[];
+  change: ReturnType<typeof useChangeTools>;
   /** They are not out of date. */
   known: boolean;
   heir: Heir;
 }) {
-  const change = useChangeTools(server.slug);
   const list = useListState(TOOL_LIST_FILTERS);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  // Of a change that began before another tab was open, too.
+  const [told, setTold] = useState<Error | null>(null);
+  if (change.error !== told) {
+    setTold(change.error);
+    if (change.error instanceof PartlyChanged) setPicked(new Set(change.error.rest));
+  }
   const [editing, setEditing] = useState<Editing | null>(null);
   const results = useRef<HTMLDivElement>(null);
 
@@ -242,7 +254,6 @@ function ToolList({
       await change.mutateAsync(what);
     } catch (error) {
       if (!(error instanceof PartlyChanged)) throw error;
-      setPicked(new Set(error.rest));
     }
   };
   const hide = (names: string[], hidden: boolean) =>
@@ -381,12 +392,14 @@ export function ToolsTab({
   server,
   known,
   tools,
+  change,
   heir,
 }: {
   server: ServerView;
   /** The server, when it is not out of date. */
   known: ServerView | undefined;
   tools: Loaded<AdminTool[]>;
+  change: ReturnType<typeof useChangeTools>;
   /** Takes the focus of what goes from the tab. */
   heir: Heir;
 }) {
@@ -402,5 +415,13 @@ export function ToolsTab({
     );
   }
   if (data.length === 0) return <NoTools server={tools.known && known} />;
-  return <ToolList server={server} tools={data} known={tools.known !== undefined} heir={heir} />;
+  return (
+    <ToolList
+      server={server}
+      tools={data}
+      known={tools.known !== undefined}
+      change={change}
+      heir={heir}
+    />
+  );
 }

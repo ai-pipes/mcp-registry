@@ -2,6 +2,7 @@ import { SyncResult, type ServerView } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '@/api/client.ts';
+import { isApiError } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -32,6 +33,9 @@ export function useSetStatus(slug: string) {
   });
 }
 
+const isRecorded = (error: Error) =>
+  isApiError(error) && (error.code === 'sync_failed' || error.code === 'needs_connection');
+
 /** An update of the tools that failed just now. */
 export interface UpdateFailure {
   error: Error;
@@ -41,10 +45,11 @@ export interface UpdateFailure {
 
 /**
  * "Update tools". The server records most failures, and its record then takes the place of the answer:
- * `failure` is gone as soon as the server tells of another attempt. Until then, and for what never got
- * to the server, it stays, also while the next attempt runs.
+ * `failure` is gone as soon as the server tells of another attempt. Until then it stays, also while the
+ * next attempt runs. One that is not recorded does not go for the success of a scheduled update, which
+ * may be older than it.
  */
-export function useUpdateTools({ slug, lastSyncAt }: ServerView) {
+export function useUpdateTools({ slug, lastSyncAt, lastSyncError }: ServerView) {
   const refresh = useRefresh();
   const [last, setLast] = useState<(UpdateFailure & { before: string | null }) | null>(null);
   const { mutate, isPending } = useMutation({
@@ -59,6 +64,8 @@ export function useUpdateTools({ slug, lastSyncAt }: ServerView) {
       void refresh();
     },
   });
-  const failure: UpdateFailure | null = last?.before === lastSyncAt ? last : null;
+  const replaced =
+    last !== null && last.before !== lastSyncAt && (lastSyncError || isRecorded(last.error));
+  const failure: UpdateFailure | null = replaced ? null : last;
   return { update: () => mutate(lastSyncAt), updating: isPending, failure };
 }

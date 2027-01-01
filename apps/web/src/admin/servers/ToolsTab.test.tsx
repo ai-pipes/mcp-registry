@@ -1,7 +1,7 @@
-import type { AdminTool, ServerView } from '@mcp/contracts';
+import { AccessInput, type AdminTool, type ServerView } from '@mcp/contracts';
 import { screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished } from 'vite-plus/test';
 import { z } from 'zod';
 import { queryKeys } from '@/api/queries.ts';
 import { adminTool, serverView } from '../../../test/fixtures.ts';
@@ -37,6 +37,7 @@ const checks = {
 const ToolsChange = z.looseObject({
   tools: z.array(z.string()),
   hidden: z.boolean().optional(),
+  access: AccessInput.nullish(),
 });
 
 interface Sent {
@@ -55,7 +56,7 @@ function mount(
   }: {
     view?: Partial<ServerView>;
     search?: string;
-    refuse?: (n: number) => Response | undefined;
+    refuse?: (n: number) => Response | undefined | Promise<Response>;
   } = {},
 ) {
   const sent: Sent[] = [];
@@ -75,9 +76,14 @@ function mount(
       const body = ToolsChange.parse(await request.json());
       const { tools: names, ...rest } = body;
       sent.push({ route: String(params['route']), tools: names, rest });
-      const refusal = refuse(sent.length);
+      const refusal = await refuse(sent.length);
       if (refusal) return refusal;
-      const { hidden } = body;
+      const { hidden, access } = body;
+      if (access !== undefined) {
+        state.tools = state.tools.map((tool) =>
+          names.includes(tool.name) ? { ...tool, access: access ?? undefined } : tool,
+        );
+      }
       if (hidden !== undefined) {
         state.tools = state.tools.map((tool) =>
           names.includes(tool.name) ? { ...tool, hidden } : tool,
@@ -170,6 +176,32 @@ describe('the list', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('hidden characters of a finding are shown as code points', async () => {
+    const findings = [{ ...checks.findings[0]!, description: 'says go\u200B on' }];
+    mount([adminTool('evil', { checks: { ...checks, findings } })]);
+    await loaded();
+    expect(row('evil').getByText('U+200B')).toBeTruthy();
+  });
+
+  it('a page past the end is the last one', async () => {
+    mount(many(45), { search: '?page=9' });
+    await loaded();
+    expect(shown()).toHaveLength(5);
+    expect(screen.getByText('41–45 of 45')).toBeTruthy();
+  });
+
+  it('of a server that is off it does not say what agents see', async () => {
+    const off = { status: 'disabled' as const };
+    const evil = adminTool('evil', { checks, hidden: true, access: dev });
+    mount([evil], { view: off });
+    await loaded();
+    expect(screen.getByText('The content checks found something in 1 tool')).toBeTruthy();
+    expect(screen.getByText('Read the findings and hide a tool you do not trust.')).toBeTruthy();
+    expect(screen.getByText('Some tools have their own access')).toBeTruthy();
+    expect(screen.queryByText('Agents see none of these tools')).toBeNull();
+    expect(screen.queryByText(/Agents still see/)).toBeNull();
+  });
+
   it('says nothing about the content checks when they found nothing', async () => {
     mount();
     await loaded();
@@ -204,6 +236,12 @@ describe('why there is nothing', () => {
       { auth: sign, lastSyncError: 'An administrator needs to connect this server' },
       'No tools yet',
       /after you sign in/,
+    ],
+    [
+      'needed a sign-in before its kind was changed',
+      { lastSyncError: 'An administrator needs to connect this server' },
+      'No tools yet',
+      /after a successful update/,
     ],
     ['updated, none listed', {}, 'This server has no tools', /last update worked and brought none/],
     [
@@ -335,6 +373,42 @@ describe('the selection', () => {
   });
 });
 
+it('a change that failed while another tab was open is told at the return', async () => {
+  const release: (() => void)[] = [];
+  const held = new Promise<void>((resolve) => {
+    release.push(resolve);
+  });
+  const { user, sent, queryClient } = mount(many(501), {
+    refuse: (n) => (n === 2 ? held.then(() => errorResponse(500, 'internal')) : undefined),
+  });
+  await loaded();
+  await user.click(tick('Select this page'));
+  await user.click(button('Select all 501 found'));
+  await user.click(button('Hide'));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  await user.click(screen.getByRole('link', { name: 'Access' }));
+  await waitFor(() => expect(screen.queryByRole('table')).toBeNull());
+  release[0]!();
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  await user.click(screen.getByRole('link', { name: /^Tools/ }));
+  await loaded();
+  expect(screen.getByRole('alert').textContent).toContain('500 of 501 tools were changed');
+  expect(screen.getByRole('alert').textContent).toContain('Server error (500)');
+  expect(screen.getByText('1 selected')).toBeTruthy();
+});
+
+it('a part that got no answer may be changed too', async () => {
+  const { user } = mount(many(501), {
+    refuse: (n) => (n === 2 ? HttpResponse.error() : undefined),
+  });
+  await loaded();
+  await user.click(tick('Select this page'));
+  await user.click(button('Select all 501 found'));
+  await user.click(button('Hide'));
+  expect(await screen.findByText('At least 500 of 501 tools were changed')).toBeTruthy();
+  expect(screen.getByText('1 selected')).toBeTruthy();
+});
+
 describe('the switch "Agents see it"', () => {
   it('changes that tool alone', async () => {
     const { user, sent } = mount();
@@ -418,6 +492,31 @@ describe('who can use the tools', () => {
     await user.click(dialog.getByRole('button', { name: 'Save' }));
     expect(await dialog.findByText('unknown user 1')).toBeTruthy();
     expect(screen.queryByText('The tools could not be changed')).toBeNull();
+  });
+
+  it('hands the focus on when its button went out of sight with the selection', async () => {
+    // jsdom has no layout: on a phone the buttons are not drawn while nothing is selected.
+    Object.defineProperty(Element.prototype, 'checkVisibility', {
+      configurable: true,
+      value(this: Element) {
+        return this.closest('.max-md\\:hidden') === null;
+      },
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(Element.prototype, 'checkVisibility');
+    });
+    const { user } = mount(TOOLS, { search: '?rule=same' });
+    await loaded();
+    await user.click(pick('issue_list'));
+    const dialog = await openFor(user, '1 tool');
+    await user.click(dialog.getByRole('radio', { name: 'Only some groups and people' }));
+    await user.type(dialog.getByRole('combobox', { name: 'Groups' }), 'ops{Enter}');
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(shown()).not.toContain('issue_list');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' })),
+    );
   });
 
   it('closes when only some are changed, and the page tells it', async () => {

@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/PageHeader.tsx';
 import { VisibleText } from '@/components/VisibleText.tsx';
 import { formatDateTime, formatShortDateTime } from '@/lib/format.ts';
 import { strings } from '@/strings.ts';
-import { serverHost } from './serverList.ts';
+import { serverHost, serverState } from './serverList.ts';
 import { ServerStateLabel } from './ServerStateLabel.tsx';
 
 const t = strings.servers.page;
@@ -22,8 +22,10 @@ export function SyncTime({ iso }: { iso: string }) {
 
 function Facts({
   server: { url, slug, protocolVersion, lastSyncAt, lastSyncError },
+  known,
 }: {
   server: ServerView;
+  known: boolean;
 }) {
   const facts: [name: string, value: string][] = [
     [t.address, serverHost(url)],
@@ -47,7 +49,7 @@ function Facts({
             {lastSyncError ? t.toolsTried : t.toolsUpdated} <SyncTime iso={lastSyncAt} />
           </>
         ) : (
-          t.toolsNever
+          known && t.toolsNever
         )}
       </span>
     </span>
@@ -57,11 +59,14 @@ function Facts({
 /** The top of the page of a server: what it is, how it is, and the update of its tools. */
 export function ServerHead({
   server,
+  known,
   updating,
   onUpdate,
   heir,
 }: {
   server: ServerView;
+  /** It is not out of date; otherwise an update may have been made since. */
+  known: boolean;
   updating: boolean;
   onUpdate: () => void;
   heir: RefObject<HTMLElement | null>;
@@ -75,7 +80,9 @@ export function ServerHead({
             <VisibleText text={server.name} />
           </span>{' '}
           <span className="inline-flex tracking-normal">
-            <ServerStateLabel server={server} />
+            {(known || serverState(server) !== 'notUpdated') && (
+              <ServerStateLabel server={server} />
+            )}
           </span>
         </span>
       }
@@ -84,7 +91,7 @@ export function ServerHead({
           <span className="wrap-anywhere">
             <VisibleText text={server.description} />
           </span>
-          <Facts server={server} />
+          <Facts server={server} known={known} />
         </>
       }
       actions={

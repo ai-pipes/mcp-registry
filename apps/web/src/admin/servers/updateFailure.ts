@@ -1,13 +1,24 @@
-import { SYNC_NEEDS_CONNECTION } from '@mcp/contracts';
+import { SYNC_NEEDS_CONNECTION, type ServerView } from '@mcp/contracts';
 
-/** The failures whose cause is the key that the settings of a server hold. */
-const KEY_FAILURES = new Set([
-  'The server secret is not set',
-  'Upstream rejected the credentials (HTTP 401)',
-]);
+type AuthKind = ServerView['auth']['kind'];
 
-/** What to do about a failed update of the tools, by the server's text; `retry` for any other. */
-export function failureRemedy(text: string): 'signIn' | 'settings' | 'retry' {
-  if (text === SYNC_NEEDS_CONNECTION) return 'signIn';
-  return KEY_FAILURES.has(text) ? 'settings' : 'retry';
+/** The kinds with which everyone signs in for themselves, the administrator who updates the tools too. */
+export const isPersonal = (kind: AuthKind): kind is 'oauth_user' | 'pat_user' =>
+  kind === 'oauth_user' || kind === 'pat_user';
+
+/**
+ * What to do about a failed update of the tools, by the server's text; `retry` for any other. The
+ * failure may be older than the kind of sign-in.
+ */
+export function failureRemedy(text: string, kind: AuthKind): 'signIn' | 'settings' | 'retry' {
+  switch (text) {
+    case SYNC_NEEDS_CONNECTION:
+      return isPersonal(kind) ? 'signIn' : 'retry';
+    case 'Upstream rejected the credentials (HTTP 401)':
+      return isPersonal(kind) ? 'signIn' : 'settings';
+    case 'The server secret is not set':
+      return kind === 'shared_secret' || kind === 'oauth_user' ? 'settings' : 'retry';
+    default:
+      return 'retry';
+  }
 }

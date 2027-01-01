@@ -19,6 +19,22 @@ const NONE = 'Agents see no tools of it.';
 const WORKING = { lastSyncAt: '2026-12-24T10:00:00Z', toolCount: 1, protocolVersion: '2026-07-28' };
 const OWN_TOKEN: ServerView['auth'] = { kind: 'pat_user', header: 'A', template: '{secret}' };
 
+const SHARED: ServerView['auth'] = { ...OWN_TOKEN, kind: 'shared_secret' };
+const OAUTH: ServerView['auth'] = {
+  kind: 'oauth_user',
+  header: 'Authorization',
+  template: 'Bearer {secret}',
+  oauth: {
+    authorizeUrl: 'https://a.example.com/authorize',
+    tokenUrl: 'https://a.example.com/token',
+    clientId: 'gateway',
+    scopes: [],
+  },
+};
+const REJECTED = 'Upstream rejected the credentials (HTTP 401)';
+const TO_SETTINGS = ['Open settings', '/admin/servers/gitea?tab=settings'] as const;
+const TO_TOOLS = ['Sign in on Tools', '/catalog?q=gitea'] as const;
+
 /** A server of the API: `state` is what it answers with now. */
 function mount({
   view = {},
@@ -94,6 +110,17 @@ const current = () =>
     .getAllByRole('link')
     .filter((link) => link.getAttribute('aria-current') === 'page')
     .map(text);
+
+it('a server that could not be read again is not said to be never updated', async () => {
+  const { queryClient } = mount({ view: { lastSyncAt: null } });
+  await screen.findByText('Tools never updated');
+  expect(screen.getByText('Not updated yet')).toBeTruthy();
+  server.use(http.get('/api/servers/gitea', () => errorResponse(500, 'internal')));
+  void queryClient.invalidateQueries({ queryKey: queryKeys.servers });
+  await screen.findByText('This page may be out of date');
+  expect(screen.queryByText('Tools never updated')).toBeNull();
+  expect(screen.queryByText('Not updated yet')).toBeNull();
+});
 
 describe('the tabs', () => {
   it.each([
@@ -242,6 +269,33 @@ describe('"Update tools"', () => {
   });
 
   it.each([
+    [500, 'internal'],
+    [429, 'rate_limited'],
+  ])('a failure %i stays though a scheduled update was recorded since', async (status, code) => {
+    const { user, state } = mount();
+    await button('Update tools');
+    answer(() => {
+      state.view = { ...state.view, lastSyncAt: '2026-12-25T09:30:00Z' };
+      return errorResponse(status, code);
+    });
+    await user.click(await button('Update tools'));
+    await waitFor(() => expect(text(screen.getByText(/^Tools updated/))).toContain('Dec 25'));
+    expect(text(screen.getByRole('alert'))).toContain('The tools could not be updated');
+  });
+
+  it('a failure that the server records goes when a later update worked', async () => {
+    const { user, state } = mount();
+    await button('Update tools');
+    answer(() => {
+      state.view = { ...state.view, lastSyncAt: '2026-12-25T09:30:00Z' };
+      return errorResponse(502, 'sync_failed', 'Could not reach the upstream');
+    });
+    await user.click(await button('Update tools'));
+    await waitFor(() => expect(text(screen.getByText(/^Tools updated/))).toContain('Dec 25'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
     ['is done', () => HttpResponse.json({ added: 0, changed: 0, removed: 0 })],
     ['fails', () => errorResponse(502, 'upstream')],
   ])('that %s makes the servers and their failures out of date', async (_, respond) => {
@@ -287,17 +341,45 @@ describe('the bar of the state', () => {
     expect(within(alert).queryByRole('link')).toBeNull();
   });
 
-  it.each(['The server secret is not set', 'Upstream rejected the credentials (HTTP 401)'])(
-    '"%s" leads to the settings',
-    async (lastSyncError) => {
-      mount({ view: { lastSyncError } });
-      const alert = await screen.findByRole('alert');
-      expect(within(alert).queryByRole('button')).toBeNull();
-      expect(within(alert).getByRole('link', { name: 'Open settings' }).getAttribute('href')).toBe(
-        '/admin/servers/gitea?tab=settings',
-      );
-    },
-  );
+  it.each<[string, string, ServerView['auth'], string, string]>([
+    ['The server secret is not set', 'a shared secret', SHARED, ...TO_SETTINGS],
+    ['The server secret is not set', 'OAuth', OAUTH, ...TO_SETTINGS],
+    [REJECTED, 'a shared secret', SHARED, ...TO_SETTINGS],
+    [REJECTED, 'OAuth', OAUTH, ...TO_TOOLS],
+    [REJECTED, 'an own token', OWN_TOKEN, ...TO_TOOLS],
+  ])('"%s" with %s leads to where the key is', async (lastSyncError, _, auth, link, to) => {
+    mount({ view: { lastSyncError, auth } });
+    const alert = await screen.findByRole('alert');
+    expect(text(alert)).toContain(`${lastSyncError}.`);
+    expect(within(alert).queryByRole('button')).toBeNull();
+    expect(within(alert).getByRole('link', { name: link }).getAttribute('href')).toBe(to);
+  });
+
+  it('hidden characters of a name are shown in what it asks', async () => {
+    mount({
+      view: { name: 'Git\u202Eea', lastSyncError: SYNC_NEEDS_CONNECTION, auth: OWN_TOKEN },
+    });
+    const alert = await screen.findByRole('alert');
+    expect(text(alert)).toContain('Sign in to GitU+202Eea to load its tools');
+  });
+
+  it('a server that could not be read again is not said to have no tools for agents', async () => {
+    const { user } = mount({
+      view: { toolCount: 0, lastSyncError: 'Could not reach the upstream' },
+      tools: [adminTool('create_issue', { hidden: true })],
+    });
+    expect(text(await screen.findByRole('alert'))).toContain(NONE);
+    server.use(
+      http.put('/api/servers/gitea/tools/hidden', () => new HttpResponse(null, { status: 204 })),
+      http.get('/api/servers/gitea', () => errorResponse(500, 'internal')),
+      http.get('/api/servers/gitea/tools', () => HttpResponse.json([adminTool('create_issue')])),
+    );
+    await user.click(await screen.findByRole('switch', { name: 'Agents see create_issue' }));
+    expect(await screen.findByText('This page may be out of date')).toBeTruthy();
+    expect(screen.getByText(/Could not reach the upstream/)).toBeTruthy();
+    expect(screen.queryByText(new RegExp(NONE))).toBeNull();
+    expect(screen.queryByText(new RegExp(KEEPS))).toBeNull();
+  });
 
   it('says nothing of earlier tools when there has been no successful update', async () => {
     mount({
@@ -366,6 +448,12 @@ describe('turning off and on', () => {
     expect(sent).toEqual([{ status: 'disabled' }]);
     expect(screen.queryByText('Turn off the server')).toBeNull();
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+  });
+
+  it('hidden characters of a name are shown in the question', async () => {
+    const { user } = mount({ view: { name: 'Git\u202Eea' }, search: '?tab=settings' });
+    await user.click(await button('Turn off'));
+    expect(await screen.findByRole('alertdialog', { name: 'Turn off GitU+202Eea?' })).toBeTruthy();
   });
 
   it('a refusal to turn off stays in the question', async () => {

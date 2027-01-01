@@ -1,6 +1,7 @@
 import type { AccessInput } from '@mcp/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client.ts';
+import { isApiError } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { notify } from '@/lib/notify.ts';
 import { strings } from '@/strings.ts';
@@ -19,11 +20,14 @@ export class PartlyChanged extends Error {
   /** The tools that are left. */
   readonly rest: string[];
   readonly total: number;
+  /** No answer came: some of the rest may be changed as well. */
+  readonly unsure: boolean;
 
   constructor(rest: string[], total: number, cause: unknown) {
     super('only some of the tools were changed', { cause });
     this.rest = rest;
     this.total = total;
+    this.unsure = isApiError(cause) && cause.code === 'network_error';
   }
 }
 

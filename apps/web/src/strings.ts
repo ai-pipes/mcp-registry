@@ -2011,6 +2011,9 @@ export const strings = {
     /** A change of many tools takes several requests, and a later one failed. */
     partlyChanged: (done: number, total: number) =>
       `${formatCount(done)} of ${formatCount(total)} tools were changed`,
+    /** The same, when the failed request got no answer. */
+    partlyChangedAtLeast: (done: number, total: number) =>
+      `At least ${formatCount(done)} of ${formatCount(total)} tools were changed`,
     failed: 'The tools could not be loaded',
     /** Why there are none. */
     none: {

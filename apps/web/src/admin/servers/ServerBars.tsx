@@ -1,4 +1,4 @@
-import type { ServerView } from '@mcp/contracts';
+import { SYNC_NEEDS_CONNECTION, type ServerView } from '@mcp/contracts';
 import { MinusIcon, XIcon } from 'lucide-react';
 import { Fragment, type ReactNode, type RefObject } from 'react';
 import { isApiError } from '@/api/errors.ts';
@@ -13,7 +13,7 @@ import { strings } from '@/strings.ts';
 import { useSetStatus, type UpdateFailure } from './serverActions.ts';
 import { SyncTime } from './ServerHead.tsx';
 import { serverPath } from './serverList.ts';
-import { failureRemedy } from './updateFailure.ts';
+import { failureRemedy, isPersonal } from './updateFailure.ts';
 
 const t = strings.servers.page;
 const { keepsTools, hasNoTools } = strings.overview.problems;
@@ -50,6 +50,8 @@ function OffBar({ slug, heir }: { slug: string; heir: Heir }) {
 
 interface ServerBarsProps {
   server: ServerView;
+  /** The server, when it is not out of date. */
+  known: ServerView | undefined;
   /** The one the server has not told of. */
   failure: UpdateFailure | null;
   updating: boolean;
@@ -59,35 +61,55 @@ interface ServerBarsProps {
 }
 
 /** What to know about the state of a server and what to do about it: one bar, or none. */
-export function ServerBars({ server, failure, updating, onUpdate, heir }: ServerBarsProps) {
+export function ServerBars({ server, known, failure, updating, onUpdate, heir }: ServerBarsProps) {
   const { slug, name, auth, status, lastSyncAt, lastSyncError } = server;
   if (status !== 'active') return <OffBar slug={slug} heir={heir} />;
   const text = failure ? describeError(failure.error) : lastSyncError;
   if (!text) return null;
 
   const needsSignIn =
-    failure && isApiError(failure.error) && failure.error.code === 'needs_connection';
-  const remedy = needsSignIn ? 'signIn' : failureRemedy(text);
-  const agents = server.toolCount > 0 ? keepsTools : hasNoTools;
-  // Another way of signing in may have been chosen since: then there is nowhere to sign in.
-  const personal = auth.kind === 'oauth_user' || auth.kind === 'pat_user' ? auth.kind : undefined;
-  let bar: ReactNode;
-  if (remedy === 'signIn' && personal) {
-    bar = (
-      <Bar
-        title={visibleText(t.signInTitle(name))}
-        actions={
-          <HandOverLink
-            heir={heir}
-            to={`/catalog?q=${encodeURIComponent(slug)}`}
-            className={buttonVariants({ size: 'sm' })}
-          >
-            {t.signInOnTools}
-          </HandOverLink>
-        }
+    text === SYNC_NEEDS_CONNECTION ||
+    (failure && isApiError(failure.error) && failure.error.code === 'needs_connection');
+  const agents = known && (known.toolCount > 0 ? keepsTools : hasNoTools);
+  const signIn = (
+    <HandOverLink
+      heir={heir}
+      to={`/catalog?q=${encodeURIComponent(slug)}`}
+      className={buttonVariants({ size: 'sm' })}
+    >
+      {t.signInOnTools}
+    </HandOverLink>
+  );
+  const actions = {
+    signIn,
+    settings: (
+      <HandOverLink
+        heir={heir}
+        to={serverPath(slug, 'settings')}
+        className={buttonVariants({ variant: 'outline', size: 'sm' })}
       >
+        {t.openSettings}
+      </HandOverLink>
+    ),
+    retry: (
+      <HandOverButton
+        heir={heir}
+        variant="outline"
+        disabled={updating}
+        focusableWhenDisabled
+        onClick={onUpdate}
+      >
+        {strings.common.tryAgain}
+      </HandOverButton>
+    ),
+  };
+  let bar: ReactNode;
+  // Another way of signing in may have been chosen since: then there is nowhere to sign in.
+  if (needsSignIn && isPersonal(auth.kind)) {
+    bar = (
+      <Bar title={visibleText(t.signInTitle(name))} actions={signIn}>
         <Fragment key={failure?.n}>
-          {t.signInHint[personal]} {agents}
+          {t.signInHint[auth.kind]} {agents}
         </Fragment>
       </Bar>
     );
@@ -97,27 +119,7 @@ export function ServerBars({ server, failure, updating, onUpdate, heir }: Server
         tone="destructive"
         icon={XIcon}
         title={t.updateFailed}
-        actions={
-          remedy === 'settings' ? (
-            <HandOverLink
-              heir={heir}
-              to={serverPath(slug, 'settings')}
-              className={buttonVariants({ variant: 'outline', size: 'sm' })}
-            >
-              {t.openSettings}
-            </HandOverLink>
-          ) : (
-            <HandOverButton
-              heir={heir}
-              variant="outline"
-              disabled={updating}
-              focusableWhenDisabled
-              onClick={onUpdate}
-            >
-              {strings.common.tryAgain}
-            </HandOverButton>
-          )
-        }
+        actions={actions[failureRemedy(text, auth.kind)]}
       >
         {/* Put in anew with each failure, or a screen reader says nothing about one more of them. */}
         <Fragment key={failure?.n}>

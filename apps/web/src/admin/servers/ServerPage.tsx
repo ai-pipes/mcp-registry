@@ -24,6 +24,7 @@ import { ServerForm } from './ServerForm.tsx';
 import { ServerHead } from './ServerHead.tsx';
 import { SERVER_TABS, serverPath, type ServerTab } from './serverList.ts';
 import { ToolsTab } from './ToolsTab.tsx';
+import { useChangeTools } from './useChangeTools.ts';
 
 const t = strings.servers.page;
 const LIST = '/admin/servers';
@@ -86,15 +87,24 @@ function ExistingServer({
   const asked = useSearchParams()[0].get('tab');
   const tab = isTab(asked) ? asked : 'tools';
   const { update, updating, failure } = useUpdateTools(server);
+  // Here, not in the tab: a change goes on, and may fail, while another tab is open.
+  const change = useChangeTools(server.slug);
   // The form stays once it was opened: what is typed in it must outlive a look at the tools.
   const [formOpened, setFormOpened] = useState(tab !== 'tools');
   if (tab !== 'tools' && !formOpened) setFormOpened(true);
   const count = tools.data?.length ?? 0;
   return (
     <>
-      <ServerHead server={server} updating={updating} onUpdate={update} heir={heir} />
+      <ServerHead
+        server={server}
+        known={known !== undefined}
+        updating={updating}
+        onUpdate={update}
+        heir={heir}
+      />
       <ServerBars
         server={server}
+        known={known}
         failure={failure}
         updating={updating}
         onUpdate={update}
@@ -109,7 +119,9 @@ function ExistingServer({
           current: name === tab ? 'page' : undefined,
         }))}
       />
-      {tab === 'tools' && <ToolsTab server={server} known={known} tools={tools} heir={heir} />}
+      {tab === 'tools' && (
+        <ToolsTab server={server} known={known} tools={tools} change={change} heir={heir} />
+      )}
       {formOpened && (
         <div hidden={tab === 'tools'} className={SECTION}>
           <ServerForm server={server} onSaved={() => undefined} />

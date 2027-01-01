@@ -17,8 +17,11 @@ export function useHandOverFocus(
   }, [node, heir]);
 }
 
+/** False for what is on the page but not drawn: it cannot take the focus. */
+const isDrawn = (element: Element) => !('checkVisibility' in element) || element.checkVisibility();
+
 /**
- * What a dialog's `finalFocus` answers at its closing: `from` when it is still on the page, else
+ * What a dialog's `finalFocus` answers at its closing: `from` when it is still to be seen, else
  * the focus goes to `heir` (`tabIndex={-1}`). An element that goes later hands the focus over itself
  * (`useHandOverFocus`).
  */
@@ -26,7 +29,8 @@ export function focusAfterDialog(
   from: Element | null,
   heir?: RefObject<HTMLElement | null>,
 ): HTMLElement | boolean {
-  if (from instanceof HTMLElement && from.isConnected && from !== document.body) return from;
+  if (from instanceof HTMLElement && from.isConnected && from !== document.body && isDrawn(from))
+    return from;
   const next = heir?.current;
   if (!next) return true;
   // Not returned: Base UI would go on to the first control in it.
