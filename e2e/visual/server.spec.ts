@@ -338,6 +338,8 @@ for (const { theme, width, look } of BOTH) {
     await shown(on, PERSON.name);
     await pickGroup(on, 'develpers');
     await shown(on, 'The gateway knows nobody in “develpers” whose account is turned on.');
+    // With the focus in the field an emulated browser draws the edges of the sign next to it its own way.
+    await on.getByRole('combobox', { name: 'Groups' }).blur();
     await drawn(on, visual, `server-access-unknown-${look}`);
   });
 
