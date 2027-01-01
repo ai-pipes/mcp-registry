@@ -113,6 +113,9 @@ describe('an edit', () => {
     expect(sameSettings(oauth({ a: '1', b: '2' }), oauth({ b: '2', a: '1' }))).toBe(true);
     expect(sameSettings(oauth({ a: '1' }), oauth({ a: '2' }))).toBe(false);
     expect(sameSettings(saved, { ...saved, dailyLimit: 1 })).toBe(false);
+    // An older replica does not tell it, and shows new tools.
+    expect(sameSettings(saved, { ...saved, newTools: 'show' })).toBe(true);
+    expect(sameSettings(saved, { ...saved, newTools: 'hide' })).toBe(false);
   });
 });
 

@@ -40,6 +40,14 @@ const t = strings.form;
 /** Where an OAuth provider sends the browser back (the server's redirect_uri). */
 const callbackUrl = () => `${window.location.origin}/api/connections/callback`;
 
+/** The settings may be stored all the same; the cause is what came in place of an answer. */
+class NotConfirmed extends Error {
+  override readonly name = 'NotConfirmed';
+  constructor(cause: Error) {
+    super('the settings may or may not be saved', { cause });
+  }
+}
+
 export interface ServerFormProps {
   /** Present when editing; absent when creating. */
   server?: ServerView;
@@ -67,13 +75,14 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
 
   // What the settings are saved over. Its version is the latest one as long as these are the same.
   const [base, setBase] = useState(server);
-  if (
-    server &&
-    base &&
-    base !== server &&
-    SETTINGS.same(SETTINGS.read(server), SETTINGS.read(base))
-  )
-    setBase(server);
+  // Sent from here and perhaps stored: when they come, they are no change of somebody else.
+  const [sent, setSent] = useState<Settings | null>(null);
+  if (server && base && base !== server) {
+    const now = SETTINGS.read(server);
+    if (SETTINGS.same(now, SETTINGS.read(base)) || (sent && SETTINGS.same(now, sent))) {
+      setBase(server);
+    }
+  }
   const savePart = useSavePart(server?.slug ?? '');
 
   async function saveSettings(from: ServerView, settings: Settings, secret: string | undefined) {
@@ -86,7 +95,9 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
       value: settings,
       body: (latest) => ({ ...bodyOf(latest), ...settings }),
     });
-    if (saved.is !== 'saved') throw saved.error;
+    const unsure = saved.is === 'unanswered' || (saved.is === 'unread' && saved.stored === 'maybe');
+    setSent(unsure ? settings : null);
+    if (saved.is !== 'saved') throw unsure ? new NotConfirmed(saved.error) : saved.error;
     setBase(saved.server);
     if (secret !== undefined) {
       await api.put(`/api/servers/${encodeURIComponent(from.slug)}/secret`, { secret });
@@ -162,6 +173,7 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
     save.mutate({ send, secret }, { onSettled: () => save.reset() }); // it holds the secret
   }
 
+  const unconfirmed = formError instanceof NotConfirmed;
   const err = (name: FieldName) => errors[name];
   const hasSecret = f.kind === 'shared_secret' || f.kind === 'oauth_user';
   const kindChanged = editing && server.auth.kind !== f.kind;
@@ -196,8 +208,10 @@ export function ServerForm({ server, onSaved }: ServerFormProps) {
     <form className="flex max-w-2xl flex-col gap-5" noValidate onSubmit={submit}>
       {formError !== null && (
         <ErrorAlert
-          title={isAnswerLost(formError) ? t.maybeSaved : t.errorTitle}
-          {...(typeof formError === 'string' ? { message: formError } : { error: formError })}
+          title={unconfirmed || isAnswerLost(formError) ? t.maybeSaved : t.errorTitle}
+          {...(typeof formError === 'string'
+            ? { message: formError }
+            : { error: unconfirmed ? formError.cause : formError })}
         />
       )}
       {text('slug', t.slug, { hint: t.slugHint, disabled: editing, maxLength: 64 })}

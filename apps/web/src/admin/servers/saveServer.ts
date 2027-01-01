@@ -12,14 +12,12 @@ export type PartSaved =
   | { is: 'changed'; error: Error }
   /** The part is the same, but the version moved twice. */
   | { is: 'contested'; error: Error }
-  /** The answer was lost, and the server does not have the change so far. */
+  /** The answer was lost (`isAnswerLost`), and the server does not have the change so far. */
   | { is: 'unanswered'; error: Error }
-  /** The version was refused, or the answer was lost, and the server could not be read after that. */
-  | { is: 'unread'; error: Error };
+  /** The server could not be read after a failure. `stored` is false when the version was refused. */
+  | { is: 'unread'; stored: false | 'maybe'; error: Error };
 
 const isConflict = (e: unknown) => isApiError(e) && e.code === 'server_conflict';
-/** A success in words that the page does not know is an answer as good as lost. */
-const isLost = (e: unknown) => isAnswerLost(e) || (isApiError(e) && e.code === 'bad_response');
 /** A 4xx wrote nothing. After any other failure the change may be stored all the same. */
 const isRefusal = (e: unknown) => isApiError(e) && e.status >= 400 && e.status < 500;
 
@@ -53,6 +51,8 @@ export function useSavePart(slug: string) {
     try {
       const url = `/api/servers/${encodeURIComponent(slug)}`;
       const server = await api.put(url, body(base), ServerView);
+      // Nor may one that is under way take the place of this answer.
+      await client.cancelQueries({ queryKey: query.queryKey, exact: true });
       client.setQueryData(query.queryKey, server);
       return { is: 'saved', server };
     } catch (e) {
@@ -62,12 +62,11 @@ export function useSavePart(slug: string) {
       try {
         now = await readAgain();
       } catch {
-        if (!conflict && !isLost(e)) throw e;
-        return { is: 'unread', error: e };
+        return { is: 'unread', stored: conflict ? false : 'maybe', error: e };
       }
       if (same(read(now), value)) return { is: 'saved', server: now };
       if (!same(read(now), read(base))) return { is: 'changed', error: e };
-      if (isLost(e)) return { is: 'unanswered', error: e };
+      if (isAnswerLost(e)) return { is: 'unanswered', error: e };
       if (!conflict) throw e;
       return again ? { is: 'contested', error: e } : save(now, part, true);
     }

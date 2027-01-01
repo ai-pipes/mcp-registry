@@ -290,7 +290,8 @@ const canonical = (value: unknown) =>
 export const SETTINGS: PartOf<Settings> = {
   read: (server) => {
     const { access: _access, version: _version, ...settings } = bodyOf(server);
-    return settings;
+    // An older replica does not tell it, and always shows them.
+    return { ...settings, newTools: settings.newTools ?? 'show' };
   },
   same: (a, b) => canonical(a) === canonical(b),
 };

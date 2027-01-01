@@ -349,12 +349,15 @@ describe('"Update tools"', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('a lost answer of an update that has worked by the first re-read leaves no bar', async () => {
+  it.each<[string, () => Response]>([
+    ['a lost answer', () => HttpResponse.error()],
+    ['an answer that is not understood', () => HttpResponse.json({ ok: true })],
+  ])('%s to an update that has worked by the first re-read leaves no bar', async (_, respond) => {
     const { user, state } = mount();
     await button('Update tools');
     answer(() => {
       state.view = { ...state.view, lastSyncAt: '2026-12-25T09:30:00Z' };
-      return HttpResponse.error();
+      return respond();
     });
     await user.click(await button('Update tools'));
     await waitFor(() => expect(text(screen.getByText(/^Tools updated/))).toContain('Dec 25'));

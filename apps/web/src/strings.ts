@@ -1976,7 +1976,8 @@ export const strings = {
         /** The version was refused, and then the server could not be read. */
         conflictUnread:
           'The server was changed meanwhile, and its new state could not be loaded. What you chose is still here.',
-        noAnswer: 'No answer came to the change',
+        /** The answer was lost, or it was a failure of the gateway after which it could not be read. */
+        notConfirmed: 'The gateway did not confirm the change',
         notStored:
           'The server still had the earlier access when this page asked again. Save once more.',
         notKnown:
@@ -2163,8 +2164,8 @@ export const strings = {
       'A tool the server adds later stays hidden until you show it. This includes the first sync: the server starts with no visible tools.',
     invalidNumber: 'Enter a whole number',
     errorTitle: 'Could not save the server',
-    /** The answer was lost. */
-    maybeSaved: 'No answer came: the server may or may not be saved',
+    /** The answer was lost, or it was a failure of the gateway after which it could not be read. */
+    maybeSaved: 'The gateway did not confirm the change: the server may or may not be saved',
     required: 'Required field',
     invalidUrl: 'Enter a valid http(s) address',
     tooSmall: 'Value is too small',

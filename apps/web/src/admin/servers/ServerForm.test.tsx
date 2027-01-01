@@ -376,6 +376,36 @@ describe('ServerForm', () => {
       expect(sent).toMatchObject([{ version: 0 }]);
     });
 
+    it('the own settings that were stored without an answer are nobody else’s', async () => {
+      const first = serverView({ version: 0 });
+      let now = first;
+      let broken = false;
+      const sent: unknown[] = [];
+      server.use(
+        http.get('/api/servers/gitea', () =>
+          broken ? HttpResponse.error() : HttpResponse.json(now),
+        ),
+        http.put('/api/servers/gitea', async ({ request }) => {
+          const body = UpdateServerRequest.parse(await request.json());
+          sent.push(body.version);
+          now = serverView({ name: body.name, version: (now.version ?? 0) + 1 });
+          if (sent.length > 1) return HttpResponse.json(now);
+          broken = true;
+          return errorResponse(500, 'internal');
+        }),
+      );
+      const { user, queryClient } = renderWithApp(<Loaded />);
+      await user.type(await screen.findByLabelText('Name'), ' two');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await screen.findByRole('alert');
+      broken = false;
+      await queryClient.refetchQueries({ queryKey: queryKeys.server('gitea') });
+      await user.type(screen.getByLabelText('Name'), ' three');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await screen.findByText('Server saved');
+      expect(sent).toEqual([0, 1]);
+    });
+
     it('nor when the server tells no version', async () => {
       const sent = gateway(serverView({ description: 'Theirs' }));
       server.use(
@@ -390,10 +420,14 @@ describe('ServerForm', () => {
     });
   });
 
-  it('a save whose answer was lost is not said to have failed', async () => {
+  it.each([
+    ['whose answer was lost', () => HttpResponse.error()],
+    ['whose answer is not understood', () => HttpResponse.json({ ok: true })],
+    ['that failed in the server', () => errorResponse(500, 'internal')],
+  ])('a save %s is not said to have failed while nobody knows', async (_, respond) => {
     server.use(
       http.get('/api/servers/gitea', () => HttpResponse.error()),
-      http.put('/api/servers/gitea', () => HttpResponse.error()),
+      http.put('/api/servers/gitea', respond),
     );
     const { user } = renderWithApp(<ServerForm server={serverView()} onSaved={noop} />);
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -673,6 +707,7 @@ describe('ServerForm', () => {
         <ServerForm server={serverView()} onSaved={noop} />
       </>,
     );
+    await user.type(screen.getByLabelText('Name'), ' two');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
   });

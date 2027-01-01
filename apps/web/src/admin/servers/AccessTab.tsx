@@ -61,11 +61,15 @@ function AccessForm({ server, edit }: { server: ServerView; edit: AccessEdit }) 
   const { value, set, dirty, changed, saving, problem } = edit;
   const title = useId();
   const section = useRef<HTMLElement>(null);
-  const refused = problem?.fields && problem.n;
+  // Not at a return to the tab, which shows an earlier refusal again.
+  const told = useRef(problem);
   useEffect(() => {
-    if (refused === undefined) return;
-    section.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [refused]);
+    if (told.current === problem) return;
+    told.current = problem;
+    if (problem?.fields) {
+      section.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    }
+  }, [problem]);
 
   function submit(e: FormEvent) {
     e.preventDefault();

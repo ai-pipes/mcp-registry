@@ -6,7 +6,7 @@ import {
   type PersonServers,
   type ServerView,
 } from '@mcp/contracts';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { delay, HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 import { queryKeys } from '@/api/queries.ts';
@@ -97,6 +97,8 @@ const tab = (name: RegExp | string) =>
   within(screen.getByRole('navigation', { name: 'Parts of the server' })).getByRole('link', {
     name,
   });
+
+const groupsField = () => screen.findByRole('combobox', { name: 'Groups' });
 
 describe('the access of a server', () => {
   it('is shown as it is saved, with nothing to save', async () => {
@@ -218,6 +220,30 @@ describe('the access of a server', () => {
     await screen.findByText('Access saved');
   });
 
+  it('an answer about the groups that is out of date tells of no unknown group any more', async () => {
+    const app = mount({ view: { access: open('dev') } });
+    await add(app, 'develpers');
+    await screen.findByText(/knows nobody/);
+    server.use(http.get('/api/groups/known', () => errorResponse(500, 'internal')));
+    await app.queryClient.invalidateQueries({ queryKey: queryKeys.knownGroups });
+    await waitFor(() => expect(screen.queryByText(/knows nobody/)).toBeNull());
+    expect(chip('develpers')).toBeTruthy();
+  });
+
+  it('a refused field takes the focus when it is refused, not at a return to the tab', async () => {
+    const app = mount();
+    await app.user.click(await screen.findByRole('radio', { name: 'Only some groups and people' }));
+    await pressSave(app);
+    await waitFor(async () => expect(document.activeElement).toBe(await groupsField()));
+    await app.user.click(tab('Settings'));
+    await screen.findByRole('textbox', { name: 'Name' });
+    await app.user.click(tab(/^Access/));
+    expect((await groupsField()).getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).not.toBe(await groupsField());
+    await pressSave(app);
+    await waitFor(async () => expect(document.activeElement).toBe(await groupsField()));
+  });
+
   it('says nothing of an unknown group without an answer about the groups', async () => {
     const app = mount({ view: { access: open('dev') } });
     let asked = false;
@@ -235,6 +261,17 @@ describe('the access of a server', () => {
     expect(screen.queryByText(/knows nobody/)).toBeNull();
   });
 });
+
+/** Somebody else opened the server to `group`, and the save of this page was told so. */
+async function told(group = 'analytics') {
+  const app = mount({ view: { access: open('dev') } });
+  await add(app, 'ops');
+  app.gateway.change({ access: open(group) });
+  await pressSave(app);
+  return { app, theirs: await bar() };
+}
+const overButton = (theirs: Awaited<ReturnType<typeof bar>>) =>
+  theirs.getByRole('button', { name: 'Save over it', hidden: true });
 
 describe('the access and the changes of others', () => {
   it('turning the server on while something is chosen is nobody else’s change', async () => {
@@ -306,6 +343,109 @@ describe('the access and the changes of others', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('"Save over it" with nobody chosen says so under the field, and the bar stays', async () => {
+    const { app, theirs } = await told();
+    await app.user.click(screen.getByRole('button', { name: 'Remove group ops', hidden: true }));
+    await app.user.click(screen.getByRole('button', { name: 'Remove group dev', hidden: true }));
+    await app.user.click(overButton(theirs));
+    expect(await screen.findByText('List at least one group or person')).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('combobox', { name: 'Groups', hidden: true }),
+      ),
+    );
+    expect(screen.getByText(SOMEONE)).toBeTruthy();
+    expect(app.sent).toHaveLength(1);
+  });
+
+  it('"Save over it" that is refused leaves the reason, and the next save goes over theirs', async () => {
+    const { app, theirs } = await told();
+    server.use(
+      http.put(PATH, () => errorResponse(422, 'invalid_access', `unknown user ${ANNA}`), {
+        once: true,
+      }),
+    );
+    await app.user.click(overButton(theirs));
+    expect(await screen.findByText(`unknown user ${ANNA}`)).toBeTruthy();
+    expect(screen.queryByText(SOMEONE)).toBeNull();
+    await pressSave(app);
+    await screen.findByText('Access saved');
+    expect(app.sent.at(-1)).toMatchObject({ version: 1, access: open('dev', 'ops') });
+  });
+
+  it('"Save over it" after one more change tells of that one', async () => {
+    const { app, theirs } = await told();
+    app.gateway.change({ access: open('finance') });
+    await app.user.click(overButton(theirs));
+    await screen.findByText(/Now it is open to finance/);
+    expect(app.gateway.view.access).toEqual(open('finance'));
+    await app.user.click(overButton(await bar()));
+    await screen.findByText('Access saved');
+    expect(app.gateway.view.access).toEqual(open('dev', 'ops'));
+  });
+
+  it('what was refused is not ours when somebody else saves the same', async () => {
+    const { app } = await told();
+    await add(app, 'qa');
+    app.gateway.change({ access: open('dev', 'ops') });
+    await app.refresh();
+    expect(await screen.findByText(/Now it is open to dev, ops/)).toBeTruthy();
+    expect(isOff(await save())).toBe(true);
+  });
+
+  it('nor when the server could not be read after the refusal', async () => {
+    const app = mount({ view: { access: open('dev') } });
+    await add(app, 'ops');
+    server.use(http.get(PATH, () => errorResponse(500, 'internal')));
+    server.use(http.put(PATH, () => errorResponse(409, 'server_conflict'), { once: true }));
+    await pressSave(app);
+    await screen.findByText('The access was not saved');
+    await add(app, 'qa');
+    app.gateway.change({ access: open('dev', 'ops') });
+    server.use(http.get(PATH, () => HttpResponse.json(app.gateway.view)));
+    await app.refresh();
+    expect(await screen.findByText(SOMEONE)).toBeTruthy();
+  });
+
+  it.each([0, undefined])(
+    'refusals that no new version explains (%s) end in the bar, and "Save over it" works',
+    async (version) => {
+      const app = mount({ view: { access: open('dev'), version } });
+      await add(app, 'ops');
+      let puts = 0;
+      server.use(
+        http.put(PATH, async ({ request }) => {
+          puts += 1;
+          return puts < 3
+            ? errorResponse(409, 'server_conflict')
+            : app.gateway.save(UpdateServerRequest.parse(await request.json()));
+        }),
+      );
+      await pressSave(app);
+      await app.user.click(overButton(await bar()));
+      await screen.findByText('Access saved');
+      await waitFor(() => expect(screen.queryByText(SOMEONE)).toBeNull());
+      expect(puts).toBe(3);
+    },
+  );
+
+  it('"Save over it" takes the bar away also when no new version came and the save is refused', async () => {
+    const app = mount({ view: { access: open('dev') } });
+    await add(app, 'ops');
+    let puts = 0;
+    server.use(
+      http.put(PATH, () => {
+        puts += 1;
+        return puts < 3 ? errorResponse(409, 'server_conflict') : errorResponse(422, 'invalid_x');
+      }),
+    );
+    await pressSave(app);
+    await app.user.click(overButton(await bar()));
+    expect(await screen.findByText('The access was not saved')).toBeTruthy();
+    expect(screen.queryByText(SOMEONE)).toBeNull();
+    expect(isOff(await save())).toBe(false);
+  });
+
   it('a second refusal in a row ends in the bar, not in a circle', async () => {
     const app = mount({ view: { access: open('dev') } });
     await add(app, 'ops');
@@ -343,20 +483,26 @@ describe('the access and the changes of others', () => {
   it('what is chosen while the access is saved stays, and is nobody else’s change', async () => {
     const app = mount({ view: { access: open('dev') } });
     await add(app, 'ops');
+    let puts = 0;
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     server.use(
       http.put(PATH, async ({ request }) => {
+        puts += 1;
         const body = UpdateServerRequest.parse(await request.json());
         await held;
         return app.gateway.save(body);
       }),
     );
     await pressSave(app);
-    await save('Saving…');
+    const again = await save('Saving…');
+    await app.user.click(again);
+    // As Enter in a field does.
+    fireEvent.submit(again);
     await add(app, 'qa');
     release();
     await screen.findByText('Access saved');
+    expect(puts).toBe(1);
     await waitFor(async () => expect(isOff(await save())).toBe(false));
     expect(screen.queryByText(SOMEONE)).toBeNull();
     expect(chip('qa')).toBeTruthy();
@@ -364,11 +510,11 @@ describe('the access and the changes of others', () => {
   });
 });
 
-const lose = (app: App, stored: boolean) =>
+const lose = (app: App, stored: boolean, respond = () => HttpResponse.error() as Response) =>
   server.use(
     http.put(PATH, async ({ request }) => {
       if (stored) app.gateway.save(UpdateServerRequest.parse(await request.json()));
-      return HttpResponse.error();
+      return respond();
     }),
   );
 
@@ -389,20 +535,25 @@ describe('an edit whose answer was lost', () => {
     lose(app, false);
     await pressSave(app);
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('No answer came to the change');
+    expect(alert.textContent).toContain('The gateway did not confirm the change');
     expect(alert.textContent).toContain('still had the earlier access');
     expect(screen.queryByText('The access was not saved')).toBeNull();
     expect(chip('ops')).toBeTruthy();
     expect(isOff(await save())).toBe(false);
   });
 
-  it('is not known when the server cannot be read either, until it can', async () => {
+  it.each([
+    ['no answer', () => HttpResponse.error()],
+    ['a failure of the server', () => errorResponse(500, 'internal')],
+    ['an answer that is not understood', () => HttpResponse.json({ ok: true })],
+  ])('after %s is not known when the server cannot be read, until it can', async (_, respond) => {
     const app = mount({ view: { access: open('dev') } });
     await add(app, 'ops');
-    lose(app, true);
+    lose(app, true, respond);
     server.use(http.get(PATH, () => HttpResponse.error()));
     await pressSave(app);
     expect(await screen.findByText(/may or may not be saved/)).toBeTruthy();
+    expect(screen.getByText('The gateway did not confirm the change')).toBeTruthy();
     expect(screen.queryByText('The access was not saved')).toBeNull();
     expect(chip('ops')).toBeTruthy();
     await add(app, 'qa');
