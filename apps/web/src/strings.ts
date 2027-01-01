@@ -1346,6 +1346,8 @@ export const strings = {
     revokeAria: (name: string) => `Revoke token ${name}`,
     revokeTitle: 'Revoke token?',
     revokeDescription: (name: string) => `Token "${name}" will stop working immediately.`,
+    revokeExpired: (name: string) =>
+      `Token "${name}" has expired already and will be marked as revoked.`,
     revokedToast: 'Token revoked',
     showOld: (n: number) => `Show ${n} old ${plural(n, { one: 'token', other: 'tokens' })}`,
     hideOld: 'Hide old tokens',
@@ -1353,8 +1355,11 @@ export const strings = {
     rotate: 'Renew',
     rotateAria: (name: string) => `Renew token ${name}`,
     rotateTitle: (name: string) => `Renew token “${name}”?`,
-    rotateDescription: (name: string) =>
-      `You get a new token with this name. It replaces every token named “${name}” that still works. Give it to your agents before the old one stops.`,
+    /** `replaced` tokens of this name work now; undefined when that is not known. */
+    rotateDescription: (name: string, replaced = 1) =>
+      `You get a new token with this name. It replaces every token named “${name}” that still works${
+        replaced > 1 ? `, ${replaced} now` : ''
+      }. Give it to your agents before the old ${replaced > 1 ? 'ones stop' : 'one stops'}.`,
     graceHours: 'The old token keeps working for, hours',
     graceHoursHint: 'From 0 (it stops now) to 720, and never past its own last day.',
     graceHoursInvalid: 'Enter a whole number of hours from 0 to 720',
@@ -1526,6 +1531,7 @@ export const strings = {
       tokenKept:
         'Your new token is in step 1, and it is shown only once. You can skip the guide or sign in to a service after you choose Done or Next there.',
       agent: {
+        maybeCreated: 'A token may have been created: look in My agents.',
         title: 'Connect your agent',
         summary: 'Claude Code, Codex, OpenCode, Cursor or another program that speaks MCP',
         notices: 'This page notices your agent by itself.',

@@ -1,7 +1,9 @@
 import type { TokenSummary } from '@mcp/contracts';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager } from '@tanstack/react-query';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { HttpResponse, http, type HttpResponseResolver } from 'msw';
-import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { queryKeys } from '@/api/queries.ts';
 import { AuthProvider } from '@/auth/AuthProvider.tsx';
 import { cached } from '../../test/cached.ts';
 import { errorResponse, server, signIn } from '../../test/msw/handlers.ts';
@@ -30,6 +32,7 @@ beforeEach(() => {
   signIn('member', 'u1', 'https://tools.example.com/mcp');
   serveTokens(LAPTOP);
 });
+afterEach(() => onlineManager.setOnline(true));
 
 const open = () =>
   renderWithApp(
@@ -102,9 +105,8 @@ describe.each([
     expect(isShown()).toBe(true);
     expect(dialog().getByText('Copy it now. Later you see only how it starts.')).toBeTruthy();
     expect(dialog().getByText('Where will you use it?')).toBeTruthy();
-    expect(document.activeElement).toBe(
-      dialog().getByRole('group', { name: 'The token is shown only once' }),
-    );
+    const group = dialog().getByRole('group', { name: 'The token is shown only once' });
+    expect(document.activeElement === group).toBe(true);
   });
 
   it('stays on a press outside, and is forgotten after Done', async () => {
@@ -202,6 +204,42 @@ describe.each([
     expect(dialog().getByRole('alert')).toBeTruthy();
   });
 
+  it('offline it fails at once, and nothing is sent later by itself', async () => {
+    let calls = 0;
+    answer(() => {
+      calls += 1;
+      return HttpResponse.error();
+    });
+    const { user } = open();
+    await form(user);
+    onlineManager.setOnline(false);
+    await press(user, submit);
+    expect(await dialog().findByText('The gateway did not answer')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    await closed();
+    serveTokens(LAPTOP, { ...LAPTOP, id: 'b', name: 'read-online' });
+    onlineManager.setOnline(true);
+    expect(await screen.findByText('read-online')).toBeTruthy();
+    expect(calls).toBe(1);
+  });
+
+  it('a refusal is told once: by the focus that comes to the field, or else in words', async () => {
+    answer(() => errorResponse(422, 'invalid_request', `${refused}: must be from 1 to 9`));
+    const { user } = open();
+    await form(user);
+    const said = dialog().getByRole('status');
+    const number = dialog().getByLabelText(field);
+    await user.clear(number);
+    await user.type(number, '20{Enter}');
+    await waitFor(() => expect(said.textContent).toBe('Must be from 1 to 9'));
+    await user.type(number, '1');
+    expect(said.textContent).toBe('');
+    await press(user, submit);
+    await waitFor(() => expect(errorOf(number)).toContain('Must be from 1 to 9'));
+    await waitFor(() => expect(document.activeElement).toBe(number));
+    expect(said.textContent).toBe('');
+  });
+
   it('an error of the server is a failure', async () => {
     answer(() => errorResponse(500, 'internal'));
     const { user } = open();
@@ -256,4 +294,45 @@ it('a renewal tells which tokens it replaces, with the hidden characters of thei
   );
   await press(user, 'Renew');
   expect(await screen.findByRole('dialog', { name: 'New token “lapU+200Btop”' })).toBeTruthy();
+});
+
+it('a renewal counts the tokens it replaces when there are several', async () => {
+  serveTokens(
+    LAPTOP,
+    { ...LAPTOP, id: 'b', createdAt: '2026-10-02T10:00:00Z' },
+    { ...LAPTOP, id: 'c', revokedAt: '2026-10-03T10:00:00Z' },
+    { ...LAPTOP, id: 'd', name: 'ci' },
+  );
+  const view = open();
+  const { user } = view;
+  await user.click((await screen.findAllByRole('button', { name: 'Renew token laptop' }))[0]!);
+  const question = await screen.findByRole('dialog');
+  expect(question.textContent).toContain(
+    'It replaces every token named “laptop” that still works, 2 now. Give it to your agents before the old ones stop.',
+  );
+  // The number of an earlier answer may be another one by now.
+  server.use(http.get('/api/tokens', () => errorResponse(400, 'invalid')));
+  await act(() => view.queryClient.refetchQueries({ queryKey: queryKeys.tokens }));
+  await waitFor(() => expect(question.textContent).toContain('that still works. Give it'));
+});
+
+describe('a dialog that fades out still says what it was about', () => {
+  it('the renewal', async () => {
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Renew token laptop' }));
+    const question = await screen.findByRole('dialog');
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+    expect(question.dataset).toHaveProperty('closed');
+    expect(question.textContent).toContain('Renew token “laptop”?');
+  });
+
+  it('the question before a revoke', async () => {
+    const { user } = open();
+    await user.click(await screen.findByRole('button', { name: 'Revoke token laptop' }));
+    const question = await screen.findByRole('alertdialog');
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+    expect(question.dataset).toHaveProperty('closed');
+    expect(question.textContent).toContain('Revoke token “laptop”?');
+    expect(question.textContent).toContain('stops working at once');
+  });
 });

@@ -1,6 +1,6 @@
 import { CreateTokenResponse } from '@mcp/contracts';
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { useRef } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { isAnswerLost, isApiError } from '@/api/errors.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { visibleText } from '@/lib/hiddenText.ts';
@@ -26,6 +26,7 @@ export function useNewToken<Variables>(
       onCreated(await request(variables));
     },
     gcTime: 0,
+    networkMode: 'always', // a token asked for offline must not be made later by itself
     // Not returned: the list refresh must not keep the mutation pending (and the dialog stuck).
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: listKey });
@@ -58,10 +59,38 @@ export function refusalOf(error: unknown, field: string): string | undefined {
   return visibleText(text.charAt(0).toUpperCase() + text.slice(1));
 }
 
+/**
+ * Brings the focus to the refused field, which tells the refusal. Answers what a live region has to
+ * say instead: the focus was there already, or the person is elsewhere on the page by now.
+ */
+export function useRefusal(
+  refused: string | undefined,
+  input: RefObject<HTMLInputElement | null>,
+): string {
+  const [said, setSaid] = useState('');
+  useEffect(() => {
+    const field = input.current;
+    const at = document.activeElement;
+    const moves = refused !== undefined && at !== field && field?.form?.contains(at) === true;
+    if (moves) field.focus();
+    setSaid(moves ? '' : (refused ?? ''));
+  }, [refused, input]);
+  return said;
+}
+
 /** Why there is no value to show. After a lost answer there may be a token all the same. */
-export function TokenFailure({ error, title }: { error: unknown; title: string }) {
+export function TokenFailure({
+  error,
+  title,
+  maybeCreated = t.maybeCreated,
+}: {
+  error: unknown;
+  title: string;
+  /** Where to look for it. */
+  maybeCreated?: string | undefined;
+}) {
   return isAnswerLost(error) ? (
-    <ErrorAlert title={t.unanswered} message={t.maybeCreated} />
+    <ErrorAlert title={t.unanswered} message={maybeCreated} />
   ) : (
     <ErrorAlert title={title} error={error} />
   );

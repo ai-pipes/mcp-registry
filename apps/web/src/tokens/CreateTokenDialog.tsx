@@ -62,9 +62,10 @@ export function ShownToken({ token, onDone }: { token: string; onDone: () => voi
 }
 
 /**
- * "Create token": a name, then the token and how to connect an agent with it, shown only here and only
- * once. Closing the dialog forgets them, and while they are shown a press outside does not close it. Shared by `/tokens` (`POST /api/tokens`) and a service
- * account's page (`POST /api/users/:id/tokens`); `listKey` is the token list to refresh.
+ * "Create token": a name, then the token and how to connect an agent with it, shown only here and
+ * only once. Closing the dialog forgets them, and while they are shown a press outside does not
+ * close it. Shared by `/tokens` (`POST /api/tokens`) and a service account's page
+ * (`POST /api/users/:id/tokens`); `listKey` is the token list to refresh.
  */
 export function CreateTokenDialog({
   open,

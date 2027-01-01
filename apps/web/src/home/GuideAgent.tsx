@@ -158,7 +158,7 @@ export function GuideAgent({
               onTyping([...currentTarget.querySelectorAll('input')].some((i) => i.value !== ''))
             }
           >
-            <TokenForm create={create} />
+            <TokenForm create={create} maybeCreated={t.maybeCreated} />
           </div>
         </>
       )}

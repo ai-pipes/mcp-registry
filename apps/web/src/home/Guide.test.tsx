@@ -1002,6 +1002,21 @@ describe('a new token goes only by an act of the person in step 1, or by Finish'
     },
   );
 
+  it('a refusal of the days is told, and leaves the focus where the person went', async () => {
+    const app = open();
+    await title('Welcome, Anna');
+    const answer = await beginToken(app);
+    const codex = screen.getByRole('radio', { name: 'Codex' });
+    await app.user.click(codex);
+    await answer(errorResponse(422, 'invalid_request', 'days: must be from 1 to 90'));
+    await waitFor(() =>
+      expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain(
+        'Must be from 1 to 90',
+      ),
+    );
+    expect(document.activeElement).toBe(codex);
+  });
+
   it('a creation without an answer is not said to have failed', async () => {
     const UNSURE =
       'The gateway did not answer. Your token may have been created. Open step 1 to go on.';
@@ -1013,7 +1028,9 @@ describe('a new token goes only by an act of the person in step 1, or by Finish'
     await waitFor(() => expect(said()).toBe(UNSURE));
     expect(screen.getByText(UNSURE, { ignore: '.sr-only' })).toBeTruthy();
     await app.user.click(step(1));
-    expect(await screen.findByText('A token may have been created: check the list.')).toBeTruthy();
+    expect(
+      await screen.findByText('A token may have been created: look in My agents.'),
+    ).toBeTruthy();
   });
 
   it('what does not work for the sake of the token says why', async () => {

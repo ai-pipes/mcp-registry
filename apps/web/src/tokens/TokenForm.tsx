@@ -1,13 +1,13 @@
 import { CreateTokenResponse, type CreateTokenRequest } from '@mcp/contracts';
 import type { QueryKey } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { api } from '@/api/client.ts';
 import { Field } from '@/components/Field.tsx';
 import { Button } from '@/components/ui/button';
 import { DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { strings } from '@/strings.ts';
-import { refusalOf, TokenFailure, useNewToken } from './newToken.tsx';
+import { refusalOf, TokenFailure, useNewToken, useRefusal } from './newToken.tsx';
 
 const t = strings.tokens;
 
@@ -38,12 +38,14 @@ function daysOf(typed: string): number | undefined | null {
 export function TokenForm({
   create,
   onCancel,
+  maybeCreated,
 }: {
   create: ReturnType<typeof useCreateToken>;
   /** Without it there is no "Cancel". */
   onCancel?: () => void;
+  /** After a lost answer, where there is no list of tokens to check. */
+  maybeCreated?: string;
 }) {
-  const form = useRef<HTMLFormElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const daysInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState('');
@@ -54,12 +56,7 @@ export function TokenForm({
 
   // The server alone knows the maximum (`API_TOKEN_MAX_DAYS`).
   const refused = refusalOf(create.error, 'days');
-  useEffect(() => {
-    // The form may be a part of a page, and the person elsewhere on it by now.
-    if (refused !== undefined && form.current?.contains(document.activeElement)) {
-      daysInput.current?.focus();
-    }
-  }, [refused]);
+  const said = useRefusal(refused, daysInput);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -75,7 +72,7 @@ export function TokenForm({
   }
 
   return (
-    <form ref={form} className="flex flex-col gap-5" noValidate onSubmit={submit}>
+    <form className="flex flex-col gap-5" noValidate onSubmit={submit}>
       <Field label={t.name} hint={t.nameHint} error={errors.name}>
         {({ id, invalid, describedBy }) => (
           <Input
@@ -111,8 +108,11 @@ export function TokenForm({
         )}
       </Field>
       {create.isError && refused === undefined && (
-        <TokenFailure error={create.error} title={t.createFailed} />
+        <TokenFailure error={create.error} title={t.createFailed} maybeCreated={maybeCreated} />
       )}
+      <p role="status" className="sr-only">
+        {said}
+      </p>
       <DialogFooter>
         {onCancel && (
           <Button type="button" variant="outline" disabled={create.isPending} onClick={onCancel}>

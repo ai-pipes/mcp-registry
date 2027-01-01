@@ -1,7 +1,7 @@
 import { CreateTokenResponse, type RotateTokenRequest, type TokenSummary } from '@mcp/contracts';
 import type { QueryKey } from '@tanstack/react-query';
 import { RotateCwIcon } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { api } from '@/api/client.ts';
 import { Field } from '@/components/Field.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
@@ -20,7 +20,8 @@ import { useReturnFocus } from '@/lib/focus.ts';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
 import { ShownToken } from './CreateTokenDialog.tsx';
-import { refusalOf, TokenFailure, useNewToken } from './newToken.tsx';
+import { isLive } from './lifetime.ts';
+import { refusalOf, TokenFailure, useNewToken, useRefusal } from './newToken.tsx';
 
 const t = strings.tokens;
 
@@ -38,24 +39,28 @@ function useRotateToken(listKey: QueryKey, onRotated: (created: CreateTokenRespo
 }
 
 /**
- * The rotation dialog for `token` (closed while null): how long the old token keeps working
+ * The rotation dialog for `token`, which it still names while it fades out: how long the old token keeps working
  * (hours, default 24), then the new token with the same name, shown only here and only once.
  * It lives on the page, not in the token's row: the list refresh after a rotation may show the
  * old token dead and drop its row's actions, which must not take the one-time value with it. Nor does
  * a press outside of the dialog.
  */
 function RotateTokenDialog({
+  open,
   token,
+  known,
   listKey,
   onClose,
   fallbackFocus,
 }: {
+  open: boolean;
   token: TokenSummary | null;
+  known: TokenSummary[] | undefined;
   listKey: QueryKey;
   onClose: () => void;
   fallbackFocus: RefObject<HTMLElement | null>;
 }) {
-  const finalFocus = useReturnFocus(token !== null, fallbackFocus);
+  const finalFocus = useReturnFocus(open, fallbackFocus);
   const input = useRef<HTMLInputElement>(null);
   const [grace, setGrace] = useState(DEFAULT_GRACE_HOURS);
   const [graceError, setGraceError] = useState<string>();
@@ -88,13 +93,13 @@ function RotateTokenDialog({
   }
 
   const refused = refusalOf(rotate.error, 'graceHours');
-  useEffect(() => {
-    if (refused !== undefined) input.current?.focus();
-  }, [refused]);
+  const said = useRefusal(refused, input);
   const name = token?.name ?? '';
+  const now = new Date();
+  const replaced = known?.filter((other) => other.name === name && isLive(other, now)).length;
 
   return (
-    <Dialog open={token !== null} onOpenChange={change} disablePointerDismissal={rotated !== null}>
+    <Dialog open={open} onOpenChange={change} disablePointerDismissal={rotated !== null}>
       <DialogContent showCloseButton={false} finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>
@@ -102,7 +107,7 @@ function RotateTokenDialog({
           </DialogTitle>
           {!rotated && (
             <DialogDescription>
-              <VisibleText text={t.rotateDescription(name)} />
+              <VisibleText text={t.rotateDescription(name, replaced)} />
             </DialogDescription>
           )}
         </DialogHeader>
@@ -130,6 +135,9 @@ function RotateTokenDialog({
             {rotate.isError && refused === undefined && (
               <TokenFailure error={rotate.error} title={t.rotateFailed} />
             )}
+            <p role="status" className="sr-only">
+              {said}
+            </p>
             <DialogFooter>
               <Button
                 type="button"
@@ -154,18 +162,24 @@ function RotateTokenDialog({
  * Token rotation, "Renew" to the person: `actions` is the button for the rows `canRotate` accepts,
  * `dialog` the one rotation dialog to render outside the rows. A page with a button of its own calls
  * `rotate`. `fallbackFocus` (`tabIndex={-1}`) takes the focus when the button goes, also while the
- * dialog is open.
+ * dialog is open. `known` are the tokens of the latest answer, to tell how many a renewal replaces.
  */
 export function useTokenRotation(
   listKey: QueryKey,
   canRotate: (token: TokenSummary) => boolean,
   fallbackFocus: RefObject<HTMLElement | null>,
+  known: TokenSummary[] | undefined,
 ): {
   actions: (token: TokenSummary) => ReactNode;
   rotate: (token: TokenSummary) => void;
   dialog: ReactNode;
 } {
   const [rotating, setRotating] = useState<TokenSummary | null>(null);
+  const [open, setOpen] = useState(false);
+  const rotate = (token: TokenSummary) => {
+    setRotating(token);
+    setOpen(true);
+  };
   return {
     actions: (token) =>
       canRotate(token) ? (
@@ -173,18 +187,20 @@ export function useTokenRotation(
           heir={fallbackFocus}
           variant="outline"
           aria-label={visibleText(t.rotateAria(token.name))}
-          onClick={() => setRotating(token)}
+          onClick={() => rotate(token)}
         >
           <RotateCwIcon aria-hidden />
           {t.rotate}
         </HandOverButton>
       ) : null,
-    rotate: setRotating,
+    rotate,
     dialog: (
       <RotateTokenDialog
+        open={open}
         token={rotating}
+        known={known}
         listKey={listKey}
-        onClose={() => setRotating(null)}
+        onClose={() => setOpen(false)}
         fallbackFocus={fallbackFocus}
       />
     ),

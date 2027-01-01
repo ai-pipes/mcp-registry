@@ -72,7 +72,7 @@ function MyAgents() {
   const panel = useRef<HTMLElement>(null);
   const revoke = useRevokeToken();
   // That of the bar; the list has its own.
-  const rotation = useTokenRotation(queryKeys.tokens, () => true, page);
+  const rotation = useTokenRotation(queryKeys.tokens, () => true, page, tokens.known);
   const [connecting, setConnecting] = useState(false);
   const [creating, setCreating] = useState(false);
 

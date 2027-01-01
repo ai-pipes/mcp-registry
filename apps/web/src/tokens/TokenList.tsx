@@ -70,7 +70,9 @@ function TokenRow({
 
 const QUESTION = (token: TokenSummary) => ({
   title: t.revokeTitle,
-  description: t.revokeDescription(token.name),
+  description: isLive(token, new Date())
+    ? t.revokeDescription(token.name)
+    : t.revokeExpired(token.name),
 });
 
 /**
@@ -106,7 +108,12 @@ export function TokenList({
 }): ReactNode {
   const [withOld, setWithOld] = useState(false);
   const now = new Date();
-  const rotation = useTokenRotation(listKey, (token) => canRenew && isLive(token, now), heir);
+  const rotation = useTokenRotation(
+    listKey,
+    (token) => canRenew && isLive(token, now),
+    heir,
+    tokens.known,
+  );
   const [revoking, setRevoking] = useState<TokenSummary | null>(null);
   const [asking, setAsking] = useState(false);
   const finalFocus = useReturnFocus(asking, heir);
