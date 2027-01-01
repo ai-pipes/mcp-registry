@@ -28,7 +28,7 @@ test('the guard reports a secret that appears in a later response, also after a 
   const person = await newPerson('plain', 'Guard Probe', false);
   await signInWith(page, person.link);
   await openDocument(page, `${base}/tokens`);
-  await page.getByRole('button', { name: strings.tokens.own.create }).click();
+  await page.getByRole('button', { name: strings.tokens.create }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', { name: strings.tokens.name }).fill('probe');
   await dialog.getByRole('button', { name: strings.tokens.submit }).click();

@@ -113,9 +113,9 @@ describe('TokensPanel', () => {
     );
     await user.click(await screen.findByRole('button', { name: 'Show 1 old token' }));
     await user.click(screen.getByRole('button', { name: 'Revoke token late' }));
-    const dialog = await screen.findByRole('alertdialog', { name: 'Revoke token?' });
+    const dialog = await screen.findByRole('alertdialog', { name: 'Revoke token “late”?' });
     expect(
-      within(dialog).getByText('Token "late" has expired already and will be marked as revoked.'),
+      within(dialog).getByText('It has expired already and will be marked as revoked.'),
     ).toBeTruthy();
     expect(revoked).toBe('');
     await user.click(within(dialog).getByRole('button', { name: 'Revoke' }));
@@ -132,7 +132,7 @@ describe('TokensPanel', () => {
     const revoke = await screen.findByRole('button', { name: 'Revoke token laptop' });
     await user.click(revoke);
     const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByText('Token "laptop" will stop working immediately.')).toBeTruthy();
+    expect(within(dialog).getByText('An agent that uses it stops working at once.')).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Revoke' }));
     expect(await within(dialog).findByRole('alert')).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -178,6 +178,12 @@ describe('TokensPanel of a service account', () => {
     expect(screen.queryByText(/connected through the browser/)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Show 1 old token' }));
     expect(screen.queryByRole('button', { name: 'Renew token late' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Revoke token late' }));
+    const question = await screen.findByRole('alertdialog', { name: 'Revoke token “late”?' });
+    expect(question.textContent).toContain('It has expired already');
+    expect(question.textContent).not.toContain('stops working');
+    await user.click(within(question).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 
     await user.click(screen.getByRole('button', { name: 'Renew token deploy' }));
     let dialog = await screen.findByRole('dialog');
@@ -186,7 +192,7 @@ describe('TokensPanel of a service account', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    await user.click(screen.getByRole('button', { name: 'Create token' }));
+    await user.click(screen.getByRole('button', { name: 'Create a token' }));
     dialog = await screen.findByRole('dialog', { name: 'New token' });
     await user.type(within(dialog).getByLabelText('Name'), 'nightly');
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));

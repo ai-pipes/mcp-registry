@@ -468,11 +468,7 @@ export async function createToken(
   days?: number,
 ): Promise<string> {
   const { tokens: t } = strings;
-  // My agents and the page of a service account call it differently.
-  await page
-    .getByRole('button', { name: t.own.create })
-    .or(page.getByRole('button', { name: t.create }))
-    .click();
+  await page.getByRole('button', { name: t.create }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', { name: t.name }).fill(name);
   if (days !== undefined) await dialog.getByLabel(t.days).fill(String(days));

@@ -34,6 +34,14 @@ export function isAnswerLost(e: unknown): boolean {
   );
 }
 
+/**
+ * As `isAnswerLost`, and after any other 5xx that is not the gateway's own: whoever made it up may have
+ * passed the request on before. For what must not be told as a failure when it may have been done.
+ */
+export function mayBeDone(e: unknown): boolean {
+  return isAnswerLost(e) || (isApiError(e) && /^http_5\d\d$/.test(e.code));
+}
+
 /** The gateway itself has no such thing. A 404 of a proxy in front of it says nothing about that. */
 export function isNotFound(e: unknown): boolean {
   return isApiError(e) && e.status === 404 && e.code === 'not_found';

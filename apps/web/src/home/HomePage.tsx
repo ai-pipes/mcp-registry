@@ -124,7 +124,13 @@ function Home({ me }: { me: MeResponse }) {
   // The dialogs are outside of the parts, which may go while one is open. They keep what they are about.
   const [connecting, setConnecting] = useState<ConnectService | null>(null);
   const [addingAgent, setAddingAgent] = useState(false);
-  const rotation = useTokenRotation(queryKeys.tokens, () => true, page, tokens.known);
+  const rotation = useTokenRotation(
+    queryKeys.tokens,
+    () => true,
+    page,
+    tokens.known,
+    t.maybeCreated,
+  );
   const signIn = (service: Service) => setConnecting(toConnect(service));
   const connectAgent = () => setAddingAgent(true);
 
@@ -316,6 +322,7 @@ function Home({ me }: { me: MeResponse }) {
         onClose={() => setAddingAgent(false)}
         browser={grants.data === undefined ? undefined : grants.data !== null}
         fallbackFocus={page}
+        maybeCreated={t.maybeCreated}
       />
       {rotation.dialog}
     </div>

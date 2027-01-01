@@ -1262,20 +1262,19 @@ export const strings = {
     /** The name of the person follows. */
     linkSignedInAs: 'You are signed in as',
     linkForOther: 'The link may be for someone else.',
-    linkSessionUnknown:
-      'The gateway could not check whether you are signed in now. The link may be for someone else.',
+    linkSessionUnknown: 'Could not check who is signed in now. The link may be for someone else.',
     linkCancel: 'Cancel',
     switchConfirm: 'Sign in with the link',
     switchCancel: 'Stay signed in',
     linkSending: 'Signing in…',
-    /** `name` is null when the gateway did not say who is signed in. */
+    /** `name` is null when that could not be read, also without a connection: nobody is blamed for it. */
     linkRejected: (name: string | null) =>
       name === null
-        ? 'The link did not work. The gateway could not check whether you are signed in now.'
+        ? 'The link did not work. Could not check who is signed in now.'
         : `The link did not work. You are signed in as ${name}.`,
     linkUnanswered: (name: string | null) =>
       name === null
-        ? 'The gateway did not answer about the link. It could not check whether you are signed in now.'
+        ? 'The gateway did not answer about the link. Could not check who is signed in now.'
         : `The gateway did not answer about the link. You are signed in as ${name}.`,
     linksDisabledTitle: 'Sign-in links are turned off',
     linksDisabled: 'This gateway does not accept one-time links. Nothing was sent.',
@@ -1305,7 +1304,7 @@ export const strings = {
   },
   tokens: {
     title: 'My agents',
-    create: 'Create token',
+    create: 'Create a token',
     createTitle: 'New token',
     name: 'Name',
     namePlaceholder: 'For example, laptop',
@@ -1344,10 +1343,12 @@ export const strings = {
     revoked: 'Revoked',
     revoke: 'Revoke',
     revokeAria: (name: string) => `Revoke token ${name}`,
-    revokeTitle: 'Revoke token?',
-    revokeDescription: (name: string) => `Token "${name}" will stop working immediately.`,
-    revokeExpired: (name: string) =>
-      `Token "${name}" has expired already and will be marked as revoked.`,
+    revokeQuestion: (name: string, works: boolean) => ({
+      title: `Revoke token “${name}”?`,
+      description: works
+        ? 'An agent that uses it stops working at once.'
+        : 'It has expired already and will be marked as revoked.',
+    }),
     revokedToast: 'Token revoked',
     showOld: (n: number) => `Show ${n} old ${plural(n, { one: 'token', other: 'tokens' })}`,
     hideOld: 'Hide old tokens',
@@ -1376,7 +1377,6 @@ export const strings = {
     own: {
       hint: 'Programs that use the gateway under your name. Revoke one, and it stops at once.',
       tokens: 'Tokens',
-      create: 'Create a token',
       /** `cli` stands between the two. */
       tokensFor: 'For agents without a browser, scripts and the',
       cli: 'skills-registry',
@@ -1386,16 +1386,12 @@ export const strings = {
       earlierNone: 'None that work in the earlier list.',
       failed: 'Your tokens could not be loaded',
       stale: 'Your tokens may be out of date',
-      revokeQuestion: (name: string, works: boolean) => ({
-        title: `Revoke token “${name}”?`,
-        description: works
-          ? 'An agent that uses it stops working at once.'
-          : 'It has expired already and will be marked as revoked.',
-      }),
     },
   },
   /** The first page: what waits for the person, what their agents did, their agents and skills. */
   home: {
+    /** After a lost answer: here the agents have no list of their tokens. */
+    maybeCreated: 'A token may have been created: look in My agents.',
     title: 'Home',
     headings: {
       addServer: 'Add a server',
@@ -1531,7 +1527,6 @@ export const strings = {
       tokenKept:
         'Your new token is in step 1, and it is shown only once. You can skip the guide or sign in to a service after you choose Done or Next there.',
       agent: {
-        maybeCreated: 'A token may have been created: look in My agents.',
         title: 'Connect your agent',
         summary: 'Claude Code, Codex, OpenCode, Cursor or another program that speaks MCP',
         notices: 'This page notices your agent by itself.',
@@ -1810,7 +1805,7 @@ export const strings = {
     unsureTitle: 'Your answer may not have gone through',
     unsent: 'Try again. If it fails again, start the connection again in your agent.',
     notSentTitle: 'Your answer was not sent',
-    notSent: 'The gateway could not check who is signed in. Try again.',
+    notSent: 'Could not check who is signed in. Try again.',
     changedTitle: 'The account changed',
     changed: 'Somebody else is signed in now. Check who you are above, then choose again.',
     /** The gateway gives one answer for a request that expired and one that was decided. */
@@ -1870,7 +1865,7 @@ export const strings = {
     tokenHint: 'It is not shown again after saving.',
     errorTitle: 'Connection failed',
     errors: {
-      unauthenticated: 'Your session expired. Sign in again and retry the connection.',
+      unauthenticated: 'Your session ended. Sign in again and retry the connection.',
       denied: 'You declined the connection or the provider did not return an access code.',
       invalid_state: 'The connection attempt expired. Start the connection again.',
       not_found: 'Server not found or not available to you.',

@@ -246,7 +246,7 @@ describe('ServiceAccountPage', () => {
       }),
     );
     const { user, queryClient } = renderAccountPage();
-    await user.click(await screen.findByRole('button', { name: 'Create token' }));
+    await user.click(await screen.findByRole('button', { name: 'Create a token' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'deploy');
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
@@ -306,7 +306,7 @@ describe('ServiceAccountPage', () => {
   });
 
   it.each([
-    ['Create token', 'Create', 'dialog'],
+    ['Create a token', 'Create', 'dialog'],
     ['Renew token ci', 'Renew', 'dialog'],
     ['Revoke token ci', 'Revoke', 'alertdialog'],
     ['Turn off', 'Turn off', 'alertdialog'],
@@ -758,7 +758,7 @@ describe('service account forms and pages', () => {
         'The connection was not saved: the service account was turned off while it was being connected.',
       ),
     ).toBeTruthy();
-    expect(screen.queryByText(/Your session expired/)).toBeNull();
+    expect(screen.queryByText(/Your session ended/)).toBeNull();
     await waitFor(() => expect(router.state.location.search).toBe(''));
     expect(screen.queryByRole('region', { name: 'Sign-ins to services' })).toBeNull();
     expect(asked).toBe(false);
@@ -914,7 +914,7 @@ describe('ServiceAccountPage of an account that changes', () => {
       http.post('/api/users/s1/tokens', newToken),
     );
     const { user, router } = renderAccountPage();
-    await user.click(await screen.findByRole('button', { name: 'Create token' }));
+    await user.click(await screen.findByRole('button', { name: 'Create a token' }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'deploy');
     await user.click(within(dialog).getByRole('button', { name: 'Create' }));
@@ -974,10 +974,10 @@ describe('ServiceAccountPage of an account that changes', () => {
         'Its tokens were revoked and its sign-ins to services were deleted. Once it is turned on, create a new token and connect the services again.',
       ),
     ).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Create token' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create a token' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Turn on' }));
     expect(await screen.findByText('The service account is turned on')).toBeTruthy();
     expect(sent).toEqual([{ disabled: false }]);
-    expect(await screen.findByRole('button', { name: 'Create token' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Create a token' })).toBeTruthy();
   });
 });

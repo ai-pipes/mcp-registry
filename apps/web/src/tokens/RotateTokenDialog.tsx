@@ -57,6 +57,7 @@ function RotateTokenDialog({
   listKey,
   onClose,
   fallbackFocus,
+  maybeCreated,
 }: {
   open: boolean;
   token: TokenSummary | null;
@@ -64,6 +65,7 @@ function RotateTokenDialog({
   listKey: QueryKey;
   onClose: () => void;
   fallbackFocus: RefObject<HTMLElement | null>;
+  maybeCreated: string | undefined;
 }) {
   const finalFocus = useReturnFocus(open, fallbackFocus);
   const input = useRef<HTMLInputElement>(null);
@@ -138,7 +140,11 @@ function RotateTokenDialog({
               )}
             </Field>
             {rotate.isError && refused === undefined && (
-              <TokenFailure error={rotate.error} title={t.rotateFailed} />
+              <TokenFailure
+                error={rotate.error}
+                title={t.rotateFailed}
+                maybeCreated={maybeCreated}
+              />
             )}
             <p role="status" className="sr-only">
               {said}
@@ -168,12 +174,14 @@ function RotateTokenDialog({
  * `dialog` the one rotation dialog to render outside the rows. A page with a button of its own calls
  * `rotate`. `fallbackFocus` (`tabIndex={-1}`) takes the focus when the button goes, also while the
  * dialog is open. `known` are the tokens of the latest answer, to tell how many a renewal replaces.
+ * `maybeCreated` is for a page without a list of tokens to check after a lost answer.
  */
 export function useTokenRotation(
   listKey: QueryKey,
   canRotate: (token: TokenSummary) => boolean,
   fallbackFocus: RefObject<HTMLElement | null>,
   known: TokenSummary[] | undefined,
+  maybeCreated?: string,
 ): {
   actions: (token: TokenSummary) => ReactNode;
   rotate: (token: TokenSummary) => void;
@@ -207,6 +215,7 @@ export function useTokenRotation(
         listKey={listKey}
         onClose={() => setOpen(false)}
         fallbackFocus={fallbackFocus}
+        maybeCreated={maybeCreated}
       />
     ),
   };

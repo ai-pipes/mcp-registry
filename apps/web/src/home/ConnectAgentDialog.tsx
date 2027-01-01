@@ -51,6 +51,7 @@ function Content({
   creating,
   onHolding,
   onClose,
+  maybeCreated,
 }: {
   /** False while the dialog fades out. */
   open: boolean;
@@ -60,6 +61,7 @@ function Content({
   /** Told whether a token is shown, which a press outside of the dialog must not take away. */
   onHolding: (holding: boolean) => void;
   onClose: () => void;
+  maybeCreated: string | undefined;
 }) {
   const [agent, setAgent] = useState<AgentKind>('claude');
   const [prefersToken, setPrefersToken] = useState(false);
@@ -104,7 +106,7 @@ function Content({
     body = (
       <>
         <p>{t.tokenHint}</p>
-        <TokenForm create={create} onCancel={onClose} />
+        <TokenForm create={create} onCancel={onClose} maybeCreated={maybeCreated} />
       </>
     );
   } else {
@@ -156,6 +158,7 @@ export function ConnectAgentDialog({
   onClose,
   browser,
   fallbackFocus,
+  maybeCreated,
 }: {
   open: boolean;
   onClose: () => void;
@@ -167,6 +170,8 @@ export function ConnectAgentDialog({
   browser: boolean | undefined;
   /** Takes the focus (`tabIndex={-1}`) when the button that opened the dialog is gone by its closing. */
   fallbackFocus?: RefObject<HTMLElement | null>;
+  /** After a lost answer, on a page that has no list of tokens to check. */
+  maybeCreated?: string;
 }): ReactNode {
   // Counted, so that an opening right after a closing starts anew as well.
   const [shown, setShown] = useState({ open: false, opening: 0, browser });
@@ -193,6 +198,7 @@ export function ConnectAgentDialog({
           creating={creating}
           onHolding={setHolding}
           onClose={close}
+          maybeCreated={maybeCreated}
         />
       </DialogContent>
     </Dialog>

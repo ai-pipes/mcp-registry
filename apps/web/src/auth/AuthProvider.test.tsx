@@ -145,6 +145,7 @@ describe('a session that ended', () => {
     renderWithApp(routes, { route: '/tokens' });
     await signInLink();
     expect(ended()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it.each([204, 401])('is not told after "Sign out" that was answered %i', async (status) => {
@@ -160,6 +161,9 @@ describe('a session that ended', () => {
     await pressSignOut(user);
     await signInLink();
     expect(ended()).toBeNull();
+    // The page went with the focus in it.
+    const title = screen.getByRole('heading', { level: 1, name: 'Sign in to MCP Registry' });
+    await waitFor(() => expect(document.activeElement).toBe(title));
   });
 
   it('is not told when "Sign out" worked but its answer was lost', async () => {

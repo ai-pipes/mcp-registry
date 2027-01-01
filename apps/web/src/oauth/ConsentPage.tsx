@@ -4,7 +4,7 @@ import { RefreshCwIcon } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api } from '@/api/client.ts';
-import { isAnswerLost, isApiError, isNotFound } from '@/api/errors.ts';
+import { isApiError, isNotFound, mayBeDone } from '@/api/errors.ts';
 import { recheckSession, useAuth } from '@/auth/AuthProvider.tsx';
 import { Bar } from '@/components/Bar.tsx';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
@@ -22,9 +22,6 @@ const t = strings.oauth;
 
 /** The account may not connect agents. A 403 of a proxy or about the origin says nothing of that. */
 const isForbidden = (e: unknown) => isApiError(e) && e.status === 403 && e.code === 'forbidden';
-
-/** The decision may have been taken: no answer of the gateway came, also when a proxy made up a 5xx. */
-const isUnsure = (e: unknown) => isAnswerLost(e) || (isApiError(e) && /^http_5\d\d$/.test(e.code));
 
 /**
  * `/consent?request=<id>`: the person decides whether an MCP client may use the gateway as them.
@@ -117,7 +114,7 @@ function Question({ request, view }: { request: string; view: AuthorizationView 
     },
     onSettled: (outcome, e) => {
       if (outcome !== 'sent') sent.current = false;
-      if (isUnsure(e)) setUnsure(true);
+      if (mayBeDone(e)) setUnsure(true);
     },
   });
 

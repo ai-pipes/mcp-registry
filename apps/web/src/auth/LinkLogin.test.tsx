@@ -119,6 +119,8 @@ describe('LinkLogin', () => {
     await user.click(await screen.findByRole('button', { name: 'Cancel' }));
     const link = await screen.findByRole('link', { name: 'Sign in with SSO' });
     expect(link.getAttribute('href')).toBe('/api/auth/login?returnTo=%2F');
+    // The question went with the focus in it.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
     expect(router.state.location.pathname).toBe('/');
     expect(bodies).toEqual([]);
     expect(screen.queryByRole('alert')).toBeNull();
@@ -144,8 +146,11 @@ describe('LinkLogin', () => {
     expect(screen.queryByText(strings.login.errorTitle)).toBeNull();
   });
 
-  it('says that the link may be spent when its answer was lost and nobody is signed in', async () => {
-    signedOutWithLink(() => HttpResponse.error());
+  it.each([
+    ['the connection broke', () => HttpResponse.error()],
+    ['a proxy gave up', () => new HttpResponse('busy', { status: 503 })],
+  ])('says that the link may be spent when nobody is signed in and %s', async (_, lost) => {
+    signedOutWithLink(lost);
     const { user, router } = renderWithApp(routes, { route: '/login#link=ll_x' });
     await user.click(await screen.findByRole('button', { name: 'Sign in with the link' }));
     const alert = await screen.findByRole('alert');
@@ -245,6 +250,7 @@ describe('LinkLogin', () => {
     it.each([
       ['the connection broke', () => HttpResponse.error()],
       ['a proxy answered', () => new HttpResponse('Bad gateway', { status: 502 })],
+      ['a proxy gave up', () => new HttpResponse('busy', { status: 503 })],
     ])('says that the answer about the link was lost: %s', async (_, answer) => {
       signedIn(401);
       server.use(http.post('/api/auth/link', answer));
@@ -284,12 +290,12 @@ describe('LinkLogin', () => {
       [
         'rejected',
         () => errorResponse(401, 'invalid_link'),
-        'The link did not work. The gateway could not check whether you are signed in now.',
+        'The link did not work. Could not check who is signed in now.',
       ],
       [
         'unanswered',
         () => HttpResponse.error(),
-        'The gateway did not answer about the link. It could not check whether you are signed in now.',
+        'The gateway did not answer about the link. Could not check who is signed in now.',
       ],
     ])(
       'names nobody when the session cannot be checked after a link that was %s',
@@ -321,7 +327,7 @@ describe('LinkLogin', () => {
         onlineManager.setOnline(false);
         await user.click(confirm);
         expect(await toast()).toBe(
-          'The gateway did not answer about the link. It could not check whether you are signed in now.',
+          'The gateway did not answer about the link. Could not check who is signed in now.',
         );
       });
     });

@@ -599,6 +599,30 @@ describe('what needs the person', () => {
     await waitFor(() => expect(document.activeElement).toBe(page()));
   });
 
+  it.each([
+    ['a proxy gave up', () => new HttpResponse('busy', { status: 503 })],
+    ['the connection broke', () => HttpResponse.error()],
+  ])('sends the person to My agents when the answer was lost: %s', async (_, answer) => {
+    serve({ tokens: [token('ci', { expiresAt: inDays(9) })] });
+    server.use(http.post('/api/tokens/ci/rotate', answer), http.post('/api/tokens', answer));
+    const { user } = open();
+    const look = 'A token may have been created: look in My agents.';
+    await user.click(await screen.findByRole('button', { name: 'Renew token ci' }));
+    await user.click(await screen.findByRole('button', { name: 'Renew' }));
+    expect(await screen.findByText(look)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(within(await agents()).getByRole('button', { name: 'Connect an agent' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'My agent has no browser, use a token' }),
+    );
+    await user.type(screen.getByLabelText('Name'), 'new');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText(look)).toBeTruthy();
+    expect(screen.queryByText(/check the list/)).toBeNull();
+  });
+
   it('the one-time token stays when the last service goes', async () => {
     serve({ tokens: [token('ci', { expiresAt: inDays(9) })] });
     server.use(

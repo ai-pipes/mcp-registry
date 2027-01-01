@@ -30,9 +30,12 @@ function safeReturnTo(path: string): string {
 export function LoginPage({
   returnTo,
   sessionEnded = false,
+  replaces = false,
 }: {
   returnTo: string;
   sessionEnded?: boolean;
+  /** It took the place of another page, which went with the focus in it. */
+  replaces?: boolean;
 }) {
   const [params] = useSearchParams();
   const methods = useAuthMethods();
@@ -44,6 +47,7 @@ export function LoginPage({
   return (
     <SoloPage
       title={t.title}
+      takesFocus={replaces}
       notice={code === null && sessionEnded && <Bar>{t.sessionEnded[way]}</Bar>}
     >
       {code !== null && (

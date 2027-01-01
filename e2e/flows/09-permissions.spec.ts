@@ -101,7 +101,7 @@ test('an admin sees the menu, the call log with a call just made, and the audit 
   // A call through /mcp with a token made in the UI.
   await openDocument(page, `${base}/tokens`);
   await shellReady(page);
-  await page.getByRole('button', { name: strings.tokens.own.create }).click();
+  await page.getByRole('button', { name: strings.tokens.create }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', { name: strings.tokens.name }).fill('caller');
   await dialog.getByRole('button', { name: strings.tokens.submit }).click();

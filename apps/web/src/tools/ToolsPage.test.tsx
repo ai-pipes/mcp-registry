@@ -573,7 +573,7 @@ describe('back from the service', () => {
   });
 
   it.each([
-    ['unauthenticated', 'Your session expired'],
+    ['unauthenticated', 'Your session ended'],
     ['denied', 'You declined the connection'],
     ['invalid_state', 'The connection attempt expired'],
     ['not_found', 'not available to you'],

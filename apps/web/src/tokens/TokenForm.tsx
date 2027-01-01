@@ -46,7 +46,7 @@ export function TokenForm({
   /** Without it there is no "Cancel". */
   onCancel?: () => void;
   /** After a lost answer, where there is no list of tokens to check. */
-  maybeCreated?: string;
+  maybeCreated?: string | undefined;
 }) {
   const nameInput = useRef<HTMLInputElement>(null);
   const daysInput = useRef<HTMLInputElement>(null);

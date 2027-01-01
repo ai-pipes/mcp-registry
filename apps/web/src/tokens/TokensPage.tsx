@@ -17,7 +17,6 @@ import { strings } from '@/strings.ts';
 import { BrowserAgents } from './BrowserAgents.tsx';
 import { CreateTokenDialog } from './CreateTokenDialog.tsx';
 import { ExpiringBar } from './ExpiringBar.tsx';
-import { isLive } from './lifetime.ts';
 import { useTokenRotation } from './RotateTokenDialog.tsx';
 import { TokenList } from './TokenList.tsx';
 
@@ -104,7 +103,7 @@ function MyAgents() {
         action={
           <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
             <PlusIcon aria-hidden />
-            {own.create}
+            {t.create}
           </Button>
         }
       >
@@ -125,7 +124,6 @@ function MyAgents() {
           canRenew
           none={tokens.data?.length ? own.noneWorks : own.none}
           earlierNone={own.earlierNone}
-          question={(token) => own.revokeQuestion(token.name, isLive(token, now))}
           onRevoke={({ id }) => revoke.mutateAsync(id)}
         />
       </Panel>

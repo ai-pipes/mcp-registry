@@ -1,7 +1,7 @@
 import { CreateTokenResponse } from '@mcp/contracts';
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { isAnswerLost, isApiError } from '@/api/errors.ts';
+import { isApiError, mayBeDone } from '@/api/errors.ts';
 import { ErrorAlert } from '@/components/ErrorAlert.tsx';
 import { visibleText } from '@/lib/hiddenText.ts';
 import { strings } from '@/strings.ts';
@@ -46,7 +46,7 @@ export function useNewToken<Variables>(
     },
     onError: (error) => {
       // The token may be there, and the person is sent to the list to see.
-      if (isAnswerLost(error)) void client.invalidateQueries({ queryKey: listKey });
+      if (mayBeDone(error)) void client.invalidateQueries({ queryKey: listKey });
     },
     onSettled: () => {
       running.current = false;
@@ -103,7 +103,7 @@ export function TokenFailure({
   /** Where to look for it. */
   maybeCreated?: string | undefined;
 }) {
-  return isAnswerLost(error) ? (
+  return mayBeDone(error) ? (
     <ErrorAlert title={t.unanswered} message={maybeCreated} />
   ) : (
     <ErrorAlert title={title} error={error} />

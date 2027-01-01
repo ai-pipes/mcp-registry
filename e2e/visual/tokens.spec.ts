@@ -52,7 +52,7 @@ const PLACES = {
   service: {
     path: `/admin/service-accounts/${SERVICE_ACCOUNT.id}`,
     api: ofService,
-    open: create('Create token'),
+    open: create('Create a token'),
   },
 };
 

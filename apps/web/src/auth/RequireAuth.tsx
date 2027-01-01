@@ -1,5 +1,5 @@
-import { useEffect, type ReactNode } from 'react';
-import { Outlet, useLocation } from 'react-router';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Outlet, useLocation, useOutletContext } from 'react-router';
 import { EmptyState } from '@/components/EmptyState.tsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { rememberRequest } from '@/oauth/pendingRequest.ts';
@@ -19,10 +19,16 @@ function KeepConsentRequest({ pathname, search }: { pathname: string; search: st
   return null;
 }
 
-/** Layout route: renders its children for a signed-in user, else the login page in place. */
+/**
+ * Layout route: renders its children for a signed-in user, else the login page in place. The context
+ * of the outlet it is in tells whether there was a card of a sign-in link here before.
+ */
 export function RequireAuth() {
   const { status, sessionEnded } = useAuth();
   const { pathname, search } = useLocation();
+  const hadCard = useOutletContext<boolean | undefined>() === true;
+  const [wasIn, setWasIn] = useState(false);
+  if (status === 'signed-in' && !wasIn) setWasIn(true);
   if (status === 'loading') {
     return (
       <div aria-busy="true" className="flex flex-col gap-3 p-6">
@@ -39,7 +45,11 @@ export function RequireAuth() {
     return (
       <>
         <KeepConsentRequest pathname={pathname} search={search} />
-        <LoginPage returnTo={rest ? `${pathname}?${rest}` : pathname} sessionEnded={sessionEnded} />
+        <LoginPage
+          returnTo={rest ? `${pathname}?${rest}` : pathname}
+          sessionEnded={sessionEnded}
+          replaces={wasIn || hadCard}
+        />
       </>
     );
   }

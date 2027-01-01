@@ -68,13 +68,6 @@ function TokenRow({
   );
 }
 
-const QUESTION = (token: TokenSummary) => ({
-  title: t.revokeTitle,
-  description: isLive(token, new Date())
-    ? t.revokeDescription(token.name)
-    : t.revokeExpired(token.name),
-});
-
 /**
  * The inside of a panel with tokens, a failed request aside: those that work and, behind a button,
  * the others. Both dialogs are outside of the rows: a row goes behind the button, or away, before
@@ -88,7 +81,6 @@ export function TokenList({
   ownerState,
   none,
   earlierNone,
-  question = QUESTION,
   onRevoke,
 }: {
   tokens: Loaded<TokenSummary[]>;
@@ -101,8 +93,6 @@ export function TokenList({
   /** No token works: by the latest answer, and by an earlier one. */
   none: string;
   earlierNone: string;
-  /** Before a token is revoked. */
-  question?: (token: TokenSummary) => { title: string; description: string };
   /** Settles when the list is up to date. */
   onRevoke: (token: TokenSummary) => Promise<unknown>;
 }): ReactNode {
@@ -123,7 +113,7 @@ export function TokenList({
   const old = all.filter((token) => !isLive(token, now));
   const soon = new Set(toRenew(all, now).map(({ id }) => id));
   const shown = withOld ? [...live, ...old] : live;
-  const asked = revoking ? question(revoking) : { title: '', description: '' };
+  const asked = t.revokeQuestion(revoking?.name ?? '', revoking !== null && isLive(revoking, now));
 
   const stateOf = (token: TokenSummary) => {
     if (token.revokedAt !== null) {

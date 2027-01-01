@@ -28,7 +28,7 @@ test('a token and its connect command are shown once; afterwards only the prefix
   await expect(page.getByRole('heading', { level: 1, name: t.title })).toBeVisible();
   await expect(page.getByText(t.own.none)).toBeVisible();
 
-  await page.getByRole('button', { name: t.own.create }).click();
+  await page.getByRole('button', { name: t.create }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', { name: t.name }).fill('laptop');
   await dialog.getByRole('button', { name: t.submit }).click();
@@ -116,7 +116,7 @@ test('a token and its connect command are shown once; afterwards only the prefix
   // Revoking asks first; declining changes nothing, confirming ends the token.
   const revoke = row.getByRole('button', { name: t.revokeAria('laptop') });
   await revoke.click();
-  const question = t.own.revokeQuestion('laptop', true);
+  const question = t.revokeQuestion('laptop', true);
   const confirm = page.getByRole('alertdialog', { name: question.title });
   await expect(confirm.getByText(question.description)).toBeVisible();
   await confirm.getByRole('button', { name: strings.confirm.cancel }).click();

@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { api } from '@/api/client.ts';
-import { isAnswerLost, isApiError } from '@/api/errors.ts';
+import { isApiError, mayBeDone } from '@/api/errors.ts';
 import { useAuthMethods } from '@/api/queries.ts';
 import { Bar } from '@/components/Bar.tsx';
 import { SoloActions, SoloLoading, SoloPage } from '@/components/SoloPage.tsx';
@@ -59,6 +59,8 @@ export function LinkLogin() {
   // outlet stays hidden until the location really changed, or the route we are leaving (`/login`)
   // would render once more and redirect on its own.
   const [target, setTarget] = useState<string | null>(null);
+  // What comes next takes the place of the card of a link.
+  const [hadCard, setHadCard] = useState(false);
   const arrived = target !== null && pathname + search === target;
   // The code lives only here, from the moment it is read until it is sent or dropped.
   const held = useRef<string | null>(null);
@@ -84,6 +86,7 @@ export function LinkLogin() {
 
   function finish(next: string) {
     setTarget(next);
+    setHadCard(true);
     setPhase('idle');
     void navigate(next, { replace: true });
   }
@@ -121,11 +124,11 @@ export function LinkLogin() {
       forgetRequest(); // the consent request is not carried into a session that was only found
       // Who was signed in before is not who is signed in now, when that could not be read.
       const name = !session.isInvalidated ? visibleText(session.data.name) : null;
-      notify.error(isAnswerLost(failure) ? t.linkUnanswered(name) : t.linkRejected(name));
+      notify.error(mayBeDone(failure) ? t.linkUnanswered(name) : t.linkRejected(name));
       finish('/');
       return;
     }
-    const error = isAnswerLost(failure)
+    const error = mayBeDone(failure)
       ? 'no_answer'
       : isApiError(failure)
         ? failure.code
@@ -172,7 +175,7 @@ export function LinkLogin() {
     );
   }
   if (phase !== 'idle' || (target !== null && !arrived)) return <SoloLoading />;
-  return <Outlet />;
+  return <Outlet context={hadCard} />;
 }
 
 /** The button that gets the focus when the card opens. */

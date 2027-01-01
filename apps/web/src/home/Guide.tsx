@@ -15,7 +15,7 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { isAnswerLost } from '@/api/errors.ts';
+import { mayBeDone } from '@/api/errors.ts';
 import { queryKeys } from '@/api/queries.ts';
 import { PageHeader } from '@/components/PageHeader.tsx';
 import { HandOverButton } from '@/components/HandOverButton.tsx';
@@ -172,7 +172,7 @@ export function Guide({
   const creating = create.isPending && created === null;
   // Step 1 tells it itself, when it is open. Once the person went on with an agent, the form is gone.
   const failedAway = create.isError && !open.includes('agent') && !(leftSetup && hasAgent);
-  const tokenFailed = isAnswerLost(create.error) ? t.tokenUnsure : t.tokenFailed;
+  const tokenFailed = mayBeDone(create.error) ? t.tokenUnsure : t.tokenFailed;
   const [wasFailedAway, setWasFailedAway] = useState(false);
   if (failedAway !== wasFailedAway) {
     setWasFailedAway(failedAway);

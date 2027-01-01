@@ -188,10 +188,14 @@ describe.each([
     expect(number.getAttribute('aria-invalid')).toBeNull();
   });
 
-  it('a lost answer is not called a failure, and the list is read again', async () => {
+  it.each([
+    ['the connection broke', () => HttpResponse.error()],
+    // It may have passed the request on before.
+    ['a proxy gave up', () => new HttpResponse('busy', { status: 503 })],
+  ])('a lost answer is not called a failure, and the list is read again: %s', async (_, lost) => {
     answer(() => {
       serveTokens(LAPTOP, { ...LAPTOP, id: 'b', name: 'made-anyway' });
-      return HttpResponse.error();
+      return lost();
     });
     const { user } = open();
     await form(user);
@@ -255,6 +259,19 @@ describe.each([
     await press(user, submit);
     await dialog().findByText('The token is shown only once');
   });
+});
+
+it('"Connect an agent" says to check the list when the answer was lost', async () => {
+  server.use(
+    http.get('/api/oauth/grants', () => errorResponse(404, 'not_found')),
+    http.post('/api/tokens', () => HttpResponse.error()),
+  );
+  const { user } = open();
+  await screen.findByText('laptop');
+  await user.click(screen.getByRole('button', { name: 'Connect an agent' }));
+  await user.type(await screen.findByLabelText('Name'), 'ci');
+  await press(user, 'Create');
+  expect(await dialog().findByText('A token may have been created: check the list.')).toBeTruthy();
 });
 
 describe('the form of a new token', () => {
