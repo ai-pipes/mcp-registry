@@ -879,15 +879,17 @@ test('the subagent editor works under the CSP', async ({ page }) => {
   await page.goto('/subagents/new');
   await expect(page.getByRole('heading', { level: 1, name: 'New subagent' })).toBeVisible();
   await page.getByRole('tab', { name: 'SUBAGENT.md' }).click();
-  const editor = page.locator('.cm-editor');
+  // The form has an editor too, and its panel stays for a moment after the tab is changed.
+  const panel = page.getByRole('tabpanel', { name: 'SUBAGENT.md' });
+  const editor = panel.locator('.cm-editor');
   await expect(editor).toBeVisible();
   expect(await editor.evaluate((el) => getComputedStyle(el).display)).toBe('flex');
   expect(
-    await page
+    await panel
       .getByTestId('code-editor')
       .evaluate((host) => host.shadowRoot?.adoptedStyleSheets.length ?? -1),
   ).toBeGreaterThan(0);
-  const content = page.locator('.cm-content');
+  const content = panel.locator('.cm-content');
   await content.click();
   await page.keyboard.type('Typed under the CSP');
   await expect(content).toContainText('Typed under the CSP');
