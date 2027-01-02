@@ -283,7 +283,7 @@ function Vouch({ id, view }: { id: string; view: AuthorizationView }) {
   }
   return (
     <p id={id} className="text-[0.8125rem] text-muted-foreground">
-      {t.nameFrom} <Host host={view.clientHost} />.
+      {t.nameFrom} <Host host={view.clientHost} />. {t.nameAdvice}
     </p>
   );
 }

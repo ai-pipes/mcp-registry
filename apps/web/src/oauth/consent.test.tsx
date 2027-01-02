@@ -130,7 +130,9 @@ describe('consent page', () => {
     );
     renderWithApp(routes, { route: '/consent?request=r1' });
     const calm = await screen.findByText(/^The name comes from a page on/);
-    expect(calm.textContent).toBe('The name comes from a page on app.example.com.');
+    expect(calm.textContent).toBe(
+      'The name comes from a page on app.example.com. Allow it only if you started this connection just now.',
+    );
     expect(fact(t.describedAt)?.textContent).toBe('app.example.com');
     expect(screen.queryByText(t.site, { selector: 'dt' })).toBeNull();
     expect(screen.queryByRole('note')).toBeNull();

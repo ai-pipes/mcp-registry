@@ -1787,6 +1787,8 @@ export const strings = {
     returnsTo: 'Returns to',
     /** Before the host of the page that describes the agent. */
     nameFrom: 'The name comes from a page on',
+    /** After the host of that page, which does not vouch for who started the connection. */
+    nameAdvice: 'Allow it only if you started this connection just now.',
     unverifiedTitle: 'Nobody checked this name',
     unverified:
       'Nobody confirmed the name or the site. Allow it only if you started this connection just now.',
